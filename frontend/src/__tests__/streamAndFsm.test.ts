@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
+import type { LoadedModelInfo } from "../api/client";
 import { parseSseBuffer } from "../api/client";
+import {
+  findMatchingModel,
+  pickPreferredModel,
+  stripModelInstanceSuffix,
+} from "../utils/modelMeta";
 import {
   canSubmitPrompt,
   chatFsmReducer,
@@ -142,5 +148,45 @@ describe("chatFsmReducer", () => {
     });
     expect(errored.phase).toBe("ERROR");
     expect(canSubmitPrompt(errored.phase)).toBe(true);
+  });
+});
+
+describe("modelMeta instance matching", () => {
+  it("matches LM Studio instance suffixes (:2 / @0) and prefers loaded instances", () => {
+    expect(stripModelInstanceSuffix("unsloth/inkling-2-mini:2")).toBe("unsloth/inkling-2-mini");
+    expect(stripModelInstanceSuffix("google/gemma-4-26b-a4b-qat@0")).toBe(
+      "google/gemma-4-26b-a4b-qat",
+    );
+
+    const list: LoadedModelInfo[] = [
+      {
+        model_id: "google/gemma-4-26b-a4b-qat",
+        provider: "lmstudio",
+        dialect: "gemma4",
+        is_loaded: false,
+        capability_source: "profile",
+        reasoning_ui_mode: "toggle",
+        reasoning_levels: ["off", "on"],
+        default_reasoning_level: "off",
+        supports_preserve_thinking: true,
+      },
+      {
+        model_id: "unsloth/inkling-2-mini:2",
+        provider: "lmstudio",
+        dialect: "inkling_loop",
+        is_loaded: true,
+        context_length: 24576,
+        capability_source: "profile",
+        reasoning_ui_mode: "slider",
+        reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+        default_reasoning_level: "low",
+        supports_preserve_thinking: true,
+      },
+    ];
+    expect(pickPreferredModel(list)?.model_id).toBe("unsloth/inkling-2-mini:2");
+    expect(findMatchingModel(list, "unsloth/inkling-2-mini")?.is_loaded).toBe(true);
+    expect(findMatchingModel(list, "unsloth/inkling-2-mini@0")?.model_id).toBe(
+      "unsloth/inkling-2-mini:2",
+    );
   });
 });

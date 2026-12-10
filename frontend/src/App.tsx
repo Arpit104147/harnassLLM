@@ -41,6 +41,7 @@ import {
 import {
   findMatchingModel,
   getModelCapabilities,
+  pickPreferredModel,
   resolveEffectiveReasoningLevel,
 } from "./utils/modelMeta";
 import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "./utils/workspace";
@@ -386,6 +387,15 @@ export function App() {
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickyScrollRef = useRef(true);
   const abortControllerRef = useRef<AbortController | null>(null);
+  const activeModelIdRef = useRef(activeModelId);
+  activeModelIdRef.current = activeModelId;
+  const activeSessionRef = useRef(activeSession);
+  activeSessionRef.current = activeSession;
+  const providerRef = useRef(provider);
+  providerRef.current = provider;
+  const modelsRef = useRef(models);
+  modelsRef.current = models;
+  const userPickedModelRef = useRef(false);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -427,21 +437,54 @@ export function App() {
     async (
       c: HarnassClient,
       targetProvider: ProviderType,
-      opts?: { preferredModelId?: string },
+      opts?: { preferredModelId?: string; syncSessionPlaceholder?: boolean },
     ): Promise<LoadedModelInfo[]> => {
       try {
-        setModelsError(null);
         const list = await c.listModels(targetProvider);
+        modelsRef.current = list;
+        setModelsError(null);
         setModels(list);
-        const candidateId = opts?.preferredModelId ?? activeModelId;
+        const loadedFirst = pickPreferredModel(list);
+        const curSess = activeSessionRef.current;
+        const candidateId =
+          opts?.preferredModelId ??
+          activeModelIdRef.current ??
+          curSess?.active_model_id ??
+          "";
         const matched = candidateId ? findMatchingModel(list, candidateId) : null;
-        if (matched) {
-          if (matched.model_id !== candidateId) {
-            setActiveModelId(matched.model_id);
-          }
-        } else if (list.length > 0) {
-          const loadedFirst = list.find((m) => m.is_loaded) ?? list[0];
-          setActiveModelId(loadedFirst.model_id);
+
+        let resolvedId = candidateId;
+        if (
+          matched &&
+          !matched.is_loaded &&
+          loadedFirst?.is_loaded &&
+          (!userPickedModelRef.current || candidateId === "local-model")
+        ) {
+          resolvedId = loadedFirst.model_id;
+        } else if (matched) {
+          resolvedId = matched.model_id;
+        } else if (loadedFirst) {
+          resolvedId = loadedFirst.model_id;
+        }
+
+        if (resolvedId && resolvedId !== activeModelIdRef.current) {
+          setActiveModelId(resolvedId);
+        }
+
+        if (
+          opts?.syncSessionPlaceholder &&
+          curSess &&
+          curSess.provider === targetProvider &&
+          loadedFirst?.is_loaded &&
+          (curSess.active_model_id === "local-model" || !curSess.active_model_id)
+        ) {
+          void c
+            .updateSession(curSess.id, { active_model_id: loadedFirst.model_id })
+            .then((updated) => {
+              setActiveSession(updated);
+              setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+            })
+            .catch(() => {});
         }
         return list;
       } catch (err) {
@@ -450,7 +493,7 @@ export function App() {
         return [];
       }
     },
-    [activeModelId],
+    [],
   );
 
   const loadSessionDetails = useCallback(
@@ -460,7 +503,13 @@ export function App() {
       window.localStorage.setItem("harnass_workspace", sess.workspace_root);
       const providerChanged = sess.provider !== provider;
       setProvider(sess.provider);
-      setActiveModelId(sess.active_model_id);
+      const effectiveSessModel =
+        sess.active_model_id && sess.active_model_id !== "local-model"
+          ? sess.active_model_id
+          : activeModelIdRef.current || pickPreferredModel(modelsRef.current)?.model_id || "local-model";
+      if (effectiveSessModel) {
+        setActiveModelId(effectiveSessModel);
+      }
       setDraftReasoningLevel(sess.reasoning_level || "");
       setDraftPreserveThinking(Boolean(sess.preserve_thinking));
       setDraftChatOnly(Boolean(sess.chat_only));
@@ -493,7 +542,8 @@ export function App() {
         setScratchData(scr);
         if (pr) setProjectPrompts(pr);
         if (wl) setWorklogData(wl);
-        const sessModelMeta = findMatchingModel(models, sess.active_model_id) ?? activeModelMeta;
+        const sessModelMeta =
+          findMatchingModel(modelsRef.current, effectiveSessModel) ?? activeModelMeta;
         setTelemetry(
           buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, sessModelMeta),
         );
@@ -689,7 +739,8 @@ export function App() {
       if (!client) return null;
       try {
         const ws = normalizeWorkspacePath(overrideWorkspace || workspaceRoot || ".") || ".";
-        const modelId = activeModelId || models[0]?.model_id || "local-model";
+        const modelId =
+          activeModelId || pickPreferredModel(modelsRef.current)?.model_id || "local-model";
         const created = await client.createSession({
           workspace_root: ws,
           title: "New Session",
@@ -745,11 +796,33 @@ export function App() {
 
   useEffect(() => {
     if (!settingsOpen || !client) return;
+    void refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
     void client
       .getProjectPrompts(workspaceRoot && workspaceRoot !== "." ? workspaceRoot : undefined)
       .then(setProjectPrompts)
       .catch(() => {});
-  }, [settingsOpen, client, workspaceRoot]);
+  }, [settingsOpen, client, workspaceRoot, refreshModels]);
+
+  // Keep model load indicator live when LM Studio / Unsloth Studio starts or loads a model later
+  useEffect(() => {
+    if (!client) return;
+    const syncModels = () => {
+      if (isTurnActive(fsm.phase)) return;
+      void refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
+    };
+    const timer = window.setInterval(syncModels, 4000);
+    const onFocus = () => syncModels();
+    const onVisible = () => {
+      if (document.visibilityState === "visible") syncModels();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisible);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisible);
+    };
+  }, [client, fsm.phase, refreshModels]);
 
   // Global keyboard shortcuts: Esc abort / modal close, Ctrl+K Command Palette
   useEffect(() => {
@@ -785,8 +858,24 @@ export function App() {
   const handleSendMessage = useCallback(
     async (text: string, opts?: { planMode?: boolean; forcedSkill?: string }) => {
       if (!client || isTurnActive(fsm.phase)) return;
-      const sess = await ensureSession();
+      if (modelsRef.current.length === 0) {
+        await refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
+      }
+      let sess = await ensureSession();
       if (!sess) return;
+      const preferredLoaded = pickPreferredModel(modelsRef.current);
+      if (sess.active_model_id === "local-model" && preferredLoaded?.is_loaded) {
+        try {
+          const synced = await client.updateSession(sess.id, {
+            active_model_id: preferredLoaded.model_id,
+          });
+          sess = synced;
+          setActiveSession(synced);
+          setSessions((prev) => prev.map((s) => (s.id === synced.id ? synced : s)));
+        } catch {
+          // Keep existing session on transient error
+        }
+      }
 
       setBannerError(null);
       stickyScrollRef.current = true;
@@ -795,7 +884,10 @@ export function App() {
       const userEntryId = `u_${Date.now()}`;
       setTimeline((prev) => [...prev, { kind: "user", id: userEntryId, text }]);
 
-      const targetModel = activeModelId || sess.active_model_id;
+      const targetModel =
+        sess.active_model_id && sess.active_model_id !== "local-model"
+          ? sess.active_model_id
+          : activeModelIdRef.current || sess.active_model_id;
       const modelShort = targetModel.split("/").pop() || targetModel || "model";
       const draftTurn: StreamingTurnState = {
         id: `a_${Date.now()}`,
@@ -1562,23 +1654,36 @@ export function App() {
                 caps.defaultReasoningLevel,
               );
               const effPreserve = activeSession?.preserve_thinking ?? draftPreserveThinking;
-              const loadLabel = activeModelMeta
-                ? activeModelMeta.is_loaded
-                  ? "Loaded"
-                  : "On-Disk"
-                : "Preset";
+              const loadLabel = modelsError
+                ? "Offline"
+                : activeModelMeta
+                  ? activeModelMeta.is_loaded
+                    ? "Loaded"
+                    : "On-Disk"
+                  : models.length > 0
+                    ? "Not Loaded"
+                    : "Preset";
+              const pillStatusClass =
+                !modelsError && activeModelMeta?.is_loaded ? "ok" : "warn";
+              const pillTitle = modelsError
+                ? `Provider offline (${provider}) — launch LM Studio / Unsloth Studio or click to configure`
+                : effModel
+                  ? `Active model: ${effModel} (${loadLabel}) · Click to change in Settings`
+                  : "No model loaded · Click to select or load in Settings";
               return (
                 <>
-                  {effModel && (
-                    <button
-                      type="button"
-                      className={`pill mono topbar-pill-btn ${activeModelMeta?.is_loaded ? "ok" : ""}`}
-                      onClick={() => openSettingsAt("provider")}
-                      title={`Active model: ${effModel} (${loadLabel}) · Click to change in Settings`}
-                    >
-                      {effModel.split("/").pop()} · {loadLabel}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    className={`pill mono topbar-pill-btn ${pillStatusClass}`}
+                    onClick={() => openSettingsAt("provider")}
+                    title={pillTitle}
+                  >
+                    {effModel
+                      ? `${effModel.split("/").pop()} · ${loadLabel}`
+                      : modelsError
+                        ? `${provider} · Offline`
+                        : "No Model · Load"}
+                  </button>
                   <span className="pill mono" title="Active reasoning mode and preserve_thinking">
                     {caps.reasoningUiMode === "slider"
                       ? `Effort: ${effLevel}`
@@ -1605,9 +1710,14 @@ export function App() {
             >
               <div className="telemetry-bar-fill" style={{ width: `${capPct}%` }} />
             </div>
-            {telemetry?.engine_context_length && (
+            {(telemetry?.engine_context_length ?? activeModelMeta?.context_length) && (
               <span className="pill mono">
-                Engine: {Math.round(telemetry.engine_context_length / 1024)}k
+                Engine:{" "}
+                {Math.round(
+                  ((telemetry?.engine_context_length ?? activeModelMeta?.context_length) || 0) /
+                    1024,
+                )}
+                k
               </span>
             )}
             <span className="pill mono">
@@ -1967,6 +2077,7 @@ export function App() {
         }}
         provider={provider}
         onChangeProvider={(p) => {
+          userPickedModelRef.current = false;
           setProvider(p);
           if (!client) {
             void handleUpdateSessionField({ provider: p });
@@ -1975,7 +2086,7 @@ export function App() {
           void refreshModels(client, p).then((list) => {
             const matched = activeModelId ? findMatchingModel(list, activeModelId) : null;
             const nextModel =
-              matched?.model_id ?? (list.find((m) => m.is_loaded) ?? list[0])?.model_id;
+              matched?.model_id ?? pickPreferredModel(list)?.model_id;
             return handleUpdateSessionField(
               nextModel ? { provider: p, active_model_id: nextModel } : { provider: p },
             );
@@ -1985,11 +2096,12 @@ export function App() {
         modelsError={modelsError}
         activeModelId={activeModelId}
         onSelectModel={(modelId) => {
+          userPickedModelRef.current = true;
           setActiveModelId(modelId);
           void handleUpdateSessionField({ active_model_id: modelId });
         }}
         onRefreshModels={() => {
-          if (client) void refreshModels(client, provider);
+          if (client) void refreshModels(client, provider, { syncSessionPlaceholder: true });
         }}
         loadingModelId={loadingModelId}
         onLoadModel={handleLoadModel}
@@ -2007,9 +2119,11 @@ export function App() {
           if (!client) return;
           const updated = await client.updateSettings(patch);
           setSettings(updated);
+          const nextProv = patch.default_provider ?? providerRef.current;
           if (patch.default_provider) {
             setProvider(patch.default_provider);
           }
+          void refreshModels(client, nextProv, { syncSessionPlaceholder: true });
         }}
         onSaveProjectPrompts={async (patch) => {
           if (!client) return;

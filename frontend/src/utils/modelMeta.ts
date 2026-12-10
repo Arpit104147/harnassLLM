@@ -78,15 +78,41 @@ export function getDialectMeta(dialect: string | undefined): DialectBadgeInfo {
   return DIALECT_META[dialect ?? "generic_openai"] ?? DIALECT_META.generic_openai;
 }
 
+export function stripModelInstanceSuffix(modelId: string): string {
+  return modelId.trim().replace(/(?::\d+|@[^/]+)$/, "");
+}
+
+export function pickPreferredModel(models: LoadedModelInfo[]): LoadedModelInfo | null {
+  if (!models || models.length === 0) return null;
+  return models.find((m) => m.is_loaded) ?? models[0];
+}
+
 export function findMatchingModel(
   models: LoadedModelInfo[],
   modelId: string | undefined,
 ): LoadedModelInfo | null {
-  if (!modelId) return null;
-  const exact = models.find((m) => m.model_id === modelId);
-  if (exact) return exact;
-  const low = modelId.toLowerCase();
-  return models.find((m) => m.model_id.toLowerCase() === low) ?? null;
+  if (!modelId || models.length === 0) return null;
+  const trimmed = modelId.trim();
+  const exactMatches = models.filter((m) => m.model_id === trimmed);
+  if (exactMatches.length > 0) {
+    return exactMatches.find((m) => m.is_loaded) ?? exactMatches[0];
+  }
+
+  const low = trimmed.toLowerCase();
+  const ciMatches = models.filter((m) => m.model_id.toLowerCase() === low);
+  if (ciMatches.length > 0) {
+    return ciMatches.find((m) => m.is_loaded) ?? ciMatches[0];
+  }
+
+  const strippedLow = stripModelInstanceSuffix(low);
+  const baseMatches = models.filter(
+    (m) => stripModelInstanceSuffix(m.model_id.toLowerCase()) === strippedLow,
+  );
+  if (baseMatches.length > 0) {
+    return baseMatches.find((m) => m.is_loaded) ?? baseMatches[0];
+  }
+
+  return null;
 }
 
 export function getModelCapabilities(

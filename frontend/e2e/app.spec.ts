@@ -16,12 +16,28 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
       pageErrors.push(err.message);
     });
 
+    // 0. If app opens before LM Studio loads a model, topbar indicator auto-updates once loaded
+    let returnEmptyModels = true;
+    await page.route("**/models*", async (route) => {
+      if (returnEmptyModels) {
+        await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
+        return;
+      }
+      await route.continue();
+    });
+
     await page.goto("/");
 
-    // 1. Topbar shows active workspace & loaded model pill; Thinking/Preserve toggles & @file autocomplete
+    // 1. Topbar shows unloaded state initially, then auto-updates to Loaded when LM Studio serves models
     const composer = page.getByPlaceholder(/Message local model/i);
     await expect(composer).toBeVisible();
+    await expect(page.locator(".topbar").getByText(/No Model · Load/i)).toBeVisible();
+
+    returnEmptyModels = false;
+    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(page.locator(".topbar").getByText(/gemma-4-26b-a4b-qat · Loaded/i)).toBeVisible();
+    await expect(page.locator(".topbar").getByText(/Engine:\s*16k/i)).toBeVisible();
+    await page.unroute("**/models*");
     await expect(
       page.getByRole("button", { name: "Select workspace workspace", exact: true }),
     ).toBeVisible();
