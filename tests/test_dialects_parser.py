@@ -304,3 +304,39 @@ async def test_session_patch_clamps_reasoning_level_and_preserve_thinking(tmp_pa
             ).json()
             assert switched["reasoning_level"] == "xhigh"
             assert switched["preserve_thinking"] is True
+
+
+def test_stream_segmenter_and_parser_extract_thought_prefix_paragraphs() -> None:
+    seg = StreamSegmenter(dialect=ModelDialect.INKLING_LOOP)
+    v_parts: list[str] = []
+    t_parts: list[str] = []
+    chunks = [
+        "THO",
+        "UGHT: Start by inspecting PLAN.md",
+        " first.\n\n",
+        "The project root looks ready.",
+    ]
+    for ch in chunks:
+        vis, th = seg.feed(ch)
+        if vis:
+            v_parts.append(vis)
+        if th:
+            t_parts.append(th)
+    rv, rt = seg.flush()
+    if rv:
+        v_parts.append(rv)
+    if rt:
+        t_parts.append(rt)
+
+    assert "".join(v_parts) == "The project root looks ready."
+    assert "".join(t_parts) == "Start by inspecting PLAN.md first."
+
+    parsed = parse_model_output(
+        raw_content='THOUGHT: Check starter files.\n<|tool_call>call:fs_read{path:"PLAN.md"}<tool_call|>',
+        dialect=ModelDialect.INKLING_LOOP,
+    )
+    assert parsed.thinking == "Check starter files."
+    assert parsed.content == ""
+    assert len(parsed.tool_calls) == 1
+    assert parsed.tool_calls[0].name == "fs_read"
+    assert parsed.tool_calls[0].arguments == {"path": "PLAN.md"}

@@ -55,6 +55,8 @@ _THINK_STRIP_RE = re.compile(
     r"<\|channel>thought\n?.*?<channel\|>|<ifm\|think>.*?</ifm\|think>|<think>.*?</think>",
     re.DOTALL,
 )
+_THOUGHT_PREFIX = "THOUGHT:"
+_THOUGHT_LINE_RE = re.compile(r"(?:^|\n)THOUGHT:[ \t]*")
 
 
 def _trailing_partial_tag_len(text: str, candidates: tuple[str, ...]) -> int:
@@ -67,13 +69,22 @@ def _trailing_partial_tag_len(text: str, candidates: tuple[str, ...]) -> int:
     return 0
 
 
+def _trailing_thought_prefix_len(text: str) -> int:
+    """Hold partial `THOUGHT:` prefix at start of line so split chunks do not leak."""
+    line_start = text.rfind("\n") + 1
+    tail_line = text[line_start:]
+    if tail_line and len(tail_line) < len(_THOUGHT_PREFIX) and _THOUGHT_PREFIX.startswith(tail_line):
+        return len(tail_line)
+    return 0
+
+
 class StreamSegmenter:
     """Incremental state machine separating thinking and inline tool tags from visible text."""
 
     def __init__(self, dialect: ModelDialect = ModelDialect.GENERIC_OPENAI) -> None:
         self.dialect = dialect
         self._buf = ""
-        self._mode: str = "visible"  # "visible" | "think" | "tool"
+        self._mode: str = "visible"  # "visible" | "think" | "think_para" | "tool"
         self._close_tag = ""
 
     def feed(self, text: str) -> tuple[str, str]:
@@ -85,7 +96,7 @@ class StreamSegmenter:
         out_think: list[str] = []
 
         while self._buf:
-            if self._mode != "visible":
+            if self._mode in ("think", "tool"):
                 idx = self._buf.find(self._close_tag)
                 if idx != -1:
                     if self._mode == "think":
@@ -106,7 +117,63 @@ class StreamSegmenter:
                 self._buf = ""
                 break
 
-            # Visible mode: look for earliest opening tag (thinking or inline tool call)
+            if self._mode == "think_para":
+                para_idx = self._buf.find("\n\n")
+                tag_idx = -1
+                for open_tag, _, _ in _ALL_OPEN_TAGS:
+                    pos = self._buf.find(open_tag)
+                    if pos != -1 and (tag_idx == -1 or pos < tag_idx):
+                        tag_idx = pos
+
+                if para_idx != -1 and (tag_idx == -1 or para_idx < tag_idx):
+                    chunk = _THOUGHT_LINE_RE.sub(
+                        lambda m: "\n" if m.group(0).startswith("\n") else "",
+                        self._buf[:para_idx],
+                    )
+                    if chunk:
+                        out_think.append(chunk)
+                    self._buf = self._buf[para_idx + 2 :]
+                    self._mode = "visible"
+                    continue
+
+                if tag_idx != -1:
+                    chunk = _THOUGHT_LINE_RE.sub(
+                        lambda m: "\n" if m.group(0).startswith("\n") else "",
+                        self._buf[:tag_idx],
+                    )
+                    if chunk:
+                        out_think.append(chunk)
+                    self._buf = self._buf[tag_idx:]
+                    self._mode = "visible"
+                    continue
+
+                hold_nl = 1 if self._buf.endswith("\n") else 0
+                hold_tag = _trailing_partial_tag_len(
+                    self._buf, tuple(o for o, _, _ in _ALL_OPEN_TAGS)
+                )
+                hold = max(hold_nl, hold_tag)
+                if hold:
+                    emit = self._buf[:-hold]
+                    self._buf = self._buf[-hold:]
+                    if emit:
+                        out_think.append(
+                            _THOUGHT_LINE_RE.sub(
+                                lambda m: "\n" if m.group(0).startswith("\n") else "",
+                                emit,
+                            )
+                        )
+                    break
+
+                out_think.append(
+                    _THOUGHT_LINE_RE.sub(
+                        lambda m: "\n" if m.group(0).startswith("\n") else "",
+                        self._buf,
+                    )
+                )
+                self._buf = ""
+                break
+
+            # Visible mode: look for earliest opening tag or line-start `THOUGHT:` block
             earliest_idx = -1
             matched_open = ""
             matched_close = ""
@@ -119,6 +186,17 @@ class StreamSegmenter:
                     matched_close = close_tag
                     matched_mode = mode
 
+            thought_match = _THOUGHT_LINE_RE.search(self._buf)
+            if thought_match is not None and (
+                earliest_idx == -1 or thought_match.start() < earliest_idx
+            ):
+                if thought_match.start() > 0:
+                    out_content.append(self._buf[: thought_match.start()])
+                self._buf = self._buf[thought_match.end() :]
+                self._mode = "think_para"
+                self._close_tag = ""
+                continue
+
             if earliest_idx != -1:
                 if earliest_idx > 0:
                     out_content.append(self._buf[:earliest_idx])
@@ -127,9 +205,11 @@ class StreamSegmenter:
                 self._close_tag = matched_close
                 continue
 
-            hold = _trailing_partial_tag_len(
+            hold_tag = _trailing_partial_tag_len(
                 self._buf, tuple(o for o, _, _ in _ALL_OPEN_TAGS)
             )
+            hold_thought = _trailing_thought_prefix_len(self._buf)
+            hold = max(hold_tag, hold_thought)
             if hold:
                 emit = self._buf[:-hold]
                 self._buf = self._buf[-hold:]
@@ -149,8 +229,16 @@ class StreamSegmenter:
             return "", ""
         rem = self._buf
         self._buf = ""
-        if self._mode == "think":
-            return "", rem
+        if self._mode in ("think", "think_para"):
+            cleaned = (
+                _THOUGHT_LINE_RE.sub(
+                    lambda m: "\n" if m.group(0).startswith("\n") else "",
+                    rem,
+                )
+                if self._mode == "think_para"
+                else rem
+            )
+            return "", cleaned
         if self._mode == "tool":
             return "", ""
         return rem, ""

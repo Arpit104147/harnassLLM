@@ -104,11 +104,15 @@ interface StreamingTurnState {
   modelId?: string;
   thinking: string;
   thinkingTokens?: number;
+  reportedThinkingTokens?: number;
   content: string;
   toolItems: TimelineToolItem[];
   notices: string[];
   startedAtMs: number;
+  thinkingStartedAtMs?: number;
   durationSec?: number;
+  needsThinkBreak?: boolean;
+  needsContentBreak?: boolean;
   statusStage: TurnActivityStage;
   statusLabel: string;
   statusStep?: number;
@@ -956,48 +960,85 @@ export function App() {
                 ),
               );
             }
-            commitDraft((cur) => ({
-              ...cur,
-              statusStage: ev.data.stage || cur.statusStage,
-              statusLabel: ev.data.label || cur.statusLabel,
-              statusStep: ev.data.step ?? cur.statusStep,
-              statusKvStatus: ev.data.kv_status ?? cur.statusKvStatus,
-              statusPromptTokens: ev.data.prompt_tokens ?? cur.statusPromptTokens,
-            }));
+            commitDraft((cur) => {
+              const nextStep = ev.data.step ?? cur.statusStep;
+              const enteringNewStep =
+                ev.data.stage === "prefill" &&
+                typeof nextStep === "number" &&
+                nextStep > 1 &&
+                nextStep !== cur.statusStep;
+              return {
+                ...cur,
+                statusStage: ev.data.stage || cur.statusStage,
+                statusLabel: ev.data.label || cur.statusLabel,
+                statusStep: nextStep,
+                statusKvStatus: ev.data.kv_status ?? cur.statusKvStatus,
+                statusPromptTokens: ev.data.prompt_tokens ?? cur.statusPromptTokens,
+                needsThinkBreak: enteringNewStep ? Boolean(cur.thinking) : cur.needsThinkBreak,
+                needsContentBreak: enteringNewStep ? Boolean(cur.content) : cur.needsContentBreak,
+              };
+            });
             break;
           }
           case "thinking_delta": {
             dispatchFsm({ type: "SSE_TOKEN" });
-            commitDraft((cur) => ({
-              ...cur,
-              thinking: cur.thinking + (ev.data.delta || ""),
-              statusStage: cur.content ? cur.statusStage : "thinking",
-              statusLabel: cur.content ? cur.statusLabel : `Thinking (${modelShort})...`,
-            }));
+            const rawDelta = ev.data.delta || "";
+            commitDraft((cur) => {
+              const sep =
+                cur.needsThinkBreak && cur.thinking && !cur.thinking.endsWith("\n") && !rawDelta.startsWith("\n")
+                  ? "\n\n"
+                  : "";
+              return {
+                ...cur,
+                thinkingStartedAtMs: cur.thinkingStartedAtMs ?? performance.now(),
+                thinkingTokens: undefined,
+                needsThinkBreak: false,
+                thinking: cur.thinking + sep + rawDelta,
+                statusStage: cur.content ? cur.statusStage : "thinking",
+                statusLabel: cur.content ? cur.statusLabel : `Thinking (${modelShort})...`,
+              };
+            });
             break;
           }
           case "content_delta": {
             dispatchFsm({ type: "SSE_TOKEN" });
-            commitDraft((cur) => ({
-              ...cur,
-              durationSec:
-                cur.durationSec ??
-                (cur.thinking ? (performance.now() - cur.startedAtMs) / 1000 : undefined),
-              content: cur.content + (ev.data.delta || ""),
-              statusStage: "responding",
-              statusLabel: `Generating response (${modelShort})...`,
-            }));
+            const rawDelta = ev.data.delta || "";
+            commitDraft((cur) => {
+              const sep =
+                cur.needsContentBreak && cur.content && !cur.content.endsWith("\n") && !rawDelta.startsWith("\n")
+                  ? "\n\n"
+                  : "";
+              const thinkStart = cur.thinkingStartedAtMs ?? cur.startedAtMs;
+              return {
+                ...cur,
+                durationSec:
+                  cur.durationSec ??
+                  (cur.thinking ? (performance.now() - thinkStart) / 1000 : undefined),
+                needsContentBreak: false,
+                content: cur.content + sep + rawDelta,
+                statusStage: "responding",
+                statusLabel: `Generating response (${modelShort})...`,
+              };
+            });
             break;
           }
           case "tool_call": {
             const call: ToolCallEventData = ev.data;
             dispatchFsm({ type: "SSE_TOOL_CALL", toolName: call.name });
-            commitDraft((cur) => ({
-              ...cur,
-              toolItems: [...cur.toolItems, { call }],
-              statusStage: "tools",
-              statusLabel: `Running ${call.name}...`,
-            }));
+            commitDraft((cur) => {
+              const thinkStart = cur.thinkingStartedAtMs ?? cur.startedAtMs;
+              return {
+                ...cur,
+                durationSec:
+                  cur.durationSec ??
+                  (cur.thinking ? (performance.now() - thinkStart) / 1000 : undefined),
+                needsThinkBreak: Boolean(cur.thinking),
+                needsContentBreak: Boolean(cur.content),
+                toolItems: [...cur.toolItems, { call }],
+                statusStage: "tools",
+                statusLabel: `Running ${call.name}...`,
+              };
+            });
             break;
           }
           case "permission_request": {
@@ -1115,10 +1156,14 @@ export function App() {
             setTelemetry(ev.data);
             const stepThink = ev.data.thinking_tokens;
             if (typeof stepThink === "number" && stepThink > 0) {
-              commitDraft((cur) => ({
-                ...cur,
-                thinkingTokens: (cur.thinkingTokens ?? 0) + stepThink,
-              }));
+              commitDraft((cur) => {
+                const total = (cur.reportedThinkingTokens ?? 0) + stepThink;
+                return {
+                  ...cur,
+                  reportedThinkingTokens: total,
+                  thinkingTokens: total,
+                };
+              });
             }
             break;
           }
@@ -1631,59 +1676,118 @@ export function App() {
 
       <main className="main-pane">
         <header className="topbar">
-          <div className="telemetry-strip">
-            <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
-              {activeSession?.title || "harnassLLM"}
-            </span>
-            <button
-              type="button"
-              className="pill mono topbar-pill-btn"
-              onClick={() => openSettingsAt("workspace")}
-              title={`Workspace: ${workspaceRoot} (click to change location in Settings)`}
-            >
-              <Folder size={11} />
-              {workspaceDisplayName(workspaceRoot)}
-            </button>
-            {(() => {
-              const effModel = activeModelId || activeSession?.active_model_id || "";
-              const caps = getModelCapabilities(effModel, activeModelMeta);
-              const effLevel = resolveEffectiveReasoningLevel(
-                caps.reasoningLevels,
-                activeSession?.reasoning_level ?? draftReasoningLevel,
-                activeSession?.reasoning_mode ?? "fast",
-                caps.defaultReasoningLevel,
-              );
-              const effPreserve = activeSession?.preserve_thinking ?? draftPreserveThinking;
-              const loadLabel = modelsError
-                ? "Offline"
-                : activeModelMeta
-                  ? activeModelMeta.is_loaded
-                    ? "Loaded"
-                    : "On-Disk"
-                  : models.length > 0
-                    ? "Not Loaded"
-                    : "Preset";
-              const pillStatusClass =
-                !modelsError && activeModelMeta?.is_loaded ? "ok" : "warn";
-              const pillTitle = modelsError
-                ? `Provider offline (${provider}) — launch LM Studio / Unsloth Studio or click to configure`
-                : effModel
-                  ? `Active model: ${effModel} (${loadLabel}) · Click to change in Settings`
-                  : "No model loaded · Click to select or load in Settings";
-              return (
-                <>
-                  <button
-                    type="button"
-                    className={`pill mono topbar-pill-btn ${pillStatusClass}`}
-                    onClick={() => openSettingsAt("provider")}
-                    title={pillTitle}
-                  >
-                    {effModel
-                      ? `${effModel.split("/").pop()} · ${loadLabel}`
-                      : modelsError
-                        ? `${provider} · Offline`
-                        : "No Model · Load"}
-                  </button>
+          {(() => {
+            const effModel = activeModelId || activeSession?.active_model_id || "";
+            const caps = getModelCapabilities(effModel, activeModelMeta);
+            const effLevel = resolveEffectiveReasoningLevel(
+              caps.reasoningLevels,
+              activeSession?.reasoning_level ?? draftReasoningLevel,
+              activeSession?.reasoning_mode ?? "fast",
+              caps.defaultReasoningLevel,
+            );
+            const effPreserve = activeSession?.preserve_thinking ?? draftPreserveThinking;
+            const loadLabel = modelsError
+              ? "Offline"
+              : activeModelMeta
+                ? activeModelMeta.is_loaded
+                  ? "Loaded"
+                  : "On-Disk"
+                : models.length > 0
+                  ? "Not Loaded"
+                  : "Preset";
+            const pillStatusClass =
+              !modelsError && activeModelMeta?.is_loaded ? "ok" : "warn";
+            const pillTitle = modelsError
+              ? `Provider offline (${provider}) — launch LM Studio / Unsloth Studio or click to configure`
+              : effModel
+                ? `Active model: ${effModel} (${loadLabel}) · Click to change in Settings`
+                : "No model loaded · Click to select or load in Settings";
+            const liveKv =
+              streamingTurn?.statusKvStatus ?? telemetry?.kv_cache_status ?? "Cold";
+            const engineCtx =
+              telemetry?.engine_context_length ?? activeModelMeta?.context_length ?? null;
+
+            return (
+              <>
+                <div className="topbar-row">
+                  <div className="topbar-identity">
+                    <span
+                      className="topbar-title"
+                      title={activeSession?.title || "harnassLLM"}
+                    >
+                      {activeSession?.title || "harnassLLM"}
+                    </span>
+                    <button
+                      type="button"
+                      className="pill mono topbar-pill-btn"
+                      onClick={() => openSettingsAt("workspace")}
+                      title={`Workspace: ${workspaceRoot} (click to change location in Settings)`}
+                    >
+                      <Folder size={11} />
+                      {workspaceDisplayName(workspaceRoot)}
+                    </button>
+                    <button
+                      type="button"
+                      className={`pill mono topbar-pill-btn ${pillStatusClass}`}
+                      onClick={() => openSettingsAt("provider")}
+                      title={pillTitle}
+                    >
+                      {effModel
+                        ? `${effModel.split("/").pop()} · ${loadLabel}`
+                        : modelsError
+                          ? `${provider} · Offline`
+                          : "No Model · Load"}
+                    </button>
+                  </div>
+
+                  <div className="topbar-actions">
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => void handleCheckpoint()}
+                      title="Archive completed subtask & reset hot window"
+                    >
+                      <Layers size={13} />
+                      Checkpoint
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => void handleCompress()}
+                      title="Compress oldest turns to chunk archive"
+                    >
+                      <Archive size={13} />
+                      Compress
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={handleExportMarkdown}
+                      title="Export transcript Markdown"
+                    >
+                      <Download size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setPaletteOpen(true)}
+                      title="Command Palette (Ctrl+K)"
+                    >
+                      <Command size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      onClick={() => setDrawerOpen((v) => !v)}
+                      aria-label="Toggle Inspector"
+                    >
+                      {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+                      Inspector
+                    </button>
+                  </div>
+                </div>
+
+                <div className="telemetry-strip">
                   <span className="pill mono" title="Active reasoning mode and preserve_thinking">
                     {caps.reasoningUiMode === "slider"
                       ? `Effort: ${effLevel}`
@@ -1698,84 +1802,31 @@ export function App() {
                       Chat-Only
                     </span>
                   )}
-                </>
-              );
-            })()}
-            <span className="pill mono">
-              Hot: {hotTokens.toLocaleString()} / {softCap.toLocaleString()}
-            </span>
-            <div
-              className="telemetry-bar-track"
-              title={`${capPct}% of 10k hot context cap`}
-            >
-              <div className="telemetry-bar-fill" style={{ width: `${capPct}%` }} />
-            </div>
-            {(telemetry?.engine_context_length ?? activeModelMeta?.context_length) && (
-              <span className="pill mono">
-                Engine:{" "}
-                {Math.round(
-                  ((telemetry?.engine_context_length ?? activeModelMeta?.context_length) || 0) /
-                    1024,
-                )}
-                k
-              </span>
-            )}
-            <span className="pill mono">
-              KV: {telemetry?.kv_cache_status || "Cold"}
-            </span>
-            {typeof telemetry?.gen_tok_s === "number" && (
-              <span className="pill mono">
-                {telemetry.prefill_tok_s ? `${telemetry.prefill_tok_s}p / ` : ""}
-                {telemetry.gen_tok_s} g/s
-              </span>
-            )}
-          </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => void handleCheckpoint()}
-              title="Archive completed subtask & reset hot window"
-            >
-              <Layers size={13} />
-              Checkpoint
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => void handleCompress()}
-              title="Compress oldest turns to chunk archive"
-            >
-              <Archive size={13} />
-              Compress
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={handleExportMarkdown}
-              title="Export transcript Markdown"
-            >
-              <Download size={13} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setPaletteOpen(true)}
-              title="Command Palette (Ctrl+K)"
-            >
-              <Command size={13} />
-            </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setDrawerOpen((v) => !v)}
-              aria-label="Toggle Inspector"
-            >
-              {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
-              Inspector
-            </button>
-          </div>
+                  <span className="pill mono">
+                    Hot: {hotTokens.toLocaleString()} / {softCap.toLocaleString()}
+                  </span>
+                  <div
+                    className="telemetry-bar-track"
+                    title={`${capPct}% of 10k hot context cap`}
+                  >
+                    <div className="telemetry-bar-fill" style={{ width: `${capPct}%` }} />
+                  </div>
+                  {engineCtx && (
+                    <span className="pill mono">
+                      Engine: {Math.round(engineCtx / 1024)}k
+                    </span>
+                  )}
+                  <span className="pill mono">KV: {liveKv}</span>
+                  {typeof telemetry?.gen_tok_s === "number" && (
+                    <span className="pill mono">
+                      {telemetry.prefill_tok_s ? `${telemetry.prefill_tok_s}p / ` : ""}
+                      {telemetry.gen_tok_s} g/s
+                    </span>
+                  )}
+                </div>
+              </>
+            );
+          })()}
         </header>
 
         {bannerError && (
