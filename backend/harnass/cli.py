@@ -18,6 +18,7 @@ from harnass.config import (
 )
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.loop import AgentLoop
+from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.permissions.broker import (
     ApprovalScope,
@@ -224,7 +225,12 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             await bundle.graph_manager.ensure_graph(cfg.resolve_workspace())
         loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
 
-        async def run_one(text: str) -> None:
+        async def run_one(
+            text: str,
+            *,
+            plan_mode: bool = False,
+            forced_skill: str | None = None,
+        ) -> None:
             in_think = False
             cancel_ev = asyncio.Event()
             attach_phase2_tools(
@@ -239,6 +245,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     session=session,
                     user_text=text,
                     cancel_event=cancel_ev,
+                    forced_skill=forced_skill,
+                    plan_mode=plan_mode,
                     engine_context_length=loaded_ctx,
                 ):
                     if ev.type == "thinking_delta":
@@ -265,6 +273,10 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         msg = (ev.data.get("error") or "")[:160]
                         tail = f": {msg}" if msg else ""
                         print(f"[tool_result:{status}] {ev.data.get('tool_name')}{tail}{extra}")
+                    elif ev.type == "skill_routed":
+                        print(
+                            f"\n[skill] {ev.data.get('name')} ({ev.data.get('reason')})"
+                        )
                     elif ev.type == "doom_loop":
                         print(f"\n[DOOM LOOP BREAKER] {ev.data.get('message')}")
                     elif ev.type == "rollover":
@@ -296,6 +308,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         print(
             "Commands: /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
             "/rollover auto|ask|off, /checkpoint [note], /compress, /archives, "
+            "/plan <task>, /skills, /skill <name> <prompt>, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
         )
         while True:
@@ -313,8 +326,28 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     "Commands: /web, /fast, /think, /model <id>, "
                     "/mode basic|advanced|bypass, /rollover auto|ask|off, "
                     "/checkpoint [note], /compress, /archives, "
+                    "/plan <task>, /skills, /skill <name> <prompt>, "
                     "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
                 )
+                continue
+            if line == "/skills":
+                loaded_skills = SkillRegistry.load_all(layout)
+                for sk in loaded_skills.values():
+                    print(f"- {sk.name} ({sk.source}): {sk.description}")
+                continue
+            if line.startswith("/plan "):
+                task_text = line[6:].strip()
+                if task_text:
+                    await run_one(task_text, plan_mode=True)
+                    session = await store.get_session(session.id) or session
+                continue
+            if line.startswith("/skill "):
+                parts = line[7:].strip().split(None, 1)
+                if len(parts) < 2:
+                    print("Usage: /skill <skill-name> <prompt>")
+                    continue
+                await run_one(parts[1], forced_skill=parts[0])
+                session = await store.get_session(session.id) or session
                 continue
             if line == "/checkpoint" or line.startswith("/checkpoint "):
                 note = line[11:].strip() if len(line) > 11 else ""

@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS messages (
     tool_call_id TEXT,
     tool_name TEXT,
     model_id TEXT,
+    skill_note TEXT NOT NULL DEFAULT '',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -130,6 +131,12 @@ class SessionStore:
         if "rollover_mode" not in cols:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN rollover_mode TEXT NOT NULL DEFAULT 'auto'"
+            )
+        async with self._conn.execute("PRAGMA table_info(messages)") as cur:
+            msg_cols = {r["name"] for r in await cur.fetchall()}
+        if "skill_note" not in msg_cols:
+            await self._conn.execute(
+                "ALTER TABLE messages ADD COLUMN skill_note TEXT NOT NULL DEFAULT ''"
             )
         await self._conn.commit()
 
@@ -336,8 +343,8 @@ class SessionStore:
             INSERT INTO messages (
                 session_id, turn_index, role, content, thinking,
                 tool_calls_json, tool_call_id, tool_name, model_id,
-                is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                skill_note, is_archived, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 session_id,
@@ -349,6 +356,7 @@ class SessionStore:
                 message.tool_call_id,
                 message.name,
                 message.model_id,
+                message.skill_note,
                 message.created_at,
             ),
         )
@@ -369,6 +377,7 @@ class SessionStore:
             tool_call_id=row["tool_call_id"],
             name=row["tool_name"],
             model_id=row["model_id"],
+            skill_note=row["skill_note"] if "skill_note" in row.keys() and row["skill_note"] else "",
             created_at=row["created_at"],
         )
         return StoredMessage(

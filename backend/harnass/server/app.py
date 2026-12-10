@@ -8,7 +8,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -24,6 +24,7 @@ from harnass.config import (
 )
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
+from harnass.engine.skills import SkillDocument, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.models import (
     LoadedModelInfo,
@@ -90,6 +91,15 @@ class ChatTurnRequest(BaseModel):
 
     message: str
     engine_context_length: int | None = None
+    plan_mode: bool = False
+    skill: str | None = None
+
+
+class SaveSkillRequest(BaseModel):
+    """Payload to create or update an editable `.md` skill template."""
+
+    content: str
+    scope: Literal["workspace", "global"] = "workspace"
 
 
 class PreflightRequest(BaseModel):
@@ -469,6 +479,35 @@ def create_app(
             Path(session.workspace_root), force=True
         )
 
+    @app.get("/skills", response_model=list[SkillDocument])
+    async def list_skills(
+        workspace_root: str | None = Query(default=None),
+    ) -> list[SkillDocument]:
+        ws_layout = (
+            WorkspaceLayout(Path(workspace_root).expanduser().resolve(), cfg.global_config_dir)
+            if workspace_root
+            else layout
+        )
+        return list(SkillRegistry.load_all(ws_layout).values())
+
+    @app.put("/skills/{skill_name}", response_model=SkillDocument)
+    async def upsert_skill(
+        skill_name: str,
+        body: SaveSkillRequest,
+        workspace_root: str | None = Query(default=None),
+    ) -> SkillDocument:
+        ws_layout = (
+            WorkspaceLayout(Path(workspace_root).expanduser().resolve(), cfg.global_config_dir)
+            if workspace_root
+            else layout
+        )
+        try:
+            return SkillRegistry.save_skill(
+                ws_layout, skill_name, body.content, scope=body.scope
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     @app.post("/sessions/{session_id}/chat")
     async def chat_stream(session_id: str, body: ChatTurnRequest) -> StreamingResponse:
         session = await store.get_session(session_id)
@@ -509,6 +548,8 @@ def create_app(
                     session=session,
                     user_text=body.message,
                     cancel_event=cancel_ev,
+                    forced_skill=body.skill,
+                    plan_mode=body.plan_mode,
                     engine_context_length=body.engine_context_length,
                 ):
                     await event_queue.put(ev)

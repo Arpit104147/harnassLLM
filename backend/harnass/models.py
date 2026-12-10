@@ -104,6 +104,7 @@ class ChatMessage(BaseModel):
     tool_call_id: str | None = None
     name: str | None = None
     model_id: str | None = None
+    skill_note: str = ""
     created_at: str = Field(default_factory=utc_now_iso)
 
 

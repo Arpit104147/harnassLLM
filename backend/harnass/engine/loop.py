@@ -20,6 +20,7 @@ from harnass.engine.prompt import (
     PromptAssembler,
     format_handoff_block,
 )
+from harnass.engine.skills import IntentSkillRouter, SkillRegistry
 from harnass.engine.worklog import SecretScrubber, WorklogManager
 from harnass.models import (
     ChatMessage,
@@ -135,6 +136,8 @@ class AgentLoop:
         user_text: str,
         cancel_event: asyncio.Event | None = None,
         injected_skill_note: str = "",
+        forced_skill: str | None = None,
+        plan_mode: bool = False,
         engine_context_length: int | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Run one user turn (potentially multi-step tool loop) and yield SSE events."""
@@ -169,16 +172,50 @@ class AgentLoop:
                 "Continue the active task; check `.harness/HANDOFF.md` if needed."
             )
 
-        # Persist user message
+        # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
+        persisted_skill_note = injected_skill_note.strip()
+        if not persisted_skill_note:
+            existing_chunks = await self.store.list_archive_chunks(session.id)
+            skills_map = SkillRegistry.load_all(self.layout)
+            recent_err = any(
+                s.status in ("ERROR", "BLOCKED", "ABORTED") for s in recent_steps[-3:]
+            )
+            routed = IntentSkillRouter.route(
+                user_text=user_text,
+                skills=skills_map,
+                web_enabled=session.web_enabled,
+                has_archives=bool(existing_chunks),
+                model_switched=model_switched,
+                recent_error=recent_err,
+                plan_mode=plan_mode,
+                forced_skill=forced_skill,
+            )
+            if routed is not None:
+                persisted_skill_note = routed.injected_block
+                yield StreamEvent(
+                    type="skill_routed",
+                    data={
+                        "name": routed.skill.name,
+                        "reason": routed.reason,
+                        "source": routed.skill.source,
+                    },
+                )
+
+        # Persist user message (with skill_note stored separately from display content)
         turn_idx = await self.store.next_turn_index(session.id)
-        user_msg = ChatMessage(role="user", content=user_text, model_id=session.active_model_id)
+        user_msg = ChatMessage(
+            role="user",
+            content=user_text,
+            model_id=session.active_model_id,
+            skill_note=persisted_skill_note,
+        )
         await self._persist_message(paths.transcript_path, session.id, user_msg, turn_idx)
 
         failure_counts: dict[str, int] = {}
         recent_err_cycle: list[str] = []
         prev_prefix_hash = session.last_prefix_hash
         prev_prefix_len = session.last_prefix_len
-        pending_skill_note = injected_skill_note
+        pending_skill_note = ""
         pending_handoff = handoff_block
 
         for loop_idx in range(1, self.config.max_steps_per_turn + 1):

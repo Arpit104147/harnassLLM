@@ -267,14 +267,17 @@ class PromptAssembler:
                     break
 
         for idx, msg in enumerate(active_messages):
+            content_text = msg.content
+            note = msg.skill_note.strip()
+            if not note and idx == last_user_idx and injected_skill_note.strip():
+                note = injected_skill_note.strip()
+            if note and msg.role == "user":
+                content_text = f"{msg.content}\n\n{note}"
+
             payload_msg: dict[str, Any] = {
                 "role": msg.role,
-                "content": msg.content,
+                "content": content_text,
             }
-            if idx == last_user_idx and injected_skill_note.strip():
-                payload_msg["content"] = (
-                    f"{msg.content}\n\n{injected_skill_note.strip()}"
-                )
             if msg.role == "assistant" and msg.tool_calls:
                 payload_msg["tool_calls"] = [
                     {
