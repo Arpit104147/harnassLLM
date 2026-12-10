@@ -1330,6 +1330,8 @@ export interface components {
          * @description Payload to mutate session runtime settings or switch models.
          */
         UpdateSessionRequest: {
+            /** Title */
+            title?: string | null;
             provider?: components["schemas"]["ProviderType"] | null;
             /** Active Model Id */
             active_model_id?: string | null;

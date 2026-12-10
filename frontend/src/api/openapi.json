@@ -3256,6 +3256,17 @@
       },
       "UpdateSessionRequest": {
         "properties": {
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Title"
+          },
           "provider": {
             "anyOf": [
               {

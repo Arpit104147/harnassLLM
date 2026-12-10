@@ -193,6 +193,8 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
             slot3 = fake_adapter.requests[-1].messages[1]["content"]
             assert "[PROJECT BRIEF]\nPayment service repo; be extra careful." in slot3
             assert "[PROJECT RULES — MUST FOLLOW]\nRun pytest after every edit." in slot3
+            refreshed = (await client.get(f"/sessions/{sid}", headers=headers)).json()
+            assert refreshed["title"] == "Inspect main.py"
 
 
 async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> None:

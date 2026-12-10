@@ -85,6 +85,7 @@ class CreateSessionRequest(BaseModel):
 class UpdateSessionRequest(BaseModel):
     """Payload to mutate session runtime settings or switch models."""
 
+    title: str | None = None
     provider: ProviderType | None = None
     active_model_id: str | None = None
     web_enabled: bool | None = None
@@ -852,6 +853,7 @@ def create_app(
                 )
             updated_session = await store.update_session_settings(
                 session_id,
+                title=body.title,
                 provider=body.provider,
                 active_model_id=body.active_model_id,
                 web_enabled=body.web_enabled,

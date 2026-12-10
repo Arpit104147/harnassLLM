@@ -55,6 +55,24 @@ def _error_signature(res: ToolExecutionResult) -> str:
     return f"{res.tool_name}:{first}"
 
 
+def derive_session_title(prompt_text: str, max_len: int = 44) -> str:
+    """Build a concise chat title from the user's first message (0 LLM tokens)."""
+    cleaned = prompt_text.strip()
+    if cleaned.startswith("/plan "):
+        cleaned = cleaned[6:].strip()
+    elif cleaned.startswith("/skill "):
+        parts = cleaned[7:].strip().split(None, 1)
+        cleaned = parts[1] if len(parts) == 2 else cleaned
+    first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+    collapsed = " ".join(first_line.split())
+    if not collapsed:
+        return "New Session"
+    if len(collapsed) <= max_len:
+        return collapsed
+    cut = collapsed[: max_len - 1].rsplit(" ", 1)[0].strip()
+    return f"{cut or collapsed[: max_len - 1]}..."
+
+
 class AgentLoop:
     """Executes multi-step streaming model turns with deterministic safety guards."""
 
@@ -215,11 +233,19 @@ class AgentLoop:
         else:
             handoff_block = session.active_handoff_note
 
+        # Auto-title new sessions cleanly from the first prompt (0 LLM tokens)
+        if session.title.strip() in ("", "New Session", "Untitled"):
+            auto_title = derive_session_title(user_text)
+            if auto_title and auto_title != session.title:
+                session = await self.store.update_session_settings(
+                    session.id, title=auto_title
+                )
+
         # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
         persisted_skill_note = injected_skill_note.strip()
         if not persisted_skill_note:
             existing_chunks = await self.store.list_archive_chunks(session.id)
-            skills_map = SkillRegistry.load_all(self.layout)
+            skills_map = SkillRegistry.load_all(ws_layout)
             recent_err = any(
                 s.status in ("ERROR", "BLOCKED", "ABORTED") for s in recent_steps[-3:]
             )
@@ -269,7 +295,7 @@ class AgentLoop:
 
             rollover = await self.archiver.compress_turns(
                 session=session,
-                layout=self.layout,
+                layout=ws_layout,
                 force=False,
                 protect_turn_index=turn_idx,
                 graph_ready=graph_ready,
@@ -397,7 +423,7 @@ class AgentLoop:
                 )
                 await self.store.append_step(session.id, err_step)
                 WorklogManager.append_step(
-                    paths.worklog_path, self.layout.handoff_path, err_step, recent_steps
+                    paths.worklog_path, ws_layout.handoff_path, err_step, recent_steps
                 )
                 yield StreamEvent(type="error", data={"message": str(exc)})
                 return
@@ -421,7 +447,7 @@ class AgentLoop:
                 )
                 await self.store.append_step(session.id, abort_step)
                 WorklogManager.append_step(
-                    paths.worklog_path, self.layout.handoff_path, abort_step, recent_steps
+                    paths.worklog_path, ws_layout.handoff_path, abort_step, recent_steps
                 )
                 yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                 return
@@ -635,7 +661,7 @@ class AgentLoop:
                 await self.store.append_step(session.id, step_rec)
                 recent_steps.append(step_rec)
                 WorklogManager.append_step(
-                    paths.worklog_path, self.layout.handoff_path, step_rec, recent_steps
+                    paths.worklog_path, ws_layout.handoff_path, step_rec, recent_steps
                 )
                 yield StreamEvent(
                     type="worklog_appended",

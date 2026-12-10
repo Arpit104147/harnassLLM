@@ -400,11 +400,42 @@ export function App() {
     scrollToBottomIfSticky();
   }, [timeline, streamingTurn?.content, streamingTurn?.thinking, streamingTurn?.toolItems.length, permissionPrompt, scrollToBottomIfSticky]);
 
+  const refreshModels = useCallback(
+    async (
+      c: HarnassClient,
+      targetProvider: ProviderType,
+      opts?: { preferredModelId?: string },
+    ): Promise<LoadedModelInfo[]> => {
+      try {
+        setModelsError(null);
+        const list = await c.listModels(targetProvider);
+        setModels(list);
+        const candidateId = opts?.preferredModelId ?? activeModelId;
+        const matched = candidateId ? findMatchingModel(list, candidateId) : null;
+        if (matched) {
+          if (matched.model_id !== candidateId) {
+            setActiveModelId(matched.model_id);
+          }
+        } else if (list.length > 0) {
+          const loadedFirst = list.find((m) => m.is_loaded) ?? list[0];
+          setActiveModelId(loadedFirst.model_id);
+        }
+        return list;
+      } catch (err) {
+        setModels([]);
+        setModelsError(err instanceof Error ? err.message : String(err));
+        return [];
+      }
+    },
+    [activeModelId],
+  );
+
   const loadSessionDetails = useCallback(
     async (c: HarnassClient, sess: SessionInfo) => {
       setActiveSession(sess);
       setWorkspaceRoot(sess.workspace_root);
       window.localStorage.setItem("harnass_workspace", sess.workspace_root);
+      const providerChanged = sess.provider !== provider;
       setProvider(sess.provider);
       setActiveModelId(sess.active_model_id);
       setDraftReasoningLevel(sess.reasoning_level || "");
@@ -415,52 +446,39 @@ export function App() {
       setBannerError(null);
       setStreamingTurn(null);
       setPermissionPrompt(null);
+      setWorklogData(null);
+      setGraphData(null);
+      setTerminalHistory([]);
       dispatchFsm({ type: "RESET" });
 
+      if (providerChanged) {
+        void refreshModels(c, sess.provider, { preferredModelId: sess.active_model_id });
+      }
+
       try {
-        const [tr, snaps, arch, scr, pr] = await Promise.all([
+        const [tr, snaps, arch, scr, pr, wl] = await Promise.all([
           c.getTranscript(sess.id),
           c.listSnapshots(sess.id),
           c.getArchives(sess.id),
           c.listScratch(sess.id),
           c.getProjectPrompts(sess.workspace_root).catch(() => null),
+          c.getWorklog(sess.id).catch(() => null),
         ]);
         setTimeline(buildTimelineFromMessages(tr.messages));
         setSnapshots(snaps);
         setArchivesData(arch);
         setScratchData(scr);
         if (pr) setProjectPrompts(pr);
+        if (wl) setWorklogData(wl);
+        const sessModelMeta = findMatchingModel(models, sess.active_model_id) ?? activeModelMeta;
         setTelemetry(
-          buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta),
+          buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, sessModelMeta),
         );
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
-    [activeModelMeta?.context_length, settings?.soft_token_cap],
-  );
-
-  const refreshModels = useCallback(
-    async (c: HarnassClient, targetProvider: ProviderType) => {
-      try {
-        setModelsError(null);
-        const list = await c.listModels(targetProvider);
-        setModels(list);
-        const matched = activeModelId ? findMatchingModel(list, activeModelId) : null;
-        if (matched) {
-          if (matched.model_id !== activeModelId) {
-            setActiveModelId(matched.model_id);
-          }
-        } else if (list.length > 0) {
-          const loadedFirst = list.find((m) => m.is_loaded) ?? list[0];
-          setActiveModelId(loadedFirst.model_id);
-        }
-      } catch (err) {
-        setModels([]);
-        setModelsError(err instanceof Error ? err.message : String(err));
-      }
-    },
-    [activeModelId],
+    [provider, models, activeModelMeta, settings?.soft_token_cap, refreshModels],
   );
 
   // Boot connection
@@ -955,7 +973,12 @@ export function App() {
             flushDraftToTimeline();
             void Promise.all([
               client.listSnapshots(sess.id).then(setSnapshots),
-              refreshSessionsList(client),
+              refreshSessionsList(client).then((fresh) => {
+                const updated = fresh.find((item) => item.id === sess.id);
+                if (updated) {
+                  setActiveSession(updated);
+                }
+              }),
               client.listScratch(sess.id).then(setScratchData),
             ]).catch(() => {});
             break;
@@ -1873,8 +1896,18 @@ export function App() {
         provider={provider}
         onChangeProvider={(p) => {
           setProvider(p);
-          if (client) void refreshModels(client, p);
-          void handleUpdateSessionField({ provider: p });
+          if (!client) {
+            void handleUpdateSessionField({ provider: p });
+            return;
+          }
+          void refreshModels(client, p).then((list) => {
+            const matched = activeModelId ? findMatchingModel(list, activeModelId) : null;
+            const nextModel =
+              matched?.model_id ?? (list.find((m) => m.is_loaded) ?? list[0])?.model_id;
+            return handleUpdateSessionField(
+              nextModel ? { provider: p, active_model_id: nextModel } : { provider: p },
+            );
+          });
         }}
         models={models}
         modelsError={modelsError}

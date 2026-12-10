@@ -318,6 +318,7 @@ class SessionStore:
         self,
         session_id: str,
         *,
+        title: str | None = None,
         provider: ProviderType | None = None,
         active_model_id: str | None = None,
         web_enabled: bool | None = None,
@@ -339,6 +340,7 @@ class SessionStore:
 
         updated = existing.model_copy(
             update={
+                "title": title if title is not None else existing.title,
                 "provider": provider if provider is not None else existing.provider,
                 "active_model_id": (
                     active_model_id
@@ -403,6 +405,7 @@ class SessionStore:
         await conn.execute(
             """
             UPDATE sessions SET
+                title = ?,
                 provider = ?,
                 active_model_id = ?,
                 web_enabled = ?,
@@ -420,6 +423,7 @@ class SessionStore:
             WHERE id = ?
             """,
             (
+                updated.title,
                 updated.provider.value,
                 updated.active_model_id,
                 int(updated.web_enabled),
