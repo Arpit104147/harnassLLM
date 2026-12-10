@@ -1,0 +1,431 @@
+"""Isolated Linux PTY terminal runner with 3-mode policy & scratch offloading."""
+
+from __future__ import annotations
+
+import asyncio
+import errno
+import os
+import pty
+import re
+import shlex
+import signal
+from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from pathlib import Path
+
+from harnass.config import HarnessConfig, TerminalMode
+from harnass.engine.worklog import SecretScrubber
+from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
+from harnass.permissions.broker import PermissionManager
+from harnass.storage.layout import WorkspaceLayout
+
+
+_ANSI_ESCAPE_RE = re.compile(
+    r"\x1b(?:"
+    r"\[[0-?]*[ -/]*[@-~]"  # CSI sequences
+    r"|\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC sequences
+    r"|[@-Z\\-_]"  # 2-byte ESC sequences
+    r")"
+)
+_CTRL_CHARS_RE = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+_SENSITIVE_ENV_KEY_RE = re.compile(
+    r"(?i)(?:"
+    r"API_KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE_KEY|CREDENTIAL|AUTH"
+    r"|^AWS_|^GCP_|^AZURE_|^OPENAI_|^ANTHROPIC_|^HF_|^GH_|^GITHUB_|^GITLAB_|^DOCKER_"
+    r")"
+)
+_BASIC_ENV_KEYS = frozenset(
+    {
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "VIRTUAL_ENV",
+        "PYTHONPATH",
+        "TMPDIR",
+        "TEMP",
+        "TMP",
+    }
+)
+
+_CMD_LOG_RE = re.compile(r"^cmd_(\d+)\.log$")
+
+
+def clean_terminal_output(raw_text: str) -> str:
+    """Normalize PTY line endings, strip ANSI escapes/control chars, and scrub secrets."""
+    normalized = raw_text.replace("\r\n", "\n").replace("\r", "\n")
+    no_ansi = _ANSI_ESCAPE_RE.sub("", normalized)
+    cleaned = _CTRL_CHARS_RE.sub("", no_ansi)
+    return SecretScrubber.scrub(cleaned)
+
+
+def build_command_env(cwd: Path, mode: TerminalMode) -> dict[str, str]:
+    """Construct scrubbed or full process environment according to TerminalMode."""
+    if mode == TerminalMode.BASIC:
+        env = {k: v for k, v in os.environ.items() if k in _BASIC_ENV_KEYS}
+    elif mode == TerminalMode.ADVANCED:
+        env = {k: v for k, v in os.environ.items() if not _SENSITIVE_ENV_KEY_RE.search(k)}
+    else:
+        env = dict(os.environ)
+
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    env["PWD"] = str(cwd)
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if mode != TerminalMode.BYPASS:
+        env["TERM"] = "xterm-256color"
+        env["NO_COLOR"] = "1"
+        env["CI"] = "1"
+    return env
+
+
+def _spawn_argv(command: str, mode: TerminalMode) -> tuple[list[str], str | None]:
+    """Return executable argv for `mode`, enforcing zero-shell execution in BASIC mode."""
+    if mode == TerminalMode.BASIC:
+        try:
+            argv = shlex.split(command)
+        except ValueError as exc:
+            return [], f"Malformed command syntax: {exc}"
+        if not argv:
+            return [], "Empty command."
+        return argv, None
+
+    shell_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
+    return [shell_bin, "-c", command], None
+
+
+async def _terminate_process_group(pid: int) -> None:
+    """Terminate an entire child session/process group safely (SIGTERM then SIGKILL)."""
+    with suppress(ProcessLookupError, PermissionError):
+        pgid = os.getpgid(pid)
+        os.killpg(pgid, signal.SIGTERM)
+    await asyncio.sleep(0.25)
+    with suppress(ProcessLookupError, PermissionError):
+        pgid = os.getpgid(pid)
+        os.killpg(pgid, signal.SIGKILL)
+
+
+def _drain_fd_nonblocking(fd: int, chunks: list[bytes]) -> bool:
+    """Drain all immediately available bytes from non-blocking PTY master fd.
+
+    Returns True if EOF/EIO was reached.
+    """
+    while True:
+        try:
+            data = os.read(fd, 8192)
+        except BlockingIOError:
+            return False
+        except OSError as exc:
+            if exc.errno == errno.EIO:
+                return True
+            return True
+        if not data:
+            return True
+        chunks.append(data)
+
+
+class PtyTerminalRunner:
+    """Executes workspace commands inside an isolated Linux PTY with bounded output."""
+
+    def __init__(
+        self,
+        *,
+        config: HarnessConfig,
+        layout: WorkspaceLayout,
+        permissions: PermissionManager,
+    ) -> None:
+        self.config = config
+        self.layout = layout
+        self.permissions = permissions
+        self._scratch_seq = self._scan_existing_scratch_seq()
+
+    def _scan_existing_scratch_seq(self) -> int:
+        if not self.layout.scratch_dir.exists():
+            return 0
+        highest = 0
+        for entry in self.layout.scratch_dir.iterdir():
+            m = _CMD_LOG_RE.match(entry.name)
+            if m:
+                highest = max(highest, int(m.group(1)))
+        return highest
+
+    def _allocate_scratch_path(self) -> Path:
+        self.layout.scratch_dir.mkdir(parents=True, exist_ok=True)
+        while True:
+            self._scratch_seq += 1
+            cand = self.layout.scratch_dir / f"cmd_{self._scratch_seq:03d}.log"
+            if not cand.exists():
+                return cand
+
+    def _format_or_offload(self, cleaned_text: str) -> tuple[str, str | None]:
+        """Keep compact output inline; offload >scratch_line_cap or >scratch_char_cap to disk."""
+        lines = cleaned_text.splitlines()
+        if (
+            len(lines) <= self.config.scratch_line_cap
+            and len(cleaned_text) <= self.config.scratch_char_cap
+        ):
+            return cleaned_text, None
+
+        log_path = self._allocate_scratch_path()
+        log_path.write_text(cleaned_text, encoding="utf-8")
+
+        if len(lines) > 20:
+            head = lines[:10]
+            tail = lines[-10:]
+            omitted = len(lines) - 20
+            preview = "\n".join(
+                [
+                    *head,
+                    f"... ({omitted} lines omitted; full log saved to {log_path}) ...",
+                    *tail,
+                ]
+            )
+        else:
+            preview = cleaned_text
+
+        if len(preview) > self.config.scratch_char_cap:
+            half = max(200, (self.config.scratch_char_cap - 140) // 2)
+            preview = (
+                f"{preview[:half]}\n"
+                f"... (truncated; full log saved to {log_path}) ...\n"
+                f"{preview[-half:]}"
+            )
+        return preview, str(log_path)
+
+    async def exec_cmd(
+        self,
+        session: SessionInfo,
+        tc: ToolCall,
+        *,
+        cancel_event: asyncio.Event | None = None,
+        on_output: Callable[[str], Awaitable[None]] | None = None,
+    ) -> ToolExecutionResult:
+        """Authorize and execute `exec_cmd` inside a dedicated PTY process group."""
+        command = str(tc.arguments.get("command", "")).strip()
+        if not command:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error="Missing required `command` argument.",
+                is_mutating=True,
+            )
+
+        raw_timeout = tc.arguments.get("timeout_s", 60)
+        try:
+            timeout_s = max(1, min(600, int(raw_timeout)))
+        except (TypeError, ValueError):
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Invalid `timeout_s`: {raw_timeout!r}",
+                is_mutating=True,
+            )
+
+        ws_root = Path(session.workspace_root).resolve()
+        raw_cwd = tc.arguments.get("cwd")
+        if raw_cwd is not None and str(raw_cwd).strip():
+            cand = Path(str(raw_cwd)).expanduser()
+            cwd = cand.resolve() if cand.is_absolute() else (ws_root / cand).resolve()
+        else:
+            cwd = ws_root
+
+        perm = await self.permissions.authorize_command(
+            session.id,
+            ws_root,
+            cwd,
+            command,
+            session.terminal_mode,
+        )
+        if not perm.allowed:
+            note = f" (User note: {perm.user_note})" if perm.user_note else ""
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"{perm.reason}{note}",
+                is_mutating=True,
+            )
+
+        if not cwd.exists() or not cwd.is_dir():
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Working directory does not exist: `{cwd}`.",
+                is_mutating=True,
+            )
+
+        argv, argv_err = _spawn_argv(command, session.terminal_mode)
+        if argv_err is not None:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=argv_err,
+                is_mutating=True,
+            )
+
+        env = build_command_env(cwd, session.terminal_mode)
+        loop = asyncio.get_running_loop()
+        master_fd, slave_fd = pty.openpty()
+        slave_open = True
+        reader_registered = False
+        chunks: list[bytes] = []
+        eof_event = asyncio.Event()
+        timed_out = False
+        cancelled = False
+        exit_code: int | None = None
+
+        def _on_readable() -> None:
+            before = len(chunks)
+            eof = _drain_fd_nonblocking(master_fd, chunks)
+            if on_output is not None and len(chunks) > before:
+                raw_chunk = b"".join(chunks[before:]).decode("utf-8", errors="replace")
+                cleaned_delta = clean_terminal_output(raw_chunk)
+                if cleaned_delta:
+                    loop.create_task(on_output(cleaned_delta))
+            if eof:
+                eof_event.set()
+
+        try:
+            try:
+                proc = await asyncio.create_subprocess_exec(
+                    *argv,
+                    stdin=slave_fd,
+                    stdout=slave_fd,
+                    stderr=slave_fd,
+                    cwd=str(cwd),
+                    env=env,
+                    start_new_session=True,
+                    close_fds=True,
+                )
+            finally:
+                os.close(slave_fd)
+                slave_open = False
+
+            os.set_blocking(master_fd, False)
+            loop.add_reader(master_fd, _on_readable)
+            reader_registered = True
+
+            wait_proc_task = asyncio.create_task(proc.wait())
+            cancel_task = (
+                asyncio.create_task(cancel_event.wait())
+                if cancel_event is not None
+                else None
+            )
+
+            try:
+                pending: set[asyncio.Task[object]] = {wait_proc_task}
+                if cancel_task is not None:
+                    pending.add(cancel_task)
+                done, _ = await asyncio.wait(
+                    pending,
+                    timeout=float(timeout_s),
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    timed_out = True
+                    await _terminate_process_group(proc.pid)
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(wait_proc_task, timeout=1.0)
+                elif cancel_task is not None and cancel_task in done and not wait_proc_task.done():
+                    cancelled = True
+                    await _terminate_process_group(proc.pid)
+                    with suppress(asyncio.TimeoutError):
+                        await asyncio.wait_for(wait_proc_task, timeout=1.0)
+            finally:
+                if cancel_task is not None and not cancel_task.done():
+                    cancel_task.cancel()
+                    with suppress(asyncio.CancelledError):
+                        await cancel_task
+
+            if wait_proc_task.done() and not wait_proc_task.cancelled():
+                exit_code = wait_proc_task.result()
+
+            # Allow kernel PTY buffer to deliver any final bytes written right before exit
+            if not eof_event.is_set():
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(eof_event.wait(), timeout=0.15)
+            _drain_fd_nonblocking(master_fd, chunks)
+        except OSError as exc:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Failed to execute `{argv[0]}`: {exc}",
+                is_mutating=True,
+            )
+        finally:
+            if slave_open:
+                with suppress(OSError):
+                    os.close(slave_fd)
+            if reader_registered:
+                with suppress(Exception):
+                    loop.remove_reader(master_fd)
+            with suppress(OSError):
+                os.close(master_fd)
+
+        raw_output = b"".join(chunks).decode("utf-8", errors="replace")
+        cleaned_output = clean_terminal_output(raw_output).strip("\n")
+        preview, scratch_path = self._format_or_offload(cleaned_output)
+
+        if cancelled:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output=preview,
+                error="Command aborted due to user cancellation.",
+                exit_code=exit_code,
+                scratch_path=scratch_path,
+                is_mutating=True,
+            )
+
+        if timed_out:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output=preview,
+                error=f"Command timed out after {timeout_s}s and process group was terminated.",
+                exit_code=exit_code,
+                scratch_path=scratch_path,
+                is_mutating=True,
+            )
+
+        code = 0 if exit_code is None else exit_code
+        if code != 0:
+            nonempty = [ln.strip() for ln in preview.splitlines() if ln.strip()]
+            tail_hint = " | ".join(nonempty[-2:])[:240] if nonempty else "no output"
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output=preview,
+                error=f"Command exited with code {code} ({tail_hint}).",
+                exit_code=code,
+                scratch_path=scratch_path,
+                is_mutating=True,
+            )
+
+        display_output = preview if preview else "(command exited with code 0; no output)"
+        return ToolExecutionResult(
+            tool_call_id=tc.id,
+            tool_name=tc.name,
+            ok=True,
+            output=display_output,
+            exit_code=0,
+            scratch_path=scratch_path,
+            is_mutating=True,
+        )
