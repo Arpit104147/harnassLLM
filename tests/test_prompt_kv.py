@@ -34,9 +34,9 @@ def test_minimal_offline_preprompt_budget(tmp_path: Path) -> None:
         graph_ready=False,
         last_prompt_path=last_prompt,
     )
-    # Offline Slots 0+1+3 conservative char/3.7 ceiling must stay ultra-lean (<= 520 tokens)
+    # Offline Slots 0+1+3 conservative char/3.7 ceiling must stay ultra-lean (<= 500 tokens)
     assert len(json.dumps(offline_tools, separators=(",", ":"))) <= 1450
-    assert assembled.estimated_tokens <= 520
+    assert assembled.estimated_tokens <= 500
     assert last_prompt.exists()
     dumped = json.loads(last_prompt.read_text(encoding="utf-8"))
     assert dumped["static_prefix_hash"] == assembled.static_prefix_hash
