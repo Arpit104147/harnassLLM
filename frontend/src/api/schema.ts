@@ -39,6 +39,25 @@ export interface paths {
         patch: operations["update_settings_settings_patch"];
         trace?: never;
     };
+    "/workspaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Workspaces */
+        get: operations["list_workspaces_workspaces_get"];
+        put?: never;
+        /** Add Workspace */
+        post: operations["add_workspace_workspaces_post"];
+        /** Remove Workspace */
+        delete: operations["remove_workspace_workspaces_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/prompts": {
         parameters: {
             query?: never;
@@ -154,7 +173,8 @@ export interface paths {
         get: operations["get_session_sessions__session_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Session */
+        delete: operations["delete_session_sessions__session_id__delete"];
         options?: never;
         head?: never;
         /** Update Session */
@@ -705,6 +725,18 @@ export interface components {
             rollover_mode: components["schemas"]["RolloverMode"];
         };
         /**
+         * DeleteSessionResponse
+         * @description Confirmation payload after deleting a chat session.
+         */
+        DeleteSessionResponse: {
+            /** Deleted */
+            deleted: boolean;
+            /** Id */
+            id: string;
+            /** Workspace Root */
+            workspace_root: string;
+        };
+        /**
          * GraphBuildResult
          * @description Structured result from building or updating `graphify-out/graph.json`.
          */
@@ -996,6 +1028,8 @@ export interface components {
             /** Auto Index Graph */
             auto_index_graph: boolean;
             terminal_mode: components["schemas"]["TerminalMode"];
+            /** Saved Workspaces */
+            saved_workspaces?: string[];
             /** Settings Path */
             settings_path: string;
         };
@@ -1339,6 +1373,8 @@ export interface components {
             /** Auto Index Graph */
             auto_index_graph?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
+            /** Saved Workspaces */
+            saved_workspaces?: string[] | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -1378,6 +1414,24 @@ export interface components {
             workspace_root: string;
             /** Files */
             files: string[];
+        };
+        /**
+         * WorkspaceRegisterRequest
+         * @description Validate and register a workspace directory.
+         */
+        WorkspaceRegisterRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+        };
+        /**
+         * WorkspacesResponse
+         * @description Active workspace root and all known isolated workspaces.
+         */
+        WorkspacesResponse: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Workspaces */
+            workspaces: string[];
         };
     };
     responses: never;
@@ -1448,6 +1502,90 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_workspaces_workspaces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacesResponse"];
+                };
+            };
+        };
+    };
+    add_workspace_workspaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WorkspaceRegisterRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_workspace_workspaces_delete: {
+        parameters: {
+            query: {
+                workspace_root: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WorkspacesResponse"];
                 };
             };
             /** @description Validation Error */
@@ -1656,7 +1794,9 @@ export interface operations {
     };
     list_sessions_sessions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                workspace_root?: string | null;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -1670,6 +1810,15 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -1725,6 +1874,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_session_sessions__session_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteSessionResponse"];
                 };
             };
             /** @description Validation Error */

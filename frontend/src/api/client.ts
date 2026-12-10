@@ -21,6 +21,8 @@ export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
 export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
 export type ProjectPromptsResponse = Schema["ProjectPromptsResponse"];
 export type UpdateProjectPromptsRequest = Schema["UpdateProjectPromptsRequest"];
+export type WorkspacesResponse = Schema["WorkspacesResponse"];
+export type DeleteSessionResponse = Schema["DeleteSessionResponse"];
 export type ProviderType = Schema["ProviderType"];
 export type TerminalMode = Schema["TerminalMode"];
 export type ReasoningMode = Schema["ReasoningMode"];
@@ -221,8 +223,11 @@ export class HarnassClient {
     });
   }
 
-  listSessions() {
-    return this.req<SessionInfo[]>("/sessions");
+  listSessions(workspaceRoot?: string) {
+    const q = workspaceRoot
+      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
+      : "";
+    return this.req<SessionInfo[]>(`/sessions${q}`);
   }
 
   createSession(body: Schema["CreateSessionRequest"]) {
@@ -230,6 +235,30 @@ export class HarnassClient {
       method: "POST",
       body: JSON.stringify(body),
     });
+  }
+
+  deleteSession(sessionId: string) {
+    return this.req<DeleteSessionResponse>(`/sessions/${sessionId}`, {
+      method: "DELETE",
+    });
+  }
+
+  listWorkspaces() {
+    return this.req<WorkspacesResponse>("/workspaces");
+  }
+
+  addWorkspace(workspaceRoot: string) {
+    return this.req<WorkspacesResponse>("/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ workspace_root: workspaceRoot }),
+    });
+  }
+
+  removeWorkspace(workspaceRoot: string) {
+    return this.req<WorkspacesResponse>(
+      `/workspaces?workspace_root=${encodeURIComponent(workspaceRoot)}`,
+      { method: "DELETE" },
+    );
   }
 
   updateSession(sessionId: string, body: Schema["UpdateSessionRequest"]) {

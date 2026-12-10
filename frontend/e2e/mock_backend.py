@@ -26,6 +26,10 @@ _WS.mkdir(parents=True, exist_ok=True)
 )
 (_WS / "README.md").write_text("# harnassLLM E2E Workspace\n", encoding="utf-8")
 
+_WS_TWO = _TMP_ROOT / "workspace_two"
+_WS_TWO.mkdir(parents=True, exist_ok=True)
+(_WS_TWO / "README.md").write_text("# Secondary E2E Workspace\n", encoding="utf-8")
+
 _GLOBAL_CFG = _TMP_ROOT / ".global"
 _GLOBAL_CFG.mkdir(parents=True, exist_ok=True)
 os.environ["HARNASS_CONFIG_DIR"] = str(_GLOBAL_CFG)

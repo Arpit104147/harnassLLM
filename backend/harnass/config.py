@@ -87,6 +87,7 @@ class HarnessConfig(BaseModel):
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     max_steps_per_turn: int = 12
     doom_loop_threshold: int = 2
+    saved_workspaces: list[str] = Field(default_factory=list)
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     def resolve_workspace(self) -> Path:
@@ -156,6 +157,7 @@ class HarnessConfig(BaseModel):
             "web_line_cap": self.web_line_cap,
             "auto_index_graph": self.auto_index_graph,
             "terminal_mode": self.terminal_mode.value,
+            "saved_workspaces": self.saved_workspaces,
         }
         path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
         try:

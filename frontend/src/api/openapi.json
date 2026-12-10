@@ -77,6 +77,97 @@
         }
       }
     },
+    "/workspaces": {
+      "get": {
+        "summary": "List Workspaces",
+        "operationId": "list_workspaces_workspaces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacesResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Workspace",
+        "operationId": "add_workspace_workspaces_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceRegisterRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Workspace",
+        "operationId": "remove_workspace_workspaces_delete",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspacesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/prompts": {
       "get": {
         "summary": "Get Project Prompts",
@@ -339,38 +430,18 @@
       }
     },
     "/sessions": {
-      "get": {
-        "summary": "List Sessions",
-        "operationId": "list_sessions_sessions_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/SessionInfo"
-                  },
-                  "type": "array",
-                  "title": "Response List Sessions Sessions Get"
-                }
-              }
-            }
-          }
-        }
-      },
       "post": {
         "summary": "Create Session",
         "operationId": "create_session_sessions_post",
         "requestBody": {
+          "required": true,
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateSessionRequest"
               }
             }
-          },
-          "required": true
+          }
         },
         "responses": {
           "200": {
@@ -394,9 +465,94 @@
             }
           }
         }
+      },
+      "get": {
+        "summary": "List Sessions",
+        "operationId": "list_sessions_sessions_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SessionInfo"
+                  },
+                  "title": "Response List Sessions Sessions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/sessions/{session_id}": {
+      "delete": {
+        "summary": "Delete Session",
+        "operationId": "delete_session_sessions__session_id__delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteSessionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "get": {
         "summary": "Get Session",
         "operationId": "get_session_sessions__session_id__get",
@@ -1851,6 +2007,30 @@
         "title": "CreateSessionRequest",
         "description": "Payload to create a new harness session."
       },
+      "DeleteSessionResponse": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted",
+          "id",
+          "workspace_root"
+        ],
+        "title": "DeleteSessionResponse",
+        "description": "Confirmation payload after deleting a chat session."
+      },
       "GraphBuildResult": {
         "properties": {
           "ok": {
@@ -2437,6 +2617,13 @@
           },
           "terminal_mode": {
             "$ref": "#/components/schemas/TerminalMode"
+          },
+          "saved_workspaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Saved Workspaces"
           },
           "settings_path": {
             "type": "string",
@@ -3300,6 +3487,20 @@
                 "type": "null"
               }
             ]
+          },
+          "saved_workspaces": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Saved Workspaces"
           }
         },
         "type": "object",
@@ -3401,6 +3602,42 @@
         ],
         "title": "WorkspaceFilesResponse",
         "description": "Filtered workspace file paths for `@file` composer autocomplete."
+      },
+      "WorkspaceRegisterRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root"
+        ],
+        "title": "WorkspaceRegisterRequest",
+        "description": "Validate and register a workspace directory."
+      },
+      "WorkspacesResponse": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "workspaces": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Workspaces"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "workspaces"
+        ],
+        "title": "WorkspacesResponse",
+        "description": "Active workspace root and all known isolated workspaces."
       }
     }
   }

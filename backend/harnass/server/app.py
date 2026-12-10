@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import secrets
+import shutil
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -92,7 +93,6 @@ class UpdateSessionRequest(BaseModel):
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
-    chat_only: bool | None = None
     rollover_mode: RolloverMode | None = None
 
 
@@ -267,6 +267,7 @@ class RuntimeSettingsResponse(BaseModel):
     web_line_cap: int
     auto_index_graph: bool
     terminal_mode: TerminalMode
+    saved_workspaces: list[str] = Field(default_factory=list)
     settings_path: str
 
 
@@ -286,6 +287,28 @@ class UpdateSettingsRequest(BaseModel):
     rollover_keep_recent_turns: int | None = None
     auto_index_graph: bool | None = None
     terminal_mode: TerminalMode | None = None
+    saved_workspaces: list[str] | None = None
+
+
+class WorkspaceRegisterRequest(BaseModel):
+    """Validate and register a workspace directory."""
+
+    workspace_root: str
+
+
+class WorkspacesResponse(BaseModel):
+    """Active workspace root and all known isolated workspaces."""
+
+    workspace_root: str
+    workspaces: list[str]
+
+
+class DeleteSessionResponse(BaseModel):
+    """Confirmation payload after deleting a chat session."""
+
+    deleted: bool
+    id: str
+    workspace_root: str
 
 
 class ProjectPromptsResponse(BaseModel):
@@ -477,8 +500,27 @@ def create_app(
             web_line_cap=cfg.web_line_cap,
             auto_index_graph=cfg.auto_index_graph,
             terminal_mode=cfg.terminal_mode,
+            saved_workspaces=list(cfg.saved_workspaces),
             settings_path=str(cfg.settings_json_path),
         )
+
+    def _normalize_workspace_str(raw: str | Path) -> str:
+        return str(Path(raw).expanduser().resolve())
+
+    def _dedupe_workspaces(items: list[str]) -> list[str]:
+        seen: set[str] = set()
+        out: list[str] = []
+        for item in items:
+            norm = _normalize_workspace_str(item)
+            if norm not in seen:
+                seen.add(norm)
+                out.append(norm)
+        return out
+
+    async def _all_known_workspaces() -> list[str]:
+        session_ws = await store.list_workspaces()
+        default_ws = _normalize_workspace_str(cfg.resolve_workspace())
+        return _dedupe_workspaces([default_ws, *cfg.saved_workspaces, *session_ws])
 
     @app.get("/settings", response_model=RuntimeSettingsResponse)
     async def get_settings() -> RuntimeSettingsResponse:
@@ -501,9 +543,12 @@ def create_app(
             "rollover_keep_recent_turns",
             "auto_index_graph",
             "terminal_mode",
+            "saved_workspaces",
         ):
             val = getattr(body, field_name)
             if val is not None:
+                if field_name == "saved_workspaces":
+                    val = _dedupe_workspaces(val)
                 if field_name in (
                     "lmstudio_url",
                     "lmstudio_api_key",
@@ -543,6 +588,56 @@ def create_app(
             rules_path=str(ws_layout.project_rules_path),
             brief_path=str(ws_layout.project_brief_path),
             estimated_tokens=est,
+        )
+
+    @app.get("/workspaces", response_model=WorkspacesResponse)
+    async def list_workspaces() -> WorkspacesResponse:
+        return WorkspacesResponse(
+            workspace_root=str(cfg.resolve_workspace()),
+            workspaces=await _all_known_workspaces(),
+        )
+
+    @app.post("/workspaces", response_model=WorkspacesResponse)
+    async def add_workspace(body: WorkspaceRegisterRequest) -> WorkspacesResponse:
+        ws_root = _resolve_ws(body.workspace_root)
+        if not ws_root.exists() or not ws_root.is_dir():
+            raise HTTPException(
+                status_code=404, detail=f"Workspace directory not found: {ws_root}"
+            )
+        WorkspaceLayout(ws_root, cfg.global_config_dir).ensure_initialized()
+        prev_str = _normalize_workspace_str(cfg.resolve_workspace())
+        ws_str = str(ws_root)
+        cfg.workspace_root = ws_root
+        cfg.saved_workspaces = _dedupe_workspaces([ws_str, prev_str, *cfg.saved_workspaces])
+        cfg.save_user_settings()
+        return WorkspacesResponse(
+            workspace_root=ws_str,
+            workspaces=await _all_known_workspaces(),
+        )
+
+    @app.delete("/workspaces", response_model=WorkspacesResponse)
+    async def remove_workspace(
+        workspace_root: str = Query(...),
+    ) -> WorkspacesResponse:
+        target = _normalize_workspace_str(workspace_root)
+        cfg.saved_workspaces = [
+            ws for ws in cfg.saved_workspaces if _normalize_workspace_str(ws) != target
+        ]
+        if _normalize_workspace_str(cfg.resolve_workspace()) == target:
+            remaining = [
+                ws
+                for ws in await store.list_workspaces()
+                if _normalize_workspace_str(ws) != target
+            ]
+            fallback = (cfg.saved_workspaces[0] if cfg.saved_workspaces else None) or (
+                remaining[0] if remaining else None
+            )
+            if fallback:
+                cfg.workspace_root = Path(fallback).expanduser().resolve()
+        cfg.save_user_settings()
+        return WorkspacesResponse(
+            workspace_root=str(cfg.resolve_workspace()),
+            workspaces=await _all_known_workspaces(),
         )
 
     @app.get("/workspace/prompts", response_model=ProjectPromptsResponse)
@@ -673,13 +768,36 @@ def create_app(
             rollover_mode=body.rollover_mode,
         )
         ws_layout.session_paths(session.id)
+        cfg.saved_workspaces = _dedupe_workspaces([session.workspace_root, *cfg.saved_workspaces])
         if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(ws_path)
         return session
 
     @app.get("/sessions", response_model=list[SessionInfo])
-    async def list_sessions() -> list[SessionInfo]:
-        return await store.list_sessions()
+    async def list_sessions(
+        workspace_root: str | None = Query(default=None),
+    ) -> list[SessionInfo]:
+        ws_filter = _resolve_ws(workspace_root) if workspace_root else None
+        return await store.list_sessions(workspace_root=ws_filter)
+
+    @app.delete("/sessions/{session_id}", response_model=DeleteSessionResponse)
+    async def delete_session(session_id: str) -> DeleteSessionResponse:
+        ev = active_cancels.get(session_id)
+        if ev is not None:
+            ev.set()
+        _cancel_session_approvals(session_id, "Session deleted.")
+        deleted = await store.delete_session(session_id)
+        if deleted is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_layout = WorkspaceLayout(Path(deleted.workspace_root), cfg.global_config_dir)
+        session_dir = (ws_layout.sessions_dir / session_id).resolve()
+        if session_dir.parent == ws_layout.sessions_dir.resolve() and session_dir.exists():
+            shutil.rmtree(session_dir, ignore_errors=True)
+        return DeleteSessionResponse(
+            deleted=True,
+            id=session_id,
+            workspace_root=deleted.workspace_root,
+        )
 
     @app.get("/sessions/{session_id}", response_model=SessionInfo)
     async def get_session(session_id: str) -> SessionInfo:

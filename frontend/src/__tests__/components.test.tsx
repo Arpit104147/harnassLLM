@@ -254,7 +254,7 @@ describe("SettingsModal per-project prompts", () => {
       />,
     );
 
-    expect(screen.getByText("/tmp/proj-alpha")).toBeInTheDocument();
+    expect(screen.getAllByText("/tmp/proj-alpha").length).toBeGreaterThanOrEqual(1);
     const rulesBox = screen.getByLabelText("Agent Project Rules Prompt") as HTMLTextAreaElement;
     const briefBox = screen.getByLabelText("Agent Project Brief") as HTMLTextAreaElement;
     expect(rulesBox.value).toBe("Always run pytest.");
@@ -271,12 +271,15 @@ describe("SettingsModal per-project prompts", () => {
   });
 });
 
-describe("Sidebar workspace picker and Composer starter draft", () => {
-  it("shows Apply button on modified workspace path and hints Open in browser mode", () => {
-    const onChangeWorkspace = vi.fn();
+describe("SettingsModal workspace decider, Provider & Local MoE, and Composer", () => {
+  it("shows Apply button on modified workspace path and hints Open in browser mode inside Settings", () => {
+    const onChangeWorkspace = vi.fn().mockResolvedValue(undefined);
     render(
-      <Sidebar
+      <SettingsModal
+        open={true}
+        settings={null}
         workspaceRoot="/tmp/proj-one"
+        workspaces={["/tmp/proj-one", "/tmp/proj-three"]}
         onChangeWorkspace={onChangeWorkspace}
         onPickFolderDesktop={vi.fn()}
         provider="lmstudio"
@@ -286,14 +289,12 @@ describe("Sidebar workspace picker and Composer starter draft", () => {
         activeModelId="google/gemma-4-26b-a4b-qat"
         onSelectModel={vi.fn()}
         onRefreshModels={vi.fn()}
-        sessions={[]}
-        activeSessionId={null}
-        onSelectSession={vi.fn()}
-        onNewSession={vi.fn()}
-        onOpenSkills={vi.fn()}
-        onOpenSettings={vi.fn()}
-        theme="dark"
-        onToggleTheme={vi.fn()}
+        rules={[]}
+        preflight={null}
+        onRunPreflight={vi.fn()}
+        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
+        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
       />,
     );
 
@@ -309,41 +310,13 @@ describe("Sidebar workspace picker and Composer starter draft", () => {
     expect(onChangeWorkspace).toHaveBeenCalledWith("/tmp/proj-two");
   });
 
-  it("populates Composer text when externalDraft updates", () => {
-    render(
-      <Composer
-        phase="IDLE"
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        activeModelInfo={null}
-        reasoningMode="fast"
-        reasoningLevel="off"
-        preserveThinking={false}
-        webEnabled={false}
-        terminalMode="advanced"
-        skills={[]}
-        externalDraft={{ id: 1, text: "Run pytest cleanly" }}
-        onFetchWorkspaceFiles={async () => []}
-        onChangeReasoningLevel={vi.fn()}
-        onTogglePreserveThinking={vi.fn()}
-        onToggleWeb={vi.fn()}
-        onChangeTerminalMode={vi.fn()}
-        onSendMessage={vi.fn()}
-        onSlashAction={vi.fn()}
-        onStopStream={vi.fn()}
-        onOpenPalette={vi.fn()}
-      />,
-    );
-    const box = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
-    expect(box.value).toBe("Run pytest cleanly");
-  });
-
-  it("hides Preset duplicates when engine is connected and renders Load control for On-Disk K2", () => {
+  it("hides Preset duplicates when engine is connected and renders Load control for On-Disk K2 in Settings", () => {
     const onLoadModel = vi.fn().mockResolvedValue(undefined);
     render(
-      <Sidebar
+      <SettingsModal
+        open={true}
+        settings={null}
         workspaceRoot="/tmp/proj-one"
-        onChangeWorkspace={vi.fn()}
-        onPickFolderDesktop={vi.fn()}
         provider="lmstudio"
         onChangeProvider={vi.fn()}
         models={[
@@ -377,14 +350,12 @@ describe("Sidebar workspace picker and Composer starter draft", () => {
         onSelectModel={vi.fn()}
         onRefreshModels={vi.fn()}
         onLoadModel={onLoadModel}
-        sessions={[]}
-        activeSessionId={null}
-        onSelectSession={vi.fn()}
-        onNewSession={vi.fn()}
-        onOpenSkills={vi.fn()}
-        onOpenSettings={vi.fn()}
-        theme="dark"
-        onToggleTheme={vi.fn()}
+        rules={[]}
+        preflight={null}
+        onRunPreflight={vi.fn()}
+        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
+        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
       />,
     );
 
@@ -394,5 +365,112 @@ describe("Sidebar workspace picker and Composer starter draft", () => {
     const loadBtn = screen.getByRole("button", { name: /Load in LM Studio/i });
     fireEvent.click(loadBtn);
     expect(onLoadModel).toHaveBeenCalledWith("ifm/k2-horizon-mova-36b-a4b");
+  });
+
+  it("populates Composer text when externalDraft updates", () => {
+    render(
+      <Composer
+        phase="IDLE"
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        activeModelInfo={null}
+        reasoningMode="fast"
+        reasoningLevel="off"
+        preserveThinking={false}
+        webEnabled={false}
+        terminalMode="advanced"
+        skills={[]}
+        externalDraft={{ id: 1, text: "Run pytest cleanly" }}
+        onFetchWorkspaceFiles={async () => []}
+        onChangeReasoningLevel={vi.fn()}
+        onTogglePreserveThinking={vi.fn()}
+        onToggleWeb={vi.fn()}
+        onChangeTerminalMode={vi.fn()}
+        onSendMessage={vi.fn()}
+        onSlashAction={vi.fn()}
+        onStopStream={vi.fn()}
+        onOpenPalette={vi.fn()}
+      />,
+    );
+    const box = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
+    expect(box.value).toBe("Run pytest cleanly");
+  });
+});
+
+describe("Sidebar per-workspace chat isolation and chat deletion", () => {
+  it("groups chats strictly under their own workspace and deletes chats with inline confirmation", async () => {
+    const onSelectWorkspace = vi.fn();
+    const onDeleteSession = vi.fn().mockResolvedValue(undefined);
+    const sessions = [
+      {
+        id: "s_alpha",
+        workspace_root: "/tmp/proj-alpha",
+        title: "Alpha API Fix",
+        provider: "lmstudio" as const,
+        active_model_id: "google/gemma-4-26b-a4b-qat",
+        web_enabled: false,
+        chat_only: false,
+        terminal_mode: "advanced" as const,
+        reasoning_mode: "fast" as const,
+        reasoning_level: "off",
+        preserve_thinking: false,
+        rollover_mode: "auto" as const,
+        active_handoff_note: "",
+        last_prompt_tokens: 0,
+        last_prefix_hash: "",
+        last_prefix_len: 0,
+        created_at: "2026-12-10T00:00:00Z",
+        updated_at: "2026-12-10T00:00:00Z",
+      },
+      {
+        id: "s_beta",
+        workspace_root: "/tmp/proj-beta",
+        title: "Beta Migration",
+        provider: "lmstudio" as const,
+        active_model_id: "unsloth/inkling-2-mini",
+        web_enabled: false,
+        chat_only: false,
+        terminal_mode: "advanced" as const,
+        reasoning_mode: "think" as const,
+        reasoning_level: "high",
+        preserve_thinking: false,
+        rollover_mode: "auto" as const,
+        active_handoff_note: "",
+        last_prompt_tokens: 0,
+        last_prefix_hash: "",
+        last_prefix_len: 0,
+        created_at: "2026-12-10T00:01:00Z",
+        updated_at: "2026-12-10T00:01:00Z",
+      },
+    ];
+
+    render(
+      <Sidebar
+        workspaces={["/tmp/proj-alpha", "/tmp/proj-beta", "/tmp/proj-empty"]}
+        workspaceRoot="/tmp/proj-alpha"
+        onSelectWorkspace={onSelectWorkspace}
+        sessions={sessions}
+        activeSessionId="s_alpha"
+        onSelectSession={vi.fn()}
+        onNewSession={vi.fn()}
+        onDeleteSession={onDeleteSession}
+        onOpenWorkspaceSettings={vi.fn()}
+        onOpenSkills={vi.fn()}
+        onOpenSettings={vi.fn()}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("region", { name: "Workspace proj-alpha" })).toHaveTextContent("Alpha API Fix");
+    expect(screen.getByRole("region", { name: "Workspace proj-alpha" })).not.toHaveTextContent("Beta Migration");
+    expect(screen.getByRole("region", { name: "Workspace proj-beta" })).toHaveTextContent("Beta Migration");
+    expect(screen.getByRole("region", { name: "Workspace proj-empty" })).toHaveTextContent("No chats yet");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select workspace proj-beta" }));
+    expect(onSelectWorkspace).toHaveBeenCalledWith("/tmp/proj-beta");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete chat Beta Migration" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete chat Beta Migration" }));
+    expect(onDeleteSession).toHaveBeenCalledWith("s_beta");
   });
 });

@@ -238,3 +238,102 @@ async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> 
         if proc.returncode is None:
             proc.terminate()
             await asyncio.wait_for(proc.wait(), timeout=5.0)
+
+
+async def test_workspace_isolation_session_deletion_and_registry(tmp_path: Path) -> None:
+    ws_one = tmp_path / "repo_one"
+    ws_two = tmp_path / "repo_two"
+    ws_three = tmp_path / "repo_three"
+    ws_one.mkdir()
+    ws_two.mkdir()
+    ws_three.mkdir()
+
+    cfg = HarnessConfig(
+        workspace_root=ws_one,
+        global_config_dir=tmp_path / ".global",
+        auto_index_graph=False,
+    )
+    app = create_app(
+        cfg,
+        adapter_overrides={ProviderType.LM_STUDIO: _FakeUiAdapter()},
+    )
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. Missing workspace directory returns 404
+            bad_ws = await client.post(
+                "/workspaces", json={"workspace_root": str(tmp_path / "missing_dir")}
+            )
+            assert bad_ws.status_code == 404
+
+            # 2. Register workspace_two and workspace_three even with zero chats
+            reg2 = await client.post("/workspaces", json={"workspace_root": str(ws_two)})
+            assert reg2.status_code == 200
+            reg3 = await client.post("/workspaces", json={"workspace_root": str(ws_three)})
+            assert reg3.status_code == 200
+            listed_ws = reg3.json()["workspaces"]
+            assert str(ws_one.resolve()) in listed_ws
+            assert str(ws_two.resolve()) in listed_ws
+            assert str(ws_three.resolve()) in listed_ws
+
+            # Remove ws_three cleanly
+            del_ws = await client.delete(
+                "/workspaces", params={"workspace_root": str(ws_three)}
+            )
+            assert del_ws.status_code == 200
+            assert str(ws_three.resolve()) not in del_ws.json()["workspaces"]
+
+            # 3. Create sessions in ws_one and ws_two and verify strict isolation filter
+            s1 = (
+                await client.post(
+                    "/sessions",
+                    json={
+                        "workspace_root": str(ws_one),
+                        "title": "Alpha One",
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                    },
+                )
+            ).json()
+            s2 = (
+                await client.post(
+                    "/sessions",
+                    json={
+                        "workspace_root": str(ws_two),
+                        "title": "Beta Two",
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                    },
+                )
+            ).json()
+
+            # Chat inside s2 so disk transcript/session files exist
+            async with client.stream(
+                "POST", f"/sessions/{s2['id']}/chat", json={"message": "hello"}
+            ) as resp:
+                assert resp.status_code == 200
+                await resp.aread()
+            assert (ws_two / ".harness" / "sessions" / s2["id"]).exists()
+
+            only_one = (
+                await client.get("/sessions", params={"workspace_root": str(ws_one)})
+            ).json()
+            only_two = (
+                await client.get("/sessions", params={"workspace_root": str(ws_two)})
+            ).json()
+            assert [s["id"] for s in only_one] == [s1["id"]]
+            assert [s["id"] for s in only_two] == [s2["id"]]
+
+            # 4. Delete session s2 cleans SQLite rows, disk dir, and subsequent GET returns 404
+            deleted = await client.delete(f"/sessions/{s2['id']}")
+            assert deleted.status_code == 200
+            assert deleted.json()["deleted"] is True
+            assert deleted.json()["id"] == s2["id"]
+            assert not (ws_two / ".harness" / "sessions" / s2["id"]).exists()
+            assert (await client.get(f"/sessions/{s2['id']}")).status_code == 404
+            assert (await client.delete(f"/sessions/{s2['id']}")).status_code == 404
+            assert (
+                await client.get("/sessions", params={"workspace_root": str(ws_two)})
+            ).json() == []

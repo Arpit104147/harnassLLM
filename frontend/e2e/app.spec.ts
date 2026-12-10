@@ -18,13 +18,13 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
 
     await page.goto("/");
 
-    // 1. Sidebar shows loaded model metadata, Thinking/Preserve toggles & @file autocomplete
+    // 1. Topbar shows active workspace & loaded model pill; Thinking/Preserve toggles & @file autocomplete
     const composer = page.getByPlaceholder(/Message local model/i);
     await expect(composer).toBeVisible();
+    await expect(page.locator(".topbar").getByText(/gemma-4-26b-a4b-qat · Loaded/i)).toBeVisible();
     await expect(
-      page.locator("select").filter({ hasText: "google/gemma-4-26b-a4b-qat" }).first(),
+      page.getByRole("button", { name: "Select workspace workspace", exact: true }),
     ).toBeVisible();
-    await expect(page.locator(".sidebar").getByText("● Loaded")).toBeVisible();
     await page.getByRole("button", { name: /Thinking: OFF/i }).click();
     await expect(page.getByRole("button", { name: /Thinking: ON/i })).toBeVisible();
     await page.getByRole("button", { name: /Preserve: OFF/i }).click();
@@ -82,11 +82,13 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await restoreBtn.click();
     await expect(page.getByText(/Restored snapshot step_/i)).toBeVisible();
 
-    // 5. Model switcher emits KV warm handoff & adapts UI to Inkling 2 Mini slider (up to max)
-    const modelSelect = page
-      .locator(".sidebar select")
-      .filter({ hasText: "unsloth/inkling-2-mini" });
-    await modelSelect.selectOption("unsloth/inkling-2-mini");
+    // 5. Switch model via Settings Provider & Local MoE card -> emits KV warm handoff & slider up to max
+    await page.locator(".topbar").getByText(/gemma-4-26b-a4b-qat · Loaded/i).click();
+    const settingsFromModel = page.getByRole("dialog", { name: "Settings" });
+    await expect(settingsFromModel).toBeVisible();
+    await expect(settingsFromModel.getByText("● Loaded")).toBeVisible();
+    await settingsFromModel.getByLabel("Active model selector").selectOption("unsloth/inkling-2-mini");
+    await page.keyboard.press("Escape");
     await expect(
       page.getByText(/Model switched: .*unsloth\/inkling-2-mini/i),
     ).toBeVisible();
@@ -136,7 +138,22 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.getByRole("dialog", { name: "Command Palette" })).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // 8. Skills Modal & Settings Modal (with iGPU preflight)
+    // 8. Multi-chat creation, workspace location decider, strict per-workspace chat isolation & chat deletion
+    const chatRowsInWs1 = await page
+      .getByRole("region", { name: "Workspace workspace" })
+      .locator(".session-row-wrap")
+      .count();
+    await page.getByRole("button", { name: "New Chat", exact: true }).click();
+    await expect(
+      page.getByRole("region", { name: "Workspace workspace" }).locator(".session-row-wrap"),
+    ).toHaveCount(chatRowsInWs1 + 1);
+    await page.getByRole("button", { name: /^Delete chat New Session/i }).first().click();
+    await page.getByRole("button", { name: /^Confirm delete chat New Session/i }).first().click();
+    await expect(
+      page.getByRole("region", { name: "Workspace workspace" }).locator(".session-row-wrap"),
+    ).toHaveCount(chatRowsInWs1);
+
+    // 9. Skills Modal & Settings Modal (Workspace Location Decider, Prompts, iGPU preflight)
     await page.getByRole("button", { name: /^Skills$/i }).click();
     await expect(
       page.getByRole("dialog", { name: "Markdown Skills Editor" }),
@@ -146,6 +163,7 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await page.getByRole("button", { name: /^Settings$/i }).click();
     const settingsDlg = page.getByRole("dialog", { name: "Settings" });
     await expect(settingsDlg).toBeVisible();
+    const ws1Path = await settingsDlg.getByLabel("Workspace path").inputValue();
     await settingsDlg
       .getByLabel("Agent Project Rules Prompt")
       .fill("Always run tests before finishing.");
@@ -156,9 +174,26 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(settingsDlg.getByText(/Saved for this project\./i)).toBeVisible();
     await settingsDlg.getByRole("button", { name: /Run iGPU Preflight/i }).click();
     await expect(settingsDlg.getByText(/Loaded ctx:/i)).toBeVisible();
+
+    // Switch to workspace_two via Workspace Location Decider in Settings & verify strict chat isolation
+    const ws2Path = `${ws1Path}_two`;
+    await settingsDlg.getByLabel("Workspace path").fill(ws2Path);
+    await settingsDlg.getByRole("button", { name: /Apply workspace path/i }).click();
+    await expect(
+      settingsDlg.getByRole("button", { name: "Remove workspace workspace_two" }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
 
-    // Reopen Settings to verify per-project rules & brief stayed loaded
+    const ws2Region = page.getByRole("region", { name: "Workspace workspace_two" });
+    await expect(ws2Region).toBeVisible();
+    await expect(ws2Region.getByText("No chats yet")).toBeVisible();
+    await expect(page.getByText("Ready for local 26B–36B MoE coding")).toBeVisible();
+
+    // Switch back to workspace via Sidebar and verify workspace chats restore cleanly
+    await page.getByRole("button", { name: "Select workspace workspace", exact: true }).click();
+    await expect(page.getByText("hello workspace", { exact: true }).first()).toBeVisible();
+
+    // Reopen Settings to verify per-project rules & brief stayed isolated per workspace
     await page.getByRole("button", { name: /^Settings$/i }).click();
     await expect(settingsDlg.getByLabel("Agent Project Rules Prompt")).toHaveValue(
       "Always run tests before finishing.",

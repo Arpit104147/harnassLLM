@@ -1,5 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
-import { Archive, Command, Download, Layers, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
+import {
+  Archive,
+  Command,
+  Download,
+  Folder,
+  Layers,
+  PanelRightClose,
+  PanelRightOpen,
+  Sparkles,
+} from "lucide-react";
 import {
   type ApprovalScope,
   type ArchivesResponse,
@@ -33,11 +42,18 @@ import {
   getModelCapabilities,
   resolveEffectiveReasoningLevel,
 } from "./utils/modelMeta";
+import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "./utils/workspace";
 import { Composer } from "./components/Composer";
 import { ContextDrawer, type DrawerTab } from "./components/ContextDrawer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { MarkdownCanvas } from "./components/MarkdownCanvas";
-import { CommandPaletteModal, type PaletteAction, SettingsModal, SkillsModal } from "./components/Modals";
+import {
+  CommandPaletteModal,
+  type PaletteAction,
+  type SettingsSection,
+  SettingsModal,
+  SkillsModal,
+} from "./components/Modals";
 import { Sidebar } from "./components/Sidebar";
 import {
   PermissionBar,
@@ -289,6 +305,7 @@ export function App() {
   const [workspaceRoot, setWorkspaceRoot] = useState<string>(() => {
     return window.localStorage.getItem("harnass_workspace") || ".";
   });
+  const [workspaces, setWorkspaces] = useState<string[]>([]);
   const [provider, setProvider] = useState<ProviderType>("lmstudio");
   const [models, setModels] = useState<LoadedModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
@@ -328,7 +345,28 @@ export function App() {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<SettingsSection | null>(null);
   const [skillsOpen, setSkillsOpen] = useState(false);
+
+  const openSettingsAt = useCallback((sec: SettingsSection | null = null) => {
+    setSettingsSection(sec);
+    setSettingsOpen(true);
+  }, []);
+
+  const resetActiveChatView = useCallback(() => {
+    setActiveSession(null);
+    setTimeline([]);
+    setSnapshots([]);
+    setArchivesData(null);
+    setScratchData(null);
+    setWorklogData(null);
+    setGraphData(null);
+    setTelemetry(null);
+    setStreamingTurn(null);
+    setPermissionPrompt(null);
+    setBannerError(null);
+    dispatchFsm({ type: "RESET" });
+  }, []);
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickyScrollRef = useRef(true);
@@ -436,28 +474,45 @@ export function App() {
         if (cancelled) return;
         setClient(c);
 
-        const [loadedSettings, loadedRules, loadedSessions] = await Promise.all([
+        const [loadedSettings, loadedRules, loadedSessions, loadedWorkspaces] = await Promise.all([
           c.getSettings(),
           c.listPermissionRules(),
           c.listSessions(),
+          c.listWorkspaces().catch(() => null),
         ]);
         if (cancelled) return;
 
         const savedWs = window.localStorage.getItem("harnass_workspace") || "";
         const sanitizedSavedWs = savedWs.endsWith("/frontend") ? "" : savedWs;
+        const knownWsList = loadedWorkspaces?.workspaces ?? [];
+        const matchedSaved = sanitizedSavedWs
+          ? knownWsList.find((w) => sameWorkspace(w, sanitizedSavedWs)) || sanitizedSavedWs
+          : "";
         let resolvedWorkspace =
+          matchedSaved ||
           loadedSessions[0]?.workspace_root ||
-          sanitizedSavedWs ||
+          loadedWorkspaces?.workspace_root ||
           "";
         if (!resolvedWorkspace) {
           const wsInfo = await c.listWorkspaceFiles(undefined, "");
           resolvedWorkspace = wsInfo.workspace_root;
         }
         if (cancelled) return;
-        setWorkspaceRoot(resolvedWorkspace);
+        const normResolved = normalizeWorkspacePath(resolvedWorkspace) || resolvedWorkspace;
+        setWorkspaceRoot(normResolved);
+        window.localStorage.setItem("harnass_workspace", normResolved);
+        const mergedWs = Array.from(
+          new Set([
+            normResolved,
+            ...knownWsList.map(normalizeWorkspacePath),
+            ...loadedSessions.map((s) => normalizeWorkspacePath(s.workspace_root)),
+          ].filter(Boolean)),
+        );
+        setWorkspaces(mergedWs);
+
         const [loadedSkills, loadedProjectPrompts] = await Promise.all([
-          c.listSkills(resolvedWorkspace),
-          c.getProjectPrompts(resolvedWorkspace).catch(() => null),
+          c.listSkills(normResolved),
+          c.getProjectPrompts(normResolved).catch(() => null),
         ]);
         if (cancelled) return;
 
@@ -468,12 +523,16 @@ export function App() {
         setSessions(loadedSessions);
         setSkills(loadedSkills);
 
-        const initialProvider = loadedSessions[0]?.provider ?? loadedSettings.default_provider ?? "lmstudio";
+        const wsSessions = loadedSessions.filter((s) =>
+          sameWorkspace(s.workspace_root, normResolved),
+        );
+        const initialProvider =
+          wsSessions[0]?.provider ?? loadedSettings.default_provider ?? "lmstudio";
         setProvider(initialProvider);
         await refreshModels(c, initialProvider);
 
-        if (loadedSessions.length > 0) {
-          await loadSessionDetails(c, loadedSessions[0]);
+        if (wsSessions.length > 0) {
+          await loadSessionDetails(c, wsSessions[0]);
         }
       } catch (err) {
         if (!cancelled) {
@@ -493,11 +552,93 @@ export function App() {
     return list;
   }, []);
 
+  const switchWorkspace = useCallback(
+    async (rawWs: string, opts?: { register?: boolean }) => {
+      if (!client) return;
+      let canonicalWs = normalizeWorkspacePath(rawWs) || rawWs.trim();
+      if (!canonicalWs) return;
+      if (opts?.register) {
+        const wsResp = await client.addWorkspace(canonicalWs);
+        canonicalWs = normalizeWorkspacePath(wsResp.workspace_root) || wsResp.workspace_root;
+        setWorkspaces(wsResp.workspaces.map(normalizeWorkspacePath));
+      } else {
+        setWorkspaces((prev) =>
+          Array.from(new Set([canonicalWs, ...prev.map(normalizeWorkspacePath)].filter(Boolean))),
+        );
+      }
+
+      setWorkspaceRoot(canonicalWs);
+      window.localStorage.setItem("harnass_workspace", canonicalWs);
+      setBannerError(null);
+
+      const [updatedSkills, updatedPrompts, allSessions] = await Promise.all([
+        client.listSkills(canonicalWs),
+        client.getProjectPrompts(canonicalWs).catch(() => null),
+        refreshSessionsList(client),
+      ]);
+      setSkills(updatedSkills);
+      setProjectPrompts(updatedPrompts);
+
+      const wsSessions = allSessions.filter((s) =>
+        sameWorkspace(s.workspace_root, canonicalWs),
+      );
+      if (wsSessions.length > 0) {
+        await loadSessionDetails(client, wsSessions[0]);
+      } else {
+        resetActiveChatView();
+      }
+    },
+    [client, refreshSessionsList, loadSessionDetails, resetActiveChatView],
+  );
+
+  const handleDeleteSession = useCallback(
+    async (sessionId: string) => {
+      if (!client) return;
+      try {
+        await client.deleteSession(sessionId);
+        const remaining = await refreshSessionsList(client);
+        const wsInfo = await client.listWorkspaces().catch(() => null);
+        if (wsInfo) {
+          setWorkspaces(wsInfo.workspaces.map(normalizeWorkspacePath));
+        }
+        if (activeSession?.id === sessionId) {
+          const nextInWs = remaining.find((s) =>
+            sameWorkspace(s.workspace_root, workspaceRoot),
+          );
+          if (nextInWs) {
+            await loadSessionDetails(client, nextInWs);
+          } else {
+            resetActiveChatView();
+          }
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [client, activeSession?.id, workspaceRoot, refreshSessionsList, loadSessionDetails, resetActiveChatView],
+  );
+
+  const handleRemoveWorkspace = useCallback(
+    async (wsPath: string) => {
+      if (!client) return;
+      const res = await client.removeWorkspace(wsPath);
+      const nextList = res.workspaces.map(normalizeWorkspacePath);
+      setWorkspaces(nextList);
+      if (sameWorkspace(wsPath, workspaceRoot)) {
+        const fallback = nextList[0] || normalizeWorkspacePath(res.workspace_root);
+        if (fallback && !sameWorkspace(fallback, wsPath)) {
+          await switchWorkspace(fallback);
+        }
+      }
+    },
+    [client, workspaceRoot, switchWorkspace],
+  );
+
   const handleCreateSession = useCallback(
     async (overrideWorkspace?: string): Promise<SessionInfo | null> => {
       if (!client) return null;
       try {
-        const ws = overrideWorkspace || workspaceRoot || ".";
+        const ws = normalizeWorkspacePath(overrideWorkspace || workspaceRoot || ".") || ".";
         const modelId = activeModelId || models[0]?.model_id || "local-model";
         const created = await client.createSession({
           workspace_root: ws,
@@ -515,11 +656,14 @@ export function App() {
           preserve_thinking: draftPreserveThinking,
           rollover_mode: settings?.rollover_mode ?? "auto",
         });
+        setWorkspaces((prev) =>
+          Array.from(new Set([normalizeWorkspacePath(created.workspace_root), ...prev].filter(Boolean))),
+        );
         await refreshSessionsList(client);
         await loadSessionDetails(client, created);
         const [updatedSkills, updatedPrompts] = await Promise.all([
-          client.listSkills(ws),
-          client.getProjectPrompts(ws).catch(() => null),
+          client.listSkills(created.workspace_root),
+          client.getProjectPrompts(created.workspace_root).catch(() => null),
         ]);
         setSkills(updatedSkills);
         if (updatedPrompts) setProjectPrompts(updatedPrompts);
@@ -1200,7 +1344,7 @@ export function App() {
       {
         id: "open_settings",
         label: "Open Engine & Safety Settings",
-        run: () => setSettingsOpen(true),
+        run: () => openSettingsAt(null),
       },
       {
         id: "toggle_theme",
@@ -1254,66 +1398,45 @@ export function App() {
   const softCap = telemetry?.soft_token_cap ?? settings?.soft_token_cap ?? 10000;
   const capPct = Math.min(100, Math.round((hotTokens / Math.max(1, softCap)) * 100));
 
+  const handleLoadModel = useCallback(
+    async (targetModelId: string) => {
+      if (!client) return;
+      setLoadingModelId(targetModelId);
+      setBannerError(null);
+      try {
+        const list = await client.loadModel(provider, targetModelId, 24576);
+        setModels(list);
+        const matched = findMatchingModel(list, targetModelId);
+        if (matched) {
+          setActiveModelId(matched.model_id);
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingModelId(null);
+      }
+    },
+    [client, provider],
+  );
+
   return (
     <div className={`app-shell ${drawerOpen ? "with-drawer" : ""}`}>
       <Sidebar
+        workspaces={workspaces}
         workspaceRoot={workspaceRoot}
-        onChangeWorkspace={(ws) => {
-          setWorkspaceRoot(ws);
-          window.localStorage.setItem("harnass_workspace", ws);
-          void handleCreateSession(ws);
-        }}
-        onPickFolderDesktop={() => {
-          void pickWorkspaceViaDesktopDialog().then((chosen) => {
-            if (chosen) {
-              setWorkspaceRoot(chosen);
-              window.localStorage.setItem("harnass_workspace", chosen);
-              void handleCreateSession(chosen);
-            }
-          });
-        }}
-        provider={provider}
-        onChangeProvider={(p) => {
-          setProvider(p);
-          if (client) void refreshModels(client, p);
-          void handleUpdateSessionField({ provider: p });
-        }}
-        models={models}
-        modelsError={modelsError}
-        activeModelId={activeModelId}
-        onSelectModel={(modelId) => {
-          setActiveModelId(modelId);
-          void handleUpdateSessionField({ active_model_id: modelId });
-        }}
-        onRefreshModels={() => {
-          if (client) void refreshModels(client, provider);
-        }}
-        loadingModelId={loadingModelId}
-        onLoadModel={async (targetModelId) => {
-          if (!client) return;
-          setLoadingModelId(targetModelId);
-          setBannerError(null);
-          try {
-            const list = await client.loadModel(provider, targetModelId, 24576);
-            setModels(list);
-            const matched = findMatchingModel(list, targetModelId);
-            if (matched) {
-              setActiveModelId(matched.model_id);
-            }
-          } catch (err) {
-            setBannerError(err instanceof Error ? err.message : String(err));
-          } finally {
-            setLoadingModelId(null);
-          }
+        onSelectWorkspace={(ws) => {
+          void switchWorkspace(ws);
         }}
         sessions={sessions}
         activeSessionId={activeSession?.id ?? null}
         onSelectSession={(s) => {
           if (client) void loadSessionDetails(client, s);
         }}
-        onNewSession={() => void handleCreateSession()}
+        onNewSession={(ws) => void handleCreateSession(ws)}
+        onDeleteSession={handleDeleteSession}
+        onOpenWorkspaceSettings={() => openSettingsAt("workspace")}
         onOpenSkills={() => setSkillsOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => openSettingsAt(null)}
         theme={theme}
         onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
       />
@@ -1324,6 +1447,15 @@ export function App() {
             <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
               {activeSession?.title || "harnassLLM"}
             </span>
+            <button
+              type="button"
+              className="pill mono topbar-pill-btn"
+              onClick={() => openSettingsAt("workspace")}
+              title={`Workspace: ${workspaceRoot} (click to change location in Settings)`}
+            >
+              <Folder size={11} />
+              {workspaceDisplayName(workspaceRoot)}
+            </button>
             {(() => {
               const effModel = activeModelId || activeSession?.active_model_id || "";
               const caps = getModelCapabilities(effModel, activeModelMeta);
@@ -1342,12 +1474,14 @@ export function App() {
               return (
                 <>
                   {effModel && (
-                    <span
-                      className={`pill mono ${activeModelMeta?.is_loaded ? "ok" : ""}`}
-                      title={`Active model: ${effModel} (${loadLabel})`}
+                    <button
+                      type="button"
+                      className={`pill mono topbar-pill-btn ${activeModelMeta?.is_loaded ? "ok" : ""}`}
+                      onClick={() => openSettingsAt("provider")}
+                      title={`Active model: ${effModel} (${loadLabel}) · Click to change in Settings`}
                     >
                       {effModel.split("/").pop()} · {loadLabel}
-                    </span>
+                    </button>
                   )}
                   <span className="pill mono" title="Active reasoning mode and preserve_thinking">
                     {caps.reasoningUiMode === "slider"
@@ -1711,8 +1845,39 @@ export function App() {
 
       <SettingsModal
         open={settingsOpen}
+        initialSection={settingsSection}
         settings={settings}
         workspaceRoot={workspaceRoot}
+        workspaces={workspaces}
+        onChangeWorkspace={(ws) => switchWorkspace(ws, { register: true })}
+        onRemoveWorkspace={handleRemoveWorkspace}
+        onPickFolderDesktop={() => {
+          void pickWorkspaceViaDesktopDialog().then((chosen) => {
+            if (chosen) {
+              void switchWorkspace(chosen, { register: true }).catch((err) => {
+                setBannerError(err instanceof Error ? err.message : String(err));
+              });
+            }
+          });
+        }}
+        provider={provider}
+        onChangeProvider={(p) => {
+          setProvider(p);
+          if (client) void refreshModels(client, p);
+          void handleUpdateSessionField({ provider: p });
+        }}
+        models={models}
+        modelsError={modelsError}
+        activeModelId={activeModelId}
+        onSelectModel={(modelId) => {
+          setActiveModelId(modelId);
+          void handleUpdateSessionField({ active_model_id: modelId });
+        }}
+        onRefreshModels={() => {
+          if (client) void refreshModels(client, provider);
+        }}
+        loadingModelId={loadingModelId}
+        onLoadModel={handleLoadModel}
         projectPrompts={projectPrompts}
         rules={rules}
         preflight={preflight}
@@ -1745,7 +1910,10 @@ export function App() {
           await client.deletePermissionRule(ruleId);
           setRules((prev) => prev.filter((r) => r.id !== ruleId));
         }}
-        onClose={() => setSettingsOpen(false)}
+        onClose={() => {
+          setSettingsOpen(false);
+          setSettingsSection(null);
+        }}
       />
 
       <SkillsModal

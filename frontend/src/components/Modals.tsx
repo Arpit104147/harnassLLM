@@ -1,6 +1,17 @@
-import { useEffect, useState } from "react";
-import { Trash2, X } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  Check,
+  Cpu,
+  FolderOpen,
+  RefreshCw,
+  Shield,
+  Sliders,
+  Sparkles,
+  Trash2,
+  X,
+} from "lucide-react";
 import type {
+  LoadedModelInfo,
   PreflightReport,
   ProjectPromptsResponse,
   ProviderType,
@@ -11,6 +22,14 @@ import type {
   TerminalMode,
   UpdateSettingsRequest,
 } from "../api/client";
+import {
+  findMatchingModel,
+  formatContextLen,
+  getModelCapabilities,
+  isIgpuCtxWarning,
+  RECOMMENDED_LOCAL_MODELS,
+} from "../utils/modelMeta";
+import { sameWorkspace, workspaceDisplayName } from "../utils/workspace";
 
 export interface PaletteAction {
   id: string;
@@ -90,10 +109,26 @@ export function CommandPaletteModal({
   );
 }
 
+export type SettingsSection = "workspace" | "provider" | "prompts" | "engine";
+
 export function SettingsModal({
   open,
+  initialSection = null,
   settings,
   workspaceRoot = "",
+  workspaces = [],
+  onChangeWorkspace,
+  onRemoveWorkspace,
+  onPickFolderDesktop,
+  provider = "lmstudio",
+  onChangeProvider,
+  models = [],
+  modelsError = null,
+  activeModelId = "",
+  onSelectModel,
+  onRefreshModels,
+  onLoadModel,
+  loadingModelId = null,
   projectPrompts = null,
   rules,
   preflight,
@@ -104,8 +139,22 @@ export function SettingsModal({
   onClose,
 }: {
   open: boolean;
+  initialSection?: SettingsSection | null;
   settings: RuntimeSettingsResponse | null;
   workspaceRoot?: string;
+  workspaces?: string[];
+  onChangeWorkspace?: (ws: string) => Promise<void> | void;
+  onRemoveWorkspace?: (ws: string) => Promise<void> | void;
+  onPickFolderDesktop?: () => void;
+  provider?: ProviderType;
+  onChangeProvider?: (p: ProviderType) => void;
+  models?: LoadedModelInfo[];
+  modelsError?: string | null;
+  activeModelId?: string;
+  onSelectModel?: (modelId: string) => void;
+  onRefreshModels?: () => void;
+  onLoadModel?: (modelId: string) => Promise<void>;
+  loadingModelId?: string | null;
   projectPrompts?: ProjectPromptsResponse | null;
   rules: StoredPermissionRule[];
   preflight: PreflightReport | null;
@@ -124,6 +173,17 @@ export function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [savingPrompts, setSavingPrompts] = useState(false);
   const [promptsStatus, setPromptsStatus] = useState("");
+
+  const [wsDraft, setWsDraft] = useState(workspaceRoot);
+  const [wsBrowserHint, setWsBrowserHint] = useState(false);
+  const [wsBusy, setWsBusy] = useState(false);
+  const [wsError, setWsError] = useState("");
+
+  const wsInputRef = useRef<HTMLInputElement | null>(null);
+  const wsSectionRef = useRef<HTMLDivElement | null>(null);
+  const providerSectionRef = useRef<HTMLDivElement | null>(null);
+  const promptsSectionRef = useRef<HTMLDivElement | null>(null);
+  const engineSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     if (settings) {
@@ -148,7 +208,59 @@ export function SettingsModal({
 
   useEffect(() => {
     setPromptsStatus("");
+    setWsDraft(workspaceRoot);
+    setWsBrowserHint(false);
+    setWsError("");
   }, [open, workspaceRoot]);
+
+  const scrollToSection = (sec: SettingsSection) => {
+    const map: Record<SettingsSection, HTMLDivElement | null> = {
+      workspace: wsSectionRef.current,
+      provider: providerSectionRef.current,
+      prompts: promptsSectionRef.current,
+      engine: engineSectionRef.current,
+    };
+    const target = map[sec];
+    if (target && typeof target.scrollIntoView === "function") {
+      target.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  useEffect(() => {
+    if (!open || !initialSection) return;
+    scrollToSection(initialSection);
+  }, [open, initialSection]);
+
+  const selectedModelInfo = findMatchingModel(models, activeModelId);
+  const caps = getModelCapabilities(activeModelId, selectedModelInfo);
+  const ctxDanger = isIgpuCtxWarning(selectedModelInfo?.context_length);
+
+  const modelOptions = useMemo(() => {
+    if (models.length > 0) {
+      const ids = new Set(models.map((m) => m.model_id));
+      if (activeModelId && !findMatchingModel(models, activeModelId)) {
+        ids.add(activeModelId);
+      }
+      return Array.from(ids);
+    }
+    const ids = new Set<string>(RECOMMENDED_LOCAL_MODELS);
+    if (activeModelId) ids.add(activeModelId);
+    return Array.from(ids);
+  }, [models, activeModelId]);
+
+  const knownWorkspaces = useMemo(() => {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    const add = (w?: string) => {
+      const cleaned = (w || "").trim();
+      if (!cleaned || seen.has(cleaned)) return;
+      seen.add(cleaned);
+      out.push(cleaned);
+    };
+    add(workspaceRoot);
+    for (const w of workspaces) add(w);
+    return out;
+  }, [workspaces, workspaceRoot]);
 
   if (!open) return null;
 
@@ -165,33 +277,300 @@ export function SettingsModal({
   const promptsDirty =
     rulesDraft !== (projectPrompts?.project_rules ?? "") ||
     briefDraft !== (projectPrompts?.project_brief ?? "");
+  const wsDirty =
+    wsDraft.trim().length > 0 && !sameWorkspace(wsDraft.trim(), workspaceRoot);
+
+  const applyWorkspacePath = async (rawPath: string) => {
+    const target = rawPath.trim() || workspaceRoot;
+    if (!target || !onChangeWorkspace) return;
+    setWsError("");
+    setWsBusy(true);
+    try {
+      await onChangeWorkspace(target);
+      setWsBrowserHint(false);
+    } catch (err) {
+      setWsError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setWsBusy(false);
+    }
+  };
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
       <div
-        className="modal-panel"
+        className="modal-panel settings-modal-panel"
         role="dialog"
         aria-label="Settings"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="modal-head">
-          <strong>harnassLLM Settings</strong>
-          <button type="button" className="icon-btn" onClick={onClose}>
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <Sliders size={15} />
+            <strong>harnassLLM Settings</strong>
+          </div>
+          <button type="button" className="icon-btn" onClick={onClose} aria-label="Close Settings">
             <X size={14} />
           </button>
         </div>
 
-        <div className="modal-content">
-          {/* Per-Project Agent Rules & Brief */}
-          <div
-            style={{
-              display: "flex",
-              flexDirection: "column",
-              gap: 8,
-              paddingBottom: 12,
-              borderBottom: "1px solid var(--border-hairline)",
-            }}
+        <div className="settings-nav-bar">
+          <button
+            type="button"
+            className="settings-nav-pill"
+            onClick={() => scrollToSection("workspace")}
           >
+            <FolderOpen size={12} />
+            Workspace
+          </button>
+          <button
+            type="button"
+            className="settings-nav-pill"
+            onClick={() => scrollToSection("provider")}
+          >
+            <Cpu size={12} />
+            Provider &amp; Local MoE
+          </button>
+          <button
+            type="button"
+            className="settings-nav-pill"
+            onClick={() => scrollToSection("prompts")}
+          >
+            <Sparkles size={12} />
+            Project Prompts
+          </button>
+          <button
+            type="button"
+            className="settings-nav-pill"
+            onClick={() => scrollToSection("engine")}
+          >
+            <Shield size={12} />
+            Engine &amp; Safety
+          </button>
+        </div>
+
+        <div className="modal-content">
+          {/* 1. Workspace Location Decider */}
+          <div ref={wsSectionRef} className="settings-card">
+            <div className="settings-card-head">
+              <span className="section-label">Workspace Location Decider</span>
+              <button
+                type="button"
+                className="icon-btn"
+                onClick={() => {
+                  if (typeof window !== "undefined" && window.__TAURI_INTERNALS__ && onPickFolderDesktop) {
+                    onPickFolderDesktop();
+                  } else {
+                    wsInputRef.current?.focus();
+                    wsInputRef.current?.select();
+                    setWsBrowserHint(true);
+                  }
+                }}
+                title="Choose workspace folder"
+              >
+                <FolderOpen size={12} />
+                Open
+              </button>
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void applyWorkspacePath(wsDraft);
+              }}
+              style={{ display: "flex", gap: 6, alignItems: "center" }}
+            >
+              <input
+                ref={wsInputRef}
+                type="text"
+                className="input-line mono"
+                style={{ fontSize: 12 }}
+                value={wsDraft}
+                placeholder="/path/to/your/project"
+                onChange={(e) => {
+                  setWsDraft(e.target.value);
+                  if (wsBrowserHint) setWsBrowserHint(false);
+                  if (wsError) setWsError("");
+                }}
+                aria-label="Workspace path"
+              />
+              {wsDirty && (
+                <button
+                  type="submit"
+                  className="icon-btn primary"
+                  disabled={wsBusy}
+                  title="Apply workspace path"
+                  aria-label="Apply workspace path"
+                >
+                  <Check size={12} />
+                  {wsBusy ? "Opening..." : "Apply"}
+                </button>
+              )}
+            </form>
+
+            {wsBrowserHint && (
+              <div style={{ fontSize: 11.5, color: "var(--text-muted)" }}>
+                Type folder path &amp; press Enter (native picker runs in Tauri desktop app).
+              </div>
+            )}
+            {wsError && (
+              <div style={{ fontSize: 12, color: "var(--err)" }}>{wsError}</div>
+            )}
+
+            {knownWorkspaces.length > 0 && (
+              <div className="ws-settings-list">
+                {knownWorkspaces.map((ws) => {
+                  const isActive = sameWorkspace(ws, workspaceRoot);
+                  return (
+                    <div
+                      key={ws}
+                      className={`ws-settings-row ${isActive ? "active" : ""}`}
+                    >
+                      <button
+                        type="button"
+                        className="ws-settings-select"
+                        onClick={() => void applyWorkspacePath(ws)}
+                        title={ws}
+                      >
+                        <span className="ws-settings-name">{workspaceDisplayName(ws)}</span>
+                        <span className="ws-settings-path mono">{ws}</span>
+                      </button>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        {isActive && <span className="pill ok">Active</span>}
+                        {knownWorkspaces.length > 1 && onRemoveWorkspace && (
+                          <button
+                            type="button"
+                            className="icon-btn"
+                            style={{ padding: "3px 6px" }}
+                            onClick={() => void onRemoveWorkspace(ws)}
+                            aria-label={`Remove workspace ${workspaceDisplayName(ws)}`}
+                            title="Remove workspace from sidebar"
+                          >
+                            <Trash2 size={12} />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+
+          {/* 2. Provider & Local MoE */}
+          <div ref={providerSectionRef} className="settings-card">
+            <div className="settings-card-head">
+              <span className="section-label">Provider &amp; Local MoE</span>
+              {onRefreshModels && (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  onClick={onRefreshModels}
+                  title="Refresh loaded models"
+                >
+                  <RefreshCw size={12} />
+                  Refresh
+                </button>
+              )}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "220px minmax(0, 1fr)", gap: 8 }}>
+              <select
+                className="input-line"
+                value={provider}
+                onChange={(e) => onChangeProvider?.(e.target.value as ProviderType)}
+                aria-label="Inference provider"
+              >
+                <option value="lmstudio">LM Studio (localhost:1234)</option>
+                <option value="unsloth">Unsloth Studio (localhost:8000)</option>
+                <option value="openai_compat">OpenAI-Compatible Local</option>
+              </select>
+
+              <select
+                className="input-line mono"
+                style={{ fontSize: 12 }}
+                value={activeModelId}
+                title={activeModelId}
+                onChange={(e) => onSelectModel?.(e.target.value)}
+                aria-label="Active model selector"
+              >
+                {modelOptions.map((id) => {
+                  const found = findMatchingModel(models, id);
+                  const tag = found ? (found.is_loaded ? "●" : "○") : "◇";
+                  const suffix = found?.context_length
+                    ? ` (${formatContextLen(found.context_length)})`
+                    : "";
+                  return (
+                    <option key={id} value={id}>
+                      {tag} {id}
+                      {suffix}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+
+            <div className="model-meta-row">
+              <span
+                className={`pill ${selectedModelInfo ? (selectedModelInfo.is_loaded ? "ok" : "warn") : ""}`}
+                title="Model runtime load status in active provider"
+              >
+                {selectedModelInfo
+                  ? selectedModelInfo.is_loaded
+                    ? "● Loaded"
+                    : "○ On-Disk"
+                  : "◇ Preset"}
+              </span>
+              <span className="pill">{caps.label}</span>
+              <span className="pill">{caps.ramHint}</span>
+              {selectedModelInfo?.context_length && (
+                <span className={`pill ${ctxDanger ? "warn" : "ok"}`}>
+                  {formatContextLen(selectedModelInfo.context_length)}
+                  {ctxDanger ? " · iGPU >32k!" : ""}
+                </span>
+              )}
+              <span
+                className="pill mono"
+                title={
+                  caps.capabilitySource === "api"
+                    ? "Reasoning modes returned live from engine /api/v1/models"
+                    : "Predefined dialect profile (engine API did not advertise reasoning capabilities)"
+                }
+              >
+                {caps.reasoningUiMode === "slider"
+                  ? `Effort: ${caps.reasoningLevels[0]}..${caps.reasoningLevels[caps.reasoningLevels.length - 1]}`
+                  : "Thinking btn"}{" "}
+                · {caps.capabilitySource === "api" ? "API" : "Profile"}
+              </span>
+            </div>
+
+            {selectedModelInfo &&
+              !selectedModelInfo.is_loaded &&
+              provider === "lmstudio" &&
+              onLoadModel && (
+                <div>
+                  <button
+                    type="button"
+                    className="icon-btn primary"
+                    disabled={loadingModelId === selectedModelInfo.model_id}
+                    onClick={() => void onLoadModel(selectedModelInfo.model_id)}
+                    title="Load this downloaded model into LM Studio at safe 24k iGPU context with Flash Attention"
+                  >
+                    {loadingModelId === selectedModelInfo.model_id
+                      ? "Loading into LM Studio..."
+                      : "Load in LM Studio (24k ctx)"}
+                  </button>
+                </div>
+              )}
+
+            {modelsError && (
+              <div style={{ fontSize: 12, color: "var(--warn)" }}>
+                Engine offline: start LM Studio or Unsloth Studio server ({modelsError}).
+              </div>
+            )}
+          </div>
+
+          {/* 3. Per-Project Agent Rules & Brief */}
+          <div ref={promptsSectionRef} className="settings-card">
             <div
               style={{
                 display: "flex",
@@ -283,7 +662,8 @@ export function SettingsModal({
             </div>
           </div>
 
-          <div className="section-label">Global Engine & Safety Settings</div>
+          <div ref={engineSectionRef} className="settings-card">
+            <div className="section-label">Global Engine &amp; Safety Settings</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label style={{ fontSize: 12 }}>
               <span className="section-label">LM Studio URL</span>
@@ -443,8 +823,9 @@ export function SettingsModal({
               </div>
             </div>
           )}
+          </div>
 
-          <div>
+          <div className="settings-card">
             <div className="section-label" style={{ marginBottom: 6 }}>
               Saved Permission Rules ({rules.length})
             </div>

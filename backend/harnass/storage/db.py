@@ -269,6 +269,30 @@ class SessionStore:
             rows = await cur.fetchall()
         return [self._row_to_session(r) for r in rows]
 
+    async def list_workspaces(self) -> list[str]:
+        """List distinct session workspace roots ordered by most recent activity."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT workspace_root, MAX(updated_at) AS last_used "
+            "FROM sessions GROUP BY workspace_root ORDER BY last_used DESC"
+        ) as cur:
+            rows = await cur.fetchall()
+        return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
+
+    async def delete_session(self, session_id: str) -> SessionInfo | None:
+        """Delete a session, cascading DB turns/steps/archives and cleaning FTS5."""
+        existing = await self.get_session(session_id)
+        if existing is None:
+            return None
+        conn = self._require_conn()
+        # Virtual FTS5 tables do not participate in ON DELETE CASCADE.
+        await conn.execute(
+            "DELETE FROM turns_fts WHERE session_id = ?", (session_id,)
+        )
+        await conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+        await conn.commit()
+        return existing
+
     async def update_session_settings(
         self,
         session_id: str,

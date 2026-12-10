@@ -300,40 +300,278 @@ select.input-line option,
   border-color: transparent;
 }
 
+.topbar-pill-btn {
+  cursor: pointer;
+  transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    color 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.topbar-pill-btn:hover {
+  border-color: var(--accent);
+  background: var(--bg-hover);
+  color: var(--text-primary);
+}
+
+.search-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.search-input-icon {
+  position: absolute;
+  left: 9px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-input {
+  padding-left: 28px;
+  padding-right: 26px;
+}
+
+.search-clear-btn {
+  position: absolute;
+  right: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  padding: 3px;
+  border-radius: 4px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.search-clear-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.empty-sidebar-note {
+  padding: 14px 10px;
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+}
+
 .session-list {
   flex: 1;
   overflow-y: auto;
   padding: 8px;
   display: flex;
   flex-direction: column;
+  gap: 8px;
+}
+
+/* Per-Workspace Groups */
+.ws-group {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ws-header {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 5px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.ws-header:hover {
+  background: var(--bg-hover);
+}
+
+.ws-header.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-hairline);
+}
+
+.ws-collapse-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 20px;
+  height: 22px;
+  padding: 0;
+  border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.ws-collapse-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.ws-select-btn {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 2px 4px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  text-align: left;
+  cursor: pointer;
+  color: var(--text-secondary);
+}
+
+.ws-header.active .ws-select-btn {
+  color: var(--text-primary);
+}
+
+.ws-folder-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.ws-header.active .ws-folder-icon {
+  color: var(--accent);
+}
+
+.ws-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.ws-count {
+  margin-left: auto;
+  font-size: 10.5px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--bg-canvas);
+  color: var(--text-muted);
+  border: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+
+.ws-add-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: color 120ms ease, background-color 120ms ease;
+}
+
+.ws-add-btn:hover {
+  color: var(--accent);
+  background: var(--accent-subtle);
+}
+
+.ws-session-list {
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
   gap: 2px;
 }
 
-.session-row {
-  width: 100%;
-  text-align: left;
-  padding: 8px 10px;
+.ws-empty-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.ws-empty-start-btn {
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 2px 5px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.ws-empty-start-btn:hover {
+  background: var(--accent-subtle);
+}
+
+.session-row-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 4px;
   border-radius: 6px;
   border: 1px solid transparent;
+  padding: 2px 4px 2px 2px;
+  transition: background-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    border-color 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.session-row-wrap:hover {
+  background: var(--bg-hover);
+}
+
+.session-row-wrap.active {
+  background: var(--bg-elevated);
+  border-color: var(--border-hairline);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+
+.session-row-wrap.confirming {
+  border-color: var(--err);
+  background: var(--err-subtle);
+}
+
+.session-row-main {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  padding: 5px 6px;
+  border: none;
   background: transparent;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
-.session-row:hover {
-  background: var(--bg-hover);
+.session-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
 }
 
-.session-row.active {
-  background: var(--bg-elevated);
-  border-color: var(--border-hairline);
+.session-row-icon {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.session-row-wrap.active .session-row-icon {
+  color: var(--accent);
 }
 
 .session-title {
-  font-size: 13px;
+  font-size: 12.5px;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -341,11 +579,77 @@ select.input-line option,
 }
 
 .session-sub {
-  font-size: 11px;
+  font-size: 10.5px;
+  padding-left: 17px;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.session-delete-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 120ms ease, color 120ms ease, background-color 120ms ease;
+}
+
+.session-row-wrap:hover .session-delete-btn,
+.session-row-wrap:focus-within .session-delete-btn,
+.session-row-wrap.active .session-delete-btn {
+  opacity: 0.78;
+}
+
+.session-delete-btn:hover,
+.session-delete-btn:focus-visible {
+  opacity: 1 !important;
+  color: var(--err);
+  background: var(--err-subtle);
+}
+
+.session-delete-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.session-confirm-yes {
+  border: none;
+  border-radius: 4px;
+  background: var(--err);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 500;
+  padding: 3px 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  cursor: pointer;
+}
+
+.session-confirm-no {
+  border: 1px solid var(--border-hairline);
+  border-radius: 4px;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
 }
 
 .sidebar-foot {
@@ -859,25 +1163,135 @@ select.input-line option,
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(20, 20, 18, 0.45);
+  background: rgba(16, 16, 14, 0.52);
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding-top: 72px;
+  padding-top: 56px;
   z-index: 50;
 }
 
 .modal-panel {
   width: min(680px, 92vw);
-  max-height: 82vh;
+  max-height: 84vh;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
-  box-shadow: var(--shadow-subtle);
+  border-radius: 11px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
   overflow: hidden;
-  animation: modalSlideIn 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: modalSlideIn 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.settings-modal-panel {
+  width: min(740px, 94vw);
+  max-height: 86vh;
+}
+
+.settings-nav-bar {
+  display: flex;
+  gap: 6px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--border-hairline);
+  background: var(--bg-surface);
+  overflow-x: auto;
+}
+
+.settings-nav-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.settings-nav-pill:hover {
+  border-color: var(--accent);
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.settings-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 9px;
+  background: var(--bg-surface);
+}
+
+.settings-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.ws-settings-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.ws-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.ws-settings-row.active {
+  border-color: var(--accent);
+}
+
+.ws-settings-select {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  cursor: pointer;
+}
+
+.ws-settings-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.ws-settings-path {
+  font-size: 11px;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .modal-head {
