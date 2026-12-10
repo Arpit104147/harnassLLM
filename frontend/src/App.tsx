@@ -60,6 +60,8 @@ import {
   ThoughtAccordion,
   type TimelineToolItem,
   ToolEventRow,
+  TurnActivityBar,
+  type TurnActivityStage,
 } from "./components/ToolEventRow";
 import {
   chatFsmReducer,
@@ -104,6 +106,10 @@ interface StreamingTurnState {
   notices: string[];
   startedAtMs: number;
   durationSec?: number;
+  statusStage: TurnActivityStage;
+  statusLabel: string;
+  statusStep?: number;
+  statusKvStatus?: string;
 }
 
 function buildDefaultTelemetry(
@@ -398,7 +404,15 @@ export function App() {
 
   useEffect(() => {
     scrollToBottomIfSticky();
-  }, [timeline, streamingTurn?.content, streamingTurn?.thinking, streamingTurn?.toolItems.length, permissionPrompt, scrollToBottomIfSticky]);
+  }, [
+    timeline,
+    streamingTurn?.content,
+    streamingTurn?.thinking,
+    streamingTurn?.toolItems.length,
+    streamingTurn?.statusLabel,
+    permissionPrompt,
+    scrollToBottomIfSticky,
+  ]);
 
   const refreshModels = useCallback(
     async (
@@ -772,14 +786,19 @@ export function App() {
       const userEntryId = `u_${Date.now()}`;
       setTimeline((prev) => [...prev, { kind: "user", id: userEntryId, text }]);
 
+      const targetModel = activeModelId || sess.active_model_id;
+      const modelShort = targetModel.split("/").pop() || targetModel || "model";
       const draftTurn: StreamingTurnState = {
         id: `a_${Date.now()}`,
-        modelId: activeModelId || sess.active_model_id,
+        modelId: targetModel,
         thinking: "",
         content: "",
         toolItems: [],
         notices: [],
         startedAtMs: performance.now(),
+        statusStage: "preparing",
+        statusLabel: `Sending prompt to ${modelShort}...`,
+        statusStep: 1,
       };
       setStreamingTurn(draftTurn);
 
@@ -822,11 +841,34 @@ export function App() {
 
       const handleEvent = (ev: SseEvent) => {
         switch (ev.type) {
+          case "status": {
+            if (ev.data.title && ev.data.title !== sess.title) {
+              const nextTitle = ev.data.title;
+              setActiveSession((prev) =>
+                prev && prev.id === sess.id ? { ...prev, title: nextTitle } : prev,
+              );
+              setSessions((prev) =>
+                prev.map((item) =>
+                  item.id === sess.id ? { ...item, title: nextTitle } : item,
+                ),
+              );
+            }
+            commitDraft((cur) => ({
+              ...cur,
+              statusStage: ev.data.stage || cur.statusStage,
+              statusLabel: ev.data.label || cur.statusLabel,
+              statusStep: ev.data.step ?? cur.statusStep,
+              statusKvStatus: ev.data.kv_status ?? cur.statusKvStatus,
+            }));
+            break;
+          }
           case "thinking_delta": {
             dispatchFsm({ type: "SSE_TOKEN" });
             commitDraft((cur) => ({
               ...cur,
               thinking: cur.thinking + (ev.data.delta || ""),
+              statusStage: cur.content ? cur.statusStage : "thinking",
+              statusLabel: cur.content ? cur.statusLabel : `Thinking (${modelShort})...`,
             }));
             break;
           }
@@ -838,6 +880,8 @@ export function App() {
                 cur.durationSec ??
                 (cur.thinking ? (performance.now() - cur.startedAtMs) / 1000 : undefined),
               content: cur.content + (ev.data.delta || ""),
+              statusStage: "responding",
+              statusLabel: `Generating response (${modelShort})...`,
             }));
             break;
           }
@@ -847,6 +891,8 @@ export function App() {
             commitDraft((cur) => ({
               ...cur,
               toolItems: [...cur.toolItems, { call }],
+              statusStage: "tools",
+              statusLabel: `Running ${call.name}...`,
             }));
             break;
           }
@@ -862,6 +908,11 @@ export function App() {
             };
             setPermissionPrompt(prompt);
             dispatchFsm({ type: "SSE_PERMISSION_REQUEST", prompt });
+            commitDraft((cur) => ({
+              ...cur,
+              statusStage: "approval",
+              statusLabel: `Waiting for approval (${ev.data.action})...`,
+            }));
             break;
           }
           case "tool_result": {
@@ -1725,6 +1776,13 @@ export function App() {
                     );
                   })}
                   {streamingTurn.content && <MarkdownCanvas content={streamingTurn.content} />}
+                  <TurnActivityBar
+                    stage={streamingTurn.statusStage}
+                    label={streamingTurn.statusLabel}
+                    startedAtMs={streamingTurn.startedAtMs}
+                    step={streamingTurn.statusStep}
+                    kvStatus={streamingTurn.statusKvStatus}
+                  />
                 </div>
               )}
 

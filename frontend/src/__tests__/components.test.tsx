@@ -4,7 +4,7 @@ import { Composer } from "../components/Composer";
 import { MarkdownCanvas } from "../components/MarkdownCanvas";
 import { SettingsModal } from "../components/Modals";
 import { Sidebar } from "../components/Sidebar";
-import { PermissionBar, ThoughtAccordion, ToolEventRow } from "../components/ToolEventRow";
+import { PermissionBar, ThoughtAccordion, ToolEventRow, TurnActivityBar } from "../components/ToolEventRow";
 
 describe("MarkdownCanvas & ThoughtAccordion", () => {
   it("renders markdown headings, paragraphs, inline code, and fenced code blocks", () => {
@@ -72,6 +72,22 @@ describe("ToolEventRow", () => {
 
     fireEvent.click(screen.getByText(/Edited src\/app\.py/));
     expect(screen.getByText(/snapshot=step_7/)).toBeInTheDocument();
+  });
+
+  it("renders live prompt processing activity indicator with KV and step metadata", () => {
+    render(
+      <TurnActivityBar
+        stage="prefill"
+        label="Processing prompt (~3,420 tok · KV Cold) · waiting for model"
+        startedAtMs={performance.now() - 4000}
+        step={1}
+        kvStatus="Cold"
+      />,
+    );
+    const bar = screen.getByRole("status", { name: "Model processing status" });
+    expect(bar).toHaveTextContent(/Processing prompt \(~3,420 tok/i);
+    expect(bar).toHaveTextContent("Step 1");
+    expect(bar).toHaveTextContent("KV Cold");
   });
 });
 

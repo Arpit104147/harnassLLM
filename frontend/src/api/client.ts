@@ -109,6 +109,18 @@ export async function pickWorkspaceViaDesktopDialog(): Promise<string | null> {
 }
 
 export type SseEvent =
+  | {
+      type: "status";
+      data: {
+        stage: "preparing" | "prefill" | "thinking" | "responding" | "tools" | "approval";
+        label: string;
+        step?: number;
+        prompt_tokens?: number;
+        kv_status?: string;
+        model_id?: string;
+        title?: string;
+      };
+    }
   | { type: "thinking_delta"; data: { delta: string } }
   | { type: "content_delta"; data: { delta: string } }
   | { type: "tool_call"; data: ToolCallEventData }

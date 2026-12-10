@@ -1,5 +1,5 @@
-import { memo, useState } from "react";
-import { ChevronDown, ChevronRight, RotateCcw, ShieldAlert } from "lucide-react";
+import { memo, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Loader2, RotateCcw, ShieldAlert } from "lucide-react";
 import type {
   ApprovalScope,
   SnapshotEntry,
@@ -13,6 +13,79 @@ export interface TimelineToolItem {
   call: ToolCallEventData;
   result?: ToolResultEventData;
 }
+
+export type TurnActivityStage =
+  | "preparing"
+  | "prefill"
+  | "thinking"
+  | "responding"
+  | "tools"
+  | "approval";
+
+function formatElapsedSec(sec: number): string {
+  const whole = Math.max(0, Math.floor(sec));
+  const mins = Math.floor(whole / 60);
+  const rem = whole % 60;
+  return mins > 0 ? `${mins}m ${String(rem).padStart(2, "0")}s` : `${whole}s`;
+}
+
+const ElapsedClock = memo(function ElapsedClock({
+  startedAtMs,
+}: {
+  startedAtMs: number;
+}) {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    setElapsedSec(Math.max(0, Math.floor((performance.now() - startedAtMs) / 1000)));
+    const timer = window.setInterval(() => {
+      setElapsedSec(Math.max(0, Math.floor((performance.now() - startedAtMs) / 1000)));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAtMs]);
+
+  return <span className="mono">{formatElapsedSec(elapsedSec)}</span>;
+});
+
+export const TurnActivityBar = memo(function TurnActivityBar({
+  stage,
+  label,
+  startedAtMs,
+  step,
+  kvStatus,
+}: {
+  stage: TurnActivityStage;
+  label: string;
+  startedAtMs: number;
+  step?: number;
+  kvStatus?: string;
+}) {
+  return (
+    <div
+      className={`activity-bar stage-${stage}`}
+      role="status"
+      aria-live="polite"
+      aria-label="Model processing status"
+    >
+      <div className="activity-bar-main">
+        <Loader2 size={14} className="activity-spin" aria-hidden="true" />
+        <span className="activity-label">{label}</span>
+        <div className="activity-meta">
+          {typeof step === "number" && step > 0 && (
+            <span className="pill mono">Step {step}</span>
+          )}
+          {kvStatus && <span className="pill mono">KV {kvStatus}</span>}
+          <span className="pill mono">
+            <ElapsedClock startedAtMs={startedAtMs} />
+          </span>
+        </div>
+      </div>
+      <div className="activity-sweep-track" aria-hidden="true">
+        <div className="activity-sweep-fill" />
+      </div>
+    </div>
+  );
+});
 
 function summarizeToolRow(call: ToolCallEventData, result?: ToolResultEventData): string {
   const args = call.arguments || {};

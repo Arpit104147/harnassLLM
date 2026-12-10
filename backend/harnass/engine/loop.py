@@ -241,6 +241,17 @@ class AgentLoop:
                     session.id, title=auto_title
                 )
 
+        yield StreamEvent(
+            type="status",
+            data={
+                "stage": "preparing",
+                "label": "Preparing context & skills...",
+                "step": 1,
+                "model_id": session.active_model_id,
+                "title": session.title,
+            },
+        )
+
         # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
         persisted_skill_note = injected_skill_note.strip()
         if not persisted_skill_note:
@@ -372,6 +383,23 @@ class AgentLoop:
             t_start = time.perf_counter()
             t_first_token: float | None = None
             approx_out_chars = 0
+
+            prefill_label = (
+                f"Processing prompt (~{assembled.estimated_tokens:,} tok · KV {kv_status}) · waiting for model"
+                if loop_idx == 1
+                else f"Analyzing tool output (step {loop_idx} · ~{assembled.estimated_tokens:,} tok · KV {kv_status})"
+            )
+            yield StreamEvent(
+                type="status",
+                data={
+                    "stage": "prefill",
+                    "label": prefill_label,
+                    "step": loop_idx,
+                    "prompt_tokens": assembled.estimated_tokens,
+                    "kv_status": kv_status,
+                    "model_id": session.active_model_id,
+                },
+            )
 
             try:
                 async for chunk in self.adapter.stream_chat(request, cancel_event):
@@ -552,6 +580,19 @@ class AgentLoop:
             # Emit parsed tool_calls and execute with parallel read / sequential write
             for tc in parsed.tool_calls:
                 yield StreamEvent(type="tool_call", data=tc.model_dump())
+
+            tool_names = ", ".join(tc.name for tc in parsed.tool_calls[:3])
+            if len(parsed.tool_calls) > 3:
+                tool_names += f" +{len(parsed.tool_calls) - 3}"
+            yield StreamEvent(
+                type="status",
+                data={
+                    "stage": "tools",
+                    "label": f"Executing {tool_names}...",
+                    "step": loop_idx,
+                    "model_id": session.active_model_id,
+                },
+            )
 
             results_by_id: dict[str, ToolExecutionResult] = {}
             read_batch = [tc for tc in parsed.tool_calls if tc.name in READ_ONLY_TOOLS]

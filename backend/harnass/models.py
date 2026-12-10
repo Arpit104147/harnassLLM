@@ -209,6 +209,7 @@ class StreamEvent(BaseModel):
     """Typed SSE event emitted by AgentLoop for CLI and UI consumers."""
 
     type: Literal[
+        "status",
         "thinking_delta",
         "content_delta",
         "tool_call",

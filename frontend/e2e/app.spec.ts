@@ -58,13 +58,15 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.getByText(/Thought for/i)).toBeVisible();
     await expect(page.getByText(/\d+\s+think tok/i).first()).toBeVisible();
 
-    // 3. Esc abort mid-stream restores IDLE/ABORTED composer cleanly
+    // 3. Esc abort mid-stream shows live processing status then restores IDLE/ABORTED composer cleanly
     await composer.fill("slow stream test");
     await composer.press("Enter");
     await expect(page.getByRole("button", { name: /^Stop$/ })).toBeVisible();
+    await expect(page.getByRole("status", { name: "Model processing status" })).toBeVisible();
     await expect(page.getByText(/chunk0/)).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByText(/Aborted by user/i)).toBeVisible();
+    await expect(page.getByRole("status", { name: "Model processing status" })).not.toBeVisible();
     await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
 
     // 4. Interactive Permission Gate + Diff Preview + Allow Once + Snapshot Restore

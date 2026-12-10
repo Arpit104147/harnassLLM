@@ -164,6 +164,8 @@ async def test_parallel_reads_sequential_writes_and_mistake_hook(tmp_path: Path)
         tele_events = [e for e in events if e.type == "telemetry"]
         assert tele_events[0].data["kv_cache_status"] == "Cold"
         assert tele_events[1].data["kv_cache_status"] == "Warm"
+        status_stages = [e.data["stage"] for e in events if e.type == "status"]
+        assert status_stages == ["preparing", "prefill", "tools", "prefill"]
     finally:
         await store.close()
 
