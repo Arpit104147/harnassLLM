@@ -66,23 +66,56 @@ fn find_python_runner() -> (String, Vec<String>) {
     ("harnassllm".into(), vec![])
 }
 
+fn resolve_default_workspace() -> Option<String> {
+    if let Ok(explicit) = std::env::var("HARNASS_WORKSPACE") {
+        let trimmed = explicit.trim();
+        if !trimmed.is_empty() {
+            return Some(trimmed.to_string());
+        }
+    }
+    if let Ok(cwd) = std::env::current_dir() {
+        // When launched via `npm --prefix frontend run tauri dev`, CWD is `frontend/` or `frontend/src-tauri/`.
+        if cwd.file_name().and_then(|n| n.to_str()) == Some("src-tauri") {
+            if let Some(repo) = cwd.parent().and_then(|p| p.parent()) {
+                if repo.join("backend").exists() {
+                    return Some(repo.to_string_lossy().to_string());
+                }
+            }
+        } else if cwd.file_name().and_then(|n| n.to_str()) == Some("frontend") {
+            if let Some(repo) = cwd.parent() {
+                if repo.join("backend").exists() {
+                    return Some(repo.to_string_lossy().to_string());
+                }
+            }
+        }
+        if cwd != std::path::Path::new("/") {
+            return Some(cwd.to_string_lossy().to_string());
+        }
+    }
+    std::env::var("HOME")
+        .ok()
+        .map(|h| h.trim().to_string())
+        .filter(|h| !h.is_empty())
+}
+
 fn spawn_sidecar() -> Result<SidecarState, String> {
     let token = Uuid::new_v4().to_string();
     let (bin, prefix_args) = find_python_runner();
     let mut cmd = Command::new(&bin);
-    cmd.args(prefix_args)
-        .args([
-            "serve",
-            "--host",
-            "127.0.0.1",
-            "--port",
-            "0",
-            "--auth-token",
-            &token,
-            "--print-ready-json",
-        ])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    cmd.args(prefix_args).args([
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--auth-token",
+        &token,
+        "--print-ready-json",
+    ]);
+    if let Some(ws) = resolve_default_workspace() {
+        cmd.args(["--workspace", &ws]);
+    }
+    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = cmd
         .spawn()

@@ -35,6 +35,15 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.locator(".topbar").getByText("Chat-Only")).toBeVisible();
     await page.getByRole("button", { name: /Chat-Only: ON/i }).click();
     await expect(page.locator(".topbar").getByText("Chat-Only")).not.toBeVisible();
+    await page.getByRole("button", { name: /Web: OFF/i }).click();
+    await expect(page.getByRole("button", { name: /Web: ON/i })).toBeVisible();
+    await page.getByRole("button", { name: /Web: ON/i }).click();
+    await page.getByRole("combobox", { name: /Terminal isolation mode/i }).selectOption("bypass");
+    await expect(page.getByRole("combobox", { name: /Terminal isolation mode/i })).toHaveValue("bypass");
+    await page.getByRole("combobox", { name: /Terminal isolation mode/i }).selectOption("advanced");
+
+    await page.getByRole("button", { name: /Explore this repo architecture/i }).click();
+    await expect(composer).toHaveValue("Explore this repo architecture");
 
     await composer.fill("@app");
     await expect(page.getByRole("button", { name: /@src\/app\.py/i })).toBeVisible();

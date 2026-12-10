@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
+  Check,
   FolderOpen,
   Moon,
   Plus,
@@ -59,10 +60,15 @@ export function Sidebar({
 }: SidebarProps) {
   const [search, setSearch] = useState("");
   const [wsDraft, setWsDraft] = useState(workspaceRoot);
+  const [wsBrowserHint, setWsBrowserHint] = useState(false);
+  const wsInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setWsDraft(workspaceRoot);
+    setWsBrowserHint(false);
   }, [workspaceRoot]);
+
+  const wsDirty = wsDraft.trim().length > 0 && wsDraft.trim() !== workspaceRoot;
 
   const filteredSessions = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -119,8 +125,16 @@ export function Sidebar({
           <button
             type="button"
             className="icon-btn"
-            onClick={onPickFolderDesktop}
-            title="Choose folder"
+            onClick={() => {
+              if (typeof window !== "undefined" && window.__TAURI_INTERNALS__) {
+                onPickFolderDesktop();
+              } else {
+                wsInputRef.current?.focus();
+                wsInputRef.current?.select();
+                setWsBrowserHint(true);
+              }
+            }}
+            title="Choose workspace folder"
           >
             <FolderOpen size={12} />
             Open
@@ -129,19 +143,40 @@ export function Sidebar({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            setWsBrowserHint(false);
             onChangeWorkspace(wsDraft.trim() || workspaceRoot);
           }}
           style={{ display: "flex", gap: 4 }}
         >
           <input
+            ref={wsInputRef}
             type="text"
             className="input-line mono"
             style={{ fontSize: 11.5 }}
             value={wsDraft}
-            onChange={(e) => setWsDraft(e.target.value)}
+            title={workspaceRoot}
+            onChange={(e) => {
+              setWsDraft(e.target.value);
+              if (wsBrowserHint) setWsBrowserHint(false);
+            }}
             aria-label="Workspace path"
           />
+          {wsDirty && (
+            <button
+              type="submit"
+              className="icon-btn primary"
+              title="Apply workspace path"
+              aria-label="Apply workspace path"
+            >
+              <Check size={12} />
+            </button>
+          )}
         </form>
+        {wsBrowserHint && (
+          <div style={{ fontSize: 11, color: "var(--text-muted)" }}>
+            Type folder path &amp; press Enter (native picker runs in Tauri desktop app).
+          </div>
+        )}
       </div>
 
       {/* Provider & 5-Model Switcher */}

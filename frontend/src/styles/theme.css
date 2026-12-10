@@ -4,6 +4,7 @@
 
 :root,
 [data-theme="light"] {
+  color-scheme: light;
   --bg-canvas: #faf9f6;
   --bg-surface: #f2f0ea;
   --bg-elevated: #ffffff;
@@ -31,6 +32,7 @@
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-canvas: #161614;
   --bg-surface: #1c1c1a;
   --bg-elevated: #22221f;
@@ -59,6 +61,22 @@
 
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
 }
 
 html,
@@ -194,13 +212,45 @@ select {
   padding: 6px 9px;
   border: 1px solid var(--border-hairline);
   border-radius: 6px;
-  background: var(--bg-elevated);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
   font-size: 12.5px;
   outline: none;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 
 .input-line:focus {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
+}
+
+select.input-line,
+.select-pill {
+  appearance: none;
+  -webkit-appearance: none;
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  padding-right: 26px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%235c5851' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  cursor: pointer;
+}
+
+[data-theme="dark"] select.input-line,
+[data-theme="dark"] .select-pill {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23a8a49c' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+}
+
+select.input-line:hover:not(:disabled),
+.select-pill:hover:not(:disabled) {
+  border-color: var(--border-strong);
+}
+
+select.input-line option,
+.select-pill option {
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
 }
 
 .model-meta-row {
@@ -267,6 +317,7 @@ select {
   display: flex;
   flex-direction: column;
   gap: 2px;
+  transition: background-color 140ms ease, border-color 140ms ease;
 }
 
 .session-row:hover {
@@ -315,9 +366,10 @@ select {
   padding: 10px 18px;
   border-bottom: 1px solid var(--border-hairline);
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px 12px;
   background: var(--bg-canvas);
 }
 
@@ -547,14 +599,16 @@ select {
   margin: 0 auto;
   position: relative;
   border: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 12px;
   background: var(--bg-elevated);
   padding: 10px 12px;
   box-shadow: var(--shadow-subtle);
+  transition: border-color 150ms ease, box-shadow 150ms ease;
 }
 
 .composer-inner:focus-within {
   border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
 .composer-textarea {
@@ -571,12 +625,19 @@ select {
 
 .composer-controls {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
+  flex-direction: column;
+  gap: 6px;
   padding-top: 8px;
   border-top: 1px solid var(--border-hairline);
   margin-top: 6px;
+}
+
+.composer-meta-row,
+.composer-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -588,12 +649,13 @@ select {
 }
 
 .select-pill {
-  padding: 4px 8px;
+  padding: 4px 26px 4px 9px;
   border-radius: 6px;
   border: 1px solid var(--border-hairline);
-  background: var(--bg-surface);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
   font-size: 12px;
-  cursor: pointer;
+  transition: border-color 140ms ease, background-color 140ms ease, opacity 140ms ease;
 }
 
 .reasoning-slider-wrap {
@@ -607,10 +669,40 @@ select {
 }
 
 .reasoning-slider {
-  width: 92px;
-  accent-color: var(--accent);
+  -webkit-appearance: none;
+  appearance: none;
+  width: 84px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  outline: none;
   cursor: pointer;
   margin: 0;
+}
+
+.reasoning-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elevated);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+.reasoning-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.12);
+}
+
+.reasoning-slider::-moz-range-thumb {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--accent);
+  border: 2px solid var(--bg-elevated);
+  cursor: pointer;
 }
 
 .reasoning-ticks {
@@ -622,17 +714,68 @@ select {
 .reasoning-tick-btn {
   border: none;
   background: transparent;
-  padding: 1px 4px;
+  padding: 1px 5px;
   border-radius: 4px;
   font-size: 10.5px;
   color: var(--text-muted);
   cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.reasoning-tick-btn:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .reasoning-tick-btn.active {
   background: var(--accent-subtle);
   color: var(--accent);
   font-weight: 600;
+}
+
+.welcome-card {
+  padding: 24px 22px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.starter-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 4px;
+}
+
+.starter-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border-hairline);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  cursor: pointer;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.starter-chip:hover {
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  border-color: var(--accent);
+}
+
+@keyframes modalSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 .popover-menu {
@@ -723,7 +866,7 @@ select {
 
 .modal-panel {
   width: min(680px, 92vw);
-  max-height: 80vh;
+  max-height: 82vh;
   display: flex;
   flex-direction: column;
   background: var(--bg-elevated);
@@ -731,6 +874,7 @@ select {
   border-radius: 10px;
   box-shadow: var(--shadow-subtle);
   overflow: hidden;
+  animation: modalSlideIn 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .modal-head {

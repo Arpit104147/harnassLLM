@@ -284,8 +284,12 @@ export function ContextDrawer({
     null,
   );
   const [handoffTarget, setHandoffTarget] = useState(
-    session?.active_model_id || "",
+    session?.active_model_id || modelOptions[0] || "",
   );
+
+  useEffect(() => {
+    setHandoffTarget(session?.active_model_id || modelOptions[0] || "");
+  }, [session?.active_model_id, modelOptions]);
 
   if (!open) return null;
 

@@ -28,6 +28,7 @@ interface ComposerProps {
   chatOnly?: boolean;
   terminalMode: TerminalMode;
   skills: SkillDocument[];
+  externalDraft?: { id: number; text: string } | null;
   onFetchWorkspaceFiles: (q: string) => Promise<string[]>;
   onChangeReasoningLevel: (level: string) => void;
   onTogglePreserveThinking: () => void;
@@ -54,6 +55,7 @@ export function Composer({
   chatOnly = false,
   terminalMode,
   skills,
+  externalDraft = null,
   onFetchWorkspaceFiles,
   onChangeReasoningLevel,
   onTogglePreserveThinking,
@@ -82,6 +84,14 @@ export function Composer({
         item.cmd.startsWith(text.trim().toLowerCase()),
       )
     : [];
+
+  useEffect(() => {
+    if (!externalDraft) return;
+    setText(externalDraft.text);
+    setFileSuggestions([]);
+    setAtTokenRange(null);
+    taRef.current?.focus();
+  }, [externalDraft]);
 
   useEffect(() => {
     const el = taRef.current;
@@ -223,24 +233,30 @@ export function Composer({
         />
 
         <div className="composer-controls">
-          <div className="control-group">
-            {(() => {
-              const caps = getModelCapabilities(activeModelId, activeModelInfo);
-              const levels = caps.reasoningLevels;
-              const effectiveLevel = resolveEffectiveReasoningLevel(
-                levels,
-                reasoningLevel,
-                reasoningMode,
-                caps.defaultReasoningLevel,
-              );
-              const levelIdx = Math.max(0, levels.indexOf(effectiveLevel));
-              const thinkingOn = effectiveLevel !== "off";
+          {(() => {
+            const caps = getModelCapabilities(activeModelId, activeModelInfo);
+            const levels = caps.reasoningLevels;
+            const effectiveLevel = resolveEffectiveReasoningLevel(
+              levels,
+              reasoningLevel,
+              reasoningMode,
+              caps.defaultReasoningLevel,
+            );
+            const levelIdx = Math.max(0, levels.indexOf(effectiveLevel));
+            const thinkingOn = effectiveLevel !== "off";
 
-              return (
-                <>
+            return (
+              <div className="composer-meta-row">
+                <div className="control-group">
                   {caps.reasoningUiMode === "slider" ? (
-                    <div className="reasoning-slider-wrap" title={`Reasoning level (${levels.join(" → ")})`}>
-                      <span className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                    <div
+                      className="reasoning-slider-wrap"
+                      title={`Reasoning level (${levels.join(" → ")})`}
+                    >
+                      <span
+                        className="mono"
+                        style={{ fontSize: 11.5, color: "var(--text-secondary)" }}
+                      >
                         Effort
                       </span>
                       <input
@@ -256,7 +272,11 @@ export function Composer({
                           onChangeReasoningLevel(lvl);
                         }}
                       />
-                      <div className="reasoning-ticks" role="group" aria-label="Reasoning level steps">
+                      <div
+                        className="reasoning-ticks"
+                        role="group"
+                        aria-label="Reasoning level steps"
+                      >
                         {levels.map((lvl) => (
                           <button
                             key={lvl}
@@ -293,91 +313,99 @@ export function Composer({
                       Preserve: {preserveThinking ? "ON" : "OFF"}
                     </button>
                   )}
-                </>
-              );
-            })()}
+                </div>
 
-            <button
-              type="button"
-              className={`icon-btn ${chatOnly ? "primary" : ""}`}
-              onClick={() => onToggleChatOnly?.()}
-              aria-pressed={chatOnly}
-              title="Toggle Chat-Only mode (minimal system prompt, workspace/terminal tools disabled)"
-            >
-              Chat-Only: {chatOnly ? "ON" : "OFF"}
-            </button>
+                {!chatOnly ? (
+                  <span
+                    className="mono"
+                    style={{ fontSize: 11, color: "var(--text-muted)" }}
+                    title={`${skills.length} editable .md skills available`}
+                  >
+                    {skills.length} skills
+                  </span>
+                ) : (
+                  <span className="mono" style={{ fontSize: 11, color: "var(--ok)" }}>
+                    tools paused
+                  </span>
+                )}
+              </div>
+            );
+          })()}
 
-            <button
-              type="button"
-              className={`icon-btn ${webEnabled ? "primary" : ""}`}
-              onClick={onToggleWeb}
-              aria-pressed={webEnabled}
-              title="Toggle offline vs live ddgs + trafilatura Web Search"
-            >
-              Web: {webEnabled ? "ON" : "OFF"}
-            </button>
-
-            <select
-              className="select-pill"
-              value={terminalMode}
-              disabled={chatOnly}
-              style={chatOnly ? { opacity: 0.45 } : undefined}
-              onChange={(e) => onChangeTerminalMode(e.target.value as TerminalMode)}
-              aria-label="Terminal isolation mode"
-              title={
-                chatOnly
-                  ? "Terminal disabled in Chat-Only mode"
-                  : "3-Mode Terminal Policy (Basic / Advanced / Bypass)"
-              }
-            >
-              <option value="basic">Term: Basic</option>
-              <option value="advanced">Term: Advanced</option>
-              <option value="bypass">Term: Bypass</option>
-            </select>
-
-            {!chatOnly && (
-              <span
-                className="mono"
-                style={{ fontSize: 11, color: "var(--text-muted)" }}
-                title={`${skills.length} editable .md skills available`}
+          <div className="composer-action-row">
+            <div className="control-group">
+              <button
+                type="button"
+                className={`icon-btn ${chatOnly ? "primary" : ""}`}
+                onClick={() => onToggleChatOnly?.()}
+                aria-pressed={chatOnly}
+                title="Toggle Chat-Only mode (minimal system prompt, workspace/terminal tools disabled)"
               >
-                {skills.length} skills
-              </span>
-            )}
-          </div>
+                Chat-Only: {chatOnly ? "ON" : "OFF"}
+              </button>
 
-          <div className="control-group">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={onOpenPalette}
-              title="Command Palette (Ctrl+K)"
-            >
-              <Command size={12} />
-              Ctrl+K
-            </button>
+              <button
+                type="button"
+                className={`icon-btn ${webEnabled ? "primary" : ""}`}
+                onClick={onToggleWeb}
+                aria-pressed={webEnabled}
+                title="Toggle offline vs live ddgs + trafilatura Web Search"
+              >
+                Web: {webEnabled ? "ON" : "OFF"}
+              </button>
 
-            {activeTurn ? (
+              <select
+                className="select-pill"
+                value={terminalMode}
+                disabled={chatOnly}
+                style={chatOnly ? { opacity: 0.45 } : undefined}
+                onChange={(e) => onChangeTerminalMode(e.target.value as TerminalMode)}
+                aria-label="Terminal isolation mode"
+                title={
+                  chatOnly
+                    ? "Terminal disabled in Chat-Only mode"
+                    : "3-Mode Terminal Policy (Basic / Advanced / Bypass)"
+                }
+              >
+                <option value="basic">Term: Basic</option>
+                <option value="advanced">Term: Advanced</option>
+                <option value="bypass">Term: Bypass</option>
+              </select>
+            </div>
+
+            <div className="control-group">
               <button
                 type="button"
                 className="icon-btn"
-                style={{ color: "var(--err)", borderColor: "var(--err)" }}
-                onClick={onStopStream}
+                onClick={onOpenPalette}
+                title="Command Palette (Ctrl+K)"
               >
-                <Square size={12} />
-                Stop
+                <Command size={12} />
+                Ctrl+K
               </button>
-            ) : (
-              <button
-                type="button"
-                className="icon-btn primary"
-                disabled={!canSend}
-                onClick={submitPrompt}
-              >
-                <CornerDownLeft size={12} />
-                Send
-              </button>
-            )}
+
+              {activeTurn ? (
+                <button
+                  type="button"
+                  className="icon-btn"
+                  style={{ color: "var(--err)", borderColor: "var(--err)" }}
+                  onClick={onStopStream}
+                >
+                  <Square size={12} />
+                  Stop
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="icon-btn primary"
+                  disabled={!canSend}
+                  onClick={submitPrompt}
+                >
+                  <CornerDownLeft size={12} />
+                  Send
+                </button>
+              )}
+            </div>
           </div>
         </div>
       </div>

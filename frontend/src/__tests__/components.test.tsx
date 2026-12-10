@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { Composer } from "../components/Composer";
 import { MarkdownCanvas } from "../components/MarkdownCanvas";
 import { SettingsModal } from "../components/Modals";
+import { Sidebar } from "../components/Sidebar";
 import { PermissionBar, ThoughtAccordion, ToolEventRow } from "../components/ToolEventRow";
 
 describe("MarkdownCanvas & ThoughtAccordion", () => {
@@ -255,5 +256,72 @@ describe("SettingsModal per-project prompts", () => {
       project_rules: "Never edit db/migrations/.",
       project_brief: "Billing service.",
     });
+  });
+});
+
+describe("Sidebar workspace picker and Composer starter draft", () => {
+  it("shows Apply button on modified workspace path and hints Open in browser mode", () => {
+    const onChangeWorkspace = vi.fn();
+    render(
+      <Sidebar
+        workspaceRoot="/tmp/proj-one"
+        onChangeWorkspace={onChangeWorkspace}
+        onPickFolderDesktop={vi.fn()}
+        provider="lmstudio"
+        onChangeProvider={vi.fn()}
+        models={[]}
+        modelsError={null}
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        onSelectModel={vi.fn()}
+        onRefreshModels={vi.fn()}
+        sessions={[]}
+        activeSessionId={null}
+        onSelectSession={vi.fn()}
+        onNewSession={vi.fn()}
+        onOpenSkills={vi.fn()}
+        onOpenSettings={vi.fn()}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />,
+    );
+
+    const wsInput = screen.getByLabelText("Workspace path") as HTMLInputElement;
+    expect(screen.queryByRole("button", { name: /Apply workspace path/i })).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Open/i }));
+    expect(screen.getByText(/Type folder path & press Enter/i)).toBeInTheDocument();
+
+    fireEvent.change(wsInput, { target: { value: "/tmp/proj-two" } });
+    const applyBtn = screen.getByRole("button", { name: /Apply workspace path/i });
+    fireEvent.click(applyBtn);
+    expect(onChangeWorkspace).toHaveBeenCalledWith("/tmp/proj-two");
+  });
+
+  it("populates Composer text when externalDraft updates", () => {
+    render(
+      <Composer
+        phase="IDLE"
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        activeModelInfo={null}
+        reasoningMode="fast"
+        reasoningLevel="off"
+        preserveThinking={false}
+        webEnabled={false}
+        terminalMode="advanced"
+        skills={[]}
+        externalDraft={{ id: 1, text: "Run pytest cleanly" }}
+        onFetchWorkspaceFiles={async () => []}
+        onChangeReasoningLevel={vi.fn()}
+        onTogglePreserveThinking={vi.fn()}
+        onToggleWeb={vi.fn()}
+        onChangeTerminalMode={vi.fn()}
+        onSendMessage={vi.fn()}
+        onSlashAction={vi.fn()}
+        onStopStream={vi.fn()}
+        onOpenPalette={vi.fn()}
+      />,
+    );
+    const box = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
+    expect(box.value).toBe("Run pytest cleanly");
   });
 });

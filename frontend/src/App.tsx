@@ -285,6 +285,9 @@ export function App() {
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<string>("");
   const [draftPreserveThinking, setDraftPreserveThinking] = useState<boolean>(false);
   const [draftChatOnly, setDraftChatOnly] = useState<boolean>(false);
+  const [draftWebEnabled, setDraftWebEnabled] = useState<boolean>(false);
+  const [draftTerminalMode, setDraftTerminalMode] = useState<TerminalMode>("advanced");
+  const [externalDraft, setExternalDraft] = useState<{ id: number; text: string } | null>(null);
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
@@ -357,6 +360,8 @@ export function App() {
       setDraftReasoningLevel(sess.reasoning_level || "");
       setDraftPreserveThinking(Boolean(sess.preserve_thinking));
       setDraftChatOnly(Boolean(sess.chat_only));
+      setDraftWebEnabled(Boolean(sess.web_enabled));
+      setDraftTerminalMode(sess.terminal_mode ?? "advanced");
       setBannerError(null);
       setStreamingTurn(null);
       setPermissionPrompt(null);
@@ -420,9 +425,11 @@ export function App() {
         ]);
         if (cancelled) return;
 
+        const savedWs = window.localStorage.getItem("harnass_workspace") || "";
+        const sanitizedSavedWs = savedWs.endsWith("/frontend") ? "" : savedWs;
         let resolvedWorkspace =
           loadedSessions[0]?.workspace_root ||
-          window.localStorage.getItem("harnass_workspace") ||
+          sanitizedSavedWs ||
           "";
         if (!resolvedWorkspace) {
           const wsInfo = await c.listWorkspaceFiles(undefined, "");
@@ -437,6 +444,7 @@ export function App() {
         if (cancelled) return;
 
         setSettings(loadedSettings);
+        setDraftTerminalMode(loadedSettings.terminal_mode ?? "advanced");
         setProjectPrompts(loadedProjectPrompts);
         setRules(loadedRules);
         setSessions(loadedSessions);
@@ -470,35 +478,40 @@ export function App() {
   const handleCreateSession = useCallback(
     async (overrideWorkspace?: string): Promise<SessionInfo | null> => {
       if (!client) return null;
-      const ws = overrideWorkspace || workspaceRoot || ".";
-      const modelId = activeModelId || models[0]?.model_id || "local-model";
-      const created = await client.createSession({
-        workspace_root: ws,
-        title: "New Session",
-        provider,
-        active_model_id: modelId,
-        web_enabled: activeSession?.web_enabled ?? false,
-        chat_only: activeSession?.chat_only ?? draftChatOnly,
-        terminal_mode: settings?.terminal_mode ?? "advanced",
-        reasoning_mode:
-          draftReasoningLevel && !["off", "none", "low"].includes(draftReasoningLevel)
-            ? "think"
-            : "fast",
-        reasoning_level: draftReasoningLevel,
-        preserve_thinking: draftPreserveThinking,
-        rollover_mode: settings?.rollover_mode ?? "auto",
-      });
-      await refreshSessionsList(client);
-      await loadSessionDetails(client, created);
-      const [updatedSkills, updatedPrompts] = await Promise.all([
-        client.listSkills(ws),
-        client.getProjectPrompts(ws).catch(() => null),
-      ]);
-      setSkills(updatedSkills);
-      if (updatedPrompts) setProjectPrompts(updatedPrompts);
-      return created;
+      try {
+        const ws = overrideWorkspace || workspaceRoot || ".";
+        const modelId = activeModelId || models[0]?.model_id || "local-model";
+        const created = await client.createSession({
+          workspace_root: ws,
+          title: "New Session",
+          provider,
+          active_model_id: modelId,
+          web_enabled: activeSession?.web_enabled ?? draftWebEnabled,
+          chat_only: activeSession?.chat_only ?? draftChatOnly,
+          terminal_mode: activeSession?.terminal_mode ?? draftTerminalMode,
+          reasoning_mode:
+            draftReasoningLevel && !["off", "none", "low"].includes(draftReasoningLevel)
+              ? "think"
+              : "fast",
+          reasoning_level: draftReasoningLevel,
+          preserve_thinking: draftPreserveThinking,
+          rollover_mode: settings?.rollover_mode ?? "auto",
+        });
+        await refreshSessionsList(client);
+        await loadSessionDetails(client, created);
+        const [updatedSkills, updatedPrompts] = await Promise.all([
+          client.listSkills(ws),
+          client.getProjectPrompts(ws).catch(() => null),
+        ]);
+        setSkills(updatedSkills);
+        if (updatedPrompts) setProjectPrompts(updatedPrompts);
+        return created;
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+        return null;
+      }
     },
-    [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, activeSession?.chat_only, draftReasoningLevel, draftPreserveThinking, draftChatOnly, settings, refreshSessionsList, loadSessionDetails],
+    [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, activeSession?.chat_only, activeSession?.terminal_mode, draftWebEnabled, draftTerminalMode, draftReasoningLevel, draftPreserveThinking, draftChatOnly, settings, refreshSessionsList, loadSessionDetails],
   );
 
   const ensureSession = useCallback(async (): Promise<SessionInfo | null> => {
@@ -885,25 +898,37 @@ export function App() {
       if (patch.chat_only !== undefined) {
         setDraftChatOnly(patch.chat_only);
       }
+      if (patch.web_enabled !== undefined) {
+        setDraftWebEnabled(patch.web_enabled);
+      }
+      if (patch.terminal_mode !== undefined) {
+        setDraftTerminalMode(patch.terminal_mode);
+      }
       if (!client) return;
       const sess = activeSession;
       if (!sess) return;
       const prevModel = sess.active_model_id;
-      const updated = await client.updateSession(sess.id, patch);
-      setActiveSession(updated);
-      setDraftReasoningLevel(updated.reasoning_level || "");
-      setDraftPreserveThinking(Boolean(updated.preserve_thinking));
-      setDraftChatOnly(Boolean(updated.chat_only));
-      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
-      if (patch.active_model_id && patch.active_model_id !== prevModel) {
-        setTimeline((prev) => [
-          ...prev,
-          {
-            kind: "divider",
-            id: `model_${Date.now()}`,
-            text: `Model switched: ${prevModel} -> ${patch.active_model_id} (KV warm handoff active)`,
-          },
-        ]);
+      try {
+        const updated = await client.updateSession(sess.id, patch);
+        setActiveSession(updated);
+        setDraftReasoningLevel(updated.reasoning_level || "");
+        setDraftPreserveThinking(Boolean(updated.preserve_thinking));
+        setDraftChatOnly(Boolean(updated.chat_only));
+        setDraftWebEnabled(Boolean(updated.web_enabled));
+        setDraftTerminalMode(updated.terminal_mode ?? "advanced");
+        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        if (patch.active_model_id && patch.active_model_id !== prevModel) {
+          setTimeline((prev) => [
+            ...prev,
+            {
+              kind: "divider",
+              id: `model_${Date.now()}`,
+              text: `Model switched: ${prevModel} -> ${patch.active_model_id} (KV warm handoff active)`,
+            },
+          ]);
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
     [client, activeSession],
@@ -1026,7 +1051,7 @@ export function App() {
           await handleCompress();
           break;
         case "/web": {
-          const next = !(activeSession?.web_enabled ?? false);
+          const next = !(activeSession?.web_enabled ?? draftWebEnabled);
           await handleUpdateSessionField({ web_enabled: next });
           break;
         }
@@ -1073,6 +1098,7 @@ export function App() {
       handleCompress,
       activeSession?.web_enabled,
       activeSession?.chat_only,
+      draftWebEnabled,
       draftChatOnly,
       handleUpdateSessionField,
       ensureSession,
@@ -1103,7 +1129,7 @@ export function App() {
       },
       {
         id: "toggle_web",
-        label: `Toggle Web Search (${activeSession?.web_enabled ? "ON -> OFF" : "OFF -> ON"})`,
+        label: `Toggle Web Search (${(activeSession?.web_enabled ?? draftWebEnabled) ? "ON -> OFF" : "OFF -> ON"})`,
         hint: "/web",
         run: () => void handleSlashAction("/web", ""),
       },
@@ -1162,6 +1188,7 @@ export function App() {
       handleCompress,
       activeSession?.web_enabled,
       activeSession?.chat_only,
+      draftWebEnabled,
       draftChatOnly,
       handleSlashAction,
       openInspectorTab,
@@ -1401,15 +1428,8 @@ export function App() {
           <ErrorBoundary title="Conversation Timeline">
             <div className="chat-column">
               {timeline.length === 0 && !streamingTurn && (
-                <div
-                  style={{
-                    padding: "28px 20px",
-                    border: "1px solid var(--border-hairline)",
-                    borderRadius: 10,
-                    background: "var(--bg-surface)",
-                  }}
-                >
-                  <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>
+                <div className="welcome-card">
+                  <div style={{ fontWeight: 600, fontSize: 15 }}>
                     {(activeSession?.chat_only ?? draftChatOnly)
                       ? "Ready for lean conversational chat"
                       : "Ready for local 26B–36B MoE coding"}
@@ -1428,6 +1448,31 @@ export function App() {
                         <code className="mono">Ctrl+K</code> for commands.
                       </>
                     )}
+                  </div>
+                  <div className="starter-chips">
+                    {((activeSession?.chat_only ?? draftChatOnly)
+                      ? [
+                          "Explain this concept simply",
+                          "Help me brainstorm options",
+                          "Draft a concise email",
+                        ]
+                      : [
+                          "Explore this repo architecture",
+                          "/plan Fix failing tests safely",
+                          "Run existing tests via exec_cmd",
+                        ]
+                    ).map((promptText) => (
+                      <button
+                        key={promptText}
+                        type="button"
+                        className="starter-chip"
+                        onClick={() =>
+                          setExternalDraft({ id: Date.now(), text: promptText })
+                        }
+                      >
+                        {promptText}
+                      </button>
+                    ))}
                   </div>
                 </div>
               )}
@@ -1488,10 +1533,11 @@ export function App() {
           reasoningMode={activeSession?.reasoning_mode ?? "fast"}
           reasoningLevel={activeSession?.reasoning_level ?? draftReasoningLevel}
           preserveThinking={activeSession?.preserve_thinking ?? draftPreserveThinking}
-          webEnabled={activeSession?.web_enabled ?? false}
+          webEnabled={activeSession?.web_enabled ?? draftWebEnabled}
           chatOnly={activeSession?.chat_only ?? draftChatOnly}
-          terminalMode={activeSession?.terminal_mode ?? "advanced"}
+          terminalMode={activeSession?.terminal_mode ?? draftTerminalMode}
           skills={skills}
+          externalDraft={externalDraft}
           onFetchWorkspaceFiles={async (q) => {
             if (!client) return [];
             const res = await client.listWorkspaceFiles(
@@ -1513,7 +1559,7 @@ export function App() {
           }}
           onToggleWeb={() => {
             void handleUpdateSessionField({
-              web_enabled: !(activeSession?.web_enabled ?? false),
+              web_enabled: !(activeSession?.web_enabled ?? draftWebEnabled),
             });
           }}
           onToggleChatOnly={() => {
