@@ -151,6 +151,7 @@ def create_app(
     bundle = build_phase2_bundle(
         cfg,
         layout,
+        store=store,
         approval_callback=_http_approval_callback,
         auto_allow_workspace_edits=auto_allow_workspace_edits,
     )

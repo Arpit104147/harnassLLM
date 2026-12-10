@@ -37,6 +37,7 @@ class Phase2ToolBundle:
     config: HarnessConfig
     permissions: PermissionManager
     graph_manager: GraphManager
+    store: SessionStore | None = None
     _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
 
     async def initialize(self) -> None:
@@ -61,6 +62,7 @@ class Phase2ToolBundle:
             config=self.config,
             permissions=self.permissions,
             snapshots=snapshots,
+            store=self.store,
         )
         pty_runner = PtyTerminalRunner(
             config=self.config,
@@ -87,6 +89,7 @@ def build_phase2_bundle(
     config: HarnessConfig,
     layout: WorkspaceLayout,
     *,
+    store: SessionStore | None = None,
     approval_callback: ApprovalCallback | None = None,
     auto_allow_workspace_reads: bool = True,
     auto_allow_workspace_edits: bool = False,
@@ -103,6 +106,7 @@ def build_phase2_bundle(
         config=config,
         permissions=permissions,
         graph_manager=graph_manager,
+        store=store,
     )
     bundle.for_workspace(layout.workspace_root)
     return bundle
@@ -118,6 +122,11 @@ def attach_phase2_tools(
     on_terminal_output: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
     """Register all Phase 2 & Phase 3 workspace tools cleanly on an AgentLoop."""
+    if bundle.store is None:
+        bundle.store = store
+        for ws_tools in bundle._by_workspace.values():
+            ws_tools.fs_tools.store = store
+
     get_session: Callable[[], SessionInfo] = (
         session_or_getter
         if callable(session_or_getter)

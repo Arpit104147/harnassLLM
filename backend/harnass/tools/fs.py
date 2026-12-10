@@ -21,6 +21,7 @@ from typing import Any
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
+from harnass.storage.db import SessionStore
 from harnass.tools.snapshots import SnapshotManager
 
 
@@ -76,6 +77,12 @@ def _is_binary_bytes(sample: bytes) -> bool:
     return b"\x00" in sample[:8192]
 
 
+def _is_archive_path(abs_path: Path) -> bool:
+    """Return True if path resides inside `.harness/sessions/<id>/archive`."""
+    s = str(abs_path)
+    return f"{os.sep}.harness{os.sep}sessions{os.sep}" in s and "archive" in abs_path.parts
+
+
 def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
     """Run <50ms deterministic pre-commit AST/syntax check before writing to disk."""
     suffix = abs_path.suffix.lower()
@@ -120,10 +127,12 @@ class FileSystemTools:
         config: HarnessConfig,
         permissions: PermissionManager,
         snapshots: SnapshotManager,
+        store: SessionStore | None = None,
     ) -> None:
         self.config = config
         self.permissions = permissions
         self.snapshots = snapshots
+        self.store = store
         # session_id -> {resolved_path: ReadRecord}
         self._read_state: dict[str, dict[Path, ReadRecord]] = {}
         # session_id -> next step counter for local edit snapshots when called standalone
@@ -234,7 +243,12 @@ class FileSystemTools:
         start = int(tc.arguments.get("start_line") or 1)
         start = max(1, min(start, total))
         req_end = tc.arguments.get("end_line")
-        cap = self.config.fs_read_line_cap
+        is_archive = _is_archive_path(abs_path)
+        cap = (
+            self.config.recall_line_cap
+            if is_archive
+            else self.config.fs_read_line_cap
+        )
         if req_end is None:
             end = min(total, start + cap - 1)
         else:
@@ -245,7 +259,8 @@ class FileSystemTools:
         self._record_file_state(session.id, abs_path, text, seen)
 
         formatted = [format_hashline(i, lines[i - 1]) for i in range(start, end + 1)]
-        header = f"# {abs_path} (lines {start}-{end} of {total})"
+        tag = f" [archive recall cap={cap}L]" if is_archive else ""
+        header = f"# {abs_path} (lines {start}-{end} of {total}){tag}"
         footer = (
             f"\n[More lines available: pass start_line={end + 1}]"
             if end < total
@@ -550,9 +565,38 @@ class FileSystemTools:
                 error=f"Search path not found: `{search_root}`.",
             )
 
-        # Archive path detection (transparently works with chunk_*.md files)
-        archive_marker = f"{os.sep}.harness{os.sep}sessions{os.sep}"
-        is_archive_search = archive_marker in str(search_root) and "archive" in str(search_root)
+        # Archive path detection (routes grep queries cleanly to SQLite FTS5)
+        is_archive_search = _is_archive_path(search_root)
+
+        if is_archive_search and mode == "grep" and self.store is not None:
+            fts_hits = await self.store.search_archive_fts(
+                None,
+                pattern,
+                limit=30,
+                path_prefix=str(search_root),
+            )
+            if fts_hits:
+                lines_out: list[str] = []
+                for hit in fts_hits:
+                    hp = Path(hit.file_path)
+                    try:
+                        rel_hit = (
+                            str(hp.relative_to(search_root))
+                            if search_root.is_dir()
+                            else hp.name
+                        )
+                    except ValueError:
+                        rel_hit = hit.chunk_name
+                    lines_out.append(f"{rel_hit}:{hit.line_no}: {hit.snippet}")
+                lines_out.append(
+                    "[FTS5 archive hits — call fs_read on 40-80 line slices via start_line/end_line]"
+                )
+                return ToolExecutionResult(
+                    tool_call_id=tc.id,
+                    tool_name=tc.name,
+                    ok=True,
+                    output="\n".join(lines_out),
+                )
 
         max_hits = 60
         hits: list[str] = []

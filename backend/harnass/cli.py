@@ -184,6 +184,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     bundle = build_phase2_bundle(
         cfg,
         layout,
+        store=store,
         approval_callback=_cli_approval,
         auto_allow_workspace_edits=bool(args.auto_approve),
     )
