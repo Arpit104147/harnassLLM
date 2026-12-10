@@ -397,9 +397,10 @@ describe("SettingsModal workspace decider, Provider & Local MoE, and Composer", 
 });
 
 describe("Sidebar per-workspace chat isolation and chat deletion", () => {
-  it("groups chats strictly under their own workspace and deletes chats with inline confirmation", async () => {
+  it("groups chats strictly under their own workspace and deletes chats and workspaces cleanly", async () => {
     const onSelectWorkspace = vi.fn();
     const onDeleteSession = vi.fn().mockResolvedValue(undefined);
+    const onDeleteWorkspace = vi.fn().mockResolvedValue(undefined);
     const sessions = [
       {
         id: "s_alpha",
@@ -448,6 +449,7 @@ describe("Sidebar per-workspace chat isolation and chat deletion", () => {
         workspaces={["/tmp/proj-alpha", "/tmp/proj-beta", "/tmp/proj-empty"]}
         workspaceRoot="/tmp/proj-alpha"
         onSelectWorkspace={onSelectWorkspace}
+        onDeleteWorkspace={onDeleteWorkspace}
         sessions={sessions}
         activeSessionId="s_alpha"
         onSelectSession={vi.fn()}
@@ -472,5 +474,9 @@ describe("Sidebar per-workspace chat isolation and chat deletion", () => {
     fireEvent.click(screen.getByRole("button", { name: "Delete chat Beta Migration" }));
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete chat Beta Migration" }));
     expect(onDeleteSession).toHaveBeenCalledWith("s_beta");
+
+    fireEvent.click(screen.getByRole("button", { name: "Delete workspace proj-empty" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete workspace proj-empty" }));
+    expect(onDeleteWorkspace).toHaveBeenCalledWith("/tmp/proj-empty");
   });
 });

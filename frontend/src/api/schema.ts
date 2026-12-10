@@ -1572,6 +1572,7 @@ export interface operations {
         parameters: {
             query: {
                 workspace_root: string;
+                delete_sessions?: boolean;
             };
             header?: never;
             path?: never;

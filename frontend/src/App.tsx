@@ -621,17 +621,26 @@ export function App() {
   const handleRemoveWorkspace = useCallback(
     async (wsPath: string) => {
       if (!client) return;
-      const res = await client.removeWorkspace(wsPath);
-      const nextList = res.workspaces.map(normalizeWorkspacePath);
-      setWorkspaces(nextList);
-      if (sameWorkspace(wsPath, workspaceRoot)) {
-        const fallback = nextList[0] || normalizeWorkspacePath(res.workspace_root);
-        if (fallback && !sameWorkspace(fallback, wsPath)) {
-          await switchWorkspace(fallback);
+      try {
+        const res = await client.removeWorkspace(wsPath, true);
+        const remainingSessions = await refreshSessionsList(client);
+        const nextList = res.workspaces.map(normalizeWorkspacePath);
+        setWorkspaces(nextList);
+        if (sameWorkspace(wsPath, workspaceRoot)) {
+          const fallback =
+            nextList.find((w) => !sameWorkspace(w, wsPath)) ||
+            normalizeWorkspacePath(res.workspace_root);
+          if (fallback && !sameWorkspace(fallback, wsPath)) {
+            await switchWorkspace(fallback);
+          } else if (remainingSessions.length === 0) {
+            resetActiveChatView();
+          }
         }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
-    [client, workspaceRoot, switchWorkspace],
+    [client, workspaceRoot, refreshSessionsList, switchWorkspace, resetActiveChatView],
   );
 
   const handleCreateSession = useCallback(
@@ -1427,6 +1436,7 @@ export function App() {
         onSelectWorkspace={(ws) => {
           void switchWorkspace(ws);
         }}
+        onDeleteWorkspace={handleRemoveWorkspace}
         sessions={sessions}
         activeSessionId={activeSession?.id ?? null}
         onSelectSession={(s) => {

@@ -178,6 +178,7 @@ export function SettingsModal({
   const [wsBrowserHint, setWsBrowserHint] = useState(false);
   const [wsBusy, setWsBusy] = useState(false);
   const [wsError, setWsError] = useState("");
+  const [confirmRemoveWs, setConfirmRemoveWs] = useState<string | null>(null);
 
   const wsInputRef = useRef<HTMLInputElement | null>(null);
   const wsSectionRef = useRef<HTMLDivElement | null>(null);
@@ -211,6 +212,7 @@ export function SettingsModal({
     setWsDraft(workspaceRoot);
     setWsBrowserHint(false);
     setWsError("");
+    setConfirmRemoveWs(null);
   }, [open, workspaceRoot]);
 
   const scrollToSection = (sec: SettingsSection) => {
@@ -437,16 +439,52 @@ export function SettingsModal({
                       <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
                         {isActive && <span className="pill ok">Active</span>}
                         {knownWorkspaces.length > 1 && onRemoveWorkspace && (
-                          <button
-                            type="button"
-                            className="icon-btn"
-                            style={{ padding: "3px 6px" }}
-                            onClick={() => void onRemoveWorkspace(ws)}
-                            aria-label={`Remove workspace ${workspaceDisplayName(ws)}`}
-                            title="Remove workspace from sidebar"
-                          >
-                            <Trash2 size={12} />
-                          </button>
+                          confirmRemoveWs === ws ? (
+                            <div className="session-delete-confirm">
+                              <button
+                                type="button"
+                                className="session-confirm-yes"
+                                disabled={wsBusy}
+                                aria-label={`Confirm remove workspace ${workspaceDisplayName(ws)}`}
+                                title="Confirm delete workspace & its chats (keeps project files on disk)"
+                                onClick={() => {
+                                  setWsError("");
+                                  setWsBusy(true);
+                                  void Promise.resolve(onRemoveWorkspace(ws))
+                                    .catch((err) =>
+                                      setWsError(err instanceof Error ? err.message : String(err)),
+                                    )
+                                    .finally(() => {
+                                      setWsBusy(false);
+                                      setConfirmRemoveWs(null);
+                                    });
+                                }}
+                              >
+                                <Check size={12} />
+                                {wsBusy ? "..." : "Del"}
+                              </button>
+                              <button
+                                type="button"
+                                className="session-confirm-no"
+                                disabled={wsBusy}
+                                aria-label={`Cancel remove workspace ${workspaceDisplayName(ws)}`}
+                                onClick={() => setConfirmRemoveWs(null)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              className="icon-btn"
+                              style={{ padding: "3px 6px" }}
+                              onClick={() => setConfirmRemoveWs(ws)}
+                              aria-label={`Remove workspace ${workspaceDisplayName(ws)}`}
+                              title="Delete workspace & its chats (keeps project files on disk)"
+                            >
+                              <Trash2 size={12} />
+                            </button>
+                          )
                         )}
                       </div>
                     </div>

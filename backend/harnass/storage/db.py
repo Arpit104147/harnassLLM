@@ -293,6 +293,27 @@ class SessionStore:
         await conn.commit()
         return existing
 
+    async def delete_sessions_for_workspace(
+        self, workspace_root: Path
+    ) -> list[SessionInfo]:
+        """Delete all sessions belonging to one workspace and clean their FTS5 rows."""
+        sessions = await self.list_sessions(workspace_root=workspace_root)
+        if not sessions:
+            return []
+        conn = self._require_conn()
+        placeholders = ",".join("?" for _ in sessions)
+        session_ids = [s.id for s in sessions]
+        await conn.execute(
+            f"DELETE FROM turns_fts WHERE session_id IN ({placeholders})",
+            tuple(session_ids),
+        )
+        await conn.execute(
+            "DELETE FROM sessions WHERE workspace_root = ?",
+            (str(workspace_root.resolve()),),
+        )
+        await conn.commit()
+        return sessions
+
     async def update_session_settings(
         self,
         session_id: str,

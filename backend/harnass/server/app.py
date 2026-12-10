@@ -615,11 +615,33 @@ def create_app(
             workspaces=await _all_known_workspaces(),
         )
 
+    def _abort_session_runtime(session_id: str, reason: str) -> None:
+        ev = active_cancels.get(session_id)
+        if ev is not None:
+            ev.set()
+        _cancel_session_approvals(session_id, reason)
+
+    def _remove_session_dir(ws_root: Path | str, session_id: str) -> None:
+        ws_layout = WorkspaceLayout(Path(ws_root), cfg.global_config_dir)
+        session_dir = (ws_layout.sessions_dir / session_id).resolve()
+        if session_dir.parent == ws_layout.sessions_dir.resolve() and session_dir.exists():
+            shutil.rmtree(session_dir, ignore_errors=True)
+
     @app.delete("/workspaces", response_model=WorkspacesResponse)
     async def remove_workspace(
         workspace_root: str = Query(...),
+        delete_sessions: bool = Query(default=True),
     ) -> WorkspacesResponse:
         target = _normalize_workspace_str(workspace_root)
+        target_path = Path(target)
+        if delete_sessions:
+            ws_sessions = await store.list_sessions(workspace_root=target_path)
+            for s in ws_sessions:
+                _abort_session_runtime(s.id, "Workspace deleted.")
+            deleted_sessions = await store.delete_sessions_for_workspace(target_path)
+            for s in deleted_sessions:
+                _remove_session_dir(s.workspace_root, s.id)
+
         cfg.saved_workspaces = [
             ws for ws in cfg.saved_workspaces if _normalize_workspace_str(ws) != target
         ]
@@ -634,6 +656,8 @@ def create_app(
             )
             if fallback:
                 cfg.workspace_root = Path(fallback).expanduser().resolve()
+            else:
+                cfg.workspace_root = Path.cwd().resolve()
         cfg.save_user_settings()
         return WorkspacesResponse(
             workspace_root=str(cfg.resolve_workspace()),
@@ -782,17 +806,11 @@ def create_app(
 
     @app.delete("/sessions/{session_id}", response_model=DeleteSessionResponse)
     async def delete_session(session_id: str) -> DeleteSessionResponse:
-        ev = active_cancels.get(session_id)
-        if ev is not None:
-            ev.set()
-        _cancel_session_approvals(session_id, "Session deleted.")
+        _abort_session_runtime(session_id, "Session deleted.")
         deleted = await store.delete_session(session_id)
         if deleted is None:
             raise HTTPException(status_code=404, detail="Session not found")
-        ws_layout = WorkspaceLayout(Path(deleted.workspace_root), cfg.global_config_dir)
-        session_dir = (ws_layout.sessions_dir / session_id).resolve()
-        if session_dir.parent == ws_layout.sessions_dir.resolve() and session_dir.exists():
-            shutil.rmtree(session_dir, ignore_errors=True)
+        _remove_session_dir(deleted.workspace_root, session_id)
         return DeleteSessionResponse(
             deleted=True,
             id=session_id,

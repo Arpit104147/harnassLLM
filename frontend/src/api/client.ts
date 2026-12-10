@@ -254,9 +254,9 @@ export class HarnassClient {
     });
   }
 
-  removeWorkspace(workspaceRoot: string) {
+  removeWorkspace(workspaceRoot: string, deleteSessions = true) {
     return this.req<WorkspacesResponse>(
-      `/workspaces?workspace_root=${encodeURIComponent(workspaceRoot)}`,
+      `/workspaces?workspace_root=${encodeURIComponent(workspaceRoot)}&delete_sessions=${deleteSessions ? "true" : "false"}`,
       { method: "DELETE" },
     );
   }

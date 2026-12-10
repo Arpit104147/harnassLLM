@@ -142,6 +142,16 @@
               "type": "string",
               "title": "Workspace Root"
             }
+          },
+          {
+            "name": "delete_sessions",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Delete Sessions"
+            }
           }
         ],
         "responses": {

@@ -189,8 +189,14 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(ws2Region.getByText("No chats yet")).toBeVisible();
     await expect(page.getByText("Ready for local 26B–36B MoE coding")).toBeVisible();
 
-    // Switch back to workspace via Sidebar and verify workspace chats restore cleanly
-    await page.getByRole("button", { name: "Select workspace workspace", exact: true }).click();
+    // Create a chat inside workspace_two, then delete the whole workspace_two from Sidebar
+    await page.getByRole("button", { name: "New chat in workspace_two" }).click();
+    await expect(ws2Region.locator(".session-row-wrap")).toHaveCount(1);
+    await page.getByRole("button", { name: "Delete workspace workspace_two" }).click();
+    await page.getByRole("button", { name: "Confirm delete workspace workspace_two" }).click();
+    await expect(ws2Region).not.toBeVisible();
+
+    // Verify primary workspace chats restored cleanly when switching away from deleted workspace
     await expect(page.getByText("hello workspace", { exact: true }).first()).toBeVisible();
 
     // Reopen Settings to verify per-project rules & brief stayed isolated per workspace

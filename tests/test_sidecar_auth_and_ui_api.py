@@ -337,3 +337,27 @@ async def test_workspace_isolation_session_deletion_and_registry(tmp_path: Path)
             assert (
                 await client.get("/sessions", params={"workspace_root": str(ws_two)})
             ).json() == []
+
+            # 5. Deleting a workspace WITH existing sessions cascades chat cleanup while keeping source files
+            keep_file = ws_two / "keep_me.py"
+            keep_file.write_text("KEEP = True\n", encoding="utf-8")
+            s2_extra = (
+                await client.post(
+                    "/sessions",
+                    json={
+                        "workspace_root": str(ws_two),
+                        "title": "Workspace Purge Test",
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                    },
+                )
+            ).json()
+            assert (ws_two / ".harness" / "sessions" / s2_extra["id"]).exists()
+            purged = await client.delete(
+                "/workspaces", params={"workspace_root": str(ws_two)}
+            )
+            assert purged.status_code == 200
+            assert str(ws_two.resolve()) not in purged.json()["workspaces"]
+            assert (await client.get(f"/sessions/{s2_extra['id']}")).status_code == 404
+            assert not (ws_two / ".harness" / "sessions" / s2_extra["id"]).exists()
+            assert keep_file.read_text(encoding="utf-8") == "KEEP = True\n"

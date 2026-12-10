@@ -26,6 +26,7 @@ interface SidebarProps {
   workspaces: string[];
   workspaceRoot: string;
   onSelectWorkspace: (ws: string) => void;
+  onDeleteWorkspace?: (ws: string) => Promise<void> | void;
   sessions: SessionInfo[];
   activeSessionId: string | null;
   onSelectSession: (s: SessionInfo) => void;
@@ -42,6 +43,7 @@ export function Sidebar({
   workspaces,
   workspaceRoot,
   onSelectWorkspace,
+  onDeleteWorkspace,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -57,6 +59,8 @@ export function Sidebar({
   const [collapsedWorkspaces, setCollapsedWorkspaces] = useState<Record<string, boolean>>({});
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [confirmDeleteWs, setConfirmDeleteWs] = useState<string | null>(null);
+  const [deletingWs, setDeletingWs] = useState<string | null>(null);
 
   // Ensure the newly selected workspace always expands smoothly.
   useEffect(() => {
@@ -190,6 +194,9 @@ export function Sidebar({
             const isActiveWs = sameWorkspace(ws, workspaceRoot);
             const isExpanded = search.trim() ? true : !collapsedWorkspaces[ws];
             const wsName = workspaceDisplayName(ws);
+            const isConfirmingWs = confirmDeleteWs === ws;
+            const isDeletingThisWs = deletingWs === ws;
+            const canDeleteWs = Boolean(onDeleteWorkspace && orderedWorkspaces.length > 1);
 
             return (
               <section
@@ -197,7 +204,7 @@ export function Sidebar({
                 className={`ws-group ${isActiveWs ? "active" : ""}`}
                 aria-label={`Workspace ${wsName}`}
               >
-                <div className={`ws-header ${isActiveWs ? "active" : ""}`}>
+                <div className={`ws-header ${isActiveWs ? "active" : ""} ${isConfirmingWs ? "confirming" : ""}`}>
                   <button
                     type="button"
                     className="ws-collapse-btn"
@@ -212,6 +219,7 @@ export function Sidebar({
                     type="button"
                     className="ws-select-btn"
                     onClick={() => {
+                      setConfirmDeleteWs(null);
                       onSelectWorkspace(ws);
                       setCollapsedWorkspaces((prev) => ({ ...prev, [ws]: false }));
                     }}
@@ -223,18 +231,70 @@ export function Sidebar({
                     <span className="ws-count">{allCount}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    className="ws-add-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onNewSession(ws);
-                    }}
-                    title={`New chat in ${wsName}`}
-                    aria-label={`New chat in ${wsName}`}
-                  >
-                    <Plus size={13} />
-                  </button>
+                  {isConfirmingWs && onDeleteWorkspace ? (
+                    <div
+                      className="session-delete-confirm"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <button
+                        type="button"
+                        className="session-confirm-yes"
+                        disabled={isDeletingThisWs}
+                        aria-label={`Confirm delete workspace ${wsName}`}
+                        title="Confirm delete workspace and its chats (keeps project files on disk)"
+                        onClick={() => {
+                          setDeletingWs(ws);
+                          void Promise.resolve(onDeleteWorkspace(ws)).finally(() => {
+                            setDeletingWs(null);
+                            setConfirmDeleteWs(null);
+                          });
+                        }}
+                      >
+                        <Check size={12} />
+                        {isDeletingThisWs ? "..." : "Del"}
+                      </button>
+                      <button
+                        type="button"
+                        className="session-confirm-no"
+                        disabled={isDeletingThisWs}
+                        aria-label={`Cancel delete workspace ${wsName}`}
+                        title="Cancel"
+                        onClick={() => setConfirmDeleteWs(null)}
+                      >
+                        <X size={12} />
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="ws-add-btn"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onNewSession(ws);
+                        }}
+                        title={`New chat in ${wsName}`}
+                        aria-label={`New chat in ${wsName}`}
+                      >
+                        <Plus size={13} />
+                      </button>
+                      {canDeleteWs && (
+                        <button
+                          type="button"
+                          className="ws-delete-btn"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setConfirmDeleteId(null);
+                            setConfirmDeleteWs(ws);
+                          }}
+                          title="Delete workspace and its chats (keeps project files on disk)"
+                          aria-label={`Delete workspace ${wsName}`}
+                        >
+                          <Trash2 size={12} />
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
 
                 {isExpanded && (
