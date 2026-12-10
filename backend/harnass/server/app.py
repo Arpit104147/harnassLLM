@@ -4,15 +4,18 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import secrets
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Query
-from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
+from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from harnass import __version__
 from harnass.config import (
@@ -27,10 +30,12 @@ from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillDocument, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.models import (
+    ArchiveChunkRecord,
     LoadedModelInfo,
     PreflightReport,
     RolloverOutcome,
     SessionInfo,
+    StoredMessage,
     StreamEvent,
     ToolCall,
 )
@@ -48,6 +53,14 @@ from harnass.tools import (
     attach_phase2_tools,
     build_phase2_bundle,
 )
+
+
+def _mask_key(secret: str) -> str:
+    if not secret:
+        return ""
+    if len(secret) <= 8:
+        return "*" * len(secret)
+    return f"{secret[:4]}...{secret[-4:]}"
 
 
 class CreateSessionRequest(BaseModel):
@@ -117,16 +130,159 @@ class PermissionResolveRequest(BaseModel):
     note: str | None = None
 
 
+class HealthResponse(BaseModel):
+    """Daemon liveness and auth status."""
+
+    status: str
+    version: str
+    auth_required: bool = False
+
+
+class WorklogResponse(BaseModel):
+    """Session worklog and workspace handoff document contents."""
+
+    session_id: str
+    worklog_path: str
+    handoff_path: str
+    worklog: str
+    handoff: str
+
+
+class TranscriptResponse(BaseModel):
+    """Full lossless session transcript metadata and messages."""
+
+    session_id: str
+    transcript_path: str
+    message_count: int
+    messages: list[StoredMessage]
+    jsonl_count: int
+
+
+class ArchivesResponse(BaseModel):
+    """Archived rollover chunks and compact Slot 3 manifest."""
+
+    session_id: str
+    chunks: list[ArchiveChunkRecord]
+    manifest: str
+
+
+class GraphViewResponse(BaseModel):
+    """Graphify AST build summary, overview markdown, and statistics."""
+
+    session_id: str
+    build: GraphBuildResult
+    overview: str
+    stats: str
+
+
+class WorkspaceFilesResponse(BaseModel):
+    """Filtered workspace file paths for `@file` composer autocomplete."""
+
+    workspace_root: str
+    files: list[str]
+
+
+class ScratchFileEntry(BaseModel):
+    """Metadata for a single file under `.harness/scratch/`."""
+
+    name: str
+    path: str
+    size_bytes: int
+    line_count: int
+
+
+class ScratchListResponse(BaseModel):
+    """List of `.harness/scratch/` logs and cached web pages."""
+
+    session_id: str
+    files: list[ScratchFileEntry]
+
+
+class TextSliceResponse(BaseModel):
+    """Bounded line slice read from a scratch or archive file."""
+
+    name: str
+    path: str
+    start_line: int
+    end_line: int
+    total_lines: int
+    content: str
+
+
+class TerminalExecRequest(BaseModel):
+    """Execute one command inside the session's isolated Linux PTY."""
+
+    command: str
+    cwd: str | None = None
+    timeout_s: int = 30
+
+
+class TerminalExecResponse(BaseModel):
+    """Outcome of a direct PTY drawer terminal command."""
+
+    ok: bool
+    output: str
+    error: str | None = None
+    exit_code: int | None = None
+    scratch_path: str | None = None
+
+
+class RuntimeSettingsResponse(BaseModel):
+    """User-editable daemon configuration with masked secret previews."""
+
+    default_provider: ProviderType
+    lmstudio_url: str
+    lmstudio_api_key_preview: str
+    unsloth_url: str
+    unsloth_api_key_preview: str
+    prefer_anthropic_endpoint: bool
+    soft_token_cap: int
+    rollover_floor_tokens: int
+    checkpoint_floor_tokens: int
+    rollover_mode: RolloverMode
+    rollover_keep_recent_turns: int
+    fs_read_line_cap: int
+    scratch_line_cap: int
+    recall_line_cap: int
+    web_line_cap: int
+    auto_index_graph: bool
+    terminal_mode: TerminalMode
+    settings_path: str
+
+
+class UpdateSettingsRequest(BaseModel):
+    """Partial update payload for runtime settings persisted in settings.json."""
+
+    default_provider: ProviderType | None = None
+    lmstudio_url: str | None = None
+    lmstudio_api_key: str | None = None
+    unsloth_url: str | None = None
+    unsloth_api_key: str | None = None
+    prefer_anthropic_endpoint: bool | None = None
+    soft_token_cap: int | None = None
+    rollover_floor_tokens: int | None = None
+    checkpoint_floor_tokens: int | None = None
+    rollover_mode: RolloverMode | None = None
+    rollover_keep_recent_turns: int | None = None
+    auto_index_graph: bool | None = None
+    terminal_mode: TerminalMode | None = None
+
+
 def create_app(
     config: HarnessConfig | None = None,
     adapter_overrides: dict[ProviderType, BaseProviderAdapter] | None = None,
     auto_allow_workspace_edits: bool = False,
+    auth_token: str | None = None,
 ) -> FastAPI:
     """Create configured FastAPI app instance."""
     cfg = config or HarnessConfig()
+    effective_token = auth_token if auth_token is not None else (
+        cfg.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or None
+    )
     layout = WorkspaceLayout(cfg.resolve_workspace(), cfg.global_config_dir)
     store = SessionStore(layout.sessions_db_path)
-    adapters: dict[ProviderType, BaseProviderAdapter] = dict(adapter_overrides or {})
+    override_map = dict(adapter_overrides or {})
+    adapters: dict[ProviderType, BaseProviderAdapter] = dict(override_map)
     active_cancels: dict[str, asyncio.Event] = {}
     session_event_queues: dict[str, asyncio.Queue[StreamEvent | None]] = {}
     pending_approvals: dict[
@@ -213,14 +369,158 @@ def create_app(
                         await res
 
     app = FastAPI(title="harnassLLM Daemon", version=__version__, lifespan=lifespan)
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
+
+    if effective_token:
+
+        @app.middleware("http")
+        async def _bearer_auth_guard(request: Request, call_next: Any) -> Any:
+            if request.method == "OPTIONS" or request.url.path == "/health":
+                return await call_next(request)
+            auth_header = request.headers.get("authorization", "")
+            prefix = "Bearer "
+            if not auth_header.startswith(prefix):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Missing or invalid Bearer token."},
+                )
+            supplied = auth_header[len(prefix) :].strip()
+            if not secrets.compare_digest(supplied, effective_token):
+                return JSONResponse(
+                    status_code=401,
+                    content={"detail": "Unauthorized Bearer token."},
+                )
+            return await call_next(request)
+
     app.state.config = cfg
     app.state.layout = layout
     app.state.store = store
     app.state.bundle = bundle
 
-    @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok", "version": __version__}
+    @app.get("/health", response_model=HealthResponse)
+    async def health() -> HealthResponse:
+        return HealthResponse(
+            status="ok",
+            version=__version__,
+            auth_required=bool(effective_token),
+        )
+
+    def _settings_response() -> RuntimeSettingsResponse:
+        return RuntimeSettingsResponse(
+            default_provider=cfg.default_provider,
+            lmstudio_url=cfg.lmstudio_url,
+            lmstudio_api_key_preview=_mask_key(cfg.lmstudio_api_key),
+            unsloth_url=cfg.unsloth_url,
+            unsloth_api_key_preview=_mask_key(cfg.unsloth_api_key),
+            prefer_anthropic_endpoint=cfg.prefer_anthropic_endpoint,
+            soft_token_cap=cfg.soft_token_cap,
+            rollover_floor_tokens=cfg.rollover_floor_tokens,
+            checkpoint_floor_tokens=cfg.checkpoint_floor_tokens,
+            rollover_mode=cfg.rollover_mode,
+            rollover_keep_recent_turns=cfg.rollover_keep_recent_turns,
+            fs_read_line_cap=cfg.fs_read_line_cap,
+            scratch_line_cap=cfg.scratch_line_cap,
+            recall_line_cap=cfg.recall_line_cap,
+            web_line_cap=cfg.web_line_cap,
+            auto_index_graph=cfg.auto_index_graph,
+            terminal_mode=cfg.terminal_mode,
+            settings_path=str(cfg.settings_json_path),
+        )
+
+    @app.get("/settings", response_model=RuntimeSettingsResponse)
+    async def get_settings() -> RuntimeSettingsResponse:
+        return _settings_response()
+
+    @app.patch("/settings", response_model=RuntimeSettingsResponse)
+    async def update_settings(body: UpdateSettingsRequest) -> RuntimeSettingsResponse:
+        endpoint_changed = False
+        for field_name in (
+            "default_provider",
+            "lmstudio_url",
+            "lmstudio_api_key",
+            "unsloth_url",
+            "unsloth_api_key",
+            "prefer_anthropic_endpoint",
+            "soft_token_cap",
+            "rollover_floor_tokens",
+            "checkpoint_floor_tokens",
+            "rollover_mode",
+            "rollover_keep_recent_turns",
+            "auto_index_graph",
+            "terminal_mode",
+        ):
+            val = getattr(body, field_name)
+            if val is not None:
+                if field_name in (
+                    "lmstudio_url",
+                    "lmstudio_api_key",
+                    "unsloth_url",
+                    "unsloth_api_key",
+                ):
+                    endpoint_changed = True
+                setattr(cfg, field_name, val)
+
+        cfg.save_user_settings()
+        if endpoint_changed:
+            for prov, adp in list(adapters.items()):
+                if prov not in override_map:
+                    adapters.pop(prov, None)
+                    close_fn = getattr(adp, "close", None)
+                    if callable(close_fn):
+                        res = close_fn()
+                        if asyncio.iscoroutine(res):
+                            await res
+        return _settings_response()
+
+    @app.get("/workspace/files", response_model=WorkspaceFilesResponse)
+    async def list_workspace_files(
+        workspace_root: str | None = Query(default=None),
+        q: str = Query(default=""),
+    ) -> WorkspaceFilesResponse:
+        ws_root = (
+            Path(workspace_root).expanduser().resolve()
+            if workspace_root
+            else cfg.resolve_workspace()
+        )
+        if not ws_root.exists() or not ws_root.is_dir():
+            return WorkspaceFilesResponse(workspace_root=str(ws_root), files=[])
+        ignored = {
+            ".git",
+            "node_modules",
+            ".venv",
+            "venv",
+            "__pycache__",
+            ".pytest_cache",
+            "graphify-out",
+            ".harness",
+            "target",
+            "dist",
+        }
+        q_low = q.strip().lower()
+        found: list[str] = []
+        for root, dirs, files in os.walk(ws_root, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in ignored)
+            for fname in sorted(files):
+                rel = (Path(root) / fname).relative_to(ws_root).as_posix()
+                if not q_low or q_low in rel.lower():
+                    found.append(rel)
+                    if len(found) >= 100:
+                        return WorkspaceFilesResponse(
+                            workspace_root=str(ws_root), files=found
+                        )
+        return WorkspaceFilesResponse(workspace_root=str(ws_root), files=found)
 
     @app.get("/models", response_model=list[LoadedModelInfo])
     async def list_models(
@@ -289,8 +589,8 @@ def create_app(
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    @app.get("/sessions/{session_id}/worklog")
-    async def get_worklog(session_id: str) -> dict[str, Any]:
+    @app.get("/sessions/{session_id}/worklog", response_model=WorklogResponse)
+    async def get_worklog(session_id: str) -> WorklogResponse:
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -306,16 +606,16 @@ def create_app(
             if ws_layout.handoff_path.exists()
             else ""
         )
-        return {
-            "session_id": session_id,
-            "worklog_path": str(paths.worklog_path),
-            "handoff_path": str(ws_layout.handoff_path),
-            "worklog": worklog,
-            "handoff": handoff,
-        }
+        return WorklogResponse(
+            session_id=session_id,
+            worklog_path=str(paths.worklog_path),
+            handoff_path=str(ws_layout.handoff_path),
+            worklog=worklog,
+            handoff=handoff,
+        )
 
-    @app.get("/sessions/{session_id}/transcript")
-    async def get_transcript(session_id: str) -> dict[str, Any]:
+    @app.get("/sessions/{session_id}/transcript", response_model=TranscriptResponse)
+    async def get_transcript(session_id: str) -> TranscriptResponse:
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -323,25 +623,104 @@ def create_app(
         paths = ws_layout.session_paths(session_id)
         messages = await store.get_all_messages(session_id, include_archived=True)
         entries = TranscriptLogger.read_entries(paths.transcript_path)
-        return {
-            "session_id": session_id,
-            "transcript_path": str(paths.transcript_path),
-            "message_count": len(messages),
-            "messages": [m.model_dump() for m in messages],
-            "jsonl_count": len(entries),
-        }
+        return TranscriptResponse(
+            session_id=session_id,
+            transcript_path=str(paths.transcript_path),
+            message_count=len(messages),
+            messages=messages,
+            jsonl_count=len(entries),
+        )
 
-    @app.get("/sessions/{session_id}/archives")
-    async def list_session_archives(session_id: str) -> dict[str, Any]:
+    @app.get("/sessions/{session_id}/archives", response_model=ArchivesResponse)
+    async def list_session_archives(session_id: str) -> ArchivesResponse:
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         chunks = await store.list_archive_chunks(session_id)
-        return {
-            "session_id": session_id,
-            "chunks": [c.model_dump() for c in chunks],
-            "manifest": build_archive_manifest(chunks),
-        }
+        return ArchivesResponse(
+            session_id=session_id,
+            chunks=chunks,
+            manifest=build_archive_manifest(chunks),
+        )
+
+    @app.get("/sessions/{session_id}/archives/read", response_model=TextSliceResponse)
+    async def read_archive_slice(
+        session_id: str,
+        chunk_name: str = Query(...),
+        start_line: int = Query(default=1, ge=1),
+    ) -> TextSliceResponse:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        paths = ws_layout.session_paths(session_id)
+        target = (paths.archive_dir / Path(chunk_name).name).resolve()
+        if target.parent != paths.archive_dir.resolve() or not target.exists():
+            raise HTTPException(status_code=404, detail="Archive chunk not found")
+        lines = target.read_text(encoding="utf-8").splitlines()
+        total = len(lines)
+        start = min(start_line, max(1, total))
+        end = min(total, start + cfg.recall_line_cap - 1)
+        return TextSliceResponse(
+            name=target.name,
+            path=str(target),
+            start_line=start,
+            end_line=end,
+            total_lines=total,
+            content="\n".join(lines[start - 1 : end]),
+        )
+
+    @app.get("/sessions/{session_id}/scratch", response_model=ScratchListResponse)
+    async def list_scratch_files(session_id: str) -> ScratchListResponse:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        items: list[ScratchFileEntry] = []
+        if ws_layout.scratch_dir.exists():
+            for f in sorted(
+                ws_layout.scratch_dir.iterdir(),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            ):
+                if not f.is_file():
+                    continue
+                txt = f.read_text(encoding="utf-8", errors="replace")
+                items.append(
+                    ScratchFileEntry(
+                        name=f.name,
+                        path=str(f),
+                        size_bytes=f.stat().st_size,
+                        line_count=len(txt.splitlines()),
+                    )
+                )
+        return ScratchListResponse(session_id=session_id, files=items)
+
+    @app.get("/sessions/{session_id}/scratch/read", response_model=TextSliceResponse)
+    async def read_scratch_slice(
+        session_id: str,
+        name: str = Query(...),
+        start_line: int = Query(default=1, ge=1),
+    ) -> TextSliceResponse:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        target = (ws_layout.scratch_dir / Path(name).name).resolve()
+        if target.parent != ws_layout.scratch_dir.resolve() or not target.exists():
+            raise HTTPException(status_code=404, detail="Scratch file not found")
+        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+        total = len(lines)
+        start = min(start_line, max(1, total))
+        end = min(total, start + 199)
+        return TextSliceResponse(
+            name=target.name,
+            path=str(target),
+            start_line=start,
+            end_line=end,
+            total_lines=total,
+            content="\n".join(lines[start - 1 : end]),
+        )
 
     @app.post("/sessions/{session_id}/compress", response_model=RolloverOutcome)
     async def compress_session(
@@ -451,8 +830,8 @@ def create_app(
         bundle.graph_manager.invalidate(Path(session.workspace_root))
         return entry
 
-    @app.get("/sessions/{session_id}/graph")
-    async def get_session_graph(session_id: str) -> dict[str, Any]:
+    @app.get("/sessions/{session_id}/graph", response_model=GraphViewResponse)
+    async def get_session_graph(session_id: str) -> GraphViewResponse:
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -464,12 +843,43 @@ def create_app(
         stats_res = await bundle.graph_manager.graph_query(
             session, ToolCall(id="ui_stats", name="graph_query", arguments={"mode": "stats"})
         )
-        return {
-            "session_id": session_id,
-            "build": build_res.model_dump(),
-            "overview": overview_res.output if overview_res.ok else overview_res.error,
-            "stats": stats_res.output if stats_res.ok else "",
-        }
+        return GraphViewResponse(
+            session_id=session_id,
+            build=build_res,
+            overview=overview_res.output if overview_res.ok else (overview_res.error or ""),
+            stats=stats_res.output if stats_res.ok else "",
+        )
+
+    @app.post(
+        "/sessions/{session_id}/terminal/exec",
+        response_model=TerminalExecResponse,
+    )
+    async def run_drawer_terminal(
+        session_id: str, body: TerminalExecRequest
+    ) -> TerminalExecResponse:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        tools = bundle.for_workspace(session.workspace_root)
+        res = await tools.pty_runner.exec_cmd(
+            session,
+            ToolCall(
+                id=f"term_{uuid.uuid4().hex[:8]}",
+                name="exec_cmd",
+                arguments={
+                    "command": body.command,
+                    "cwd": body.cwd,
+                    "timeout_s": body.timeout_s,
+                },
+            ),
+        )
+        return TerminalExecResponse(
+            ok=res.ok,
+            output=res.output,
+            error=res.error,
+            exit_code=res.exit_code,
+            scratch_path=res.scratch_path,
+        )
 
     @app.post("/sessions/{session_id}/graph/refresh", response_model=GraphBuildResult)
     async def refresh_session_graph(session_id: str) -> GraphBuildResult:

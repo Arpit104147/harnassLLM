@@ -1,0 +1,169 @@
+"""Tests for Phase 5.1 sidecar bearer auth, ephemeral port handshake, and typed UI endpoints."""
+
+import asyncio
+import json
+import os
+import sys
+from pathlib import Path
+
+import httpx
+
+from harnass.config import HarnessConfig, ProviderType, TerminalMode
+from harnass.models import LoadedModelInfo
+from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.server import create_app
+
+
+class _FakeUiAdapter(BaseProviderAdapter):
+    async def list_models(self) -> list[LoadedModelInfo]:
+        return [LoadedModelInfo(model_id="google/gemma-4-26b-a4b-qat", context_length=16384)]
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+        yield ProviderStreamChunk(content_delta="ok")
+
+
+async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_path: Path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    (ws / "src").mkdir()
+    (ws / "src" / "main.py").write_text("print('ok')\n", encoding="utf-8")
+    (ws / "README.md").write_text("# Doc\n", encoding="utf-8")
+
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        lmstudio_api_key="sk-secret-local-9876",
+        auto_index_graph=False,
+    )
+    app = create_app(
+        cfg,
+        adapter_overrides={ProviderType.LM_STUDIO: _FakeUiAdapter()},
+        auth_token="tok-51-secret",
+    )
+
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            # 1. /health allows unauthenticated ping and advertises auth_required=True
+            h = await client.get("/health")
+            assert h.status_code == 200
+            assert h.json()["auth_required"] is True
+
+            # 2. Protected routes reject missing or wrong Bearer token
+            assert (await client.get("/sessions")).status_code == 401
+            assert (
+                await client.get("/sessions", headers={"Authorization": "Bearer wrong"})
+            ).status_code == 401
+
+            headers = {"Authorization": "Bearer tok-51-secret"}
+            assert (await client.get("/sessions", headers=headers)).status_code == 200
+
+            # 3. Settings GET/PATCH masks key preview and persists settings.json
+            st = (await client.get("/settings", headers=headers)).json()
+            assert st["lmstudio_api_key_preview"] == "sk-s...9876"
+            assert "sk-secret-local-9876" not in json.dumps(st)
+
+            updated = (
+                await client.patch(
+                    "/settings",
+                    headers=headers,
+                    json={"soft_token_cap": 8500, "lmstudio_url": "http://127.0.0.1:1235"},
+                )
+            ).json()
+            assert updated["soft_token_cap"] == 8500
+            assert updated["lmstudio_url"] == "http://127.0.0.1:1235"
+            assert Path(updated["settings_path"]).exists()
+
+            # 4. @file autocomplete workspace scanner
+            files_resp = (
+                await client.get("/workspace/files", headers=headers, params={"q": "main"})
+            ).json()
+            assert files_resp["files"] == ["src/main.py"]
+
+            # 5. Direct drawer PTY exec + scratch list/read
+            sess = (
+                await client.post(
+                    "/sessions",
+                    headers=headers,
+                    json={
+                        "workspace_root": str(ws),
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                        "terminal_mode": TerminalMode.BASIC.value,
+                    },
+                )
+            ).json()
+            sid = sess["id"]
+
+            term = (
+                await client.post(
+                    f"/sessions/{sid}/terminal/exec",
+                    headers=headers,
+                    json={"command": "ls"},
+                )
+            ).json()
+            assert term["ok"] is True
+            assert "README.md" in term["output"]
+
+            scratch_file = ws / ".harness" / "scratch" / "cmd_999.log"
+            scratch_file.write_text("line1\nline2\nline3\n", encoding="utf-8")
+            sc_list = (await client.get(f"/sessions/{sid}/scratch", headers=headers)).json()
+            assert any(f["name"] == "cmd_999.log" for f in sc_list["files"])
+
+            sc_slice = (
+                await client.get(
+                    f"/sessions/{sid}/scratch/read",
+                    headers=headers,
+                    params={"name": "cmd_999.log", "start_line": 2},
+                )
+            ).json()
+            assert sc_slice["content"] == "line2\nline3"
+
+
+async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> None:
+    ws = tmp_path / "srv_ws"
+    ws.mkdir()
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable,
+        "-m",
+        "harnass.cli",
+        "serve",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--workspace",
+        str(ws),
+        "--auth-token",
+        "ephem-tok-42",
+        "--print-ready-json",
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        env={**os.environ, "HOME": str(tmp_path)},
+    )
+    try:
+        assert proc.stdout is not None
+        raw_line = await asyncio.wait_for(proc.stdout.readline(), timeout=10.0)
+        info = json.loads(raw_line.decode("utf-8"))
+        assert info["event"] == "harnassllm_ready"
+        assert info["port"] > 0
+        assert info["auth_required"] is True
+
+        # Verify actual HTTP roundtrip against ephemeral sidecar port with Bearer auth
+        async with httpx.AsyncClient(base_url=f"http://127.0.0.1:{info['port']}") as client:
+            health = await client.get("/health")
+            assert health.status_code == 200 and health.json()["auth_required"] is True
+            unauth = await client.get("/sessions")
+            assert unauth.status_code == 401
+            authed = await client.get(
+                "/sessions", headers={"Authorization": "Bearer ephem-tok-42"}
+            )
+            assert authed.status_code == 200
+    finally:
+        if proc.returncode is None:
+            proc.terminate()
+            await asyncio.wait_for(proc.wait(), timeout=5.0)

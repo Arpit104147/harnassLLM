@@ -1,0 +1,417 @@
+import type { components } from "./schema";
+import type { PermissionPrompt } from "../state/chatFsm";
+
+export type Schema = components["schemas"];
+export type SessionInfo = Schema["SessionInfo"];
+export type LoadedModelInfo = Schema["LoadedModelInfo"];
+export type PreflightReport = Schema["PreflightReport"];
+export type RolloverOutcome = Schema["RolloverOutcome"];
+export type SnapshotEntry = Schema["SnapshotEntry"];
+export type SkillDocument = Schema["SkillDocument"];
+export type StoredMessage = Schema["StoredMessage"];
+export type StoredPermissionRule = Schema["StoredPermissionRule"];
+export type WorklogResponse = Schema["WorklogResponse"];
+export type TranscriptResponse = Schema["TranscriptResponse"];
+export type ArchivesResponse = Schema["ArchivesResponse"];
+export type GraphViewResponse = Schema["GraphViewResponse"];
+export type ScratchListResponse = Schema["ScratchListResponse"];
+export type TextSliceResponse = Schema["TextSliceResponse"];
+export type TerminalExecResponse = Schema["TerminalExecResponse"];
+export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
+export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
+export type ProviderType = Schema["ProviderType"];
+export type TerminalMode = Schema["TerminalMode"];
+export type ReasoningMode = Schema["ReasoningMode"];
+export type RolloverMode = Schema["RolloverMode"];
+export type ApprovalScope = Schema["ApprovalScope"];
+
+export interface TelemetryEventData {
+  provider: ProviderType;
+  active_model_id: string;
+  dialect: string;
+  ttft_ms: number | null;
+  prefill_tok_s: number | null;
+  gen_tok_s: number | null;
+  prompt_tokens: number;
+  completion_tokens: number;
+  hot_tokens_estimate: number;
+  soft_token_cap: number;
+  engine_context_length: number | null;
+  kv_cache_status: "Warm" | "Re-prefilled" | "Cold";
+}
+
+export interface ToolCallEventData {
+  id: string;
+  name: string;
+  arguments: Record<string, unknown>;
+  repaired?: boolean;
+  repair_reason?: string | null;
+}
+
+export interface ToolResultEventData {
+  tool_call_id: string;
+  tool_name: string;
+  ok: boolean;
+  output: string;
+  error?: string | null;
+  exit_code?: number | null;
+  scratch_path?: string | null;
+  is_mutating?: boolean;
+}
+
+export interface BackendConnection {
+  url: string;
+  token: string;
+}
+
+declare global {
+  interface Window {
+    __TAURI_INTERNALS__?: unknown;
+    __HARNASS_CONN__?: BackendConnection;
+  }
+}
+
+export async function resolveBackendConnection(): Promise<BackendConnection> {
+  if (window.__HARNASS_CONN__) {
+    return window.__HARNASS_CONN__;
+  }
+  if (window.__TAURI_INTERNALS__) {
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return await invoke<BackendConnection>("get_backend_connection");
+    } catch {
+      // Fallback if running without sidecar command in pure browser test
+    }
+  }
+  const envUrl = (import.meta.env?.VITE_DAEMON_URL as string | undefined) || "";
+  const envTok = (import.meta.env?.VITE_DAEMON_TOKEN as string | undefined) || "";
+  return {
+    url: envUrl || "http://127.0.0.1:8765",
+    token: envTok,
+  };
+}
+
+export async function pickWorkspaceViaDesktopDialog(): Promise<string | null> {
+  if (!window.__TAURI_INTERNALS__) return null;
+  try {
+    const { invoke } = await import("@tauri-apps/api/core");
+    return await invoke<string | null>("pick_workspace_folder");
+  } catch {
+    return null;
+  }
+}
+
+export type SseEvent =
+  | { type: "thinking_delta"; data: { delta: string } }
+  | { type: "content_delta"; data: { delta: string } }
+  | { type: "tool_call"; data: ToolCallEventData }
+  | { type: "tool_result"; data: ToolResultEventData }
+  | { type: "permission_request"; data: PermissionPrompt }
+  | { type: "terminal_delta"; data: { delta: string } }
+  | { type: "rollover"; data: RolloverOutcome }
+  | { type: "skill_routed"; data: { name: string; reason: string; source: string } }
+  | { type: "mistake_reflection"; data: { tool: string; error: string } }
+  | { type: "doom_loop"; data: { message: string; recent_errors: string[] } }
+  | { type: "worklog_appended"; data: { step_number: number; status: string } }
+  | { type: "telemetry"; data: TelemetryEventData }
+  | { type: "done"; data: { content?: string; thinking?: string; stopped_by?: string } }
+  | { type: "aborted"; data: { reason: string } }
+  | { type: "error"; data: { message: string } };
+
+/**
+ * Parse raw SSE chunks cleanly even when JSON lines span multiple network reads.
+ */
+export function parseSseBuffer(
+  buffer: string,
+): { events: SseEvent[]; rest: string } {
+  const normalized = buffer.replace(/\r\n/g, "\n");
+  const blocks = normalized.split("\n\n");
+  const rest = blocks.pop() ?? "";
+  const events: SseEvent[] = [];
+
+  for (const block of blocks) {
+    if (!block.trim()) continue;
+    let eventName = "";
+    const dataLines: string[] = [];
+    for (const rawLine of block.split("\n")) {
+      if (rawLine.startsWith("event:")) {
+        eventName = rawLine.slice(6).trim();
+      } else if (rawLine.startsWith("data:")) {
+        dataLines.push(rawLine.slice(5).trim());
+      }
+    }
+    if (!eventName || dataLines.length === 0) continue;
+    try {
+      const data = JSON.parse(dataLines.join("\n"));
+      events.push({ type: eventName, data } as SseEvent);
+    } catch {
+      // Skip malformed partial frame defensively
+    }
+  }
+  return { events, rest };
+}
+
+export class HarnassClient {
+  constructor(private conn: BackendConnection) {}
+
+  get baseUrl(): string {
+    return this.conn.url.replace(/\/$/, "");
+  }
+
+  private headers(extra?: Record<string, string>): Record<string, string> {
+    const out: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...extra,
+    };
+    if (this.conn.token) {
+      out["Authorization"] = `Bearer ${this.conn.token}`;
+    }
+    return out;
+  }
+
+  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+    const resp = await fetch(`${this.baseUrl}${path}`, {
+      ...init,
+      headers: this.headers(init?.headers as Record<string, string> | undefined),
+    });
+    if (!resp.ok) {
+      const txt = await resp.text();
+      let detail = txt;
+      try {
+        const parsed = JSON.parse(txt);
+        if (parsed?.detail) detail = String(parsed.detail);
+      } catch {
+        // Keep raw body text
+      }
+      throw new Error(`${resp.status} ${resp.statusText}: ${detail}`);
+    }
+    return (await resp.json()) as T;
+  }
+
+  health() {
+    return this.req<Schema["HealthResponse"]>("/health");
+  }
+
+  listModels(provider: ProviderType) {
+    return this.req<LoadedModelInfo[]>(
+      `/models?provider=${encodeURIComponent(provider)}`,
+    );
+  }
+
+  preflight(provider: ProviderType, modelId: string) {
+    return this.req<PreflightReport>("/preflight", {
+      method: "POST",
+      body: JSON.stringify({ provider, model_id: modelId }),
+    });
+  }
+
+  listSessions() {
+    return this.req<SessionInfo[]>("/sessions");
+  }
+
+  createSession(body: Schema["CreateSessionRequest"]) {
+    return this.req<SessionInfo>("/sessions", {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  }
+
+  updateSession(sessionId: string, body: Schema["UpdateSessionRequest"]) {
+    return this.req<SessionInfo>(`/sessions/${sessionId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getTranscript(sessionId: string) {
+    return this.req<TranscriptResponse>(`/sessions/${sessionId}/transcript`);
+  }
+
+  getWorklog(sessionId: string) {
+    return this.req<WorklogResponse>(`/sessions/${sessionId}/worklog`);
+  }
+
+  getArchives(sessionId: string) {
+    return this.req<ArchivesResponse>(`/sessions/${sessionId}/archives`);
+  }
+
+  readArchiveSlice(sessionId: string, chunkName: string, startLine = 1) {
+    return this.req<TextSliceResponse>(
+      `/sessions/${sessionId}/archives/read?chunk_name=${encodeURIComponent(chunkName)}&start_line=${startLine}`,
+    );
+  }
+
+  listScratch(sessionId: string) {
+    return this.req<ScratchListResponse>(`/sessions/${sessionId}/scratch`);
+  }
+
+  readScratchSlice(sessionId: string, name: string, startLine = 1) {
+    return this.req<TextSliceResponse>(
+      `/sessions/${sessionId}/scratch/read?name=${encodeURIComponent(name)}&start_line=${startLine}`,
+    );
+  }
+
+  getGraph(sessionId: string) {
+    return this.req<GraphViewResponse>(`/sessions/${sessionId}/graph`);
+  }
+
+  refreshGraph(sessionId: string) {
+    return this.req<Schema["GraphBuildResult"]>(
+      `/sessions/${sessionId}/graph/refresh`,
+      { method: "POST" },
+    );
+  }
+
+  listSnapshots(sessionId: string) {
+    return this.req<SnapshotEntry[]>(`/sessions/${sessionId}/snapshots`);
+  }
+
+  restoreSnapshot(sessionId: string, stepId: number) {
+    return this.req<SnapshotEntry>(
+      `/sessions/${sessionId}/snapshots/${stepId}/restore`,
+      { method: "POST" },
+    );
+  }
+
+  resolvePermission(
+    sessionId: string,
+    requestId: string,
+    scope: ApprovalScope,
+    note?: string,
+  ) {
+    return this.req<{ resolved: boolean; allowed: boolean; scope: string }>(
+      `/sessions/${sessionId}/permissions/${requestId}`,
+      {
+        method: "POST",
+        body: JSON.stringify({ scope, note: note || null }),
+      },
+    );
+  }
+
+  listPermissionRules() {
+    return this.req<StoredPermissionRule[]>("/permissions/rules");
+  }
+
+  deletePermissionRule(ruleId: number) {
+    return this.req<{ deleted: boolean; id: number }>(
+      `/permissions/rules/${ruleId}`,
+      { method: "DELETE" },
+    );
+  }
+
+  listSkills(workspaceRoot?: string) {
+    const q = workspaceRoot
+      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
+      : "";
+    return this.req<SkillDocument[]>(`/skills${q}`);
+  }
+
+  saveSkill(
+    name: string,
+    content: string,
+    scope: "workspace" | "global",
+    workspaceRoot?: string,
+  ) {
+    const q = workspaceRoot
+      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
+      : "";
+    return this.req<SkillDocument>(`/skills/${encodeURIComponent(name)}${q}`, {
+      method: "PUT",
+      body: JSON.stringify({ content, scope }),
+    });
+  }
+
+  checkpoint(sessionId: string, note = "") {
+    return this.req<RolloverOutcome>(`/sessions/${sessionId}/checkpoint`, {
+      method: "POST",
+      body: JSON.stringify({ note }),
+    });
+  }
+
+  compress(sessionId: string, keepRecentTurns?: number) {
+    return this.req<RolloverOutcome>(`/sessions/${sessionId}/compress`, {
+      method: "POST",
+      body: JSON.stringify(
+        keepRecentTurns !== undefined
+          ? { keep_recent_turns: keepRecentTurns }
+          : {},
+      ),
+    });
+  }
+
+  abortSession(sessionId: string) {
+    return this.req<{ session_id: string; aborted: boolean }>(
+      `/sessions/${sessionId}/abort`,
+      { method: "POST" },
+    );
+  }
+
+  listWorkspaceFiles(workspaceRoot?: string, q = "") {
+    const params = new URLSearchParams();
+    if (workspaceRoot) params.set("workspace_root", workspaceRoot);
+    if (q) params.set("q", q);
+    return this.req<Schema["WorkspaceFilesResponse"]>(
+      `/workspace/files?${params.toString()}`,
+    );
+  }
+
+  execTerminal(sessionId: string, command: string, cwd?: string) {
+    return this.req<TerminalExecResponse>(
+      `/sessions/${sessionId}/terminal/exec`,
+      {
+        method: "POST",
+        body: JSON.stringify({ command, cwd: cwd ?? null, timeout_s: 30 }),
+      },
+    );
+  }
+
+  getSettings() {
+    return this.req<RuntimeSettingsResponse>("/settings");
+  }
+
+  updateSettings(body: UpdateSettingsRequest) {
+    return this.req<RuntimeSettingsResponse>("/settings", {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  async streamChat(
+    sessionId: string,
+    body: Schema["ChatTurnRequest"],
+    onEvent: (ev: SseEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const resp = await fetch(`${this.baseUrl}/sessions/${sessionId}/chat`, {
+      method: "POST",
+      headers: this.headers(),
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (!resp.ok || !resp.body) {
+      const txt = await resp.text();
+      throw new Error(`Chat failed (${resp.status}): ${txt}`);
+    }
+
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = "";
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const parsed = parseSseBuffer(buf);
+      buf = parsed.rest;
+      for (const ev of parsed.events) {
+        onEvent(ev);
+      }
+    }
+    if (buf.trim()) {
+      const parsed = parseSseBuffer(buf + "\n\n");
+      for (const ev of parsed.events) {
+        onEvent(ev);
+      }
+    }
+  }
+}

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import json
+import os
+import socket
 import sys
 from pathlib import Path
 
@@ -79,6 +82,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--workspace", default=".")
+    p_serve.add_argument(
+        "--auth-token",
+        default="",
+        help="Optional Bearer token protecting daemon routes (or HARNASS_AUTH_TOKEN env)",
+    )
+    p_serve.add_argument(
+        "--print-ready-json",
+        action="store_true",
+        help="Print single JSON readiness handshake with actual bound port to stdout",
+    )
 
     return parser
 
@@ -467,16 +480,70 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             await close_fn()
 
 
+async def _run_daemon_server(
+    cfg: HarnessConfig,
+    *,
+    host: str,
+    port: int,
+    auth_token: str | None,
+    print_ready_json: bool,
+) -> None:
+    """Bind socket (supporting ephemeral port 0), signal readiness, and serve FastAPI."""
+    app = create_app(cfg, auth_token=auth_token)
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind((host, port))
+    sock.listen(128)
+    sock.setblocking(False)
+    actual_port = int(sock.getsockname()[1])
+
+    u_cfg = uvicorn.Config(
+        app,
+        host=host,
+        port=actual_port,
+        log_level="warning" if print_ready_json else "info",
+    )
+    server = uvicorn.Server(u_cfg)
+
+    async def _announce_when_started() -> None:
+        while not server.started and not server.should_exit:
+            await asyncio.sleep(0.01)
+        if server.started and print_ready_json:
+            payload = {
+                "event": "harnassllm_ready",
+                "host": host,
+                "port": actual_port,
+                "auth_required": bool(auth_token),
+            }
+            print(json.dumps(payload), flush=True)
+
+    announcer = asyncio.create_task(_announce_when_started()) if print_ready_json else None
+    try:
+        await server.serve(sockets=[sock])
+    finally:
+        if announcer is not None and not announcer.done():
+            announcer.cancel()
+        sock.close()
+
+
 def main() -> None:
     """CLI entrypoint."""
     parser = _build_parser()
     args = parser.parse_args()
     ws = Path(getattr(args, "workspace", ".")).resolve()
-    cfg = HarnessConfig(workspace_root=ws)
+    cfg = HarnessConfig.load_with_user_settings(workspace_root=ws)
 
     if args.command == "serve":
-        app = create_app(cfg)
-        uvicorn.run(app, host=args.host, port=args.port)
+        token = (args.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or "").strip() or None
+        asyncio.run(
+            _run_daemon_server(
+                cfg,
+                host=args.host,
+                port=args.port,
+                auth_token=token,
+                print_ready_json=bool(args.print_ready_json),
+            )
+        )
         return
     if args.command == "models":
         raise SystemExit(asyncio.run(_cmd_models(ProviderType(args.provider), cfg)))

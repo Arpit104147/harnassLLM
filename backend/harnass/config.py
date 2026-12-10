@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
 from enum import StrEnum
 from pathlib import Path
+from typing import Any
 from pydantic import BaseModel, Field
 
 
@@ -84,7 +87,79 @@ class HarnessConfig(BaseModel):
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     max_steps_per_turn: int = 12
     doom_loop_threshold: int = 2
+    auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     def resolve_workspace(self) -> Path:
         """Return resolved absolute workspace path."""
         return self.workspace_root.expanduser().resolve()
+
+    @property
+    def settings_json_path(self) -> Path:
+        """Path to persisted user settings JSON under global config directory."""
+        return self.global_config_dir.expanduser().resolve() / "settings.json"
+
+    @classmethod
+    def load_with_user_settings(
+        cls,
+        *,
+        workspace_root: Path | None = None,
+        global_config_dir: Path | None = None,
+        **overrides: Any,
+    ) -> HarnessConfig:
+        """Instantiate HarnessConfig merged with persisted `~/.config/local-harness/settings.json`."""
+        env_cfg_dir = os.environ.get("HARNASS_CONFIG_DIR", "").strip()
+        cfg_dir = (
+            global_config_dir.expanduser().resolve()
+            if global_config_dir is not None
+            else (
+                Path(env_cfg_dir).expanduser().resolve()
+                if env_cfg_dir
+                else (Path.home() / ".config" / "local-harness").resolve()
+            )
+        )
+        data: dict[str, Any] = {}
+        settings_path = cfg_dir / "settings.json"
+        if settings_path.exists():
+            try:
+                loaded = json.loads(settings_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    data.update(loaded)
+            except (OSError, ValueError):
+                pass
+        if workspace_root is not None:
+            data["workspace_root"] = workspace_root
+        data["global_config_dir"] = cfg_dir
+        for k, v in overrides.items():
+            if v is not None:
+                data[k] = v
+        return cls(**data)
+
+    def save_user_settings(self) -> Path:
+        """Persist editable runtime preferences safely with owner-only permissions."""
+        path = self.settings_json_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "default_provider": self.default_provider.value,
+            "lmstudio_url": self.lmstudio_url,
+            "lmstudio_api_key": self.lmstudio_api_key,
+            "unsloth_url": self.unsloth_url,
+            "unsloth_api_key": self.unsloth_api_key,
+            "prefer_anthropic_endpoint": self.prefer_anthropic_endpoint,
+            "soft_token_cap": self.soft_token_cap,
+            "rollover_floor_tokens": self.rollover_floor_tokens,
+            "checkpoint_floor_tokens": self.checkpoint_floor_tokens,
+            "rollover_mode": self.rollover_mode.value,
+            "rollover_keep_recent_turns": self.rollover_keep_recent_turns,
+            "fs_read_line_cap": self.fs_read_line_cap,
+            "scratch_line_cap": self.scratch_line_cap,
+            "recall_line_cap": self.recall_line_cap,
+            "web_line_cap": self.web_line_cap,
+            "auto_index_graph": self.auto_index_graph,
+            "terminal_mode": self.terminal_mode.value,
+        }
+        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
+        return path

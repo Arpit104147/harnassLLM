@@ -1,0 +1,3021 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "harnassLLM Daemon",
+    "version": "0.1.0"
+  },
+  "paths": {
+    "/health": {
+      "get": {
+        "summary": "Health",
+        "operationId": "health_health_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HealthResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings": {
+      "get": {
+        "summary": "Get Settings",
+        "operationId": "get_settings_settings_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSettingsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update Settings",
+        "operationId": "update_settings_settings_patch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSettingsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuntimeSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspace/files": {
+      "get": {
+        "summary": "List Workspace Files",
+        "operationId": "list_workspace_files_workspace_files_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceFilesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/models": {
+      "get": {
+        "summary": "List Models",
+        "operationId": "list_models_models_get",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/ProviderType",
+              "default": "lmstudio"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/LoadedModelInfo"
+                  },
+                  "title": "Response List Models Models Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/preflight": {
+      "post": {
+        "summary": "Run Preflight",
+        "operationId": "run_preflight_preflight_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreflightRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreflightReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions": {
+      "get": {
+        "summary": "List Sessions",
+        "operationId": "list_sessions_sessions_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/SessionInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Sessions Sessions Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Session",
+        "operationId": "create_session_sessions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSessionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}": {
+      "get": {
+        "summary": "Get Session",
+        "operationId": "get_session_sessions__session_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "summary": "Update Session",
+        "operationId": "update_session_sessions__session_id__patch",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSessionRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/worklog": {
+      "get": {
+        "summary": "Get Worklog",
+        "operationId": "get_worklog_sessions__session_id__worklog_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorklogResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/transcript": {
+      "get": {
+        "summary": "Get Transcript",
+        "operationId": "get_transcript_sessions__session_id__transcript_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TranscriptResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/archives": {
+      "get": {
+        "summary": "List Session Archives",
+        "operationId": "list_session_archives_sessions__session_id__archives_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchivesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/archives/read": {
+      "get": {
+        "summary": "Read Archive Slice",
+        "operationId": "read_archive_slice_sessions__session_id__archives_read_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "chunk_name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Chunk Name"
+            }
+          },
+          {
+            "name": "start_line",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Start Line"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextSliceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/scratch": {
+      "get": {
+        "summary": "List Scratch Files",
+        "operationId": "list_scratch_files_sessions__session_id__scratch_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScratchListResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/scratch/read": {
+      "get": {
+        "summary": "Read Scratch Slice",
+        "operationId": "read_scratch_slice_sessions__session_id__scratch_read_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "start_line",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "default": 1,
+              "title": "Start Line"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TextSliceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/compress": {
+      "post": {
+        "summary": "Compress Session",
+        "operationId": "compress_session_sessions__session_id__compress_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CompressRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloverOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/checkpoint": {
+      "post": {
+        "summary": "Checkpoint Session",
+        "operationId": "checkpoint_session_sessions__session_id__checkpoint_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/CheckpointRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloverOutcome"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/abort": {
+      "post": {
+        "summary": "Abort Session",
+        "operationId": "abort_session_sessions__session_id__abort_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Abort Session Sessions  Session Id  Abort Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/permissions": {
+      "get": {
+        "summary": "List Pending Permissions",
+        "operationId": "list_pending_permissions_sessions__session_id__permissions_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "title": "Response List Pending Permissions Sessions  Session Id  Permissions Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/permissions/{request_id}": {
+      "post": {
+        "summary": "Resolve Permission",
+        "operationId": "resolve_permission_sessions__session_id__permissions__request_id__post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "request_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Request Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PermissionResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Resolve Permission Sessions  Session Id  Permissions  Request Id  Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/permissions/rules": {
+      "get": {
+        "summary": "List Permission Rules",
+        "operationId": "list_permission_rules_permissions_rules_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/StoredPermissionRule"
+                  },
+                  "type": "array",
+                  "title": "Response List Permission Rules Permissions Rules Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/permissions/rules/{rule_id}": {
+      "delete": {
+        "summary": "Delete Permission Rule",
+        "operationId": "delete_permission_rule_permissions_rules__rule_id__delete",
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Permission Rule Permissions Rules  Rule Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/snapshots": {
+      "get": {
+        "summary": "List Session Snapshots",
+        "operationId": "list_session_snapshots_sessions__session_id__snapshots_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SnapshotEntry"
+                  },
+                  "title": "Response List Session Snapshots Sessions  Session Id  Snapshots Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/snapshots/{step_id}/restore": {
+      "post": {
+        "summary": "Restore Session Snapshot",
+        "operationId": "restore_session_snapshot_sessions__session_id__snapshots__step_id__restore_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "step_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Step Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SnapshotEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/graph": {
+      "get": {
+        "summary": "Get Session Graph",
+        "operationId": "get_session_graph_sessions__session_id__graph_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphViewResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/terminal/exec": {
+      "post": {
+        "summary": "Run Drawer Terminal",
+        "operationId": "run_drawer_terminal_sessions__session_id__terminal_exec_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TerminalExecRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TerminalExecResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/graph/refresh": {
+      "post": {
+        "summary": "Refresh Session Graph",
+        "operationId": "refresh_session_graph_sessions__session_id__graph_refresh_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GraphBuildResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills": {
+      "get": {
+        "summary": "List Skills",
+        "operationId": "list_skills_skills_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillDocument"
+                  },
+                  "title": "Response List Skills Skills Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/{skill_name}": {
+      "put": {
+        "summary": "Upsert Skill",
+        "operationId": "upsert_skill_skills__skill_name__put",
+        "parameters": [
+          {
+            "name": "skill_name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Skill Name"
+            }
+          },
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSkillRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/chat": {
+      "post": {
+        "summary": "Chat Stream",
+        "operationId": "chat_stream_sessions__session_id__chat_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatTurnRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "ActionKind": {
+        "type": "string",
+        "enum": [
+          "fs_read",
+          "fs_edit",
+          "cmd_exec",
+          "network"
+        ],
+        "title": "ActionKind",
+        "description": "Capability categories gated by PermissionManager."
+      },
+      "ApprovalScope": {
+        "type": "string",
+        "enum": [
+          "once",
+          "session",
+          "always",
+          "deny"
+        ],
+        "title": "ApprovalScope",
+        "description": "User authorization persistence scopes."
+      },
+      "ArchiveChunkRecord": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "chunk_name": {
+            "type": "string",
+            "title": "Chunk Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rollover",
+              "checkpoint"
+            ],
+            "title": "Kind",
+            "default": "rollover"
+          },
+          "turn_start": {
+            "type": "integer",
+            "title": "Turn Start"
+          },
+          "turn_end": {
+            "type": "integer",
+            "title": "Turn End"
+          },
+          "file_path": {
+            "type": "string",
+            "title": "File Path"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary"
+          },
+          "metadata": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Metadata"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "chunk_name",
+          "turn_start",
+          "turn_end",
+          "file_path",
+          "line_count",
+          "summary"
+        ],
+        "title": "ArchiveChunkRecord",
+        "description": "Metadata describing an offloaded rollover or checkpoint Markdown chunk."
+      },
+      "ArchivesResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/ArchiveChunkRecord"
+            },
+            "type": "array",
+            "title": "Chunks"
+          },
+          "manifest": {
+            "type": "string",
+            "title": "Manifest"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "chunks",
+          "manifest"
+        ],
+        "title": "ArchivesResponse",
+        "description": "Archived rollover chunks and compact Slot 3 manifest."
+      },
+      "ChatMessage": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "enum": [
+              "system",
+              "user",
+              "assistant",
+              "tool"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content",
+            "default": ""
+          },
+          "thinking": {
+            "type": "string",
+            "title": "Thinking",
+            "default": ""
+          },
+          "tool_calls": {
+            "items": {
+              "$ref": "#/components/schemas/ToolCall"
+            },
+            "type": "array",
+            "title": "Tool Calls"
+          },
+          "tool_call_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tool Call Id"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Id"
+          },
+          "skill_note": {
+            "type": "string",
+            "title": "Skill Note",
+            "default": ""
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "title": "ChatMessage",
+        "description": "Single message stored in session history."
+      },
+      "ChatTurnRequest": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "engine_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Context Length"
+          },
+          "plan_mode": {
+            "type": "boolean",
+            "title": "Plan Mode",
+            "default": false
+          },
+          "skill": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Skill"
+          },
+          "reasoning_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ChatTurnRequest",
+        "description": "Payload to stream a user message through AgentLoop."
+      },
+      "CheckpointRequest": {
+        "properties": {
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CheckpointRequest",
+        "description": "Optional note for archiving the active subtask via `/checkpoint`."
+      },
+      "CompressRequest": {
+        "properties": {
+          "keep_recent_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Recent Turns"
+          }
+        },
+        "type": "object",
+        "title": "CompressRequest",
+        "description": "Parameters for manual `/compress` chunk rollover."
+      },
+      "CreateSessionRequest": {
+        "properties": {
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": "New Session"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType",
+            "default": "lmstudio"
+          },
+          "active_model_id": {
+            "type": "string",
+            "title": "Active Model Id"
+          },
+          "web_enabled": {
+            "type": "boolean",
+            "title": "Web Enabled",
+            "default": false
+          },
+          "terminal_mode": {
+            "$ref": "#/components/schemas/TerminalMode",
+            "default": "advanced"
+          },
+          "reasoning_mode": {
+            "$ref": "#/components/schemas/ReasoningMode",
+            "default": "fast"
+          },
+          "rollover_mode": {
+            "$ref": "#/components/schemas/RolloverMode",
+            "default": "auto"
+          }
+        },
+        "type": "object",
+        "required": [
+          "active_model_id"
+        ],
+        "title": "CreateSessionRequest",
+        "description": "Payload to create a new harness session."
+      },
+      "GraphBuildResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "built",
+              "updated",
+              "fresh",
+              "skipped",
+              "error"
+            ],
+            "title": "Status"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          },
+          "nodes_count": {
+            "type": "integer",
+            "title": "Nodes Count",
+            "default": 0
+          },
+          "edges_count": {
+            "type": "integer",
+            "title": "Edges Count",
+            "default": 0
+          },
+          "communities_count": {
+            "type": "integer",
+            "title": "Communities Count",
+            "default": 0
+          },
+          "graph_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Graph Path"
+          },
+          "duration_ms": {
+            "type": "number",
+            "title": "Duration Ms",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "status",
+          "message"
+        ],
+        "title": "GraphBuildResult",
+        "description": "Structured result from building or updating `graphify-out/graph.json`."
+      },
+      "GraphViewResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "build": {
+            "$ref": "#/components/schemas/GraphBuildResult"
+          },
+          "overview": {
+            "type": "string",
+            "title": "Overview"
+          },
+          "stats": {
+            "type": "string",
+            "title": "Stats"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "build",
+          "overview",
+          "stats"
+        ],
+        "title": "GraphViewResponse",
+        "description": "Graphify AST build summary, overview markdown, and statistics."
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "type": "array",
+            "title": "Detail"
+          }
+        },
+        "type": "object",
+        "title": "HTTPValidationError"
+      },
+      "HealthResponse": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "auth_required": {
+            "type": "boolean",
+            "title": "Auth Required",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "version"
+        ],
+        "title": "HealthResponse",
+        "description": "Daemon liveness and auth status."
+      },
+      "LoadedModelInfo": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "max_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Context Length"
+          },
+          "dialect": {
+            "$ref": "#/components/schemas/ModelDialect",
+            "default": "generic_openai"
+          },
+          "igpu_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Igpu Warning"
+          },
+          "is_loaded": {
+            "type": "boolean",
+            "title": "Is Loaded",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id",
+          "provider"
+        ],
+        "title": "LoadedModelInfo",
+        "description": "Discovered model instance from LM Studio or Unsloth Studio."
+      },
+      "ModelDialect": {
+        "type": "string",
+        "enum": [
+          "inkling_loop",
+          "qwen_moe",
+          "qwen4_hybrid",
+          "k2_horizon",
+          "gemma4",
+          "generic_openai"
+        ],
+        "title": "ModelDialect",
+        "description": "Supported local MoE model output/template dialects."
+      },
+      "PermissionResolveRequest": {
+        "properties": {
+          "scope": {
+            "$ref": "#/components/schemas/ApprovalScope"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "scope"
+        ],
+        "title": "PermissionResolveRequest",
+        "description": "User resolution for a pending permission request."
+      },
+      "PreflightReport": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "dialect": {
+            "$ref": "#/components/schemas/ModelDialect"
+          },
+          "loaded_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loaded Context Length"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "recommendations": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Recommendations"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "provider",
+          "model_id",
+          "dialect"
+        ],
+        "title": "PreflightReport",
+        "description": "iGPU health and readiness check for an active provider/model."
+      },
+      "PreflightRequest": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType",
+            "default": "lmstudio"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id"
+        ],
+        "title": "PreflightRequest",
+        "description": "Payload to run an iGPU engine preflight check."
+      },
+      "ProviderType": {
+        "type": "string",
+        "enum": [
+          "lmstudio",
+          "unsloth",
+          "openai_compat"
+        ],
+        "title": "ProviderType",
+        "description": "Supported local inference backends."
+      },
+      "ReasoningMode": {
+        "type": "string",
+        "enum": [
+          "fast",
+          "think"
+        ],
+        "title": "ReasoningMode",
+        "description": "User-selectable reasoning effort per message."
+      },
+      "RolloverMode": {
+        "type": "string",
+        "enum": [
+          "auto",
+          "ask",
+          "off"
+        ],
+        "title": "RolloverMode",
+        "description": "Controls 10k-token automatic archival rollover behavior."
+      },
+      "RolloverOutcome": {
+        "properties": {
+          "triggered": {
+            "type": "boolean",
+            "title": "Triggered"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "rollover",
+              "checkpoint",
+              "suggested",
+              "none"
+            ],
+            "title": "Kind",
+            "default": "none"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "archived_messages": {
+            "type": "integer",
+            "title": "Archived Messages",
+            "default": 0
+          },
+          "turn_start": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn Start"
+          },
+          "turn_end": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Turn End"
+          },
+          "before_tokens": {
+            "type": "integer",
+            "title": "Before Tokens",
+            "default": 0
+          },
+          "after_tokens": {
+            "type": "integer",
+            "title": "After Tokens",
+            "default": 0
+          },
+          "chunk": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ArchiveChunkRecord"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "manifest": {
+            "type": "string",
+            "title": "Manifest",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "triggered"
+        ],
+        "title": "RolloverOutcome",
+        "description": "Outcome emitted when auto-rollover, /compress, or /checkpoint archives context."
+      },
+      "RuntimeSettingsResponse": {
+        "properties": {
+          "default_provider": {
+            "$ref": "#/components/schemas/ProviderType"
+          },
+          "lmstudio_url": {
+            "type": "string",
+            "title": "Lmstudio Url"
+          },
+          "lmstudio_api_key_preview": {
+            "type": "string",
+            "title": "Lmstudio Api Key Preview"
+          },
+          "unsloth_url": {
+            "type": "string",
+            "title": "Unsloth Url"
+          },
+          "unsloth_api_key_preview": {
+            "type": "string",
+            "title": "Unsloth Api Key Preview"
+          },
+          "prefer_anthropic_endpoint": {
+            "type": "boolean",
+            "title": "Prefer Anthropic Endpoint"
+          },
+          "soft_token_cap": {
+            "type": "integer",
+            "title": "Soft Token Cap"
+          },
+          "rollover_floor_tokens": {
+            "type": "integer",
+            "title": "Rollover Floor Tokens"
+          },
+          "checkpoint_floor_tokens": {
+            "type": "integer",
+            "title": "Checkpoint Floor Tokens"
+          },
+          "rollover_mode": {
+            "$ref": "#/components/schemas/RolloverMode"
+          },
+          "rollover_keep_recent_turns": {
+            "type": "integer",
+            "title": "Rollover Keep Recent Turns"
+          },
+          "fs_read_line_cap": {
+            "type": "integer",
+            "title": "Fs Read Line Cap"
+          },
+          "scratch_line_cap": {
+            "type": "integer",
+            "title": "Scratch Line Cap"
+          },
+          "recall_line_cap": {
+            "type": "integer",
+            "title": "Recall Line Cap"
+          },
+          "web_line_cap": {
+            "type": "integer",
+            "title": "Web Line Cap"
+          },
+          "auto_index_graph": {
+            "type": "boolean",
+            "title": "Auto Index Graph"
+          },
+          "terminal_mode": {
+            "$ref": "#/components/schemas/TerminalMode"
+          },
+          "settings_path": {
+            "type": "string",
+            "title": "Settings Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "default_provider",
+          "lmstudio_url",
+          "lmstudio_api_key_preview",
+          "unsloth_url",
+          "unsloth_api_key_preview",
+          "prefer_anthropic_endpoint",
+          "soft_token_cap",
+          "rollover_floor_tokens",
+          "checkpoint_floor_tokens",
+          "rollover_mode",
+          "rollover_keep_recent_turns",
+          "fs_read_line_cap",
+          "scratch_line_cap",
+          "recall_line_cap",
+          "web_line_cap",
+          "auto_index_graph",
+          "terminal_mode",
+          "settings_path"
+        ],
+        "title": "RuntimeSettingsResponse",
+        "description": "User-editable daemon configuration with masked secret previews."
+      },
+      "SaveSkillRequest": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "scope": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "global"
+            ],
+            "title": "Scope",
+            "default": "workspace"
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "SaveSkillRequest",
+        "description": "Payload to create or update an editable `.md` skill template."
+      },
+      "ScratchFileEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "line_count": {
+            "type": "integer",
+            "title": "Line Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "size_bytes",
+          "line_count"
+        ],
+        "title": "ScratchFileEntry",
+        "description": "Metadata for a single file under `.harness/scratch/`."
+      },
+      "ScratchListResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/ScratchFileEntry"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "files"
+        ],
+        "title": "ScratchListResponse",
+        "description": "List of `.harness/scratch/` logs and cached web pages."
+      },
+      "SessionInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType"
+          },
+          "active_model_id": {
+            "type": "string",
+            "title": "Active Model Id"
+          },
+          "web_enabled": {
+            "type": "boolean",
+            "title": "Web Enabled",
+            "default": false
+          },
+          "terminal_mode": {
+            "$ref": "#/components/schemas/TerminalMode",
+            "default": "advanced"
+          },
+          "reasoning_mode": {
+            "$ref": "#/components/schemas/ReasoningMode",
+            "default": "fast"
+          },
+          "rollover_mode": {
+            "$ref": "#/components/schemas/RolloverMode",
+            "default": "auto"
+          },
+          "active_handoff_note": {
+            "type": "string",
+            "title": "Active Handoff Note",
+            "default": ""
+          },
+          "last_prompt_tokens": {
+            "type": "integer",
+            "title": "Last Prompt Tokens",
+            "default": 0
+          },
+          "last_prefix_hash": {
+            "type": "string",
+            "title": "Last Prefix Hash",
+            "default": ""
+          },
+          "last_prefix_len": {
+            "type": "integer",
+            "title": "Last Prefix Len",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_root",
+          "title",
+          "provider",
+          "active_model_id"
+        ],
+        "title": "SessionInfo",
+        "description": "Persisted harness session metadata."
+      },
+      "SkillDocument": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "procedure": {
+            "type": "string",
+            "title": "Procedure"
+          },
+          "raw_markdown": {
+            "type": "string",
+            "title": "Raw Markdown"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "workspace",
+              "global"
+            ],
+            "title": "Source",
+            "default": "workspace"
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Triggers"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "procedure",
+          "raw_markdown",
+          "path"
+        ],
+        "title": "SkillDocument",
+        "description": "Parsed `.md` skill definition."
+      },
+      "SnapshotEntry": {
+        "properties": {
+          "step_id": {
+            "type": "integer",
+            "title": "Step Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "target_path": {
+            "type": "string",
+            "title": "Target Path"
+          },
+          "created_new": {
+            "type": "boolean",
+            "title": "Created New"
+          },
+          "sha256_before": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256 Before"
+          },
+          "backup_file": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Backup File"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "step_id",
+          "session_id",
+          "target_path",
+          "created_new"
+        ],
+        "title": "SnapshotEntry",
+        "description": "Metadata describing a reversible file edit snapshot."
+      },
+      "StoredMessage": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "turn_index": {
+            "type": "integer",
+            "title": "Turn Index"
+          },
+          "message": {
+            "$ref": "#/components/schemas/ChatMessage"
+          },
+          "is_archived": {
+            "type": "boolean",
+            "title": "Is Archived",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "turn_index",
+          "message"
+        ],
+        "title": "StoredMessage",
+        "description": "Database-backed message row retaining turn index and archive flag."
+      },
+      "StoredPermissionRule": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "action": {
+            "$ref": "#/components/schemas/ActionKind"
+          },
+          "pattern": {
+            "type": "string",
+            "title": "Pattern"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "workspace_root",
+          "action",
+          "pattern"
+        ],
+        "title": "StoredPermissionRule",
+        "description": "Persisted `always` permission rule stored in SQLite."
+      },
+      "TerminalExecRequest": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "title": "Timeout S",
+            "default": 30
+          }
+        },
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "title": "TerminalExecRequest",
+        "description": "Execute one command inside the session's isolated Linux PTY."
+      },
+      "TerminalExecResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "output": {
+            "type": "string",
+            "title": "Output"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "scratch_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scratch Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "output"
+        ],
+        "title": "TerminalExecResponse",
+        "description": "Outcome of a direct PTY drawer terminal command."
+      },
+      "TerminalMode": {
+        "type": "string",
+        "enum": [
+          "basic",
+          "advanced",
+          "bypass"
+        ],
+        "title": "TerminalMode",
+        "description": "Three-tier deterministic terminal isolation policies."
+      },
+      "TextSliceResponse": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "start_line": {
+            "type": "integer",
+            "title": "Start Line"
+          },
+          "end_line": {
+            "type": "integer",
+            "title": "End Line"
+          },
+          "total_lines": {
+            "type": "integer",
+            "title": "Total Lines"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "start_line",
+          "end_line",
+          "total_lines",
+          "content"
+        ],
+        "title": "TextSliceResponse",
+        "description": "Bounded line slice read from a scratch or archive file."
+      },
+      "ToolCall": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "arguments": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Arguments"
+          },
+          "raw_text": {
+            "type": "string",
+            "title": "Raw Text",
+            "default": ""
+          },
+          "repaired": {
+            "type": "boolean",
+            "title": "Repaired",
+            "default": false
+          },
+          "repair_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Reason"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ToolCall",
+        "description": "Normalized tool invocation extracted from model output."
+      },
+      "TranscriptResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "transcript_path": {
+            "type": "string",
+            "title": "Transcript Path"
+          },
+          "message_count": {
+            "type": "integer",
+            "title": "Message Count"
+          },
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/StoredMessage"
+            },
+            "type": "array",
+            "title": "Messages"
+          },
+          "jsonl_count": {
+            "type": "integer",
+            "title": "Jsonl Count"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "transcript_path",
+          "message_count",
+          "messages",
+          "jsonl_count"
+        ],
+        "title": "TranscriptResponse",
+        "description": "Full lossless session transcript metadata and messages."
+      },
+      "UpdateSessionRequest": {
+        "properties": {
+          "provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "active_model_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Model Id"
+          },
+          "web_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Web Enabled"
+          },
+          "terminal_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "reasoning_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReasoningMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollover_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RolloverMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "UpdateSessionRequest",
+        "description": "Payload to mutate session runtime settings or switch models."
+      },
+      "UpdateSettingsRequest": {
+        "properties": {
+          "default_provider": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ProviderType"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "lmstudio_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lmstudio Url"
+          },
+          "lmstudio_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lmstudio Api Key"
+          },
+          "unsloth_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unsloth Url"
+          },
+          "unsloth_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unsloth Api Key"
+          },
+          "prefer_anthropic_endpoint": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prefer Anthropic Endpoint"
+          },
+          "soft_token_cap": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Soft Token Cap"
+          },
+          "rollover_floor_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollover Floor Tokens"
+          },
+          "checkpoint_floor_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Floor Tokens"
+          },
+          "rollover_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RolloverMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rollover_keep_recent_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rollover Keep Recent Turns"
+          },
+          "auto_index_graph": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Index Graph"
+          },
+          "terminal_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TerminalMode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "title": "UpdateSettingsRequest",
+        "description": "Partial update payload for runtime settings persisted in settings.json."
+      },
+      "ValidationError": {
+        "properties": {
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "array",
+            "title": "Location"
+          },
+          "msg": {
+            "type": "string",
+            "title": "Message"
+          },
+          "type": {
+            "type": "string",
+            "title": "Error Type"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "ctx": {
+            "type": "object",
+            "title": "Context"
+          }
+        },
+        "type": "object",
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError"
+      },
+      "WorklogResponse": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "worklog_path": {
+            "type": "string",
+            "title": "Worklog Path"
+          },
+          "handoff_path": {
+            "type": "string",
+            "title": "Handoff Path"
+          },
+          "worklog": {
+            "type": "string",
+            "title": "Worklog"
+          },
+          "handoff": {
+            "type": "string",
+            "title": "Handoff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "worklog_path",
+          "handoff_path",
+          "worklog",
+          "handoff"
+        ],
+        "title": "WorklogResponse",
+        "description": "Session worklog and workspace handoff document contents."
+      },
+      "WorkspaceFilesResponse": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "files"
+        ],
+        "title": "WorkspaceFilesResponse",
+        "description": "Filtered workspace file paths for `@file` composer autocomplete."
+      }
+    }
+  }
+}
