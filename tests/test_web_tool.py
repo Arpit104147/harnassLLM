@@ -1,0 +1,260 @@
+"""Tests for Phase 3 user-gated `web` tool (`ddgs` search + `trafilatura` bounded reader)."""
+
+from pathlib import Path
+
+import httpx
+
+from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.loop import AgentLoop
+from harnass.models import LoadedModelInfo, SessionInfo, ToolCall
+from harnass.permissions import PermissionManager
+from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools import WebTools, attach_phase2_tools, build_phase2_bundle
+
+
+def _build_html_article(num_paragraphs: int = 140) -> str:
+    paras = "\n".join(
+        f"<p>Section paragraph {i}: detailed documentation explaining FastAPI async lifecycle hook #{i}.</p>"
+        for i in range(1, num_paragraphs + 1)
+    )
+    return (
+        "<!doctype html><html><head><title>FastAPI Lifespan Docs</title></head>"
+        "<body><nav>Navigation Links</nav><main><article>"
+        "<h1>Lifespan Events Guide</h1>"
+        f"{paras}"
+        "</article></main><footer>Copyright Footer</footer></body></html>"
+    )
+
+
+async def test_web_tool_strict_offline_gating_and_ssrf_blocks(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".global")
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    perms = PermissionManager(layout.global_config_dir / "permissions.db")
+    await perms.initialize()
+    web = WebTools(
+        config=cfg,
+        layout=layout,
+        permissions=perms,
+        search_fn=lambda q, n: [{"title": "Should not run", "href": "https://example.org", "body": q}],
+    )
+
+    try:
+        sess_off = SessionInfo(
+            id="s_off",
+            workspace_root=str(ws),
+            title="Web Off",
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="google/gemma-4-26b-a4b-qat",
+            web_enabled=False,
+        )
+        res_off = await web.web(
+            sess_off, ToolCall(id="w1", name="web", arguments={"target": "python asyncio"})
+        )
+        assert res_off.ok is False
+        assert "currently OFF" in (res_off.error or "")
+
+        sess_on = sess_off.model_copy(update={"id": "s_on", "web_enabled": True})
+        for blocked_url in (
+            "file:///etc/passwd",
+            "javascript:alert(1)",
+            "http://localhost:1234/v1/models",
+            "http://127.0.0.1:8765/health",
+            "http://169.254.169.254/latest/meta-data",
+            "http://10.0.0.5/internal",
+        ):
+            res = await web.web(
+                sess_on, ToolCall(id="ssrf", name="web", arguments={"target": blocked_url})
+            )
+            assert res.ok is False, f"Expected SSRF/scheme block on {blocked_url}"
+    finally:
+        await perms.close()
+
+
+async def test_web_search_ddgs_formatting_and_secret_scrub(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".global")
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    perms = PermissionManager(layout.global_config_dir / "permissions.db")
+    await perms.initialize()
+
+    seen_queries: list[str] = []
+
+    def fake_search(query: str, max_results: int):
+        seen_queries.append(query)
+        return [
+            {
+                "title": "Trafilatura Docs",
+                "href": "https://trafilatura.readthedocs.io/en/latest/",
+                "body": "Extract clean markdown; avoid hardcoding sk-proj-supersecret123456.",
+            }
+        ]
+
+    web = WebTools(config=cfg, layout=layout, permissions=perms, search_fn=fake_search)
+    sess = SessionInfo(
+        id="s_search",
+        workspace_root=str(ws),
+        title="Search",
+        provider=ProviderType.LM_STUDIO,
+        active_model_id="google/gemma-4-26b-a4b-qat",
+        web_enabled=True,
+    )
+    try:
+        # Colon in plain query ("asyncio: TaskGroup") must search rather than reject scheme
+        res = await web.web(
+            sess,
+            ToolCall(id="q1", name="web", arguments={"target": "asyncio: TaskGroup docs"}),
+        )
+        assert res.ok is True
+        assert seen_queries == ["asyncio: TaskGroup docs"]
+        assert "https://trafilatura.readthedocs.io/en/latest/" in res.output
+        assert "sk-proj-supersecret123456" not in res.output
+        assert "[REDACTED_API_KEY]" in res.output
+    finally:
+        await perms.close()
+
+
+async def test_web_fetch_trafilatura_fallback_windowing_and_scratch_cache(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        web_line_cap=80,
+    )
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    perms = PermissionManager(layout.global_config_dir / "permissions.db")
+    await perms.initialize()
+
+    fetch_calls = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal fetch_calls
+        fetch_calls += 1
+        if "minimal" in str(req.url):
+            return httpx.Response(
+                200,
+                content=b"<html><head><title>Short</title></head><body><div><b>Tiny</b> snippet</div></body></html>",
+                headers={"content-type": "text/html"},
+            )
+        return httpx.Response(
+            200,
+            content=_build_html_article(140).encode("utf-8"),
+            headers={"content-type": "text/html"},
+        )
+
+    sess = SessionInfo(
+        id="s_fetch",
+        workspace_root=str(ws),
+        title="Fetch",
+        provider=ProviderType.LM_STUDIO,
+        active_model_id="google/gemma-4-26b-a4b-qat",
+        web_enabled=True,
+    )
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            web = WebTools(config=cfg, layout=layout, permissions=perms, http_client=client)
+
+            url = "https://docs.example.org/fastapi/lifespan"
+            page1 = await web.web(
+                sess, ToolCall(id="f1", name="web", arguments={"target": url, "start_line": 1})
+            )
+            assert page1.ok is True
+            assert fetch_calls == 1
+            assert "(lines 1-80 of" in page1.output
+            assert page1.scratch_path is not None
+            assert Path(page1.scratch_path).exists()
+            assert "start_line=81" in page1.output
+
+            # Page 2 reads from scratch cache without triggering second HTTP download
+            page2 = await web.web(
+                sess, ToolCall(id="f2", name="web", arguments={"target": url, "start_line": 81})
+            )
+            assert page2.ok is True
+            assert fetch_calls == 1
+            assert "(lines 81-" in page2.output
+
+            # Minimal HTML fallback via BeautifulSoup + markdownify
+            mini = await web.web(
+                sess, ToolCall(id="f3", name="web", arguments={"target": "https://docs.example.org/minimal"})
+            )
+            assert mini.ok is True
+            assert "Tiny" in mini.output
+    finally:
+        await perms.close()
+
+
+async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".global")
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    bundle = build_phase2_bundle(cfg, layout, auto_allow_workspace_edits=True)
+    await bundle.initialize()
+    bundle.for_workspace(ws).web_tools._search_fn = lambda q, _n: [
+        {"title": "Result", "href": "https://docs.example.org/page", "body": f"Found {q}"}
+    ]
+
+    class _WebModelAdapter(BaseProviderAdapter):
+        def __init__(self) -> None:
+            self.requests: list[ProviderRequest] = []
+            self.calls = 0
+
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return []
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+            self.requests.append(request)
+            self.calls += 1
+            if self.calls in (1, 3):
+                yield ProviderStreamChunk(
+                    content_delta="",
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": f"wc_{self.calls}",
+                            "function": {"name": "web", "arguments": '{"target":"ruff flags"}'},
+                        }
+                    ],
+                )
+            else:
+                yield ProviderStreamChunk(content_delta="Done.")
+
+    adapter = _WebModelAdapter()
+    try:
+        sess = await store.create_session(
+            workspace_root=ws,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="google/gemma-4-26b-a4b-qat",
+            web_enabled=False,
+        )
+        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+        attach_phase2_tools(loop, lambda: sess, bundle, store)
+
+        # Turn 1: web OFF -> 5 tools in Slot 1 & loop blocks unauthorized web call
+        ev1 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff")]
+        assert len(adapter.requests[0].tools) == 5
+        tr1 = next(e for e in ev1 if e.type == "tool_result")
+        assert tr1.data["ok"] is False and "currently OFF" in tr1.data["error"]
+
+        # Turn 2: toggle Web ON -> 6 tools in Slot 1 & search executes
+        sess = await store.update_session_settings(sess.id, web_enabled=True)
+        ev2 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff now")]
+        assert len(adapter.requests[2].tools) == 6
+        tr2 = next(e for e in ev2 if e.type == "tool_result")
+        assert tr2.data["ok"] is True and "Found ruff flags" in tr2.data["output"]
+    finally:
+        await bundle.close()
+        await store.close()

@@ -1,0 +1,183 @@
+"""Shared workspace tool bundle (FS, PTY, Graphify AST, Web) and AgentLoop wiring."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from harnass.config import HarnessConfig
+from harnass.engine.loop import AgentLoop
+from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
+from harnass.permissions.broker import ApprovalCallback, PermissionManager
+from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.fs import FileSystemTools
+from harnass.tools.graph import GraphManager
+from harnass.tools.pty_runner import PtyTerminalRunner
+from harnass.tools.snapshots import SnapshotManager
+from harnass.tools.web import WebTools
+
+
+@dataclass
+class WorkspaceTools:
+    """Workspace-scoped snapshot, FS, PTY runner, and Web tool instances."""
+
+    layout: WorkspaceLayout
+    snapshots: SnapshotManager
+    fs_tools: FileSystemTools
+    pty_runner: PtyTerminalRunner
+    web_tools: WebTools
+
+
+@dataclass
+class Phase2ToolBundle:
+    """Manages shared permissions, AST graph manager, and per-workspace tool instances."""
+
+    config: HarnessConfig
+    permissions: PermissionManager
+    graph_manager: GraphManager
+    _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
+
+    async def initialize(self) -> None:
+        """Initialize backing SQLite permission rule store."""
+        await self.permissions.initialize()
+
+    async def close(self) -> None:
+        """Close backing SQLite permission rule store."""
+        await self.permissions.close()
+
+    def for_workspace(self, workspace_root: str | Path) -> WorkspaceTools:
+        """Return (and cache) SnapshotManager, FS, PTY, and Web tools for workspace."""
+        ws = Path(workspace_root).expanduser().resolve()
+        existing = self._by_workspace.get(ws)
+        if existing is not None:
+            return existing
+
+        ws_layout = WorkspaceLayout(ws, self.config.global_config_dir)
+        ws_layout.ensure_initialized()
+        snapshots = SnapshotManager(ws_layout)
+        fs_tools = FileSystemTools(
+            config=self.config,
+            permissions=self.permissions,
+            snapshots=snapshots,
+        )
+        pty_runner = PtyTerminalRunner(
+            config=self.config,
+            layout=ws_layout,
+            permissions=self.permissions,
+        )
+        web_tools = WebTools(
+            config=self.config,
+            layout=ws_layout,
+            permissions=self.permissions,
+        )
+        tools = WorkspaceTools(
+            layout=ws_layout,
+            snapshots=snapshots,
+            fs_tools=fs_tools,
+            pty_runner=pty_runner,
+            web_tools=web_tools,
+        )
+        self._by_workspace[ws] = tools
+        return tools
+
+
+def build_phase2_bundle(
+    config: HarnessConfig,
+    layout: WorkspaceLayout,
+    *,
+    approval_callback: ApprovalCallback | None = None,
+    auto_allow_workspace_reads: bool = True,
+    auto_allow_workspace_edits: bool = False,
+) -> Phase2ToolBundle:
+    """Construct the canonical permissions, AST graph, and workspace tool bundle."""
+    permissions = PermissionManager(
+        layout.global_config_dir / "permissions.db",
+        approval_callback=approval_callback,
+        auto_allow_workspace_reads=auto_allow_workspace_reads,
+        auto_allow_workspace_edits=auto_allow_workspace_edits,
+    )
+    graph_manager = GraphManager(config)
+    bundle = Phase2ToolBundle(
+        config=config,
+        permissions=permissions,
+        graph_manager=graph_manager,
+    )
+    bundle.for_workspace(layout.workspace_root)
+    return bundle
+
+
+def attach_phase2_tools(
+    loop: AgentLoop,
+    session_or_getter: SessionInfo | Callable[[], SessionInfo],
+    bundle: Phase2ToolBundle,
+    store: SessionStore,
+    *,
+    cancel_event: asyncio.Event | None = None,
+    on_terminal_output: Callable[[str], Awaitable[None]] | None = None,
+) -> None:
+    """Register all Phase 2 & Phase 3 workspace tools cleanly on an AgentLoop."""
+    get_session: Callable[[], SessionInfo] = (
+        session_or_getter
+        if callable(session_or_getter)
+        else (lambda: session_or_getter)
+    )
+    last_snap_id = 0
+
+    async def _next_snapshot_step(sess: SessionInfo, tools: WorkspaceTools) -> int:
+        nonlocal last_snap_id
+        db_next = await store.next_step_number(sess.id)
+        existing_snaps = tools.snapshots.list_snapshots(sess.id)
+        snap_next = (existing_snaps[-1].step_id + 1) if existing_snaps else 1
+        chosen = max(db_next, snap_next, last_snap_id + 1)
+        last_snap_id = chosen
+        return chosen
+
+    async def _fs_read(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        return await tools.fs_tools.fs_read(sess, tc)
+
+    async def _fs_search(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        return await tools.fs_tools.fs_search(sess, tc)
+
+    async def _fs_edit(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        step_id = await _next_snapshot_step(sess, tools)
+        res = await tools.fs_tools.fs_edit(sess, tc, step_id=step_id)
+        if res.ok:
+            bundle.graph_manager.invalidate(sess.workspace_root)
+        return res
+
+    async def _exec_cmd(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        return await tools.pty_runner.exec_cmd(
+            sess,
+            tc,
+            cancel_event=cancel_event,
+            on_output=on_terminal_output,
+        )
+
+    async def _graph_query(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        return await bundle.graph_manager.graph_query(sess, tc)
+
+    async def _web(tc: ToolCall) -> ToolExecutionResult:
+        sess = get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        return await tools.web_tools.web(sess, tc)
+
+    loop.register_tool("fs_read", _fs_read)
+    loop.register_tool("fs_search", _fs_search)
+    loop.register_tool("fs_edit", _fs_edit)
+    loop.register_tool("exec_cmd", _exec_cmd)
+    loop.register_tool("graph_query", _graph_query)
+    loop.register_tool("web", _web)
+
+
+attach_workspace_tools = attach_phase2_tools

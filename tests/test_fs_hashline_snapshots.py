@@ -1,0 +1,283 @@
+"""Tests for Hashline FS tools, Read-Before-Edit, AST pre-check, and Shadow Snapshots."""
+
+from pathlib import Path
+
+import pytest
+
+from harnass.config import HarnessConfig, ProviderType
+from harnass.models import SessionInfo, ToolCall
+from harnass.permissions import ApprovalScope, PermissionDecision, PermissionManager
+from harnass.storage import WorkspaceLayout
+from harnass.tools import (
+    FileSystemTools,
+    SnapshotManager,
+    format_hashline,
+    line_hash,
+    parse_anchor,
+)
+
+
+async def _make_fs(
+    tmp_path: Path,
+    *,
+    auto_approve_edits: bool = True,
+    line_cap: int = 10,
+) -> tuple[FileSystemTools, PermissionManager, SnapshotManager, SessionInfo]:
+    ws = tmp_path / "repo"
+    ws.mkdir(exist_ok=True)
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        fs_read_line_cap=line_cap,
+    )
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+
+    async def _allow_or_deny(_req) -> PermissionDecision:
+        return PermissionDecision(
+            allowed=auto_approve_edits,
+            scope=ApprovalScope.ONCE if auto_approve_edits else ApprovalScope.DENY,
+            reason="ok" if auto_approve_edits else "User rejected edit.",
+        )
+
+    perms = PermissionManager(
+        layout.global_config_dir / "permissions.db",
+        approval_callback=_allow_or_deny,
+        auto_allow_workspace_reads=True,
+        auto_allow_workspace_edits=auto_approve_edits,
+    )
+    await perms.initialize()
+    snaps = SnapshotManager(layout)
+    fs = FileSystemTools(config=cfg, permissions=perms, snapshots=snaps)
+    session = SessionInfo(
+        id="sess_fs_1",
+        workspace_root=str(ws),
+        title="FS Test",
+        provider=ProviderType.LM_STUDIO,
+        active_model_id="google/gemma-4-26b-a4b-qat",
+    )
+    return fs, perms, snaps, session
+
+
+def test_hashline_format_and_anchor_parser() -> None:
+    formatted = format_hashline(42, "def hello():\n")
+    ln, h = parse_anchor(formatted)
+    assert ln == 42
+    assert h == line_hash("def hello():")
+    assert formatted.startswith(f"42:{h}| def hello():")
+
+    with pytest.raises(ValueError, match="Invalid Hashline anchor"):
+        parse_anchor("bad-anchor")
+
+
+async def test_fs_read_pagination_binary_and_sensitive_gating(tmp_path: Path) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path, auto_approve_edits=False, line_cap=5)
+    ws = Path(session.workspace_root)
+    try:
+        long_file = ws / "notes.txt"
+        long_file.write_text("\n".join(f"line_{i}" for i in range(1, 13)) + "\n", encoding="utf-8")
+
+        res1 = await fs.fs_read(session, ToolCall(id="1", name="fs_read", arguments={"path": "notes.txt"}))
+        assert res1.ok is True
+        assert "(lines 1-5 of 12)" in res1.output
+        assert "More lines available: pass start_line=6" in res1.output
+
+        # Binary rejection
+        bin_file = ws / "data.bin"
+        bin_file.write_bytes(b"\x00\x01\x02binary")
+        res_bin = await fs.fs_read(session, ToolCall(id="2", name="fs_read", arguments={"path": "data.bin"}))
+        assert res_bin.ok is False
+        assert "binary file" in (res_bin.error or "")
+
+        # Sensitive `.env` triggers approval callback even inside workspace
+        env_file = ws / ".env"
+        env_file.write_text("SECRET=top\n", encoding="utf-8")
+        res_env = await fs.fs_read(session, ToolCall(id="3", name="fs_read", arguments={"path": ".env"}))
+        assert res_env.ok is False
+    finally:
+        await perms.close()
+
+
+async def test_read_before_edit_hashline_patch_ast_check_and_snapshots(tmp_path: Path) -> None:
+    fs, perms, snaps, session = await _make_fs(tmp_path, auto_approve_edits=True, line_cap=100)
+    ws = Path(session.workspace_root)
+    try:
+        mod_py = ws / "calc.py"
+        original = "def add(a, b):\n    return a + b\n\ndef mul(a, b):\n    return a * b\n"
+        mod_py.write_text(original, encoding="utf-8")
+
+        # 1. Read-Before-Edit rejects unread file with fresh Hashline preview
+        res_unread = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e1",
+                name="fs_edit",
+                arguments={"path": "calc.py", "edits": [{"target": "a + b", "replacement": "a + b + 0"}]},
+            ),
+        )
+        assert res_unread.ok is False
+        assert "not been read yet" in (res_unread.error or "")
+        assert f"1:{line_hash('def add(a, b):')}|" in (res_unread.error or "")
+
+        # 2. Read file cleanly
+        res_read = await fs.fs_read(session, ToolCall(id="r1", name="fs_read", arguments={"path": "calc.py"}))
+        assert res_read.ok is True
+
+        # 3. Pre-commit Python AST check rejects invalid syntax WITHOUT modifying disk!
+        l2 = f"2:{line_hash('    return a + b')}"
+        res_bad_ast = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e2",
+                name="fs_edit",
+                arguments={
+                    "path": "calc.py",
+                    "edits": [{"start_anchor": l2, "end_anchor": l2, "new": "    return (a + b"}],
+                },
+            ),
+        )
+        assert res_bad_ast.ok is False
+        assert "SyntaxError" in (res_bad_ast.error or "")
+        assert mod_py.read_text(encoding="utf-8") == original
+
+        # 4. Stale Hashline anchor fails cleanly
+        res_stale = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e3",
+                name="fs_edit",
+                arguments={
+                    "path": "calc.py",
+                    "edits": [{"start_anchor": "2:ff", "end_anchor": "2:ff", "new": "    return a - b"}],
+                },
+            ),
+        )
+        assert res_stale.ok is False
+        assert "Stale Hashline anchor mismatch" in (res_stale.error or "")
+
+        # 5. Multi-edit reverse-line Hashline patch applies cleanly & records snapshot step_1
+        l5 = f"5:{line_hash('    return a * b')}"
+        res_ok = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e4",
+                name="fs_edit",
+                arguments={
+                    "path": "calc.py",
+                    "edits": [
+                        {"start_anchor": l2, "end_anchor": l2, "new": "    res = a + b\n    return res"},
+                        {"start_anchor": l5, "end_anchor": l5, "new": "    return a * b * 1"},
+                    ],
+                },
+            ),
+            step_id=1,
+        )
+        assert res_ok.ok is True
+        patched = mod_py.read_text(encoding="utf-8")
+        assert "res = a + b" in patched and "return a * b * 1" in patched
+
+        # 6. External disk modification invalidates read state
+        mod_py.write_text(patched + "# external edit\n", encoding="utf-8")
+        res_ext = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e5",
+                name="fs_edit",
+                arguments={"path": "calc.py", "edits": [{"target": "res = a + b", "replacement": "res = a"}]},
+            ),
+        )
+        assert res_ext.ok is False
+        assert "changed on disk since last read" in (res_ext.error or "")
+
+        # 7. Brand-new file creation (no prior fs_read) + JSON syntax guard + Snapshot undo
+        res_bad_json = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e6",
+                name="fs_edit",
+                arguments={"path": "config.json", "content": '{"bad": [1, }'},
+            ),
+        )
+        assert res_bad_json.ok is False
+        assert "JSON syntax error" in (res_bad_json.error or "")
+        assert not (ws / "config.json").exists()
+
+        res_bad_js = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e6b",
+                name="fs_edit",
+                arguments={"path": "broken.js", "content": "function x( { return 1; }"},
+            ),
+        )
+        assert res_bad_js.ok is False
+        assert not (ws / "broken.js").exists()
+
+        res_new_py = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e7",
+                name="fs_edit",
+                arguments={"path": "new_helper.py", "content": "def helper():\n    return 42\n"},
+            ),
+            step_id=2,
+        )
+        assert res_new_py.ok is True
+        assert (ws / "new_helper.py").exists()
+
+        # Verify snapshots restore both modified and created-new files accurately
+        listed = snaps.list_snapshots(session.id)
+        assert [s.step_id for s in listed] == [1, 2]
+        snaps.restore_snapshot(session.id, 1)
+        assert mod_py.read_text(encoding="utf-8") == original
+        snaps.restore_snapshot(session.id, 2)
+        assert not (ws / "new_helper.py").exists()
+    finally:
+        await perms.close()
+
+
+async def test_fs_search_glob_grep_and_archive(tmp_path: Path) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path, auto_approve_edits=True)
+    ws = Path(session.workspace_root)
+    layout = WorkspaceLayout(ws, tmp_path / ".global")
+    paths = layout.session_paths(session.id)
+    try:
+        (ws / "src").mkdir()
+        (ws / "src" / "engine.py").write_text("def compute_hash():\n    return 99\n", encoding="utf-8")
+        (ws / "node_modules").mkdir()
+        (ws / "node_modules" / "ignored.js").write_text("compute_hash\n", encoding="utf-8")
+        (paths.archive_dir / "chunk_001.md").write_text(
+            "Archived decision: selected Hashline v2 format.\n", encoding="utf-8"
+        )
+
+        glob_res = await fs.fs_search(
+            session,
+            ToolCall(id="s1", name="fs_search", arguments={"mode": "glob", "pattern": "*.py"}),
+        )
+        assert glob_res.ok is True
+        assert "src/engine.py" in glob_res.output
+
+        grep_res = await fs.fs_search(
+            session,
+            ToolCall(id="s2", name="fs_search", arguments={"mode": "grep", "pattern": "compute_hash"}),
+        )
+        assert grep_res.ok is True
+        assert "engine.py" in grep_res.output
+        assert "ignored.js" not in grep_res.output
+
+        arch_res = await fs.fs_search(
+            session,
+            ToolCall(
+                id="s3",
+                name="fs_search",
+                arguments={
+                    "mode": "grep",
+                    "pattern": "Hashline v2",
+                    "path": f".harness/sessions/{session.id}/archive",
+                },
+            ),
+        )
+        assert arch_res.ok is True
+        assert "chunk_001.md:1:" in arch_res.output
+    finally:
+        await perms.close()

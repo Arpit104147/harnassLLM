@@ -1,0 +1,215 @@
+"""Tests for LM Studio / Unsloth Studio HTTP adapters and FastAPI SSE daemon."""
+
+import json
+from pathlib import Path
+
+import httpx
+
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode
+from harnass.engine.dialects import ModelDialectRegistry
+from harnass.models import LoadedModelInfo, ModelDialect
+from harnass.providers import LMStudioAdapter, ProviderRequest, UnslothStudioAdapter
+from harnass.providers.base import BaseProviderAdapter, ProviderStreamChunk
+from harnass.server import create_app
+
+
+async def test_lmstudio_v1_and_v0_discovery_and_dual_streaming(tmp_path: Path) -> None:
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "key": "google/gemma-4-26b-a4b-qat",
+                            "type": "llm",
+                            "max_context_length": 131072,
+                            "loaded_instances": [
+                                {
+                                    "id": "google/gemma-4-26b-a4b-qat@0",
+                                    "config": {"context_length": 65536},
+                                }
+                            ],
+                        }
+                    ]
+                },
+            )
+        if req.url.path == "/v1/chat/completions":
+            sse = (
+                'data: {"choices":[{"delta":{"reasoning":"think","content":""}}]}\n\n'
+                'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":200,"completion_tokens":5}}\n\n'
+                "data: [DONE]\n\n"
+            )
+            return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        if req.url.path == "/v1/messages":
+            sse = (
+                'event: message_start\ndata: {"type":"message_start","message":{"usage":{"input_tokens":190}}}\n\n'
+                'event: content_block_delta\ndata: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hi anthropic"}}\n\n'
+                'event: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"end_turn"},"usage":{"output_tokens":3}}\n\n'
+            )
+            return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(workspace_root=tmp_path)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        lms = LMStudioAdapter(cfg, client=client)
+        models = await lms.list_models()
+        assert len(models) == 1
+        assert models[0].context_length == 65536
+        assert models[0].dialect == ModelDialect.GEMMA4
+        assert models[0].igpu_warning is not None
+
+        oai_chunks = [
+            c
+            async for c in lms.stream_chat(
+                ProviderRequest(
+                    model_id="google/gemma-4-26b-a4b-qat@0",
+                    messages=[{"role": "user", "content": "hi"}],
+                    use_anthropic_endpoint=False,
+                )
+            )
+        ]
+        assert "".join(c.thinking_delta for c in oai_chunks) == "think"
+        assert "".join(c.content_delta for c in oai_chunks) == "hello"
+        assert oai_chunks[-1].prompt_tokens == 200
+
+        ant_chunks = [
+            c
+            async for c in lms.stream_chat(
+                ProviderRequest(
+                    model_id="google/gemma-4-26b-a4b-qat@0",
+                    messages=[{"role": "user", "content": "hi"}],
+                    use_anthropic_endpoint=True,
+                )
+            )
+        ]
+        assert ant_chunks[0].prompt_tokens == 190
+        assert "".join(c.content_delta for c in ant_chunks) == "hi anthropic"
+
+    # Also test v0 fallback when /api/v1/models returns 404
+    def v0_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/api/v1/models":
+            return httpx.Response(404)
+        if req.url.path == "/api/v0/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "IFM/k2-horizon-mova-36b-a4b",
+                            "type": "llm",
+                            "state": "loaded",
+                            "loaded_context_length": 16384,
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(v0_handler)) as client:
+        lms_v0 = LMStudioAdapter(cfg, client=client)
+        models_v0 = await lms_v0.list_models()
+        assert models_v0[0].context_length == 16384
+        assert models_v0[0].igpu_warning is None
+        assert models_v0[0].dialect == ModelDialect.K2_HORIZON
+
+
+async def test_unsloth_adapter_auth_and_models(tmp_path: Path) -> None:
+    seen_auth: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_auth.append(req.headers.get("authorization", ""))
+        if req.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "unsloth/inkling-2-mini", "context_length": 24576}]},
+            )
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(workspace_root=tmp_path, unsloth_api_key="sk-unsloth-test123")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        unsloth = UnslothStudioAdapter(cfg, client=client)
+        models = await unsloth.list_models()
+        assert models[0].model_id == "unsloth/inkling-2-mini"
+        assert models[0].dialect == ModelDialect.INKLING_LOOP
+        assert models[0].context_length == 24576
+        assert seen_auth[0] == "Bearer sk-unsloth-test123"
+
+
+class _FakeDaemonAdapter(BaseProviderAdapter):
+    async def list_models(self) -> list[LoadedModelInfo]:
+        return [
+            LoadedModelInfo(
+                model_id="google/gemma-4-26b-a4b-qat",
+                provider=ProviderType.LM_STUDIO,
+                context_length=16384,
+                dialect=ModelDialectRegistry.detect("google/gemma-4-26b-a4b-qat"),
+                is_loaded=True,
+            )
+        ]
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+        yield ProviderStreamChunk(
+            content_delta="Daemon reply ok.",
+            prompt_tokens=260,
+            completion_tokens=4,
+        )
+
+
+async def test_fastapi_daemon_endpoints_and_sse_stream(tmp_path: Path) -> None:
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+    )
+    app = create_app(
+        cfg,
+        adapter_overrides={ProviderType.LM_STUDIO: _FakeDaemonAdapter()},
+    )
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            health = await client.get("/health")
+            assert health.json()["status"] == "ok"
+
+            models = (await client.get("/models?provider=lmstudio")).json()
+            assert models[0]["model_id"] == "google/gemma-4-26b-a4b-qat"
+
+            preflight = (
+                await client.post(
+                    "/preflight",
+                    json={"provider": "lmstudio", "model_id": "google/gemma-4-26b-a4b-qat"},
+                )
+            ).json()
+            assert preflight["ok"] is True
+            assert preflight["loaded_context_length"] == 16384
+
+            sess = (
+                await client.post(
+                    "/sessions",
+                    json={
+                        "workspace_root": str(tmp_path),
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                        "reasoning_mode": ReasoningMode.FAST.value,
+                    },
+                )
+            ).json()
+            sid = sess["id"]
+
+            async with client.stream(
+                "POST", f"/sessions/{sid}/chat", json={"message": "Hello daemon"}
+            ) as resp:
+                assert resp.status_code == 200
+                raw_sse = (await resp.aread()).decode("utf-8")
+            assert "event: content_delta" in raw_sse
+            assert "Daemon reply ok." in raw_sse
+            assert "event: telemetry" in raw_sse
+            assert "event: done" in raw_sse
+
+            worklog_data = (await client.get(f"/sessions/{sid}/worklog")).json()
+            assert worklog_data["session_id"] == sid
+            assert "Session Worklog" in worklog_data["worklog"]

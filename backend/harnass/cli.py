@@ -1,0 +1,410 @@
+"""CLI runner for preflight checks, REPL chat, and FastAPI daemon hosting."""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import sys
+from pathlib import Path
+
+import uvicorn
+
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode, TerminalMode
+from harnass.engine.loop import AgentLoop
+from harnass.engine.worklog import EnginePreflightCheck
+from harnass.permissions.broker import (
+    ApprovalScope,
+    PermissionDecision,
+    PermissionPromptRequest,
+)
+from harnass.providers import create_provider_adapter
+from harnass.server import create_app
+from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools import attach_phase2_tools, build_phase2_bundle
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="harnass",
+        description="Local 26B-36B MoE LLM Harness CLI",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_models = sub.add_parser("models", help="List loaded/available models")
+    p_models.add_argument(
+        "--provider",
+        choices=[p.value for p in ProviderType],
+        default=ProviderType.LM_STUDIO.value,
+    )
+
+    p_pre = sub.add_parser("preflight", help="Run iGPU preflight check for a model")
+    p_pre.add_argument(
+        "--provider",
+        choices=[p.value for p in ProviderType],
+        default=ProviderType.LM_STUDIO.value,
+    )
+    p_pre.add_argument("--model", required=True, help="Model ID to check")
+
+    p_chat = sub.add_parser("chat", help="Interactive or single-shot streaming chat")
+    p_chat.add_argument(
+        "--provider",
+        choices=[p.value for p in ProviderType],
+        default=ProviderType.LM_STUDIO.value,
+    )
+    p_chat.add_argument("--model", default="", help="Model ID (auto-picks loaded if empty)")
+    p_chat.add_argument("--workspace", default=".", help="Workspace path")
+    p_chat.add_argument("--web", action="store_true", help="Enable Web Search tool")
+    p_chat.add_argument("--think", action="store_true", help="Use Think reasoning mode")
+    p_chat.add_argument(
+        "--terminal-mode",
+        choices=[m.value for m in TerminalMode],
+        default=TerminalMode.ADVANCED.value,
+    )
+    p_chat.add_argument(
+        "--auto-approve",
+        action="store_true",
+        help="Auto-approve edits inside workspace without interactive prompt",
+    )
+    p_chat.add_argument("-m", "--message", default="", help="Run one prompt and exit")
+
+    p_serve = sub.add_parser("serve", help="Run FastAPI daemon")
+    p_serve.add_argument("--host", default="127.0.0.1")
+    p_serve.add_argument("--port", type=int, default=8765)
+    p_serve.add_argument("--workspace", default=".")
+
+    return parser
+
+
+async def _cmd_models(provider: ProviderType, cfg: HarnessConfig) -> int:
+    adapter = create_provider_adapter(provider, cfg)
+    try:
+        models = await adapter.list_models()
+        if not models:
+            print(f"No models reported by {provider.value}.")
+            return 0
+        for m in models:
+            ctx = f"{m.context_length:,}" if m.context_length else "unknown"
+            state = "LOADED" if m.is_loaded else "on-disk"
+            warn = f" | WARNING: {m.igpu_warning}" if m.igpu_warning else ""
+            print(f"- {m.model_id} [{state}] dialect={m.dialect.value} ctx={ctx}{warn}")
+        return 0
+    finally:
+        close_fn = getattr(adapter, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
+async def _cmd_preflight(
+    provider: ProviderType, model_id: str, cfg: HarnessConfig
+) -> int:
+    adapter = create_provider_adapter(provider, cfg)
+    try:
+        report = await EnginePreflightCheck.run(adapter, provider, model_id, cfg)
+        print(f"Provider: {report.provider.value} | Model: {report.model_id}")
+        print(f"Dialect: {report.dialect.value} | Loaded ctx: {report.loaded_context_length}")
+        for w in report.warnings:
+            print(f"WARNING: {w}")
+        for rec in report.recommendations:
+            print(f"TIP: {rec}")
+        return 0 if report.ok else 1
+    finally:
+        close_fn = getattr(adapter, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
+async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
+    provider = ProviderType(args.provider)
+    adapter = create_provider_adapter(provider, cfg)
+    layout = WorkspaceLayout(cfg.resolve_workspace(), cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+
+    prompt_lock = asyncio.Lock()
+
+    async def _cli_approval(req: PermissionPromptRequest) -> PermissionDecision:
+        async with prompt_lock:
+            print(f"\n[PERMISSION REQUIRED | {req.action.value} | risk={req.risk_level}] {req.summary}")
+            if req.diff_preview:
+                diff_lines = req.diff_preview.splitlines()
+                preview = "\n".join(diff_lines[:25])
+                print(preview)
+                if len(diff_lines) > 25:
+                    print(f"... ({len(diff_lines) - 25} more diff lines)")
+            try:
+                raw = await asyncio.to_thread(
+                    input,
+                    "Allow? [y] once / [s] session / [a] always / [n] deny (or n:reason): ",
+                )
+            except (EOFError, KeyboardInterrupt):
+                return PermissionDecision(
+                    allowed=False,
+                    scope=ApprovalScope.DENY,
+                    reason="Permission prompt interrupted.",
+                )
+            choice = raw.strip()
+            lower = choice.lower()
+            if lower in ("y", "yes"):
+                return PermissionDecision(
+                    allowed=True, scope=ApprovalScope.ONCE, reason="Approved once in CLI."
+                )
+            if lower in ("s", "session"):
+                return PermissionDecision(
+                    allowed=True,
+                    scope=ApprovalScope.SESSION,
+                    reason="Approved for session in CLI.",
+                )
+            if lower in ("a", "always"):
+                return PermissionDecision(
+                    allowed=True,
+                    scope=ApprovalScope.ALWAYS,
+                    reason="Approved always in CLI.",
+                )
+            if lower.startswith("n:"):
+                return PermissionDecision(
+                    allowed=False,
+                    scope=ApprovalScope.DENY,
+                    reason="Denied in CLI.",
+                    user_note=choice[2:].strip() or None,
+                )
+            return PermissionDecision(
+                allowed=False,
+                scope=ApprovalScope.DENY,
+                reason="Denied in CLI.",
+            )
+
+    bundle = build_phase2_bundle(
+        cfg,
+        layout,
+        approval_callback=_cli_approval,
+        auto_allow_workspace_edits=bool(args.auto_approve),
+    )
+    await bundle.initialize()
+
+    try:
+        model_id = args.model
+        loaded_ctx: int | None = None
+        if not model_id:
+            models = await adapter.list_models()
+            loaded = next((m for m in models if m.is_loaded), None) or (
+                models[0] if models else None
+            )
+            if loaded is None:
+                print("No models loaded. Pass --model or load one in LM Studio/Unsloth.")
+                return 1
+            model_id = loaded.model_id
+            loaded_ctx = loaded.context_length
+
+        report = await EnginePreflightCheck.run(adapter, provider, model_id, cfg)
+        if loaded_ctx is None:
+            loaded_ctx = report.loaded_context_length
+        for w in report.warnings:
+            print(f"[PREFLIGHT WARNING] {w}", file=sys.stderr)
+
+        session = await store.create_session(
+            workspace_root=cfg.resolve_workspace(),
+            provider=provider,
+            active_model_id=model_id,
+            web_enabled=bool(args.web),
+            terminal_mode=TerminalMode(args.terminal_mode),
+            reasoning_mode=(
+                ReasoningMode.THINK if args.think else ReasoningMode.FAST
+            ),
+        )
+        if cfg.auto_index_graph:
+            await bundle.graph_manager.ensure_graph(cfg.resolve_workspace())
+        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+
+        async def run_one(text: str) -> None:
+            in_think = False
+            cancel_ev = asyncio.Event()
+            attach_phase2_tools(
+                loop,
+                lambda: session,
+                bundle,
+                store,
+                cancel_event=cancel_ev,
+            )
+            try:
+                async for ev in loop.run_turn(
+                    session=session,
+                    user_text=text,
+                    cancel_event=cancel_ev,
+                    engine_context_length=loaded_ctx,
+                ):
+                    if ev.type == "thinking_delta":
+                        if not in_think:
+                            print("\n[thinking] ", end="", flush=True)
+                            in_think = True
+                        print(ev.data.get("delta", ""), end="", flush=True)
+                    elif ev.type == "content_delta":
+                        if in_think:
+                            print("\n[/thinking]\n", flush=True)
+                            in_think = False
+                        print(ev.data.get("delta", ""), end="", flush=True)
+                    elif ev.type == "tool_call":
+                        if in_think:
+                            print("\n[/thinking]", flush=True)
+                            in_think = False
+                        print(
+                            f"\n[tool] {ev.data.get('name')}({ev.data.get('arguments')})"
+                        )
+                    elif ev.type == "tool_result":
+                        status = "ok" if ev.data.get("ok") else "ERR"
+                        scratch = ev.data.get("scratch_path")
+                        extra = f" | scratch={scratch}" if scratch else ""
+                        msg = (ev.data.get("error") or "")[:160]
+                        tail = f": {msg}" if msg else ""
+                        print(f"[tool_result:{status}] {ev.data.get('tool_name')}{tail}{extra}")
+                    elif ev.type == "doom_loop":
+                        print(f"\n[DOOM LOOP BREAKER] {ev.data.get('message')}")
+                    elif ev.type == "telemetry":
+                        d = ev.data
+                        print(
+                            f"\n[telemetry] Hot~{d.get('hot_tokens_estimate')}/{d.get('soft_token_cap')} | "
+                            f"KV={d.get('kv_cache_status')} | TTFT={d.get('ttft_ms')}ms | "
+                            f"Prefill={d.get('prefill_tok_s')} tok/s | Gen={d.get('gen_tok_s')} tok/s"
+                        )
+                    elif ev.type == "error":
+                        print(f"\n[ERROR] {ev.data.get('message')}", file=sys.stderr)
+            except KeyboardInterrupt:
+                cancel_ev.set()
+                print("\n[Aborted]")
+
+        if args.message:
+            await run_one(args.message)
+            return 0
+
+        print(
+            f"Harnass REPL | model={model_id} | web={'ON' if session.web_enabled else 'OFF'} | "
+            f"term={session.terminal_mode.value} | mode={session.reasoning_mode.value}"
+        )
+        print(
+            "Commands: /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
+            "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
+        )
+        while True:
+            try:
+                line = input("\n> ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print()
+                break
+            if not line:
+                continue
+            if line in ("/quit", "/exit"):
+                break
+            if line == "/help":
+                print(
+                    "Commands: /web, /fast, /think, /model <id>, "
+                    "/mode basic|advanced|bypass, /graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
+                )
+                continue
+            if line in ("/graph", "/graph rebuild"):
+                force_graph = line == "/graph rebuild"
+                g_res = await bundle.graph_manager.ensure_graph(
+                    Path(session.workspace_root), force=force_graph
+                )
+                print(f"[Graph] {g_res.message}")
+                if g_res.ok:
+                    from harnass.models import ToolCall
+
+                    ov = await bundle.graph_manager.graph_query(
+                        session,
+                        ToolCall(id="cli_graph", name="graph_query", arguments={"mode": "overview"}),
+                    )
+                    if ov.ok:
+                        print(ov.output)
+                continue
+            if line == "/snapshots":
+                ws_tools = bundle.for_workspace(session.workspace_root)
+                snaps = ws_tools.snapshots.list_snapshots(session.id)
+                if not snaps:
+                    print("No snapshots saved in this session.")
+                for s in snaps:
+                    kind = "created" if s.created_new else "modified"
+                    print(f"- step {s.step_id}: {s.target_path} ({kind})")
+                continue
+            if line.startswith("/undo "):
+                raw_step = line[6:].strip()
+                ws_tools = bundle.for_workspace(session.workspace_root)
+                try:
+                    entry = ws_tools.snapshots.restore_snapshot(session.id, int(raw_step))
+                    bundle.graph_manager.invalidate(Path(session.workspace_root))
+                    print(f"Restored step {entry.step_id}: {entry.target_path}")
+                except (ValueError, FileNotFoundError) as exc:
+                    print(f"Undo failed: {exc}")
+                continue
+            if line == "/rules":
+                rules = await bundle.permissions.list_rules()
+                if not rules:
+                    print("No persistent permission rules stored.")
+                for r in rules:
+                    print(f"- [{r.id}] {r.action.value} | {r.workspace_root} | {r.pattern}")
+                continue
+            if line == "/web":
+                session = await store.update_session_settings(
+                    session.id, web_enabled=not session.web_enabled
+                )
+                print(f"Web search is now {'ON' if session.web_enabled else 'OFF'}.")
+                continue
+            if line == "/fast":
+                session = await store.update_session_settings(
+                    session.id, reasoning_mode=ReasoningMode.FAST
+                )
+                print("Reasoning mode: FAST")
+                continue
+            if line == "/think":
+                session = await store.update_session_settings(
+                    session.id, reasoning_mode=ReasoningMode.THINK
+                )
+                print("Reasoning mode: THINK")
+                continue
+            if line.startswith("/model "):
+                new_model = line[7:].strip()
+                session = await store.update_session_settings(
+                    session.id, active_model_id=new_model
+                )
+                print(f"Switched active model to {new_model} (handoff active).")
+                continue
+            if line.startswith("/mode "):
+                raw_mode = line[6:].strip().lower()
+                session = await store.update_session_settings(
+                    session.id, terminal_mode=TerminalMode(raw_mode)
+                )
+                print(f"Terminal mode: {session.terminal_mode.value}")
+                continue
+            await run_one(line)
+            session = await store.get_session(session.id) or session
+        return 0
+    finally:
+        await bundle.close()
+        await store.close()
+        close_fn = getattr(adapter, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
+def main() -> None:
+    """CLI entrypoint."""
+    parser = _build_parser()
+    args = parser.parse_args()
+    ws = Path(getattr(args, "workspace", ".")).resolve()
+    cfg = HarnessConfig(workspace_root=ws)
+
+    if args.command == "serve":
+        app = create_app(cfg)
+        uvicorn.run(app, host=args.host, port=args.port)
+        return
+    if args.command == "models":
+        raise SystemExit(asyncio.run(_cmd_models(ProviderType(args.provider), cfg)))
+    if args.command == "preflight":
+        raise SystemExit(
+            asyncio.run(_cmd_preflight(ProviderType(args.provider), args.model, cfg))
+        )
+    if args.command == "chat":
+        raise SystemExit(asyncio.run(_cmd_chat(args, cfg)))
+
+
+if __name__ == "__main__":
+    main()
