@@ -32,7 +32,7 @@ from harnass.permissions.broker import (
     StoredPermissionRule,
 )
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
     SnapshotEntry,
@@ -276,6 +276,23 @@ def create_app(
             "handoff_path": str(ws_layout.handoff_path),
             "worklog": worklog,
             "handoff": handoff,
+        }
+
+    @app.get("/sessions/{session_id}/transcript")
+    async def get_transcript(session_id: str) -> dict[str, Any]:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        paths = ws_layout.session_paths(session_id)
+        messages = await store.get_all_messages(session_id, include_archived=True)
+        entries = TranscriptLogger.read_entries(paths.transcript_path)
+        return {
+            "session_id": session_id,
+            "transcript_path": str(paths.transcript_path),
+            "message_count": len(messages),
+            "messages": [m.model_dump() for m in messages],
+            "jsonl_count": len(entries),
         }
 
     @app.post("/sessions/{session_id}/abort")

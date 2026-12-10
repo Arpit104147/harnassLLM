@@ -107,6 +107,44 @@ class ChatMessage(BaseModel):
     created_at: str = Field(default_factory=utc_now_iso)
 
 
+class StoredMessage(BaseModel):
+    """Database-backed message row retaining turn index and archive flag."""
+
+    id: int
+    session_id: str
+    turn_index: int
+    message: ChatMessage
+    is_archived: bool = False
+
+
+class ArchiveChunkRecord(BaseModel):
+    """Metadata describing an offloaded rollover or checkpoint Markdown chunk."""
+
+    id: int | None = None
+    session_id: str
+    chunk_name: str
+    kind: Literal["rollover", "checkpoint"] = "rollover"
+    turn_start: int
+    turn_end: int
+    file_path: str
+    line_count: int
+    summary: str
+    metadata: dict[str, Any] = Field(default_factory=dict)
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class FtsHit(BaseModel):
+    """Ranked SQLite FTS5 hit pointing to an exact archive chunk line."""
+
+    chunk_name: str
+    file_path: str
+    line_no: int
+    turn_index: int
+    role: str
+    snippet: str
+    score: float = 0.0
+
+
 class ToolExecutionResult(BaseModel):
     """Outcome returned by a tool handler to the agent loop."""
 
@@ -162,6 +200,9 @@ class StreamEvent(BaseModel):
         "tool_result",
         "permission_request",
         "terminal_delta",
+        "rollover",
+        "checkpoint",
+        "skill_routed",
         "mistake_reflection",
         "doom_loop",
         "worklog_appended",

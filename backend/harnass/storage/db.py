@@ -9,7 +9,17 @@ from pathlib import Path
 import aiosqlite
 
 from harnass.config import ProviderType, ReasoningMode, TerminalMode
-from harnass.models import ChatMessage, SessionInfo, StepRecord, ToolCall, utc_now_iso
+from harnass.models import (
+    ArchiveChunkRecord,
+    ChatMessage,
+    FtsHit,
+    SessionInfo,
+    StepRecord,
+    StoredMessage,
+    ToolCall,
+    utc_now_iso,
+)
+from harnass.storage.transcript import build_fts_queries
 
 
 _SCHEMA_SQL = """
@@ -64,10 +74,39 @@ CREATE TABLE IF NOT EXISTS steps (
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS archive_chunks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    chunk_name TEXT NOT NULL,
+    kind TEXT NOT NULL DEFAULT 'rollover',
+    turn_start INTEGER NOT NULL,
+    turn_end INTEGER NOT NULL,
+    file_path TEXT NOT NULL,
+    line_count INTEGER NOT NULL,
+    summary TEXT NOT NULL,
+    metadata_json TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE,
+    UNIQUE(session_id, chunk_name)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
+    session_id UNINDEXED,
+    chunk_name UNINDEXED,
+    file_path UNINDEXED,
+    line_no UNINDEXED,
+    turn_index UNINDEXED,
+    role UNINDEXED,
+    content,
+    tokenize = 'porter unicode61'
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_session_active
     ON messages(session_id, is_archived, id);
 CREATE INDEX IF NOT EXISTS idx_steps_session
     ON steps(session_id, step_number);
+CREATE INDEX IF NOT EXISTS idx_archives_session
+    ON archive_chunks(session_id, id);
 """
 
 
@@ -300,8 +339,34 @@ class SessionStore:
         )
         await conn.commit()
 
+    @staticmethod
+    def _row_to_stored_message(row: aiosqlite.Row) -> StoredMessage:
+        raw_calls = json.loads(row["tool_calls_json"] or "[]")
+        msg = ChatMessage(
+            role=row["role"],
+            content=row["content"],
+            thinking=row["thinking"],
+            tool_calls=[ToolCall.model_validate(tc) for tc in raw_calls],
+            tool_call_id=row["tool_call_id"],
+            name=row["tool_name"],
+            model_id=row["model_id"],
+            created_at=row["created_at"],
+        )
+        return StoredMessage(
+            id=int(row["id"]),
+            session_id=str(row["session_id"]),
+            turn_index=int(row["turn_index"]),
+            message=msg,
+            is_archived=bool(row["is_archived"]),
+        )
+
     async def get_active_messages(self, session_id: str) -> list[ChatMessage]:
         """Load non-archived messages in chronological order."""
+        turns = await self.get_active_turns(session_id)
+        return [item.message for item in turns]
+
+    async def get_active_turns(self, session_id: str) -> list[StoredMessage]:
+        """Load non-archived StoredMessage rows (retaining DB id and turn_index)."""
         conn = self._require_conn()
         async with conn.execute(
             """
@@ -312,23 +377,189 @@ class SessionStore:
             (session_id,),
         ) as cur:
             rows = await cur.fetchall()
+        return [self._row_to_stored_message(r) for r in rows]
 
-        messages: list[ChatMessage] = []
+    async def get_all_messages(
+        self, session_id: str, *, include_archived: bool = True
+    ) -> list[StoredMessage]:
+        """Return lossless session scrollback across rollover boundaries."""
+        conn = self._require_conn()
+        if include_archived:
+            sql = "SELECT * FROM messages WHERE session_id = ? ORDER BY id ASC"
+            params: tuple[object, ...] = (session_id,)
+        else:
+            sql = "SELECT * FROM messages WHERE session_id = ? AND is_archived = 0 ORDER BY id ASC"
+            params = (session_id,)
+        async with conn.execute(sql, params) as cur:
+            rows = await cur.fetchall()
+        return [self._row_to_stored_message(r) for r in rows]
+
+    async def mark_messages_archived(
+        self, session_id: str, message_ids: list[int]
+    ) -> None:
+        """Mark archived message row IDs so they leave the hot LLM prompt."""
+        if not message_ids:
+            return
+        conn = self._require_conn()
+        placeholders = ",".join("?" for _ in message_ids)
+        await conn.execute(
+            f"UPDATE messages SET is_archived = 1 WHERE session_id = ? AND id IN ({placeholders})",
+            (session_id, *message_ids),
+        )
+        await conn.commit()
+
+    async def next_archive_sequence(
+        self, session_id: str, kind: str = "rollover"
+    ) -> int:
+        """Compute next monotonic archive chunk or checkpoint sequence number."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT COUNT(*) AS cnt FROM archive_chunks WHERE session_id = ? AND kind = ?",
+            (session_id, kind),
+        ) as cur:
+            row = await cur.fetchone()
+        return int(row["cnt"]) + 1 if row else 1
+
+    async def save_archive_chunk(
+        self, chunk: ArchiveChunkRecord
+    ) -> ArchiveChunkRecord:
+        """Persist archive/checkpoint manifest metadata in SQLite."""
+        conn = self._require_conn()
+        meta_json = json.dumps(chunk.metadata, ensure_ascii=False)
+        cur = await conn.execute(
+            """
+            INSERT OR REPLACE INTO archive_chunks (
+                session_id, chunk_name, kind, turn_start, turn_end,
+                file_path, line_count, summary, metadata_json, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                chunk.session_id,
+                chunk.chunk_name,
+                chunk.kind,
+                chunk.turn_start,
+                chunk.turn_end,
+                chunk.file_path,
+                chunk.line_count,
+                chunk.summary,
+                meta_json,
+                chunk.created_at,
+            ),
+        )
+        await conn.commit()
+        return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
+
+    async def list_archive_chunks(
+        self, session_id: str
+    ) -> list[ArchiveChunkRecord]:
+        """List archived chunks and checkpoints for a session chronologically."""
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT * FROM archive_chunks WHERE session_id = ? ORDER BY id ASC",
+            (session_id,),
+        ) as cur:
+            rows = await cur.fetchall()
+        out: list[ArchiveChunkRecord] = []
         for r in rows:
-            raw_calls = json.loads(r["tool_calls_json"] or "[]")
-            messages.append(
-                ChatMessage(
-                    role=r["role"],
-                    content=r["content"],
-                    thinking=r["thinking"],
-                    tool_calls=[ToolCall.model_validate(tc) for tc in raw_calls],
-                    tool_call_id=r["tool_call_id"],
-                    name=r["tool_name"],
-                    model_id=r["model_id"],
-                    created_at=r["created_at"],
+            out.append(
+                ArchiveChunkRecord(
+                    id=int(r["id"]),
+                    session_id=str(r["session_id"]),
+                    chunk_name=str(r["chunk_name"]),
+                    kind=r["kind"],
+                    turn_start=int(r["turn_start"]),
+                    turn_end=int(r["turn_end"]),
+                    file_path=str(r["file_path"]),
+                    line_count=int(r["line_count"]),
+                    summary=str(r["summary"]),
+                    metadata=json.loads(r["metadata_json"] or "{}"),
+                    created_at=str(r["created_at"]),
                 )
             )
-        return messages
+        return out
+
+    async def index_archive_lines(
+        self,
+        session_id: str,
+        chunk_name: str,
+        file_path: str,
+        entries: list[tuple[int, int, str, str]],
+    ) -> None:
+        """Index archived chunk lines `(line_no, turn_index, role, text)` into FTS5."""
+        conn = self._require_conn()
+        await conn.execute(
+            "DELETE FROM turns_fts WHERE session_id = ? AND chunk_name = ?",
+            (session_id, chunk_name),
+        )
+        rows = [
+            (session_id, chunk_name, file_path, int(ln), int(turn_idx), role, text)
+            for ln, turn_idx, role, text in entries
+            if text.strip()
+        ]
+        if rows:
+            await conn.executemany(
+                """
+                INSERT INTO turns_fts (
+                    session_id, chunk_name, file_path, line_no,
+                    turn_index, role, content
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                rows,
+            )
+        await conn.commit()
+
+    async def search_archive_fts(
+        self,
+        session_id: str | None,
+        query: str,
+        *,
+        limit: int = 20,
+        path_prefix: str | None = None,
+    ) -> list[FtsHit]:
+        """Rank archived line matches via SQLite FTS5 (`AND` first, `OR` fallback)."""
+        exprs = build_fts_queries(query)
+        if not exprs:
+            return []
+        conn = self._require_conn()
+
+        for expr in exprs:
+            clauses = ["turns_fts MATCH ?"]
+            params: list[object] = [expr]
+            if session_id:
+                clauses.append("session_id = ?")
+                params.append(session_id)
+            if path_prefix:
+                clauses.append("file_path LIKE ?")
+                params.append(f"{path_prefix.rstrip('/')}%")
+
+            where = " AND ".join(clauses)
+            params.append(int(limit))
+            async with conn.execute(
+                f"""
+                SELECT chunk_name, file_path, line_no, turn_index, role,
+                       content, bm25(turns_fts) AS rank_score
+                FROM turns_fts
+                WHERE {where}
+                ORDER BY rank_score ASC
+                LIMIT ?
+                """,
+                tuple(params),
+            ) as cur:
+                rows = await cur.fetchall()
+            if rows:
+                return [
+                    FtsHit(
+                        chunk_name=str(r["chunk_name"]),
+                        file_path=str(r["file_path"]),
+                        line_no=int(r["line_no"]),
+                        turn_index=int(r["turn_index"]),
+                        role=str(r["role"]),
+                        snippet=str(r["content"]).strip()[:180],
+                        score=float(r["rank_score"]),
+                    )
+                    for r in rows
+                ]
+        return []
 
     async def next_turn_index(self, session_id: str) -> int:
         """Compute next integer turn index for a session."""

@@ -30,7 +30,7 @@ from harnass.models import (
     ToolExecutionResult,
 )
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 
 ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
@@ -73,6 +73,17 @@ class AgentLoop:
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         """Register or override an async tool handler."""
         self.tool_handlers[name] = handler
+
+    async def _persist_message(
+        self,
+        transcript_path: Path,
+        session_id: str,
+        message: ChatMessage,
+        turn_index: int,
+    ) -> None:
+        """Persist message atomically in SQLite and append to scrubbed transcript.jsonl."""
+        await self.store.append_message(session_id, message, turn_index)
+        TranscriptLogger.append_message(transcript_path, turn_index, message)
 
     async def _execute_tool(self, tc: ToolCall, web_enabled: bool) -> ToolExecutionResult:
         """Dispatch a single tool call with Web gating and error safety."""
@@ -159,7 +170,7 @@ class AgentLoop:
         # Persist user message
         turn_idx = await self.store.next_turn_index(session.id)
         user_msg = ChatMessage(role="user", content=user_text, model_id=session.active_model_id)
-        await self.store.append_message(session.id, user_msg, turn_idx)
+        await self._persist_message(paths.transcript_path, session.id, user_msg, turn_idx)
 
         failure_counts: dict[str, int] = {}
         recent_err_cycle: list[str] = []
@@ -323,7 +334,7 @@ class AgentLoop:
                 tool_calls=parsed.tool_calls,
                 model_id=session.active_model_id,
             )
-            await self.store.append_message(session.id, assistant_msg, turn_idx)
+            await self._persist_message(paths.transcript_path, session.id, assistant_msg, turn_idx)
 
             # Compute exact end-of-step cached prefix hash including the assistant message
             # so the next step/turn can test whether its prefix stayed 100% byte-identical.
@@ -525,7 +536,7 @@ class AgentLoop:
                     name=tc.name,
                     model_id=session.active_model_id,
                 )
-                await self.store.append_message(session.id, tool_msg, turn_idx)
+                await self._persist_message(paths.transcript_path, session.id, tool_msg, turn_idx)
 
             if doom_tripped:
                 yield StreamEvent(
