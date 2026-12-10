@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Archive,
   Command,
   Download,
@@ -88,6 +89,7 @@ type TimelineEntry =
       content: string;
       toolItems: TimelineToolItem[];
       notices: string[];
+      error?: string;
       archived?: boolean;
     }
   | {
@@ -296,6 +298,12 @@ const HistoryEntryRow = memo(function HistoryEntryRow({
         );
       })}
       {entry.content && <MarkdownCanvas content={entry.content} />}
+      {entry.error && (
+        <div className="stream-error-card" role="alert">
+          <AlertTriangle size={15} className="stream-error-icon" />
+          <div className="stream-error-text mono">{entry.error}</div>
+        </div>
+      )}
     </div>
   );
 });
@@ -812,7 +820,7 @@ export function App() {
         setStreamingTurn(localDraft);
       };
 
-      const flushDraftToTimeline = (extraNotice?: string) => {
+      const flushDraftToTimeline = (extraNotice?: string, streamError?: string) => {
         const finalNotices = extraNotice
           ? [...localDraft.notices, extraNotice]
           : localDraft.notices;
@@ -820,7 +828,8 @@ export function App() {
           localDraft.thinking ||
           localDraft.content ||
           localDraft.toolItems.length > 0 ||
-          finalNotices.length > 0
+          finalNotices.length > 0 ||
+          streamError
         ) {
           setTimeline((prev) => [
             ...prev,
@@ -834,6 +843,7 @@ export function App() {
               content: localDraft.content,
               toolItems: localDraft.toolItems,
               notices: finalNotices,
+              error: streamError,
             },
           ]);
         }
@@ -1047,7 +1057,7 @@ export function App() {
             dispatchFsm({ type: "SSE_ERROR", message: msg });
             setPermissionPrompt(null);
             setBannerError(msg);
-            flushDraftToTimeline(`Error: ${msg}`);
+            flushDraftToTimeline(undefined, msg);
             break;
           }
         }
@@ -1079,7 +1089,7 @@ export function App() {
           dispatchFsm({ type: "SSE_ERROR", message: msg });
           setPermissionPrompt(null);
           setBannerError(msg);
-          flushDraftToTimeline(`Error: ${msg}`);
+          flushDraftToTimeline(undefined, msg);
         }
       } finally {
         abortControllerRef.current = null;

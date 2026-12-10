@@ -1014,6 +1014,29 @@ select.input-line option,
   animation: activitySweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
+.stream-error-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--err);
+  background: var(--err-subtle);
+  color: var(--err);
+}
+
+.stream-error-icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.stream-error-text {
+  font-size: 12px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
 /* Diff & Permission Bar */
 .permission-card {
   border: 1px solid var(--accent);

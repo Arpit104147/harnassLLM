@@ -4,13 +4,16 @@ import json
 from pathlib import Path
 
 import httpx
+import pytest
 
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.loop import AgentLoop
 from harnass.models import LoadedModelInfo, ModelDialect
-from harnass.providers import LMStudioAdapter, ProviderRequest, UnslothStudioAdapter
+from harnass.providers import LMStudioAdapter, ProviderError, ProviderRequest, UnslothStudioAdapter
 from harnass.providers.base import BaseProviderAdapter, ProviderStreamChunk
 from harnass.server import create_app
+from harnass.storage import SessionStore, WorkspaceLayout
 
 
 async def test_lmstudio_v1_and_v0_discovery_and_dual_streaming(tmp_path: Path) -> None:
@@ -288,3 +291,62 @@ async def test_lmstudio_api_capabilities_and_load_model(tmp_path: Path) -> None:
                 assert load_payloads[0]["flash_attention"] is True
                 assert reloaded[0]["is_loaded"] is True
                 assert reloaded[0]["context_length"] == 24576
+
+
+async def test_stream_raises_on_midstream_sse_error_and_empty_stream(tmp_path: Path) -> None:
+    def err_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/chat/completions":
+            sse = (
+                'data: {"error":{"code":500,"message":"decode() failed: vk::Device::waitForFences: ErrorDeviceLost","type":"server_error"}}\n\n'
+            )
+            return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
+        lms = LMStudioAdapter(cfg, client=client)
+        with pytest.raises(ProviderError, match="GPU/Vulkan reset inside LM Studio.*ErrorDeviceLost"):
+            async for _ in lms.stream_chat(
+                ProviderRequest(
+                    model_id="unsloth/inkling-2-mini",
+                    messages=[{"role": "user", "content": "hi"}],
+                )
+            ):
+                pass
+
+    class _EmptyStreamAdapter(BaseProviderAdapter):
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return []
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+            if False:
+                yield ProviderStreamChunk()
+
+    layout = WorkspaceLayout(tmp_path, tmp_path / ".global")
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    try:
+        sess = await store.create_session(
+            workspace_root=tmp_path,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="unsloth/inkling-2-mini",
+        )
+        loop = AgentLoop(
+            config=cfg, layout=layout, store=store, adapter=_EmptyStreamAdapter()
+        )
+        events = [
+            ev async for ev in loop.run_turn(session=sess, user_text="test empty stream")
+        ]
+        err_evs = [ev for ev in events if ev.type == "error"]
+        assert len(err_evs) == 1
+        assert "empty response" in err_evs[0].data["message"].lower()
+        assert not any(ev.type == "done" for ev in events)
+    finally:
+        await store.close()

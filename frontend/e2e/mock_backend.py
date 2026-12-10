@@ -38,9 +38,11 @@ from harnass.config import HarnessConfig, ProviderType  # noqa: E402
 from harnass.models import LoadedModelInfo, ModelDialect  # noqa: E402
 from harnass.providers.base import (  # noqa: E402
     BaseProviderAdapter,
+    ProviderError,
     ProviderRequest,
     ProviderStreamChunk,
 )
+from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
 from harnass.server import create_app  # noqa: E402
 from harnass.tools import line_hash  # noqa: E402
 
@@ -141,6 +143,13 @@ class _E2EMockAdapter(BaseProviderAdapter):
             if msg.get("role") == "user":
                 user_text = str(msg.get("content", ""))
                 break
+
+        if "device lost test" in user_text.lower():
+            raise ProviderError(
+                diagnose_provider_error(
+                    "Engine error (500): decode() failed: vk::Device::waitForFences: ErrorDeviceLost"
+                )
+            )
 
         if "slow stream" in user_text.lower():
             yield ProviderStreamChunk(thinking_delta="Thinking before slow output...")

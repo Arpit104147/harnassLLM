@@ -69,6 +69,16 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.getByRole("status", { name: "Model processing status" })).not.toBeVisible();
     await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
 
+    // 3b. Engine mid-stream error displays inline error card cleanly & restores Send state
+    await composer.fill("vulkan device lost test");
+    await composer.press("Enter");
+    const errCard = page.getByRole("alert").last();
+    await expect(errCard).toBeVisible();
+    await expect(errCard).toContainText(/ErrorDeviceLost/i);
+    await expect(errCard).toContainText(/GPU\/Vulkan reset inside LM Studio/i);
+    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
+    await page.getByRole("button", { name: "Dismiss" }).click();
+
     // 4. Interactive Permission Gate + Diff Preview + Allow Once + Snapshot Restore
     await composer.fill("edit app");
     await composer.press("Enter");

@@ -107,6 +107,33 @@ class AgentLoop:
         await self.store.append_message(session_id, message, turn_index)
         TranscriptLogger.append_message(transcript_path, turn_index, message)
 
+    async def _record_stream_error(
+        self,
+        *,
+        session: SessionInfo,
+        user_text: str,
+        paths: Any,
+        ws_layout: WorkspaceLayout,
+        recent_steps: list[StepRecord],
+        message: str,
+    ) -> StreamEvent:
+        """Log a failed engine stream to SQLite + WORKLOG and emit an error event."""
+        step_num = await self.store.next_step_number(session.id)
+        err_step = StepRecord(
+            step_number=step_num,
+            model_id=session.active_model_id,
+            intent=user_text[:120],
+            action="provider_stream",
+            target=session.active_model_id,
+            status="ERROR",
+            error_snippet=message,
+        )
+        await self.store.append_step(session.id, err_step)
+        WorklogManager.append_step(
+            paths.worklog_path, ws_layout.handoff_path, err_step, recent_steps
+        )
+        return StreamEvent(type="error", data={"message": message})
+
     async def _execute_tool(
         self,
         tc: ToolCall,
@@ -439,21 +466,14 @@ class AgentLoop:
                                 type="content_delta", data={"delta": vis_delta}
                             )
             except ProviderError as exc:
-                step_num = await self.store.next_step_number(session.id)
-                err_step = StepRecord(
-                    step_number=step_num,
-                    model_id=session.active_model_id,
-                    intent=user_text[:120],
-                    action="provider_stream",
-                    target=session.active_model_id,
-                    status="ERROR",
-                    error_snippet=str(exc),
+                yield await self._record_stream_error(
+                    session=session,
+                    user_text=user_text,
+                    paths=paths,
+                    ws_layout=ws_layout,
+                    recent_steps=recent_steps,
+                    message=str(exc),
                 )
-                await self.store.append_step(session.id, err_step)
-                WorklogManager.append_step(
-                    paths.worklog_path, ws_layout.handoff_path, err_step, recent_steps
-                )
-                yield StreamEvent(type="error", data={"message": str(exc)})
                 return
 
             rem_vis, rem_think = segmenter.flush()
@@ -498,6 +518,23 @@ class AgentLoop:
                 api_tool_call_deltas=tool_deltas,
                 dialect=dialect,
             )
+            if (
+                not parsed.content.strip()
+                and not parsed.thinking.strip()
+                and not parsed.tool_calls
+            ):
+                yield await self._record_stream_error(
+                    session=session,
+                    user_text=user_text,
+                    paths=paths,
+                    ws_layout=ws_layout,
+                    recent_steps=recent_steps,
+                    message=(
+                        "Engine closed the stream with an empty response "
+                        "(check LM Studio logs — Vulkan/iGPU backend may have crashed or restarted)."
+                    ),
+                )
+                return
             think_toks = (
                 usage_thinking
                 if usage_thinking is not None
