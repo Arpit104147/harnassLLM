@@ -74,20 +74,34 @@ describe("ToolEventRow", () => {
     expect(screen.getByText(/snapshot=step_7/)).toBeInTheDocument();
   });
 
-  it("renders live prompt processing activity indicator with KV and step metadata", () => {
-    render(
+  it("renders live prompt processing activity indicator with stages, thinking preview, and KV metadata", () => {
+    const { rerender } = render(
       <TurnActivityBar
         stage="prefill"
         label="Processing prompt (~3,420 tok · KV Cold) · waiting for model"
         startedAtMs={performance.now() - 4000}
         step={1}
         kvStatus="Cold"
+        promptTokens={3420}
       />,
     );
     const bar = screen.getByRole("status", { name: "Model processing status" });
     expect(bar).toHaveTextContent(/Processing prompt \(~3,420 tok/i);
     expect(bar).toHaveTextContent("Step 1");
     expect(bar).toHaveTextContent("KV Cold");
+    expect(bar).toHaveTextContent("Prompt Prefill");
+
+    rerender(
+      <TurnActivityBar
+        stage="thinking"
+        label="Thinking (inkling-2-mini)..."
+        startedAtMs={performance.now() - 8000}
+        step={1}
+        kvStatus="Cold"
+        thinking={"Line 1\nInspecting schema migrations first"}
+      />,
+    );
+    expect(bar).toHaveTextContent("Inspecting schema migrations first");
   });
 });
 

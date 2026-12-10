@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Loader2, RotateCcw, ShieldAlert } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, RotateCcw, ShieldAlert } from "lucide-react";
 import type {
   ApprovalScope,
   SnapshotEntry,
@@ -29,11 +29,32 @@ function formatElapsedSec(sec: number): string {
   return mins > 0 ? `${mins}m ${String(rem).padStart(2, "0")}s` : `${whole}s`;
 }
 
-const ElapsedClock = memo(function ElapsedClock({
-  startedAtMs,
-}: {
-  startedAtMs: number;
-}) {
+const _STAGE_PHASES: { key: string; label: string; stages: TurnActivityStage[] }[] = [
+  { key: "prep", label: "Context", stages: ["preparing"] },
+  { key: "prefill", label: "Prompt Prefill", stages: ["prefill"] },
+  { key: "think", label: "Reasoning", stages: ["thinking", "tools", "approval"] },
+  { key: "reply", label: "Response", stages: ["responding"] },
+];
+
+const _PREFILL_SUBHINTS = [
+  "Evaluating prompt tokens & warming attention KV cache on local engine...",
+  "Routing active MoE experts and checking template constraints...",
+  "Building initial reasoning plan (press Esc anytime to stop)...",
+  "Long iGPU prompts take a few seconds before first token — still running...",
+];
+
+function extractLatestThinkingSnippet(thinking?: string): string {
+  if (!thinking) return "";
+  const lines = thinking
+    .split(/\r?\n/)
+    .map((ln) => ln.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return "";
+  const tail = lines[lines.length - 1];
+  return tail.length > 108 ? `...${tail.slice(-105)}` : tail;
+}
+
+function useElapsedSeconds(startedAtMs: number): number {
   const [elapsedSec, setElapsedSec] = useState(0);
 
   useEffect(() => {
@@ -44,6 +65,44 @@ const ElapsedClock = memo(function ElapsedClock({
     return () => window.clearInterval(timer);
   }, [startedAtMs]);
 
+  return elapsedSec;
+}
+
+const ElapsedStatusMeta = memo(function ElapsedStatusMeta({
+  startedAtMs,
+  stage,
+  thinkingSnippet,
+  promptTokens,
+}: {
+  startedAtMs: number;
+  stage: TurnActivityStage;
+  thinkingSnippet: string;
+  promptTokens?: number;
+}) {
+  const elapsedSec = useElapsedSeconds(startedAtMs);
+  const tipIdx = Math.floor(elapsedSec / 4) % _PREFILL_SUBHINTS.length;
+  const subText =
+    thinkingSnippet && stage === "thinking"
+      ? thinkingSnippet
+      : stage === "prefill" && promptTokens
+        ? `${_PREFILL_SUBHINTS[tipIdx]} (~${promptTokens.toLocaleString()} tok)`
+        : stage === "preparing"
+          ? "Assembling workspace skills, KV prefix, and prompt anchors..."
+          : stage === "tools"
+            ? "Executing tool call inside workspace sandbox..."
+            : stage === "approval"
+              ? "Paused cleanly for your permission decision..."
+              : "Streaming formatted markdown & worklog updates...";
+
+  return <div className="activity-subhint mono">{subText}</div>;
+});
+
+const ElapsedBadge = memo(function ElapsedBadge({
+  startedAtMs,
+}: {
+  startedAtMs: number;
+}) {
+  const elapsedSec = useElapsedSeconds(startedAtMs);
   return <span className="mono">{formatElapsedSec(elapsedSec)}</span>;
 });
 
@@ -53,13 +112,23 @@ export const TurnActivityBar = memo(function TurnActivityBar({
   startedAtMs,
   step,
   kvStatus,
+  promptTokens,
+  thinking,
 }: {
   stage: TurnActivityStage;
   label: string;
   startedAtMs: number;
   step?: number;
   kvStatus?: string;
+  promptTokens?: number;
+  thinking?: string;
 }) {
+  const activeIdx = Math.max(
+    0,
+    _STAGE_PHASES.findIndex((p) => p.stages.includes(stage)),
+  );
+  const thinkingSnippet = extractLatestThinkingSnippet(thinking);
+
   return (
     <div
       className={`activity-bar stage-${stage}`}
@@ -68,7 +137,7 @@ export const TurnActivityBar = memo(function TurnActivityBar({
       aria-label="Model processing status"
     >
       <div className="activity-bar-main">
-        <Loader2 size={14} className="activity-spin" aria-hidden="true" />
+        <span className="activity-orbit" aria-hidden="true" />
         <span className="activity-label">{label}</span>
         <div className="activity-meta">
           {typeof step === "number" && step > 0 && (
@@ -76,10 +145,34 @@ export const TurnActivityBar = memo(function TurnActivityBar({
           )}
           {kvStatus && <span className="pill mono">KV {kvStatus}</span>}
           <span className="pill mono">
-            <ElapsedClock startedAtMs={startedAtMs} />
+            <ElapsedBadge startedAtMs={startedAtMs} />
           </span>
         </div>
       </div>
+
+      <div className="activity-pipeline" aria-label="Turn progress stages">
+        {_STAGE_PHASES.map((phase, idx) => {
+          const isDone = idx < activeIdx;
+          const isCurrent = idx === activeIdx;
+          return (
+            <span
+              key={phase.key}
+              className={`activity-step-pill mono ${isDone ? "done" : isCurrent ? "active" : ""}`}
+            >
+              {isDone ? <Check size={10} /> : <span>{idx + 1}.</span>}
+              <span>{phase.label}</span>
+            </span>
+          );
+        })}
+      </div>
+
+      <ElapsedStatusMeta
+        startedAtMs={startedAtMs}
+        stage={stage}
+        thinkingSnippet={thinkingSnippet}
+        promptTokens={promptTokens}
+      />
+
       <div className="activity-sweep-track" aria-hidden="true">
         <div className="activity-sweep-fill" />
       </div>

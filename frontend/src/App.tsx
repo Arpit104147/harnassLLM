@@ -110,6 +110,7 @@ interface StreamingTurnState {
   statusLabel: string;
   statusStep?: number;
   statusKvStatus?: string;
+  statusPromptTokens?: number;
 }
 
 function buildDefaultTelemetry(
@@ -859,6 +860,7 @@ export function App() {
               statusLabel: ev.data.label || cur.statusLabel,
               statusStep: ev.data.step ?? cur.statusStep,
               statusKvStatus: ev.data.kv_status ?? cur.statusKvStatus,
+              statusPromptTokens: ev.data.prompt_tokens ?? cur.statusPromptTokens,
             }));
             break;
           }
@@ -1782,6 +1784,8 @@ export function App() {
                     startedAtMs={streamingTurn.startedAtMs}
                     step={streamingTurn.statusStep}
                     kvStatus={streamingTurn.statusKvStatus}
+                    promptTokens={streamingTurn.statusPromptTokens}
+                    thinking={streamingTurn.thinking}
                   />
                 </div>
               )}

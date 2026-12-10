@@ -886,7 +886,7 @@ select.input-line option,
   background: var(--border-hairline);
 }
 
-/* Live Turn Processing & Activity Strip */
+/* Live Turn Processing & Activity Card */
 @keyframes activitySpin {
   from {
     transform: rotate(0deg);
@@ -908,22 +908,35 @@ select.input-line option,
 .activity-bar {
   position: relative;
   border: 1px solid var(--border-hairline);
-  border-radius: 8px;
+  border-radius: 9px;
   background: var(--bg-surface);
   overflow: hidden;
+  transition: border-color 180ms ease;
+}
+
+.activity-bar.stage-prefill,
+.activity-bar.stage-thinking {
+  border-color: var(--border-strong);
 }
 
 .activity-bar-main {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 8px 11px;
+  padding: 9px 12px 6px;
   font-size: 12.5px;
-  color: var(--text-secondary);
+  color: var(--text-primary);
 }
 
-.activity-spin {
-  color: var(--accent);
+.activity-orbit {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1.5px solid var(--accent-subtle);
+  border-top-color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
   animation: activitySpin 900ms linear infinite;
 }
@@ -931,6 +944,7 @@ select.input-line option,
 .activity-label {
   flex: 1;
   min-width: 0;
+  font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -943,6 +957,49 @@ select.input-line option,
   flex-shrink: 0;
 }
 
+.activity-pipeline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px 7px;
+  flex-wrap: wrap;
+}
+
+.activity-step-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid var(--border-hairline);
+  color: var(--text-muted);
+  background: var(--bg-canvas);
+  transition: border-color 140ms ease, color 140ms ease, background-color 140ms ease;
+}
+
+.activity-step-pill.done {
+  color: var(--ok);
+  background: var(--ok-subtle);
+  border-color: transparent;
+}
+
+.activity-step-pill.active {
+  color: var(--accent);
+  background: var(--accent-subtle);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+
+.activity-subhint {
+  padding: 0 12px 8px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .activity-sweep-track {
   height: 2px;
   width: 100%;
@@ -952,9 +1009,9 @@ select.input-line option,
 
 .activity-sweep-fill {
   height: 100%;
-  width: 34%;
+  width: 36%;
   background: var(--accent);
-  animation: activitySweep 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  animation: activitySweep 1.4s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 /* Diff & Permission Bar */
@@ -1002,8 +1059,7 @@ select.input-line option,
 
 /* Composer */
 .composer-outer {
-  padding: 10px 20px 16px;
-  border-top: 1px solid var(--border-hairline);
+  padding: 6px 20px 16px;
   background: var(--bg-canvas);
 }
 
@@ -1034,6 +1090,12 @@ select.input-line option,
   max-height: 180px;
   font-size: 14px;
   line-height: 1.5;
+}
+
+.composer-textarea:focus,
+.composer-textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 
 .composer-controls {
