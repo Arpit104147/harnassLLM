@@ -75,6 +75,7 @@ def build_command_env(cwd: Path, mode: TerminalMode) -> dict[str, str]:
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     env["PWD"] = str(cwd)
     env["GIT_TERMINAL_PROMPT"] = "0"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     if mode != TerminalMode.BYPASS:
         env["TERM"] = "xterm-256color"
         env["NO_COLOR"] = "1"

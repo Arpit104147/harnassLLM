@@ -107,7 +107,7 @@ _RECALL_RE = re.compile(
     re.IGNORECASE,
 )
 _DEBUG_RE = re.compile(
-    r"\b(?:debug|traceback|stack ?trace|exception|failing|failed|pytest error|bug|broken|crash(?:ed|ing)?|assertionerror)\b",
+    r"\b(?:debug|traceback|stack ?trace|exception|failing|failed|pytest error|bug|broken|crash(?:ed|ing)?|assertionerror|error in)\b",
     re.IGNORECASE,
 )
 _WEB_RE = re.compile(
@@ -115,15 +115,15 @@ _WEB_RE = re.compile(
     re.IGNORECASE,
 )
 _PLAN_RE = re.compile(
-    r"\b(?:make a plan|plan out|execution plan|design plan|roadmap|step[- ]by[- ]step plan|architect(?:ure)? plan)\b",
+    r"\b(?:make a plan|plan out|execution plan|design plan|roadmap|step[- ]by[- ]step plan|architect(?:ure)? plan|design a|migration plan|break down(?: the)? steps)\b",
     re.IGNORECASE,
 )
 _EDIT_RE = re.compile(
-    r"\b(?:edit|modify|update|refactor|patch|implement|fix the|add a|write (?:a |the )|rename|change the)\b",
+    r"\b(?:edit|modify|update|refactor|patch|implement|fix(?:\s+(?:the|this|a))?|add(?:\s+(?:a|the))?|create(?:\s+(?:a|the))?|write(?:\s+(?:a|the))?|rename|remove|replace|change(?:\s+(?:the|this))?)\b",
     re.IGNORECASE,
 )
 _EXPLORE_RE = re.compile(
-    r"\b(?:explore|codebase|repo(?:sitory)? structure|where is|find callers|who calls|trace|graph|overview|how does)\b",
+    r"\b(?:explore|codebase|repo(?:sitory)? structure|where is|find(?: all)? callers|who calls|trace|graph|overview|how does|which file|show architecture)\b",
     re.IGNORECASE,
 )
 

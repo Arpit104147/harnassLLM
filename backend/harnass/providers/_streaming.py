@@ -44,18 +44,22 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
             continue
 
         if role == "tool":
-            anthropic_messages.append(
-                {
-                    "role": "user",
-                    "content": [
-                        {
-                            "type": "tool_result",
-                            "tool_use_id": msg.get("tool_call_id") or "call_0",
-                            "content": str(msg.get("content", "")),
-                        }
-                    ],
-                }
-            )
+            block = {
+                "type": "tool_result",
+                "tool_use_id": msg.get("tool_call_id") or "call_0",
+                "content": str(msg.get("content", "")),
+            }
+            if anthropic_messages and anthropic_messages[-1].get("role") == "user":
+                prev_content = anthropic_messages[-1]["content"]
+                if isinstance(prev_content, list):
+                    prev_content.append(block)
+                else:
+                    anthropic_messages[-1]["content"] = [
+                        {"type": "text", "text": str(prev_content)},
+                        block,
+                    ]
+            else:
+                anthropic_messages.append({"role": "user", "content": [block]})
             continue
 
         if role == "assistant" and msg.get("tool_calls"):
@@ -82,9 +86,22 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
             anthropic_messages.append({"role": "assistant", "content": blocks})
             continue
 
-        anthropic_messages.append(
-            {"role": role, "content": str(msg.get("content", ""))}
-        )
+        text_content = str(msg.get("content", ""))
+        if (
+            role == "user"
+            and anthropic_messages
+            and anthropic_messages[-1].get("role") == "user"
+        ):
+            prev_content = anthropic_messages[-1]["content"]
+            if isinstance(prev_content, list):
+                prev_content.append({"type": "text", "text": text_content})
+            else:
+                anthropic_messages[-1]["content"] = (
+                    f"{prev_content}\n\n{text_content}" if prev_content else text_content
+                )
+            continue
+
+        anthropic_messages.append({"role": role, "content": text_content})
 
     payload: dict[str, Any] = {
         "model": request.model_id,
@@ -203,7 +220,12 @@ async def stream_anthropic_messages(
                 msg = data.get("message") or {}
                 usage = msg.get("usage") or {}
                 if "input_tokens" in usage:
-                    yield ProviderStreamChunk(prompt_tokens=usage["input_tokens"])
+                    total_in = (
+                        int(usage["input_tokens"])
+                        + int(usage.get("cache_read_input_tokens") or 0)
+                        + int(usage.get("cache_creation_input_tokens") or 0)
+                    )
+                    yield ProviderStreamChunk(prompt_tokens=total_in)
             elif etype == "content_block_start":
                 idx = int(data.get("index", 0))
                 block = data.get("content_block") or {}

@@ -38,6 +38,15 @@ _XML_TOOL_RE = re.compile(
     r"<tool_call>\s*(.*?)\s*</tool_call>",
     re.DOTALL,
 )
+_QWEN_FN_TAG_RE = re.compile(
+    r"<function=([A-Za-z0-9_.\-]+)>(.*?)</function>",
+    re.DOTALL,
+)
+_QWEN_PARAM_TAG_RE = re.compile(
+    r"<parameter=([A-Za-z0-9_.\-]+)>(.*?)</parameter>",
+    re.DOTALL,
+)
+_GEMMA_STR_TOKEN_RE = re.compile(r'<\|"\|>(.*?)<\|"\|>', re.DOTALL)
 _IFM_TOOL_RE = re.compile(
     r"<ifm\|tool_calls>\s*(.*?)\s*</ifm\|tool_calls>",
     re.DOTALL,
@@ -204,6 +213,13 @@ def repair_json_args(raw: str) -> tuple[dict[str, Any], bool, str | None]:
 
     reasons: list[str] = []
     candidate = text
+
+    # Convert Gemma 4 `<|"|>...<|"|>` special string tokens into standard JSON strings
+    if '<|"|>' in candidate:
+        candidate = _GEMMA_STR_TOKEN_RE.sub(
+            lambda m: json.dumps(m.group(1)), candidate
+        )
+        reasons.append("gemma4_string_tokens")
 
     # Strip markdown code fences if wrapped
     if candidate.startswith("```"):
@@ -403,9 +419,33 @@ def parse_model_output(
             )
 
     if not tool_calls:
-        # 2b. Qwen XML `<tool_call>{...}</tool_call>`
+        # 2b. Qwen XML `<tool_call>{...}</tool_call>` or `<function=name><parameter=k>v</parameter></function>`
         for idx, m in enumerate(_XML_TOOL_RE.finditer(tool_search_source)):
-            raw_obj, _, _ = repair_json_args(m.group(1))
+            inner = m.group(1)
+            fn_match = _QWEN_FN_TAG_RE.search(inner)
+            if fn_match:
+                fn_name = fn_match.group(1).strip()
+                fn_body = fn_match.group(2)
+                params: dict[str, Any] = {}
+                for pm in _QWEN_PARAM_TAG_RE.finditer(fn_body):
+                    pk = pm.group(1).strip()
+                    pv_raw = pm.group(2).strip()
+                    try:
+                        params[pk] = json.loads(pv_raw)
+                    except json.JSONDecodeError:
+                        params[pk] = pv_raw
+                tool_calls.append(
+                    ToolCall(
+                        id=f"call_qwen_xml_{idx}",
+                        name=fn_name,
+                        arguments=params,
+                        raw_text=m.group(0),
+                        repaired=True,
+                        repair_reason="qwen_xml_parameter_tags",
+                    )
+                )
+                continue
+            raw_obj, _, _ = repair_json_args(inner)
             if "name" in raw_obj or "function" in raw_obj:
                 tc = _normalize_tool_dict(raw_obj, idx)
                 if tc is not None:

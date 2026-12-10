@@ -93,6 +93,40 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Print single JSON readiness handshake with actual bound port to stdout",
     )
 
+    p_eval = sub.add_parser(
+        "eval", help="Run Phase 6 21-task eval suite, dialect compare, and iGPU threshold tuner"
+    )
+    p_eval.add_argument(
+        "--mode",
+        choices=["deterministic", "live"],
+        default="deterministic",
+        help="Run offline deterministic CI suite or live local model benchmark",
+    )
+    p_eval.add_argument(
+        "--provider",
+        choices=[p.value for p in ProviderType],
+        default=ProviderType.LM_STUDIO.value,
+    )
+    p_eval.add_argument("--model", default="google/gemma-4-26b-a4b-qat")
+    p_eval.add_argument(
+        "--category",
+        action="append",
+        default=[],
+        help="Optional category filter (can be specified multiple times)",
+    )
+    p_eval.add_argument(
+        "--dialect-compare",
+        action="store_true",
+        help="Include OpenAI vs Anthropic dialect comparison across all 5 MoE models",
+    )
+    p_eval.add_argument(
+        "--tune",
+        action="store_true",
+        help="Include skill router precision and iGPU rollover/scratch threshold sweep",
+    )
+    p_eval.add_argument("--out-json", default="", help="Optional path to save JSON report")
+    p_eval.add_argument("--out-md", default="", help="Optional path to save Markdown report")
+
     return parser
 
 
@@ -526,6 +560,61 @@ async def _run_daemon_server(
         sock.close()
 
 
+async def _cmd_eval(args: argparse.Namespace, cfg: HarnessConfig) -> int:
+    repo_root = Path(__file__).resolve().parents[2]
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+
+    from evals.dialect_compare import run_dialect_comparison
+    from evals.runner import EvalMode, format_markdown_report, run_eval_suite
+    from evals.suite import EvalCategory
+    from evals.tuning import benchmark_igpu_thresholds, benchmark_skill_router
+
+    categories = [EvalCategory(c) for c in args.category] if args.category else None
+    mode = EvalMode(args.mode)
+    provider = ProviderType(args.provider)
+
+    suite_rep = await run_eval_suite(
+        mode=mode,
+        provider=provider,
+        model_id=args.model,
+        categories=categories,
+        config=cfg,
+    )
+    dialect_rep = (
+        await run_dialect_comparison(
+            mode="live" if mode == EvalMode.LIVE else "deterministic",
+            provider=provider,
+            config=cfg,
+        )
+        if args.dialect_compare
+        else None
+    )
+    skill_rep = benchmark_skill_router() if args.tune else None
+    threshold_rep = benchmark_igpu_thresholds() if args.tune else None
+
+    md_text = format_markdown_report(suite_rep, dialect_rep, skill_rep, threshold_rep)
+    print(md_text)
+
+    if args.out_md:
+        out_md = Path(args.out_md)
+        out_md.parent.mkdir(parents=True, exist_ok=True)
+        out_md.write_text(md_text, encoding="utf-8")
+
+    if args.out_json:
+        out_json = Path(args.out_json)
+        out_json.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "suite": suite_rep.model_dump(mode="json"),
+            "dialect_compare": dialect_rep.model_dump(mode="json") if dialect_rep else None,
+            "skill_router": skill_rep.model_dump(mode="json") if skill_rep else None,
+            "threshold_tuning": threshold_rep.model_dump(mode="json") if threshold_rep else None,
+        }
+        out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    return 0 if suite_rep.pass_rate == 1.0 else 1
+
+
 def main() -> None:
     """CLI entrypoint."""
     parser = _build_parser()
@@ -553,6 +642,8 @@ def main() -> None:
         )
     if args.command == "chat":
         raise SystemExit(asyncio.run(_cmd_chat(args, cfg)))
+    if args.command == "eval":
+        raise SystemExit(asyncio.run(_cmd_eval(args, cfg)))
 
 
 if __name__ == "__main__":
