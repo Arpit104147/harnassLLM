@@ -172,11 +172,17 @@ async def stream_openai_chat(
             usage = data.get("usage") or {}
             p_tok = usage.get("prompt_tokens")
             c_tok = usage.get("completion_tokens")
+            comp_details = usage.get("completion_tokens_details") or {}
+            r_tok = comp_details.get("reasoning_tokens")
+            if r_tok is None:
+                r_tok = usage.get("reasoning_tokens")
             choices = data.get("choices") or []
             if not choices:
-                if p_tok is not None or c_tok is not None:
+                if p_tok is not None or c_tok is not None or r_tok is not None:
                     yield ProviderStreamChunk(
-                        prompt_tokens=p_tok, completion_tokens=c_tok
+                        prompt_tokens=p_tok,
+                        completion_tokens=c_tok,
+                        thinking_tokens=r_tok,
                     )
                 continue
             choice = choices[0]
@@ -194,6 +200,7 @@ async def stream_openai_chat(
                 tool_call_deltas=tool_deltas,
                 prompt_tokens=p_tok,
                 completion_tokens=c_tok,
+                thinking_tokens=r_tok,
                 finish_reason=choice.get("finish_reason"),
             )
 

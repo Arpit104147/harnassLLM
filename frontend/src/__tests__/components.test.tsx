@@ -19,12 +19,24 @@ describe("MarkdownCanvas & ThoughtAccordion", () => {
     expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
   });
 
-  it("toggles collapsed reasoning trace cleanly", () => {
-    render(<ThoughtAccordion thinking="Inspecting AST neighbors first" durationSec={3} />);
+  it("toggles collapsed reasoning trace and displays live vs exact think tokens", () => {
+    const { rerender } = render(
+      <ThoughtAccordion thinking="Inspecting AST neighbors first" durationSec={3} />,
+    );
     expect(screen.queryByText("Inspecting AST neighbors first")).not.toBeInTheDocument();
+    expect(screen.getByText(/~\d+\s+think tok/i)).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Thought for 3s/i }));
     expect(screen.getByText("Inspecting AST neighbors first")).toBeInTheDocument();
+
+    rerender(
+      <ThoughtAccordion
+        thinking="Inspecting AST neighbors first"
+        durationSec={3}
+        thinkingTokens={420}
+      />,
+    );
+    expect(screen.getByText(/420\s+think tok/i)).toBeInTheDocument();
   });
 });
 

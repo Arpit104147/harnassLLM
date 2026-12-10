@@ -1561,6 +1561,17 @@
             "title": "Thinking",
             "default": ""
           },
+          "thinking_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Tokens"
+          },
           "tool_calls": {
             "items": {
               "$ref": "#/components/schemas/ToolCall"

@@ -37,7 +37,7 @@ async def test_lmstudio_v1_and_v0_discovery_and_dual_streaming(tmp_path: Path) -
         if req.url.path == "/v1/chat/completions":
             sse = (
                 'data: {"choices":[{"delta":{"reasoning":"think","content":""}}]}\n\n'
-                'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":200,"completion_tokens":5}}\n\n'
+                'data: {"choices":[{"delta":{"content":"hello"},"finish_reason":"stop"}],"usage":{"prompt_tokens":200,"completion_tokens":5,"completion_tokens_details":{"reasoning_tokens":19}}}\n\n'
                 "data: [DONE]\n\n"
             )
             return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
@@ -72,6 +72,7 @@ async def test_lmstudio_v1_and_v0_discovery_and_dual_streaming(tmp_path: Path) -
         assert "".join(c.thinking_delta for c in oai_chunks) == "think"
         assert "".join(c.content_delta for c in oai_chunks) == "hello"
         assert oai_chunks[-1].prompt_tokens == 200
+        assert oai_chunks[-1].thinking_tokens == 19
 
         ant_chunks = [
             c

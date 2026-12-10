@@ -18,6 +18,7 @@ from harnass.engine.prompt import (
     READ_ONLY_TOOLS,
     AssembledPrompt,
     PromptAssembler,
+    estimate_tokens,
     format_handoff_block,
 )
 from harnass.engine.skills import IntentSkillRouter, SkillRegistry
@@ -340,6 +341,7 @@ class AgentLoop:
             tool_deltas: list[dict[str, Any]] = []
             usage_prompt: int | None = None
             usage_completion: int | None = None
+            usage_thinking: int | None = None
 
             t_start = time.perf_counter()
             t_first_token: float | None = None
@@ -353,6 +355,8 @@ class AgentLoop:
                         usage_prompt = chunk.prompt_tokens
                     if chunk.completion_tokens is not None:
                         usage_completion = chunk.completion_tokens
+                    if chunk.thinking_tokens is not None:
+                        usage_thinking = chunk.thinking_tokens
                     if chunk.tool_call_deltas:
                         tool_deltas.extend(chunk.tool_call_deltas)
                         if t_first_token is None:
@@ -440,11 +444,17 @@ class AgentLoop:
                 api_tool_call_deltas=tool_deltas,
                 dialect=dialect,
             )
+            think_toks = (
+                usage_thinking
+                if usage_thinking is not None
+                else (estimate_tokens(parsed.thinking) if parsed.thinking.strip() else 0)
+            )
 
             assistant_msg = ChatMessage(
                 role="assistant",
                 content=parsed.content,
                 thinking=parsed.thinking,
+                thinking_tokens=think_toks if think_toks > 0 else None,
                 tool_calls=parsed.tool_calls,
                 model_id=session.active_model_id,
             )
@@ -492,6 +502,7 @@ class AgentLoop:
                 gen_tok_s=gen_tok_s,
                 prompt_tokens=prompt_toks,
                 completion_tokens=comp_toks,
+                thinking_tokens=think_toks,
                 hot_tokens_estimate=assembled.estimated_tokens,
                 soft_token_cap=self.config.soft_token_cap,
                 engine_context_length=engine_context_length,

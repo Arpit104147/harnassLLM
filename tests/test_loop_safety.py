@@ -346,3 +346,44 @@ async def test_chat_only_loop_blocks_fs_tools_and_allows_optional_web(tmp_path: 
         assert ev2[-1].type == "done"
     finally:
         await store.close()
+
+
+async def test_loop_emits_and_persists_thinking_tokens(tmp_path: Path) -> None:
+    adapter = ScriptedProviderAdapter(
+        [
+            [
+                ProviderStreamChunk(
+                    thinking_delta="Tracing carefully across modules before replying.",
+                    content_delta="Done.",
+                    prompt_tokens=100,
+                    completion_tokens=45,
+                    thinking_tokens=37,
+                )
+            ],
+            [
+                ProviderStreamChunk(
+                    content_delta="<|channel>thought\nChecking fallback estimator\n<channel|>Ok.",
+                    prompt_tokens=120,
+                    completion_tokens=20,
+                )
+            ],
+        ]
+    )
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        ev1 = [ev async for ev in loop.run_turn(session=session, user_text="Reason please")]
+        tele1 = [e for e in ev1 if e.type == "telemetry"][-1]
+        assert tele1.data["thinking_tokens"] == 37
+
+        session = await store.get_session(session.id)
+        assert session is not None
+        ev2 = [ev async for ev in loop.run_turn(session=session, user_text="Again")]
+        tele2 = [e for e in ev2 if e.type == "telemetry"][-1]
+        assert tele2.data["thinking_tokens"] > 0
+
+        stored = await store.get_all_messages(session.id)
+        assistants = [r.message for r in stored if r.message.role == "assistant"]
+        assert assistants[0].thinking_tokens == 37
+        assert (assistants[1].thinking_tokens or 0) > 0
+    finally:
+        await store.close()

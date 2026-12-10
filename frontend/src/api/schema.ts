@@ -583,6 +583,8 @@ export interface components {
              * @default
              */
             thinking: string;
+            /** Thinking Tokens */
+            thinking_tokens?: number | null;
             /** Tool Calls */
             tool_calls?: components["schemas"]["ToolCall"][];
             /** Tool Call Id */

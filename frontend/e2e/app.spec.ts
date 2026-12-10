@@ -56,6 +56,7 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.getByText("Summary")).toBeVisible();
     await expect(page.getByText(/print\('harnassLLM'\)/)).toBeVisible();
     await expect(page.getByText(/Thought for/i)).toBeVisible();
+    await expect(page.getByText(/\d+\s+think tok/i).first()).toBeVisible();
 
     // 3. Esc abort mid-stream restores IDLE/ABORTED composer cleanly
     await composer.fill("slow stream test");

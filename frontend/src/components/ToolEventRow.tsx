@@ -51,13 +51,20 @@ function summarizeToolRow(call: ToolCallEventData, result?: ToolResultEventData)
 export const ThoughtAccordion = memo(function ThoughtAccordion({
   thinking,
   durationSec,
+  thinkingTokens,
 }: {
   thinking: string;
   durationSec?: number;
+  thinkingTokens?: number | null;
 }) {
   const [open, setOpen] = useState(false);
   if (!thinking.trim()) return null;
 
+  const estTokens = Math.max(1, Math.ceil(thinking.length / 3.7));
+  const tokenLabel =
+    typeof thinkingTokens === "number" && thinkingTokens > 0
+      ? `${thinkingTokens.toLocaleString()} think tok`
+      : `~${estTokens.toLocaleString()} think tok`;
   const label = durationSec
     ? `Thought for ${Math.max(1, Math.round(durationSec))}s`
     : "Reasoning trace";
@@ -74,7 +81,7 @@ export const ThoughtAccordion = memo(function ThoughtAccordion({
           <span>{label}</span>
         </span>
         <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>
-          {thinking.length} chars
+          {tokenLabel} · {thinking.length.toLocaleString()} chars
         </span>
       </button>
       {open && <div className="hairline-row-body mono">{thinking}</div>}

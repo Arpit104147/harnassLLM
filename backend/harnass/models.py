@@ -108,6 +108,7 @@ class ChatMessage(BaseModel):
     role: Literal["system", "user", "assistant", "tool"]
     content: str = ""
     thinking: str = ""
+    thinking_tokens: int | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
     name: str | None = None
@@ -178,6 +179,7 @@ class TelemetrySnapshot(BaseModel):
     gen_tok_s: float | None = None
     prompt_tokens: int = 0
     completion_tokens: int = 0
+    thinking_tokens: int = 0
     hot_tokens_estimate: int = 0
     soft_token_cap: int = 10_000
     engine_context_length: int | None = None

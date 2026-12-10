@@ -61,6 +61,7 @@ type TimelineEntry =
       id: string;
       modelId?: string;
       thinking: string;
+      thinkingTokens?: number;
       durationSec?: number;
       content: string;
       toolItems: TimelineToolItem[];
@@ -77,6 +78,7 @@ interface StreamingTurnState {
   id: string;
   modelId?: string;
   thinking: string;
+  thinkingTokens?: number;
   content: string;
   toolItems: TimelineToolItem[];
   notices: string[];
@@ -183,6 +185,7 @@ function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
         id: `m_${row.id}`,
         modelId: msg.model_id || undefined,
         thinking: msg.thinking || "",
+        thinkingTokens: msg.thinking_tokens ?? undefined,
         content: msg.content || "",
         toolItems,
         notices,
@@ -247,7 +250,11 @@ const HistoryEntryRow = memo(function HistoryEntryRow({
         </div>
       ))}
       {entry.thinking && (
-        <ThoughtAccordion thinking={entry.thinking} durationSec={entry.durationSec} />
+        <ThoughtAccordion
+          thinking={entry.thinking}
+          durationSec={entry.durationSec}
+          thinkingTokens={entry.thinkingTokens}
+        />
       )}
       {entry.toolItems.map((item, idx) => {
         const match = item.result?.output?.match(/snapshot=step_(\d+)/);
@@ -620,6 +627,7 @@ export function App() {
               id: localDraft.id,
               modelId: localDraft.modelId,
               thinking: localDraft.thinking,
+              thinkingTokens: localDraft.thinkingTokens,
               durationSec: localDraft.durationSec,
               content: localDraft.content,
               toolItems: localDraft.toolItems,
@@ -768,6 +776,13 @@ export function App() {
           }
           case "telemetry": {
             setTelemetry(ev.data);
+            const stepThink = ev.data.thinking_tokens;
+            if (typeof stepThink === "number" && stepThink > 0) {
+              commitDraft((cur) => ({
+                ...cur,
+                thinkingTokens: (cur.thinkingTokens ?? 0) + stepThink,
+              }));
+            }
             break;
           }
           case "done": {
@@ -1498,6 +1513,7 @@ export function App() {
                     <ThoughtAccordion
                       thinking={streamingTurn.thinking}
                       durationSec={streamingTurn.durationSec}
+                      thinkingTokens={streamingTurn.thinkingTokens}
                     />
                   )}
                   {streamingTurn.toolItems.map((item, idx) => {

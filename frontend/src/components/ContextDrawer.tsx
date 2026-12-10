@@ -364,6 +364,12 @@ export function ContextDrawer({
                     Prefill: <strong>{telemetry?.prefill_tok_s ?? "-"} tok/s</strong> ·
                     Gen: <strong>{telemetry?.gen_tok_s ?? "-"} tok/s</strong>
                   </div>
+                  {(telemetry?.thinking_tokens ?? 0) > 0 && (
+                    <div>
+                      Last Think:{" "}
+                      <strong>{telemetry?.thinking_tokens?.toLocaleString()} tok</strong>
+                    </div>
+                  )}
                 </div>
               </div>
 

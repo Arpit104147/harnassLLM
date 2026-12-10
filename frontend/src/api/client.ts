@@ -36,6 +36,7 @@ export interface TelemetryEventData {
   gen_tok_s: number | null;
   prompt_tokens: number;
   completion_tokens: number;
+  thinking_tokens?: number;
   hot_tokens_estimate: number;
   soft_token_cap: number;
   engine_context_length: number | null;

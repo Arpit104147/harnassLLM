@@ -54,6 +54,7 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL,
     content TEXT NOT NULL,
     thinking TEXT NOT NULL DEFAULT '',
+    thinking_tokens INTEGER,
     tool_calls_json TEXT NOT NULL DEFAULT '[]',
     tool_call_id TEXT,
     tool_name TEXT,
@@ -157,6 +158,10 @@ class SessionStore:
         if "skill_note" not in msg_cols:
             await self._conn.execute(
                 "ALTER TABLE messages ADD COLUMN skill_note TEXT NOT NULL DEFAULT ''"
+            )
+        if "thinking_tokens" not in msg_cols:
+            await self._conn.execute(
+                "ALTER TABLE messages ADD COLUMN thinking_tokens INTEGER"
             )
         await self._conn.commit()
 
@@ -401,10 +406,10 @@ class SessionStore:
         await conn.execute(
             """
             INSERT INTO messages (
-                session_id, turn_index, role, content, thinking,
+                session_id, turn_index, role, content, thinking, thinking_tokens,
                 tool_calls_json, tool_call_id, tool_name, model_id,
                 skill_note, is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 session_id,
@@ -412,6 +417,7 @@ class SessionStore:
                 message.role,
                 message.content,
                 message.thinking,
+                message.thinking_tokens,
                 tool_calls_json,
                 message.tool_call_id,
                 message.name,
@@ -433,6 +439,11 @@ class SessionStore:
             role=row["role"],
             content=row["content"],
             thinking=row["thinking"],
+            thinking_tokens=(
+                int(row["thinking_tokens"])
+                if "thinking_tokens" in row.keys() and row["thinking_tokens"] is not None
+                else None
+            ),
             tool_calls=[ToolCall.model_validate(tc) for tc in raw_calls],
             tool_call_id=row["tool_call_id"],
             name=row["tool_name"],

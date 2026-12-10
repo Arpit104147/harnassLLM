@@ -21,6 +21,7 @@ class ProviderStreamChunk:
     tool_call_deltas: list[dict[str, Any]] = field(default_factory=list)
     prompt_tokens: int | None = None
     completion_tokens: int | None = None
+    thinking_tokens: int | None = None
     finish_reason: str | None = None
 
 
