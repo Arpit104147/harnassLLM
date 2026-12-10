@@ -207,6 +207,7 @@ class ChunkArchiver:
             workspace_root=Path(session.workspace_root),
             active_messages=[r.message for r in active_turns],
             web_enabled=session.web_enabled,
+            chat_only=session.chat_only,
             graph_ready=graph_ready,
             archive_manifest=manifest,
             handoff_block=handoff_block,

@@ -6,6 +6,7 @@ import { canSubmitPrompt, isTurnActive } from "../state/chatFsm";
 import { getModelCapabilities, resolveEffectiveReasoningLevel } from "../utils/modelMeta";
 
 export const SLASH_COMMANDS = [
+  { cmd: "/chat", desc: "Toggle Chat-Only mode (lean prompt, no workspace/terminal tools)" },
   { cmd: "/plan", desc: "Force plan-task checklist for next task" },
   { cmd: "/checkpoint", desc: "Archive finished subtask & reset hot context (~1.5k)" },
   { cmd: "/compress", desc: "Archive oldest turns now (rollover to ~2.8k)" },
@@ -24,12 +25,14 @@ interface ComposerProps {
   reasoningLevel: string;
   preserveThinking: boolean;
   webEnabled: boolean;
+  chatOnly?: boolean;
   terminalMode: TerminalMode;
   skills: SkillDocument[];
   onFetchWorkspaceFiles: (q: string) => Promise<string[]>;
   onChangeReasoningLevel: (level: string) => void;
   onTogglePreserveThinking: () => void;
   onToggleWeb: () => void;
+  onToggleChatOnly?: () => void;
   onChangeTerminalMode: (mode: TerminalMode) => void;
   onSendMessage: (
     text: string,
@@ -48,12 +51,14 @@ export function Composer({
   reasoningLevel,
   preserveThinking,
   webEnabled,
+  chatOnly = false,
   terminalMode,
   skills,
   onFetchWorkspaceFiles,
   onChangeReasoningLevel,
   onTogglePreserveThinking,
   onToggleWeb,
+  onToggleChatOnly,
   onChangeTerminalMode,
   onSendMessage,
   onSlashAction,
@@ -87,7 +92,7 @@ export function Composer({
 
   const handleTextChange = (val: string) => {
     setText(val);
-    const match = val.match(/(?:^|\s)@([^\s]*)$/);
+    const match = !chatOnly ? val.match(/(?:^|\s)@([^\s]*)$/) : null;
     if (match) {
       const start = val.length - match[1].length - 1;
       setAtTokenRange([start, val.length]);
@@ -196,7 +201,11 @@ export function Composer({
         <textarea
           ref={taRef}
           className="composer-textarea"
-          placeholder="Message local model... (/ for commands, @ for files, Esc to stop)"
+          placeholder={
+            chatOnly
+              ? "Chat with local model... (Chat-Only mode, / for commands, Esc to stop)"
+              : "Message local model... (/ for commands, @ for files, Esc to stop)"
+          }
           value={text}
           disabled={phase === "AWAITING_PERMISSION"}
           onChange={(e) => handleTextChange(e.target.value)}
@@ -290,6 +299,16 @@ export function Composer({
 
             <button
               type="button"
+              className={`icon-btn ${chatOnly ? "primary" : ""}`}
+              onClick={() => onToggleChatOnly?.()}
+              aria-pressed={chatOnly}
+              title="Toggle Chat-Only mode (minimal system prompt, workspace/terminal tools disabled)"
+            >
+              Chat-Only: {chatOnly ? "ON" : "OFF"}
+            </button>
+
+            <button
+              type="button"
               className={`icon-btn ${webEnabled ? "primary" : ""}`}
               onClick={onToggleWeb}
               aria-pressed={webEnabled}
@@ -301,22 +320,30 @@ export function Composer({
             <select
               className="select-pill"
               value={terminalMode}
+              disabled={chatOnly}
+              style={chatOnly ? { opacity: 0.45 } : undefined}
               onChange={(e) => onChangeTerminalMode(e.target.value as TerminalMode)}
               aria-label="Terminal isolation mode"
-              title="3-Mode Terminal Policy (Basic / Advanced / Bypass)"
+              title={
+                chatOnly
+                  ? "Terminal disabled in Chat-Only mode"
+                  : "3-Mode Terminal Policy (Basic / Advanced / Bypass)"
+              }
             >
               <option value="basic">Term: Basic</option>
               <option value="advanced">Term: Advanced</option>
               <option value="bypass">Term: Bypass</option>
             </select>
 
-            <span
-              className="mono"
-              style={{ fontSize: 11, color: "var(--text-muted)" }}
-              title={`${skills.length} editable .md skills available`}
-            >
-              {skills.length} skills
-            </span>
+            {!chatOnly && (
+              <span
+                className="mono"
+                style={{ fontSize: 11, color: "var(--text-muted)" }}
+                title={`${skills.length} editable .md skills available`}
+              >
+                {skills.length} skills
+              </span>
+            )}
           </div>
 
           <div className="control-group">

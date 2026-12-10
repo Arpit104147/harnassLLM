@@ -255,3 +255,35 @@ async def test_fastapi_skills_endpoints_and_plan_turn(tmp_path: Path) -> None:
                 raw = (await resp.aread()).decode("utf-8")
             assert "event: skill_routed" in raw
             assert "plan-task" in raw
+
+
+def test_chat_only_skips_coding_skills_and_keeps_optional_web(tmp_path: Path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    layout = WorkspaceLayout(ws, tmp_path / ".global")
+    skills = SkillRegistry.load_all(layout)
+
+    # Everyday phrases containing "write a", "fix", or "how does" stay skill-free in chat_only
+    assert (
+        IntentSkillRouter.route(
+            user_text="Write a short thank-you note and fix the tone",
+            skills=skills,
+            chat_only=True,
+        )
+        is None
+    )
+    assert (
+        IntentSkillRouter.route(
+            user_text="How does photosynthesis work?",
+            skills=skills,
+            chat_only=True,
+        )
+        is None
+    )
+    routed_web = IntentSkillRouter.route(
+        user_text="Search the web for Ubuntu 24.04 release notes",
+        skills=skills,
+        web_enabled=True,
+        chat_only=True,
+    )
+    assert routed_web is not None and routed_web.skill.name == "web-research"

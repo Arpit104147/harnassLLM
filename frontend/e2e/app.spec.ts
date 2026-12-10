@@ -31,6 +31,10 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(page.getByRole("button", { name: /Preserve: ON/i })).toBeVisible();
     await page.getByRole("button", { name: /Thinking: ON/i }).click();
     await page.getByRole("button", { name: /Preserve: ON/i }).click();
+    await page.getByRole("button", { name: /Chat-Only: OFF/i }).click();
+    await expect(page.locator(".topbar").getByText("Chat-Only")).toBeVisible();
+    await page.getByRole("button", { name: /Chat-Only: ON/i }).click();
+    await expect(page.locator(".topbar").getByText("Chat-Only")).not.toBeVisible();
 
     await composer.fill("@app");
     await expect(page.getByRole("button", { name: /@src\/app\.py/i })).toBeVisible();

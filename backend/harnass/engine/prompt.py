@@ -19,6 +19,10 @@ SYSTEM_PROMPT = (
     "- Use `web` only when enabled. Report failures/unverified items honestly."
 )
 
+CHAT_SYSTEM_PROMPT = (
+    "Helpful, concise, accurate assistant. Answer directly; never invent unverified facts."
+)
+
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {"fs_read", "fs_search", "graph_query", "web"}
 )
@@ -138,8 +142,13 @@ _WEB_TOOL_SCHEMA: dict[str, Any] = {
 }
 
 
-def build_tool_schemas(web_enabled: bool = False) -> list[dict[str, Any]]:
-    """Return 5 core schemas offline, or 6 schemas when Web Search is activated."""
+def build_tool_schemas(
+    web_enabled: bool = False,
+    chat_only: bool = False,
+) -> list[dict[str, Any]]:
+    """Return 5 core schemas offline, 6 with Web, or 0/1 in lean Chat-only mode."""
+    if chat_only:
+        return [_WEB_TOOL_SCHEMA] if web_enabled else []
     schemas = list(_CORE_TOOL_SCHEMAS)
     if web_enabled:
         schemas.append(_WEB_TOOL_SCHEMA)
@@ -220,11 +229,15 @@ class PromptAssembler:
         graph_ready: bool = False,
         archive_manifest: str = "",
         handoff_block: str = "",
+        chat_only: bool = False,
     ) -> str:
-        """Build minimal Slot 3 session header (~10-20 tokens at Turn 1)."""
-        parts = [f"CWD: {workspace_root.resolve()}"]
-        if graph_ready:
-            parts[0] += " | Graph: graph_query"
+        """Build minimal Slot 3 session header (~10-20 tokens at Turn 1, empty in bare Chat-only)."""
+        parts: list[str] = []
+        if not chat_only:
+            cwd_line = f"CWD: {workspace_root.resolve()}"
+            if graph_ready:
+                cwd_line += " | Graph: graph_query"
+            parts.append(cwd_line)
         if archive_manifest.strip():
             parts.append(archive_manifest.strip())
         if handoff_block.strip():
@@ -238,6 +251,7 @@ class PromptAssembler:
         workspace_root: Path,
         active_messages: list[ChatMessage],
         web_enabled: bool = False,
+        chat_only: bool = False,
         graph_ready: bool = False,
         archive_manifest: str = "",
         handoff_block: str = "",
@@ -247,18 +261,21 @@ class PromptAssembler:
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
         """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
-        tools = build_tool_schemas(web_enabled=web_enabled)
+        system_prompt = CHAT_SYSTEM_PROMPT if chat_only else SYSTEM_PROMPT
+        tools = build_tool_schemas(web_enabled=web_enabled, chat_only=chat_only)
         header = cls.build_session_header(
             workspace_root=workspace_root,
             graph_ready=graph_ready,
             archive_manifest=archive_manifest,
             handoff_block=handoff_block,
+            chat_only=chat_only,
         )
 
         outbound: list[dict[str, Any]] = [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": header},
+            {"role": "system", "content": system_prompt},
         ]
+        if header:
+            outbound.append({"role": "user", "content": header})
 
         # Append active messages deterministically; attach one-turn skill note only
         # to the latest user message if supplied so earlier turns remain byte-identical.
@@ -303,7 +320,7 @@ class PromptAssembler:
             outbound.append(payload_msg)
 
         static_bytes = json.dumps(
-            {"system": SYSTEM_PROMPT, "tools": tools},
+            {"system": system_prompt, "tools": tools},
             sort_keys=True,
             separators=(",", ":"),
         ).encode("utf-8")

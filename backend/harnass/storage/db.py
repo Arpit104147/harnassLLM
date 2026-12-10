@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     provider TEXT NOT NULL,
     active_model_id TEXT NOT NULL,
     web_enabled INTEGER NOT NULL DEFAULT 0,
+    chat_only INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
     reasoning_level TEXT NOT NULL DEFAULT '',
@@ -147,6 +148,10 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN preserve_thinking INTEGER NOT NULL DEFAULT 0"
             )
+        if "chat_only" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN chat_only INTEGER NOT NULL DEFAULT 0"
+            )
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -173,6 +178,7 @@ class SessionStore:
         active_model_id: str,
         title: str = "New Session",
         web_enabled: bool = False,
+        chat_only: bool = False,
         terminal_mode: TerminalMode = TerminalMode.ADVANCED,
         reasoning_mode: ReasoningMode = ReasoningMode.FAST,
         reasoning_level: str = "",
@@ -191,6 +197,7 @@ class SessionStore:
             provider=provider,
             active_model_id=active_model_id,
             web_enabled=web_enabled,
+            chat_only=chat_only,
             terminal_mode=terminal_mode,
             reasoning_mode=reasoning_mode,
             reasoning_level=reasoning_level,
@@ -203,10 +210,10 @@ class SessionStore:
             """
             INSERT INTO sessions (
                 id, workspace_root, title, provider, active_model_id,
-                web_enabled, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
+                web_enabled, chat_only, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
                 rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id,
@@ -215,6 +222,7 @@ class SessionStore:
                 info.provider.value,
                 info.active_model_id,
                 int(info.web_enabled),
+                int(info.chat_only),
                 info.terminal_mode.value,
                 info.reasoning_mode.value,
                 info.reasoning_level,
@@ -263,6 +271,7 @@ class SessionStore:
         provider: ProviderType | None = None,
         active_model_id: str | None = None,
         web_enabled: bool | None = None,
+        chat_only: bool | None = None,
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
         reasoning_level: str | None = None,
@@ -288,6 +297,9 @@ class SessionStore:
                 ),
                 "web_enabled": (
                     web_enabled if web_enabled is not None else existing.web_enabled
+                ),
+                "chat_only": (
+                    chat_only if chat_only is not None else existing.chat_only
                 ),
                 "terminal_mode": (
                     terminal_mode
@@ -344,6 +356,7 @@ class SessionStore:
                 provider = ?,
                 active_model_id = ?,
                 web_enabled = ?,
+                chat_only = ?,
                 terminal_mode = ?,
                 reasoning_mode = ?,
                 reasoning_level = ?,
@@ -360,6 +373,7 @@ class SessionStore:
                 updated.provider.value,
                 updated.active_model_id,
                 int(updated.web_enabled),
+                int(updated.chat_only),
                 updated.terminal_mode.value,
                 updated.reasoning_mode.value,
                 updated.reasoning_level,
@@ -722,6 +736,11 @@ class SessionStore:
             provider=ProviderType(row["provider"]),
             active_model_id=row["active_model_id"],
             web_enabled=bool(row["web_enabled"]),
+            chat_only=bool(
+                row["chat_only"]
+                if "chat_only" in row.keys() and row["chat_only"] is not None
+                else 0
+            ),
             terminal_mode=TerminalMode(row["terminal_mode"]),
             reasoning_mode=ReasoningMode(row["reasoning_mode"]),
             reasoning_level=(

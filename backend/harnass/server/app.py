@@ -72,6 +72,7 @@ class CreateSessionRequest(BaseModel):
     provider: ProviderType = ProviderType.LM_STUDIO
     active_model_id: str
     web_enabled: bool = False
+    chat_only: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     reasoning_level: str = ""
@@ -85,10 +86,12 @@ class UpdateSessionRequest(BaseModel):
     provider: ProviderType | None = None
     active_model_id: str | None = None
     web_enabled: bool | None = None
+    chat_only: bool | None = None
     terminal_mode: TerminalMode | None = None
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
+    chat_only: bool | None = None
     rollover_mode: RolloverMode | None = None
 
 
@@ -114,6 +117,7 @@ class ChatTurnRequest(BaseModel):
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
+    chat_only: bool | None = None
 
 
 class SaveSkillRequest(BaseModel):
@@ -574,6 +578,7 @@ def create_app(
             active_model_id=body.active_model_id,
             title=body.title,
             web_enabled=body.web_enabled,
+            chat_only=body.chat_only,
             terminal_mode=body.terminal_mode,
             reasoning_mode=eff_mode,
             reasoning_level=eff_level,
@@ -581,7 +586,7 @@ def create_app(
             rollover_mode=body.rollover_mode,
         )
         ws_layout.session_paths(session.id)
-        if cfg.auto_index_graph:
+        if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(ws_path)
         return session
 
@@ -622,17 +627,27 @@ def create_app(
                     next_mode or existing.reasoning_mode,
                     existing.reasoning_level,
                 )
-            return await store.update_session_settings(
+            updated_session = await store.update_session_settings(
                 session_id,
                 provider=body.provider,
                 active_model_id=body.active_model_id,
                 web_enabled=body.web_enabled,
+                chat_only=body.chat_only,
                 terminal_mode=body.terminal_mode,
                 reasoning_mode=next_mode,
                 reasoning_level=next_level,
                 preserve_thinking=body.preserve_thinking,
                 rollover_mode=body.rollover_mode,
             )
+            if (
+                existing.chat_only
+                and body.chat_only is False
+                and cfg.auto_index_graph
+            ):
+                await bundle.graph_manager.ensure_graph(
+                    Path(updated_session.workspace_root)
+                )
+            return updated_session
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
@@ -988,12 +1003,17 @@ def create_app(
                 body.preserve_thinking is not None
                 and body.preserve_thinking != session.preserve_thinking
             )
+            or (
+                body.chat_only is not None
+                and body.chat_only != session.chat_only
+            )
         ):
             session = await store.update_session_settings(
                 session_id,
                 reasoning_mode=next_mode,
                 reasoning_level=next_level,
                 preserve_thinking=body.preserve_thinking,
+                chat_only=body.chat_only,
             )
 
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)

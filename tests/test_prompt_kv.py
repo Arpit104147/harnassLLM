@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 
 from harnass.engine.prompt import (
+    CHAT_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     PromptAssembler,
     build_tool_schemas,
@@ -76,3 +77,33 @@ def test_kv_prefix_stays_byte_identical_across_turns(tmp_path: Path) -> None:
     )
     assert turn2_web.kv_hit_check_hash != cached_hash
     assert turn2_web.static_prefix_hash != turn1.static_prefix_hash
+
+
+def test_chat_only_prompt_omits_coding_tools_and_cwd_header(tmp_path: Path) -> None:
+    assert build_tool_schemas(web_enabled=False, chat_only=True) == []
+    web_only_tools = build_tool_schemas(web_enabled=True, chat_only=True)
+    assert [t["function"]["name"] for t in web_only_tools] == ["web"]
+
+    m1 = ChatMessage(role="user", content="Explain Python closures simply.")
+    chat_prompt = PromptAssembler.assemble(
+        workspace_root=tmp_path,
+        active_messages=[m1],
+        web_enabled=False,
+        chat_only=True,
+        graph_ready=True,
+    )
+    assert chat_prompt.tools == []
+    assert chat_prompt.messages == [
+        {"role": "system", "content": CHAT_SYSTEM_PROMPT},
+        {"role": "user", "content": "Explain Python closures simply."},
+    ]
+    agent_prompt = PromptAssembler.assemble(
+        workspace_root=tmp_path,
+        active_messages=[m1],
+        web_enabled=False,
+        chat_only=False,
+        graph_ready=True,
+    )
+    assert chat_prompt.estimated_tokens <= 60
+    assert chat_prompt.estimated_tokens < agent_prompt.estimated_tokens - 300
+    assert chat_prompt.static_prefix_hash != agent_prompt.static_prefix_hash

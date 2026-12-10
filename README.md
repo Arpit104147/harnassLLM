@@ -21,6 +21,7 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 
 - **Minimal KV-Stable Prompt Assembly (`backend/harnass/engine/prompt.py`):**
   - Lean offline `SYSTEM_PROMPT` (`<= 60` words) + `5` core tools (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`), keeping offline Slots `0+1+3` `<= 520` tokens.
+  - Optional **Chat-Only Mode** (`--chat-only`, `/chat`, or Composer **Chat-Only** toggle) swaps to `CHAT_SYSTEM_PROMPT` (`~15` tokens), omits workspace/terminal tool schemas (`0` tools offline or `web`-only when enabled), and disables coding skill injection for fast everyday Q&A.
   - Byte-identical static prompt prefix between rollovers so iGPU KV caches remain `Warm`.
   - Per-step mistake diagnosis prompt (`[Step failed — diagnose the exact mistake before retrying]`) and deterministic 2-strike doom-loop breaker (`engine/loop.py`).
 - **iGPU `10k -> 2.8k` Rollover & Lossless FTS5 Recall (`engine/archive.py`, `storage/`):**
@@ -91,6 +92,7 @@ harnassllm preflight --provider lmstudio --model google/gemma-4-26b-a4b-qat
 
 # Interactive or single-shot terminal chat
 harnassllm chat --provider lmstudio --workspace /path/to/repo --terminal-mode advanced
+harnassllm chat --chat-only -m "Explain Python closures concisely"
 harnassllm chat -m "Trace callers of verify_token" --think --web
 
 # Run FastAPI daemon manually (ephemeral port + Bearer auth supported)

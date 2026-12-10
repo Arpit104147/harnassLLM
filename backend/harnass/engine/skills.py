@@ -261,6 +261,7 @@ class IntentSkillRouter:
         user_text: str,
         skills: dict[str, SkillDocument],
         web_enabled: bool = False,
+        chat_only: bool = False,
         has_archives: bool = False,
         model_switched: bool = False,
         recent_error: bool = False,
@@ -280,6 +281,11 @@ class IntentSkillRouter:
             key = forced_skill.strip().lower()
             if key in skills:
                 return _pick(key, f"Explicitly requested `/skill {key}`")
+            return None
+
+        if chat_only:
+            if web_enabled and _WEB_RE.search(user_text):
+                return _pick("web-research", "Web search enabled with online lookup intent")
             return None
 
         if plan_mode:

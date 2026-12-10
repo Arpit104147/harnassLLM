@@ -88,8 +88,26 @@ class AgentLoop:
         await self.store.append_message(session_id, message, turn_index)
         TranscriptLogger.append_message(transcript_path, turn_index, message)
 
-    async def _execute_tool(self, tc: ToolCall, web_enabled: bool) -> ToolExecutionResult:
-        """Dispatch a single tool call with Web gating and error safety."""
+    async def _execute_tool(
+        self,
+        tc: ToolCall,
+        web_enabled: bool,
+        *,
+        chat_only: bool = False,
+    ) -> ToolExecutionResult:
+        """Dispatch a single tool call with Chat-only/Web gating and error safety."""
+        if chat_only and tc.name != "web":
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=(
+                    "Workspace and terminal tools are disabled in Chat-only mode. "
+                    "Answer the user directly without calling file or shell tools."
+                ),
+                is_mutating=tc.name in MUTATING_TOOLS,
+            )
         if tc.name == "web" and not web_enabled:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
@@ -144,7 +162,10 @@ class AgentLoop:
         workspace_root = Path(session.workspace_root)
         paths = self.layout.session_paths(session.id)
         dialect = ModelDialectRegistry.detect(session.active_model_id)
-        graph_ready = (workspace_root / "graphify-out" / "graph.json").exists()
+        graph_ready = (
+            (workspace_root / "graphify-out" / "graph.json").exists()
+            and not session.chat_only
+        )
 
         # Check if model switched since previous turn/step for seamless handoff
         prior_messages = await self.store.get_active_messages(session.id)
@@ -162,7 +183,11 @@ class AgentLoop:
         )
         handoff_block = ""
         model_switched = bool(prev_model and prev_model != session.active_model_id)
-        if model_switched and recent_steps and prev_model:
+        if model_switched and session.chat_only and prev_model:
+            handoff_block = (
+                f"[MODEL SWITCH FROM `{prev_model}`] Continue the conversation naturally."
+            )
+        elif model_switched and recent_steps and prev_model:
             handoff_block = format_handoff_block(
                 recent_steps, previous_model=prev_model
             )
@@ -197,6 +222,7 @@ class AgentLoop:
                 user_text=user_text,
                 skills=skills_map,
                 web_enabled=session.web_enabled,
+                chat_only=session.chat_only,
                 has_archives=bool(existing_chunks),
                 model_switched=model_switched,
                 recent_error=recent_err,
@@ -260,6 +286,7 @@ class AgentLoop:
                 workspace_root=workspace_root,
                 active_messages=active_messages,
                 web_enabled=session.web_enabled,
+                chat_only=session.chat_only,
                 graph_ready=graph_ready,
                 archive_manifest=archive_manifest,
                 handoff_block=pending_handoff,
@@ -512,7 +539,12 @@ class AgentLoop:
             run_reads = [tc for tc in read_batch if tc.id not in blocked_calls]
             if run_reads:
                 read_results = await asyncio.gather(
-                    *(self._execute_tool(tc, session.web_enabled) for tc in run_reads)
+                    *(
+                        self._execute_tool(
+                            tc, session.web_enabled, chat_only=session.chat_only
+                        )
+                        for tc in run_reads
+                    )
                 )
                 for tc, res in zip(run_reads, read_results):
                     results_by_id[tc.id] = res
@@ -532,7 +564,9 @@ class AgentLoop:
                         is_mutating=True,
                     )
                     continue
-                res = await self._execute_tool(tc, session.web_enabled)
+                res = await self._execute_tool(
+                    tc, session.web_enabled, chat_only=session.chat_only
+                )
                 results_by_id[tc.id] = res
                 if not res.ok:
                     mut_failed = True

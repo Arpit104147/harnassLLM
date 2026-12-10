@@ -169,4 +169,47 @@ describe("Composer template-adaptive reasoning controls", () => {
     expect(screen.getByRole("button", { name: "Set reasoning level xhigh" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Set reasoning level max" })).not.toBeInTheDocument();
   });
+
+  it("toggles Chat-Only mode and disables terminal/skills clutter while keeping Web control", () => {
+    const onToggleChatOnly = vi.fn();
+    const { rerender } = render(
+      <Composer
+        {...baseProps}
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        activeModelInfo={null}
+        reasoningLevel="off"
+        preserveThinking={false}
+        chatOnly={false}
+        onChangeReasoningLevel={vi.fn()}
+        onTogglePreserveThinking={vi.fn()}
+        onToggleChatOnly={onToggleChatOnly}
+      />,
+    );
+
+    const chatBtnOff = screen.getByRole("button", { name: /Chat-Only: OFF/i });
+    expect(chatBtnOff).toHaveAttribute("aria-pressed", "false");
+    expect(screen.getByRole("combobox", { name: /Terminal isolation mode/i })).toBeEnabled();
+    fireEvent.click(chatBtnOff);
+    expect(onToggleChatOnly).toHaveBeenCalledTimes(1);
+
+    rerender(
+      <Composer
+        {...baseProps}
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        activeModelInfo={null}
+        reasoningLevel="off"
+        preserveThinking={false}
+        chatOnly={true}
+        onChangeReasoningLevel={vi.fn()}
+        onTogglePreserveThinking={vi.fn()}
+        onToggleChatOnly={onToggleChatOnly}
+      />,
+    );
+
+    const chatBtnOn = screen.getByRole("button", { name: /Chat-Only: ON/i });
+    expect(chatBtnOn).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByPlaceholderText(/Chat with local model/i)).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: /Terminal isolation mode/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /Web: OFF/i })).toBeEnabled();
+  });
 });

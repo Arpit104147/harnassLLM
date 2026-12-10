@@ -283,6 +283,7 @@ export function App() {
   const [activeModelId, setActiveModelId] = useState<string>("");
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<string>("");
   const [draftPreserveThinking, setDraftPreserveThinking] = useState<boolean>(false);
+  const [draftChatOnly, setDraftChatOnly] = useState<boolean>(false);
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
@@ -353,6 +354,7 @@ export function App() {
       setActiveModelId(sess.active_model_id);
       setDraftReasoningLevel(sess.reasoning_level || "");
       setDraftPreserveThinking(Boolean(sess.preserve_thinking));
+      setDraftChatOnly(Boolean(sess.chat_only));
       setBannerError(null);
       setStreamingTurn(null);
       setPermissionPrompt(null);
@@ -468,6 +470,7 @@ export function App() {
         provider,
         active_model_id: modelId,
         web_enabled: activeSession?.web_enabled ?? false,
+        chat_only: activeSession?.chat_only ?? draftChatOnly,
         terminal_mode: settings?.terminal_mode ?? "advanced",
         reasoning_mode:
           draftReasoningLevel && !["off", "none", "low"].includes(draftReasoningLevel)
@@ -483,7 +486,7 @@ export function App() {
       setSkills(updatedSkills);
       return created;
     },
-    [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, settings, refreshSessionsList, loadSessionDetails],
+    [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, activeSession?.chat_only, draftReasoningLevel, draftPreserveThinking, draftChatOnly, settings, refreshSessionsList, loadSessionDetails],
   );
 
   const ensureSession = useCallback(async (): Promise<SessionInfo | null> => {
@@ -773,6 +776,7 @@ export function App() {
             reasoning_mode: sess.reasoning_mode,
             reasoning_level: (activeSession?.reasoning_level ?? draftReasoningLevel) || undefined,
             preserve_thinking: activeSession?.preserve_thinking ?? draftPreserveThinking,
+            chat_only: activeSession?.chat_only ?? draftChatOnly,
           },
           handleEvent,
           controller.signal,
@@ -793,7 +797,7 @@ export function App() {
         abortControllerRef.current = null;
       }
     },
-    [client, fsm.phase, ensureSession, activeModelId, activeModelMeta?.context_length, refreshSessionsList],
+    [client, fsm.phase, ensureSession, activeModelId, activeModelMeta?.context_length, activeSession, draftReasoningLevel, draftPreserveThinking, draftChatOnly, refreshSessionsList],
   );
 
   const handleResolvePermission = useCallback(
@@ -845,6 +849,7 @@ export function App() {
       provider?: ProviderType;
       active_model_id?: string;
       web_enabled?: boolean;
+      chat_only?: boolean;
       terminal_mode?: TerminalMode;
       reasoning_mode?: ReasoningMode;
       reasoning_level?: string;
@@ -857,6 +862,9 @@ export function App() {
       if (patch.preserve_thinking !== undefined) {
         setDraftPreserveThinking(patch.preserve_thinking);
       }
+      if (patch.chat_only !== undefined) {
+        setDraftChatOnly(patch.chat_only);
+      }
       if (!client) return;
       const sess = activeSession;
       if (!sess) return;
@@ -865,6 +873,7 @@ export function App() {
       setActiveSession(updated);
       setDraftReasoningLevel(updated.reasoning_level || "");
       setDraftPreserveThinking(Boolean(updated.preserve_thinking));
+      setDraftChatOnly(Boolean(updated.chat_only));
       setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       if (patch.active_model_id && patch.active_model_id !== prevModel) {
         setTimeline((prev) => [
@@ -1001,6 +1010,11 @@ export function App() {
           await handleUpdateSessionField({ web_enabled: next });
           break;
         }
+        case "/chat": {
+          const next = !(activeSession?.chat_only ?? draftChatOnly);
+          await handleUpdateSessionField({ chat_only: next });
+          break;
+        }
         case "/graph": {
           setDrawerOpen(true);
           setDrawerTab("graph");
@@ -1038,6 +1052,8 @@ export function App() {
       handleCheckpoint,
       handleCompress,
       activeSession?.web_enabled,
+      activeSession?.chat_only,
+      draftChatOnly,
       handleUpdateSessionField,
       ensureSession,
       handleCreateSession,
@@ -1070,6 +1086,12 @@ export function App() {
         label: `Toggle Web Search (${activeSession?.web_enabled ? "ON -> OFF" : "OFF -> ON"})`,
         hint: "/web",
         run: () => void handleSlashAction("/web", ""),
+      },
+      {
+        id: "toggle_chat_only",
+        label: `Toggle Chat-Only Mode (${(activeSession?.chat_only ?? draftChatOnly) ? "ON -> OFF" : "OFF -> ON"})`,
+        hint: "/chat",
+        run: () => void handleSlashAction("/chat", ""),
       },
       {
         id: "graph_tab",
@@ -1119,6 +1141,8 @@ export function App() {
       handleCheckpoint,
       handleCompress,
       activeSession?.web_enabled,
+      activeSession?.chat_only,
+      draftChatOnly,
       handleSlashAction,
       openInspectorTab,
       handleExportMarkdown,
@@ -1240,6 +1264,14 @@ export function App() {
                       : `Thinking: ${effLevel === "off" ? "OFF" : "ON"}`}
                     {effPreserve ? " · Preserve" : ""}
                   </span>
+                  {(activeSession?.chat_only ?? draftChatOnly) && (
+                    <span
+                      className="pill ok mono"
+                      title="Chat-Only mode: minimal system prompt, workspace/terminal tools disabled"
+                    >
+                      Chat-Only
+                    </span>
+                  )}
                 </>
               );
             })()}
@@ -1358,12 +1390,24 @@ export function App() {
                   }}
                 >
                   <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>
-                    Ready for local 26B–36B MoE coding
+                    {(activeSession?.chat_only ?? draftChatOnly)
+                      ? "Ready for lean conversational chat"
+                      : "Ready for local 26B–36B MoE coding"}
                   </div>
                   <div style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
-                    Static prompt stays lean (~280 tokens, KV-cached). Type a task below,
-                    reference files with <code className="mono">@path</code>, or press{" "}
-                    <code className="mono">Ctrl+K</code> for commands.
+                    {(activeSession?.chat_only ?? draftChatOnly) ? (
+                      <>
+                        Chat-Only mode uses a minimal prompt with workspace and terminal tools
+                        off. Ask anything directly, or toggle <code className="mono">Web</code> if
+                        you need live search.
+                      </>
+                    ) : (
+                      <>
+                        Static prompt stays lean (~280 tokens, KV-cached). Type a task below,
+                        reference files with <code className="mono">@path</code>, or press{" "}
+                        <code className="mono">Ctrl+K</code> for commands.
+                      </>
+                    )}
                   </div>
                 </div>
               )}
@@ -1425,6 +1469,7 @@ export function App() {
           reasoningLevel={activeSession?.reasoning_level ?? draftReasoningLevel}
           preserveThinking={activeSession?.preserve_thinking ?? draftPreserveThinking}
           webEnabled={activeSession?.web_enabled ?? false}
+          chatOnly={activeSession?.chat_only ?? draftChatOnly}
           terminalMode={activeSession?.terminal_mode ?? "advanced"}
           skills={skills}
           onFetchWorkspaceFiles={async (q) => {
@@ -1449,6 +1494,11 @@ export function App() {
           onToggleWeb={() => {
             void handleUpdateSessionField({
               web_enabled: !(activeSession?.web_enabled ?? false),
+            });
+          }}
+          onToggleChatOnly={() => {
+            void handleUpdateSessionField({
+              chat_only: !(activeSession?.chat_only ?? draftChatOnly),
             });
           }}
           onChangeTerminalMode={(mode) => {

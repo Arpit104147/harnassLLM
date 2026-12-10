@@ -123,6 +123,29 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
             ).json()
             assert sc_slice["content"] == "line2\nline3"
 
+            # 6. Chat-only session flag persists and toggles cleanly via PATCH
+            chat_sess = (
+                await client.post(
+                    "/sessions",
+                    headers=headers,
+                    json={
+                        "workspace_root": str(ws),
+                        "provider": "lmstudio",
+                        "active_model_id": "google/gemma-4-26b-a4b-qat",
+                        "chat_only": True,
+                    },
+                )
+            ).json()
+            assert chat_sess["chat_only"] is True
+            toggled = (
+                await client.patch(
+                    f"/sessions/{chat_sess['id']}",
+                    headers=headers,
+                    json={"chat_only": False},
+                )
+            ).json()
+            assert toggled["chat_only"] is False
+
 
 async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> None:
     ws = tmp_path / "srv_ws"

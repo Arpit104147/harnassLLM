@@ -1600,6 +1600,17 @@
               }
             ],
             "title": "Preserve Thinking"
+          },
+          "chat_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Only"
           }
         },
         "type": "object",
@@ -1668,6 +1679,11 @@
           "web_enabled": {
             "type": "boolean",
             "title": "Web Enabled",
+            "default": false
+          },
+          "chat_only": {
+            "type": "boolean",
+            "title": "Chat Only",
             "default": false
           },
           "terminal_mode": {
@@ -2327,6 +2343,11 @@
             "title": "Web Enabled",
             "default": false
           },
+          "chat_only": {
+            "type": "boolean",
+            "title": "Chat Only",
+            "default": false
+          },
           "terminal_mode": {
             "$ref": "#/components/schemas/TerminalMode",
             "default": "advanced"
@@ -2805,6 +2826,17 @@
               }
             ],
             "title": "Web Enabled"
+          },
+          "chat_only": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Only"
           },
           "terminal_mode": {
             "anyOf": [

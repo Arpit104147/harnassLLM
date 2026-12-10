@@ -65,6 +65,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p_chat.add_argument("--model", default="", help="Model ID (auto-picks loaded if empty)")
     p_chat.add_argument("--workspace", default=".", help="Workspace path")
     p_chat.add_argument("--web", action="store_true", help="Enable Web Search tool")
+    p_chat.add_argument(
+        "--chat-only",
+        action="store_true",
+        help="Start in lean Chat-only mode (minimal system prompt, workspace/terminal tools disabled)",
+    )
     p_chat.add_argument("--think", action="store_true", help="Use Think reasoning mode")
     p_chat.add_argument(
         "--terminal-mode",
@@ -263,12 +268,13 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             provider=provider,
             active_model_id=model_id,
             web_enabled=bool(args.web),
+            chat_only=bool(args.chat_only),
             terminal_mode=TerminalMode(args.terminal_mode),
             reasoning_mode=(
                 ReasoningMode.THINK if args.think else ReasoningMode.FAST
             ),
         )
-        if cfg.auto_index_graph:
+        if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(cfg.resolve_workspace())
         loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
 
@@ -350,10 +356,11 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
 
         print(
             f"harnassLLM REPL | model={model_id} | web={'ON' if session.web_enabled else 'OFF'} | "
+            f"chat_only={'ON' if session.chat_only else 'OFF'} | "
             f"term={session.terminal_mode.value} | mode={session.reasoning_mode.value}"
         )
         print(
-            "Commands: /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
+            "Commands: /chat, /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
             "/rollover auto|ask|off, /checkpoint [note], /compress, /archives, "
             "/plan <task>, /skills, /skill <name> <prompt>, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
@@ -370,7 +377,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 break
             if line == "/help":
                 print(
-                    "Commands: /web, /fast, /think, /model <id>, "
+                    "Commands: /chat, /web, /fast, /think, /model <id>, "
                     "/mode basic|advanced|bypass, /rollover auto|ask|off, "
                     "/checkpoint [note], /compress, /archives, "
                     "/plan <task>, /skills, /skill <name> <prompt>, "
@@ -470,6 +477,14 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     print("No persistent permission rules stored.")
                 for r in rules:
                     print(f"- [{r.id}] {r.action.value} | {r.workspace_root} | {r.pattern}")
+                continue
+            if line == "/chat":
+                session = await store.update_session_settings(
+                    session.id, chat_only=not session.chat_only
+                )
+                print(
+                    f"Chat-only mode is now {'ON (minimal prompt, workspace tools off)' if session.chat_only else 'OFF (coding/agent tools active)'}."
+                )
                 continue
             if line == "/web":
                 session = await store.update_session_settings(

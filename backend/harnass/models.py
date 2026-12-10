@@ -235,6 +235,7 @@ class SessionInfo(BaseModel):
     provider: ProviderType
     active_model_id: str
     web_enabled: bool = False
+    chat_only: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     reasoning_level: str = ""

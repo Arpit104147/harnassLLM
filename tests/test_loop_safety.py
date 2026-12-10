@@ -6,6 +6,7 @@ from pathlib import Path
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import CHAT_SYSTEM_PROMPT
 from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -276,5 +277,72 @@ async def test_web_tool_is_blocked_when_disabled_and_abort_stops_stream(tmp_path
             )
         ]
         assert ev2[-1].type == "aborted"
+    finally:
+        await store.close()
+
+
+async def test_chat_only_loop_blocks_fs_tools_and_allows_optional_web(tmp_path: Path) -> None:
+    adapter = ScriptedProviderAdapter(
+        [
+            [
+                ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": "call_fs",
+                            "function": {"name": "fs_read", "arguments": '{"path":"x.py"}'},
+                        }
+                    ]
+                )
+            ],
+            [ProviderStreamChunk(content_delta="Answering directly without files.")],
+            [
+                ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": "call_web",
+                            "function": {"name": "web", "arguments": '{"target":"python 3.13"}'},
+                        }
+                    ]
+                )
+            ],
+            [ProviderStreamChunk(content_delta="Python 3.13 is out.")],
+        ]
+    )
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        async def ok_web(tc: ToolCall) -> ToolExecutionResult:
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name="web", ok=True, output="Python 3.13 overview"
+            )
+
+        loop.register_tool("web", ok_web)
+        session = await store.update_session_settings(session.id, chat_only=True)
+
+        ev1 = [
+            ev
+            async for ev in loop.run_turn(
+                session=session, user_text="Write a short poem about coding"
+            )
+        ]
+        assert adapter.requests[0].messages[0]["content"] == CHAT_SYSTEM_PROMPT
+        assert adapter.requests[0].tools == []
+        fs_res = [e for e in ev1 if e.type == "tool_result"][0]
+        assert fs_res.data["ok"] is False
+        assert "Chat-only mode" in fs_res.data["error"]
+        assert ev1[-1].type == "done"
+
+        session = await store.update_session_settings(session.id, web_enabled=True)
+        ev2 = [
+            ev
+            async for ev in loop.run_turn(
+                session=session, user_text="Look up Python 3.13"
+            )
+        ]
+        assert [t["function"]["name"] for t in adapter.requests[-1].tools] == ["web"]
+        web_res = [e for e in ev2 if e.type == "tool_result"][0]
+        assert web_res.data["ok"] is True
+        assert ev2[-1].type == "done"
     finally:
         await store.close()

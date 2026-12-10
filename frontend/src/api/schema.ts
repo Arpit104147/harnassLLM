@@ -602,6 +602,8 @@ export interface components {
             reasoning_level?: string | null;
             /** Preserve Thinking */
             preserve_thinking?: boolean | null;
+            /** Chat Only */
+            chat_only?: boolean | null;
         };
         /**
          * CheckpointRequest
@@ -643,6 +645,11 @@ export interface components {
              * @default false
              */
             web_enabled: boolean;
+            /**
+             * Chat Only
+             * @default false
+             */
+            chat_only: boolean;
             /** @default advanced */
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
@@ -971,6 +978,11 @@ export interface components {
              * @default false
              */
             web_enabled: boolean;
+            /**
+             * Chat Only
+             * @default false
+             */
+            chat_only: boolean;
             /** @default advanced */
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
@@ -1199,6 +1211,8 @@ export interface components {
             active_model_id?: string | null;
             /** Web Enabled */
             web_enabled?: boolean | null;
+            /** Chat Only */
+            chat_only?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
             /** Reasoning Level */
