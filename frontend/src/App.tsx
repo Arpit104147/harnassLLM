@@ -1,0 +1,1524 @@
+import { memo, useCallback, useEffect, useMemo, useReducer, useRef, useState } from "react";
+import { Archive, Command, Download, Layers, PanelRightClose, PanelRightOpen, Sparkles } from "lucide-react";
+import {
+  type ApprovalScope,
+  type ArchivesResponse,
+  type GraphViewResponse,
+  HarnassClient,
+  type LoadedModelInfo,
+  type PreflightReport,
+  type ProviderType,
+  type ReasoningMode,
+  resolveBackendConnection,
+  type RolloverMode,
+  type RuntimeSettingsResponse,
+  type ScratchListResponse,
+  type SessionInfo,
+  type SkillDocument,
+  type SnapshotEntry,
+  type SseEvent,
+  type StoredMessage,
+  type StoredPermissionRule,
+  type TelemetryEventData,
+  type TerminalMode,
+  type ToolCallEventData,
+  type ToolResultEventData,
+  type UpdateSettingsRequest,
+  type WorklogResponse,
+  pickWorkspaceViaDesktopDialog,
+} from "./api/client";
+import { Composer } from "./components/Composer";
+import { ContextDrawer, type DrawerTab } from "./components/ContextDrawer";
+import { ErrorBoundary } from "./components/ErrorBoundary";
+import { MarkdownCanvas } from "./components/MarkdownCanvas";
+import { CommandPaletteModal, type PaletteAction, SettingsModal, SkillsModal } from "./components/Modals";
+import { Sidebar } from "./components/Sidebar";
+import {
+  PermissionBar,
+  ThoughtAccordion,
+  type TimelineToolItem,
+  ToolEventRow,
+} from "./components/ToolEventRow";
+import {
+  chatFsmReducer,
+  initialChatFsmState,
+  isTurnActive,
+  type PermissionPrompt,
+} from "./state/chatFsm";
+import { isNearScrollBottom } from "./utils/streamBlocks";
+
+type TimelineEntry =
+  | {
+      kind: "user";
+      id: string;
+      text: string;
+      archived?: boolean;
+    }
+  | {
+      kind: "assistant";
+      id: string;
+      modelId?: string;
+      thinking: string;
+      durationSec?: number;
+      content: string;
+      toolItems: TimelineToolItem[];
+      notices: string[];
+      archived?: boolean;
+    }
+  | {
+      kind: "divider";
+      id: string;
+      text: string;
+    };
+
+interface StreamingTurnState {
+  id: string;
+  modelId?: string;
+  thinking: string;
+  content: string;
+  toolItems: TimelineToolItem[];
+  notices: string[];
+  startedAtMs: number;
+  durationSec?: number;
+}
+
+function buildDefaultTelemetry(
+  sess: SessionInfo,
+  softCap: number,
+  modelMeta: LoadedModelInfo | null,
+): TelemetryEventData {
+  return {
+    provider: sess.provider,
+    active_model_id: sess.active_model_id,
+    dialect: modelMeta?.dialect ?? "generic_openai",
+    ttft_ms: null,
+    prefill_tok_s: null,
+    gen_tok_s: null,
+    prompt_tokens: sess.last_prompt_tokens || 0,
+    completion_tokens: 0,
+    hot_tokens_estimate: sess.last_prompt_tokens || 0,
+    soft_token_cap: softCap,
+    engine_context_length: modelMeta?.context_length ?? null,
+    kv_cache_status: sess.last_prefix_hash ? "Warm" : "Cold",
+  };
+}
+
+function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
+  const entries: TimelineEntry[] = [];
+  const callIndexMap = new Map<string, { entryIdx: number; toolIdx: number }>();
+  let seenArchived = false;
+  let insertedRolloverSeam = false;
+  let lastModelId = "";
+
+  for (const row of messages) {
+    const msg = row.message;
+    if (row.is_archived) {
+      seenArchived = true;
+    } else if (seenArchived && !insertedRolloverSeam) {
+      insertedRolloverSeam = true;
+      entries.push({
+        kind: "divider",
+        id: `seam_${row.id}`,
+        text: "Context rollover seam · Older turns archived & searchable via grep_archive",
+      });
+    }
+
+    if (msg.role === "system") {
+      if (msg.content.includes("CHECKPOINT") || msg.content.includes("HANDOFF")) {
+        entries.push({
+          kind: "divider",
+          id: `sys_${row.id}`,
+          text: msg.content.slice(0, 140),
+        });
+      }
+      continue;
+    }
+
+    if (msg.role === "user") {
+      entries.push({
+        kind: "user",
+        id: `m_${row.id}`,
+        text: msg.content,
+        archived: row.is_archived,
+      });
+      continue;
+    }
+
+    if (msg.role === "assistant") {
+      if (msg.model_id && lastModelId && msg.model_id !== lastModelId) {
+        entries.push({
+          kind: "divider",
+          id: `handoff_${row.id}`,
+          text: `Model handoff: ${lastModelId} -> ${msg.model_id}`,
+        });
+      }
+      if (msg.model_id) {
+        lastModelId = msg.model_id;
+      }
+
+      const toolItems: TimelineToolItem[] = (msg.tool_calls || []).map((tc) => ({
+        call: {
+          id: tc.id,
+          name: tc.name,
+          arguments: tc.arguments || {},
+        },
+      }));
+
+      const entryIdx = entries.length;
+      toolItems.forEach((item, toolIdx) => {
+        if (item.call.id) {
+          callIndexMap.set(item.call.id, { entryIdx, toolIdx });
+        }
+      });
+
+      const notices: string[] = [];
+      if (msg.skill_note) {
+        notices.push(`Skill note: ${msg.skill_note}`);
+      }
+
+      entries.push({
+        kind: "assistant",
+        id: `m_${row.id}`,
+        modelId: msg.model_id || undefined,
+        thinking: msg.thinking || "",
+        content: msg.content || "",
+        toolItems,
+        notices,
+        archived: row.is_archived,
+      });
+      continue;
+    }
+
+    if (msg.role === "tool") {
+      const target = msg.tool_call_id ? callIndexMap.get(msg.tool_call_id) : undefined;
+      if (target) {
+        const entry = entries[target.entryIdx];
+        if (entry && entry.kind === "assistant") {
+          const rawOut = msg.content || "";
+          const isErr = rawOut.startsWith("ERROR:") || rawOut.startsWith("Tool error");
+          const result: ToolResultEventData = {
+            tool_call_id: msg.tool_call_id || entry.toolItems[target.toolIdx].call.id,
+            tool_name: msg.name || entry.toolItems[target.toolIdx].call.name,
+            ok: !isErr,
+            output: isErr ? "" : rawOut,
+            error: isErr ? rawOut : null,
+          };
+          entry.toolItems[target.toolIdx] = {
+            ...entry.toolItems[target.toolIdx],
+            result,
+          };
+        }
+      }
+    }
+  }
+
+  return entries;
+}
+
+const HistoryEntryRow = memo(function HistoryEntryRow({
+  entry,
+  snapshotsByStep,
+  onRestoreSnapshot,
+}: {
+  entry: TimelineEntry;
+  snapshotsByStep: Map<number, SnapshotEntry>;
+  onRestoreSnapshot: (stepId: number) => void;
+}) {
+  if (entry.kind === "divider") {
+    return <div className="divider-pill">{entry.text}</div>;
+  }
+
+  if (entry.kind === "user") {
+    return (
+      <div className="turn-block" style={entry.archived ? { opacity: 0.72 } : undefined}>
+        <div className="user-bubble">{entry.text}</div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="turn-block" style={entry.archived ? { opacity: 0.78 } : undefined}>
+      {entry.notices.map((note, idx) => (
+        <div key={idx} className="pill" style={{ alignSelf: "flex-start" }}>
+          <Sparkles size={11} />
+          <span>{note}</span>
+        </div>
+      ))}
+      {entry.thinking && (
+        <ThoughtAccordion thinking={entry.thinking} durationSec={entry.durationSec} />
+      )}
+      {entry.toolItems.map((item, idx) => {
+        const match = item.result?.output?.match(/snapshot=step_(\d+)/);
+        const snap = match ? snapshotsByStep.get(Number(match[1])) : undefined;
+        return (
+          <ToolEventRow
+            key={item.call.id || `${entry.id}_t_${idx}`}
+            item={item}
+            matchingSnapshot={snap}
+            onRestoreSnapshot={onRestoreSnapshot}
+          />
+        );
+      })}
+      {entry.content && <MarkdownCanvas content={entry.content} />}
+    </div>
+  );
+});
+
+export function App() {
+  const [client, setClient] = useState<HarnassClient | null>(null);
+  const [bootError, setBootError] = useState<string | null>(null);
+
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = window.localStorage.getItem("harnass_theme");
+    return saved === "dark" ? "dark" : "light";
+  });
+
+  const [workspaceRoot, setWorkspaceRoot] = useState<string>(() => {
+    return window.localStorage.getItem("harnass_workspace") || ".";
+  });
+  const [provider, setProvider] = useState<ProviderType>("lmstudio");
+  const [models, setModels] = useState<LoadedModelInfo[]>([]);
+  const [modelsError, setModelsError] = useState<string | null>(null);
+  const [activeModelId, setActiveModelId] = useState<string>("");
+
+  const [sessions, setSessions] = useState<SessionInfo[]>([]);
+  const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
+
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [streamingTurn, setStreamingTurn] = useState<StreamingTurnState | null>(null);
+  const [fsm, dispatchFsm] = useReducer(chatFsmReducer, initialChatFsmState);
+  const [permissionPrompt, setPermissionPrompt] = useState<PermissionPrompt | null>(null);
+  const [bannerError, setBannerError] = useState<string | null>(null);
+
+  const [telemetry, setTelemetry] = useState<TelemetryEventData | null>(null);
+  const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
+  const [skills, setSkills] = useState<SkillDocument[]>([]);
+  const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
+  const [rules, setRules] = useState<StoredPermissionRule[]>([]);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>("tokens");
+  const [worklogData, setWorklogData] = useState<WorklogResponse | null>(null);
+  const [graphData, setGraphData] = useState<GraphViewResponse | null>(null);
+  const [archivesData, setArchivesData] = useState<ArchivesResponse | null>(null);
+  const [scratchData, setScratchData] = useState<ScratchListResponse | null>(null);
+  const [terminalHistory, setTerminalHistory] = useState<string[]>([]);
+
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
+
+  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const stickyScrollRef = useRef(true);
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    window.localStorage.setItem("harnass_theme", theme);
+  }, [theme]);
+
+  const snapshotsByStep = useMemo(() => {
+    const map = new Map<number, SnapshotEntry>();
+    for (const s of snapshots) {
+      map.set(s.step_id, s);
+    }
+    return map;
+  }, [snapshots]);
+
+  const activeModelMeta = useMemo(
+    () => models.find((m) => m.model_id === activeModelId) ?? null,
+    [models, activeModelId],
+  );
+
+  const scrollToBottomIfSticky = useCallback(() => {
+    const el = chatScrollRef.current;
+    if (!el || !stickyScrollRef.current) return;
+    el.scrollTop = el.scrollHeight;
+  }, []);
+
+  useEffect(() => {
+    scrollToBottomIfSticky();
+  }, [timeline, streamingTurn?.content, streamingTurn?.thinking, streamingTurn?.toolItems.length, permissionPrompt, scrollToBottomIfSticky]);
+
+  const loadSessionDetails = useCallback(
+    async (c: HarnassClient, sess: SessionInfo) => {
+      setActiveSession(sess);
+      setWorkspaceRoot(sess.workspace_root);
+      window.localStorage.setItem("harnass_workspace", sess.workspace_root);
+      setProvider(sess.provider);
+      setActiveModelId(sess.active_model_id);
+      setBannerError(null);
+      setStreamingTurn(null);
+      setPermissionPrompt(null);
+      dispatchFsm({ type: "RESET" });
+
+      try {
+        const [tr, snaps, arch, scr] = await Promise.all([
+          c.getTranscript(sess.id),
+          c.listSnapshots(sess.id),
+          c.getArchives(sess.id),
+          c.listScratch(sess.id),
+        ]);
+        setTimeline(buildTimelineFromMessages(tr.messages));
+        setSnapshots(snaps);
+        setArchivesData(arch);
+        setScratchData(scr);
+        setTelemetry(
+          buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta),
+        );
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activeModelMeta?.context_length, settings?.soft_token_cap],
+  );
+
+  const refreshModels = useCallback(
+    async (c: HarnassClient, targetProvider: ProviderType) => {
+      try {
+        setModelsError(null);
+        const list = await c.listModels(targetProvider);
+        setModels(list);
+        if (list.length > 0 && !list.some((m) => m.model_id === activeModelId)) {
+          setActiveModelId(list[0].model_id);
+        }
+      } catch (err) {
+        setModels([]);
+        setModelsError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [activeModelId],
+  );
+
+  // Boot connection
+  useEffect(() => {
+    let cancelled = false;
+    async function boot() {
+      try {
+        const conn = await resolveBackendConnection();
+        const c = new HarnassClient(conn);
+        await c.health();
+        if (cancelled) return;
+        setClient(c);
+
+        const [loadedSettings, loadedRules, loadedSessions] = await Promise.all([
+          c.getSettings(),
+          c.listPermissionRules(),
+          c.listSessions(),
+        ]);
+        if (cancelled) return;
+
+        let resolvedWorkspace =
+          loadedSessions[0]?.workspace_root ||
+          window.localStorage.getItem("harnass_workspace") ||
+          "";
+        if (!resolvedWorkspace) {
+          const wsInfo = await c.listWorkspaceFiles(undefined, "");
+          resolvedWorkspace = wsInfo.workspace_root;
+        }
+        if (cancelled) return;
+        setWorkspaceRoot(resolvedWorkspace);
+        const loadedSkills = await c.listSkills(resolvedWorkspace);
+        if (cancelled) return;
+
+        setSettings(loadedSettings);
+        setRules(loadedRules);
+        setSessions(loadedSessions);
+        setSkills(loadedSkills);
+
+        const initialProvider = loadedSessions[0]?.provider ?? loadedSettings.default_provider ?? "lmstudio";
+        setProvider(initialProvider);
+        await refreshModels(c, initialProvider);
+
+        if (loadedSessions.length > 0) {
+          await loadSessionDetails(c, loadedSessions[0]);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setBootError(err instanceof Error ? err.message : String(err));
+        }
+      }
+    }
+    void boot();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const refreshSessionsList = useCallback(async (c: HarnassClient) => {
+    const list = await c.listSessions();
+    setSessions(list);
+    return list;
+  }, []);
+
+  const handleCreateSession = useCallback(
+    async (overrideWorkspace?: string): Promise<SessionInfo | null> => {
+      if (!client) return null;
+      const ws = overrideWorkspace || workspaceRoot || ".";
+      const modelId = activeModelId || models[0]?.model_id || "local-model";
+      const created = await client.createSession({
+        workspace_root: ws,
+        title: "New Session",
+        provider,
+        active_model_id: modelId,
+        web_enabled: activeSession?.web_enabled ?? false,
+        terminal_mode: settings?.terminal_mode ?? "advanced",
+        reasoning_mode: "fast",
+        rollover_mode: settings?.rollover_mode ?? "auto",
+      });
+      await refreshSessionsList(client);
+      await loadSessionDetails(client, created);
+      const updatedSkills = await client.listSkills(ws);
+      setSkills(updatedSkills);
+      return created;
+    },
+    [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, settings, refreshSessionsList, loadSessionDetails],
+  );
+
+  const ensureSession = useCallback(async (): Promise<SessionInfo | null> => {
+    if (activeSession) return activeSession;
+    return handleCreateSession();
+  }, [activeSession, handleCreateSession]);
+
+  const handleStopStream = useCallback(async () => {
+    abortControllerRef.current?.abort();
+    dispatchFsm({ type: "USER_ABORT" });
+    if (client && activeSession) {
+      try {
+        await client.abortSession(activeSession.id);
+      } catch {
+        // Ignore abort race if already completed
+      }
+    }
+  }, [client, activeSession]);
+
+  // Global keyboard shortcuts: Esc abort / modal close, Ctrl+K Command Palette
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+        return;
+      }
+      if (e.key === "Escape") {
+        if (paletteOpen) {
+          setPaletteOpen(false);
+          return;
+        }
+        if (settingsOpen) {
+          setSettingsOpen(false);
+          return;
+        }
+        if (skillsOpen) {
+          setSkillsOpen(false);
+          return;
+        }
+        if (isTurnActive(fsm.phase)) {
+          e.preventDefault();
+          void handleStopStream();
+        }
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [paletteOpen, settingsOpen, skillsOpen, fsm.phase, handleStopStream]);
+
+  const handleSendMessage = useCallback(
+    async (text: string, opts?: { planMode?: boolean; forcedSkill?: string }) => {
+      if (!client || isTurnActive(fsm.phase)) return;
+      const sess = await ensureSession();
+      if (!sess) return;
+
+      setBannerError(null);
+      stickyScrollRef.current = true;
+      dispatchFsm({ type: "SEND_MESSAGE" });
+
+      const userEntryId = `u_${Date.now()}`;
+      setTimeline((prev) => [...prev, { kind: "user", id: userEntryId, text }]);
+
+      const draftTurn: StreamingTurnState = {
+        id: `a_${Date.now()}`,
+        modelId: activeModelId || sess.active_model_id,
+        thinking: "",
+        content: "",
+        toolItems: [],
+        notices: [],
+        startedAtMs: performance.now(),
+      };
+      setStreamingTurn(draftTurn);
+
+      const controller = new AbortController();
+      abortControllerRef.current = controller;
+
+      let localDraft = draftTurn;
+      const commitDraft = (updater: (cur: StreamingTurnState) => StreamingTurnState) => {
+        localDraft = updater(localDraft);
+        setStreamingTurn(localDraft);
+      };
+
+      const flushDraftToTimeline = (extraNotice?: string) => {
+        const finalNotices = extraNotice
+          ? [...localDraft.notices, extraNotice]
+          : localDraft.notices;
+        if (
+          localDraft.thinking ||
+          localDraft.content ||
+          localDraft.toolItems.length > 0 ||
+          finalNotices.length > 0
+        ) {
+          setTimeline((prev) => [
+            ...prev,
+            {
+              kind: "assistant",
+              id: localDraft.id,
+              modelId: localDraft.modelId,
+              thinking: localDraft.thinking,
+              durationSec: localDraft.durationSec,
+              content: localDraft.content,
+              toolItems: localDraft.toolItems,
+              notices: finalNotices,
+            },
+          ]);
+        }
+        setStreamingTurn(null);
+      };
+
+      const handleEvent = (ev: SseEvent) => {
+        switch (ev.type) {
+          case "thinking_delta": {
+            dispatchFsm({ type: "SSE_TOKEN" });
+            commitDraft((cur) => ({
+              ...cur,
+              thinking: cur.thinking + (ev.data.delta || ""),
+            }));
+            break;
+          }
+          case "content_delta": {
+            dispatchFsm({ type: "SSE_TOKEN" });
+            commitDraft((cur) => ({
+              ...cur,
+              durationSec:
+                cur.durationSec ??
+                (cur.thinking ? (performance.now() - cur.startedAtMs) / 1000 : undefined),
+              content: cur.content + (ev.data.delta || ""),
+            }));
+            break;
+          }
+          case "tool_call": {
+            const call: ToolCallEventData = ev.data;
+            dispatchFsm({ type: "SSE_TOOL_CALL", toolName: call.name });
+            commitDraft((cur) => ({
+              ...cur,
+              toolItems: [...cur.toolItems, { call }],
+            }));
+            break;
+          }
+          case "permission_request": {
+            const prompt: PermissionPrompt = {
+              request_id: ev.data.request_id,
+              session_id: sess.id,
+              action: ev.data.action,
+              target: ev.data.target,
+              summary: ev.data.summary,
+              risk_level: ev.data.risk_level,
+              diff_preview: ev.data.diff_preview ?? undefined,
+            };
+            setPermissionPrompt(prompt);
+            dispatchFsm({ type: "SSE_PERMISSION_REQUEST", prompt });
+            break;
+          }
+          case "tool_result": {
+            dispatchFsm({ type: "SSE_TOOL_RESULT" });
+            const res = ev.data;
+            let wasFsEdit = res.tool_name === "fs_edit";
+            commitDraft((cur) => {
+              let matched = false;
+              const updated = cur.toolItems.map((item) => {
+                if (
+                  !matched &&
+                  ((res.tool_call_id && item.call.id === res.tool_call_id) ||
+                    (!item.result && item.call.name === res.tool_name))
+                ) {
+                  matched = true;
+                  if (item.call.name === "fs_edit") wasFsEdit = true;
+                  return { ...item, result: res };
+                }
+                return item;
+              });
+              if (!matched) {
+                updated.push({
+                  call: {
+                    id: res.tool_call_id || `res_${Date.now()}`,
+                    name: res.tool_name || "tool",
+                    arguments: {},
+                  },
+                  result: res,
+                });
+              }
+              return { ...cur, toolItems: updated };
+            });
+            if (res.ok && (wasFsEdit || res.output?.includes("snapshot=step_"))) {
+              void client.listSnapshots(sess.id).then(setSnapshots).catch(() => {});
+            }
+            break;
+          }
+          case "terminal_delta": {
+            if (ev.data.delta) {
+              setTerminalHistory((prev) => [...prev, ev.data.delta]);
+            }
+            break;
+          }
+          case "rollover": {
+            const out = ev.data;
+            if (out.triggered) {
+              setTimeline((prev) => [
+                ...prev,
+                {
+                  kind: "divider",
+                  id: `roll_${Date.now()}`,
+                  text: `Context rollover (${out.kind}): ${out.before_tokens} -> ${out.after_tokens} tok (${out.chunk?.chunk_name || "archived"})`,
+                },
+              ]);
+              void client.getArchives(sess.id).then(setArchivesData).catch(() => {});
+            } else if (out.kind === "suggested") {
+              commitDraft((cur) => ({
+                ...cur,
+                notices: [
+                  ...cur.notices,
+                  `10k hot cap reached (${out.before_tokens} tok) — use /checkpoint or /compress when ready.`,
+                ],
+              }));
+            }
+            break;
+          }
+          case "skill_routed": {
+            commitDraft((cur) => ({
+              ...cur,
+              notices: [...cur.notices, `Skill routed: ${ev.data.name} (${ev.data.source})`],
+            }));
+            break;
+          }
+          case "mistake_reflection": {
+            commitDraft((cur) => ({
+              ...cur,
+              notices: [
+                ...cur.notices,
+                `Reflection (${ev.data.tool}): ${ev.data.error}`,
+              ],
+            }));
+            break;
+          }
+          case "doom_loop": {
+            commitDraft((cur) => ({
+              ...cur,
+              notices: [...cur.notices, `Loop guard: ${ev.data.message || "repeated pattern halted"}`],
+            }));
+            break;
+          }
+          case "worklog_appended": {
+            void client.getWorklog(sess.id).then(setWorklogData).catch(() => {});
+            break;
+          }
+          case "telemetry": {
+            setTelemetry(ev.data);
+            break;
+          }
+          case "done": {
+            dispatchFsm({ type: "SSE_DONE" });
+            setPermissionPrompt(null);
+            flushDraftToTimeline();
+            void Promise.all([
+              client.listSnapshots(sess.id).then(setSnapshots),
+              refreshSessionsList(client),
+              client.listScratch(sess.id).then(setScratchData),
+            ]).catch(() => {});
+            break;
+          }
+          case "aborted": {
+            dispatchFsm({ type: "SSE_ABORTED" });
+            setPermissionPrompt(null);
+            flushDraftToTimeline("Aborted by user");
+            break;
+          }
+          case "error": {
+            const msg = ev.data.message || "Stream error";
+            dispatchFsm({ type: "SSE_ERROR", message: msg });
+            setPermissionPrompt(null);
+            setBannerError(msg);
+            flushDraftToTimeline(`Error: ${msg}`);
+            break;
+          }
+        }
+      };
+
+      try {
+        await client.streamChat(
+          sess.id,
+          {
+            message: text,
+            engine_context_length: activeModelMeta?.context_length ?? undefined,
+            plan_mode: opts?.planMode ?? false,
+            skill: opts?.forcedSkill ?? undefined,
+            reasoning_mode: sess.reasoning_mode,
+          },
+          handleEvent,
+          controller.signal,
+        );
+      } catch (err) {
+        if (controller.signal.aborted) {
+          dispatchFsm({ type: "SSE_ABORTED" });
+          setPermissionPrompt(null);
+          flushDraftToTimeline("Aborted by user");
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          dispatchFsm({ type: "SSE_ERROR", message: msg });
+          setPermissionPrompt(null);
+          setBannerError(msg);
+          flushDraftToTimeline(`Error: ${msg}`);
+        }
+      } finally {
+        abortControllerRef.current = null;
+      }
+    },
+    [client, fsm.phase, ensureSession, activeModelId, activeModelMeta?.context_length, refreshSessionsList],
+  );
+
+  const handleResolvePermission = useCallback(
+    async (scope: ApprovalScope, note?: string) => {
+      if (!client || !activeSession || !permissionPrompt) return;
+      try {
+        await client.resolvePermission(
+          activeSession.id,
+          permissionPrompt.request_id,
+          scope,
+          note,
+        );
+        setPermissionPrompt(null);
+        dispatchFsm({ type: "PERMISSION_RESOLVED" });
+        if (scope === "always") {
+          void client.listPermissionRules().then(setRules).catch(() => {});
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [client, activeSession, permissionPrompt],
+  );
+
+  const handleRestoreSnapshot = useCallback(
+    async (stepId: number) => {
+      if (!client || !activeSession) return;
+      try {
+        const res = await client.restoreSnapshot(activeSession.id, stepId);
+        setTimeline((prev) => [
+          ...prev,
+          {
+            kind: "divider",
+            id: `snap_${Date.now()}`,
+            text: `Restored snapshot step_${stepId} (${res.target_path})`,
+          },
+        ]);
+        const snaps = await client.listSnapshots(activeSession.id);
+        setSnapshots(snaps);
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [client, activeSession],
+  );
+
+  const handleUpdateSessionField = useCallback(
+    async (patch: {
+      provider?: ProviderType;
+      active_model_id?: string;
+      web_enabled?: boolean;
+      terminal_mode?: TerminalMode;
+      reasoning_mode?: ReasoningMode;
+      rollover_mode?: RolloverMode;
+    }) => {
+      if (!client) return;
+      const sess = activeSession;
+      if (!sess) return;
+      const prevModel = sess.active_model_id;
+      const updated = await client.updateSession(sess.id, patch);
+      setActiveSession(updated);
+      setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+      if (patch.active_model_id && patch.active_model_id !== prevModel) {
+        setTimeline((prev) => [
+          ...prev,
+          {
+            kind: "divider",
+            id: `model_${Date.now()}`,
+            text: `Model switched: ${prevModel} -> ${patch.active_model_id} (KV warm handoff active)`,
+          },
+        ]);
+      }
+    },
+    [client, activeSession],
+  );
+
+  const handleCheckpoint = useCallback(
+    async (note = "") => {
+      if (!client) return;
+      const sess = await ensureSession();
+      if (!sess) return;
+      try {
+        const res = await client.checkpoint(sess.id, note);
+        setTimeline((prev) => [
+          ...prev,
+          {
+            kind: "divider",
+            id: `ckpt_${Date.now()}`,
+            text: `Checkpoint archived · ${res.before_tokens} -> ${res.after_tokens} hot tokens`,
+          },
+        ]);
+        const [arch, wl] = await Promise.all([
+          client.getArchives(sess.id),
+          client.getWorklog(sess.id),
+        ]);
+        setArchivesData(arch);
+        setWorklogData(wl);
+        setTelemetry((t) => ({
+          ...(t ?? buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta)),
+          hot_tokens_estimate: res.after_tokens,
+        }));
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [client, ensureSession],
+  );
+
+  const handleCompress = useCallback(async () => {
+    if (!client) return;
+    const sess = await ensureSession();
+    if (!sess) return;
+    try {
+      const res = await client.compress(sess.id);
+      setTimeline((prev) => [
+        ...prev,
+        {
+          kind: "divider",
+          id: `comp_${Date.now()}`,
+          text: `Context compressed · ${res.before_tokens} -> ${res.after_tokens} hot tokens`,
+        },
+      ]);
+      const arch = await client.getArchives(sess.id);
+      setArchivesData(arch);
+      setTelemetry((t) => ({
+        ...(t ?? buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta)),
+        hot_tokens_estimate: res.after_tokens,
+      }));
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : String(err));
+    }
+  }, [client, ensureSession]);
+
+  const openInspectorTab = useCallback(
+    async (tab: DrawerTab) => {
+      setDrawerOpen(true);
+      setDrawerTab(tab);
+      if (!client || !activeSession) return;
+      if (tab === "worklog") {
+        void client.getWorklog(activeSession.id).then(setWorklogData).catch(() => {});
+      } else if (tab === "graph") {
+        void client.getGraph(activeSession.id).then(setGraphData).catch(() => {});
+      } else if (tab === "archives") {
+        void Promise.all([
+          client.getArchives(activeSession.id).then(setArchivesData),
+          client.listScratch(activeSession.id).then(setScratchData),
+        ]).catch(() => {});
+      }
+    },
+    [client, activeSession],
+  );
+
+  const handleExportMarkdown = useCallback(() => {
+    const lines: string[] = [
+      `# harnassLLM Transcript — ${activeSession?.title || "Session"}`,
+      `- Workspace: ${workspaceRoot}`,
+      `- Model: ${activeModelId}`,
+      "",
+    ];
+    for (const item of timeline) {
+      if (item.kind === "divider") {
+        lines.push(`---\n*${item.text}*\n`);
+      } else if (item.kind === "user") {
+        lines.push(`## User\n${item.text}\n`);
+      } else {
+        lines.push(`## Assistant${item.modelId ? ` (${item.modelId})` : ""}`);
+        if (item.thinking) lines.push(`<details><summary>Reasoning</summary>\n\n${item.thinking}\n</details>\n`);
+        for (const t of item.toolItems) {
+          lines.push(`- Tool \`${t.call.name}\`: ${t.result?.ok ? "ok" : "error"}`);
+        }
+        if (item.content) lines.push(`\n${item.content}\n`);
+      }
+    }
+    const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `harnass-${activeSession?.id || "session"}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  }, [activeSession, workspaceRoot, activeModelId, timeline]);
+
+  const handleSlashAction = useCallback(
+    async (cmd: string, arg: string) => {
+      if (!client) return;
+      switch (cmd) {
+        case "/checkpoint":
+          await handleCheckpoint(arg);
+          break;
+        case "/compress":
+          await handleCompress();
+          break;
+        case "/web": {
+          const next = !(activeSession?.web_enabled ?? false);
+          await handleUpdateSessionField({ web_enabled: next });
+          break;
+        }
+        case "/graph": {
+          setDrawerOpen(true);
+          setDrawerTab("graph");
+          const sess = await ensureSession();
+          if (sess) {
+            await client.refreshGraph(sess.id);
+            const g = await client.getGraph(sess.id);
+            setGraphData(g);
+          }
+          break;
+        }
+        case "/clear":
+          await handleCreateSession();
+          break;
+        case "/export":
+          handleExportMarkdown();
+          break;
+        case "/skill":
+          setSkillsOpen(true);
+          break;
+        case "/plan":
+          setTimeline((prev) => [
+            ...prev,
+            {
+              kind: "divider",
+              id: `plan_hint_${Date.now()}`,
+              text: "Usage: /plan <task description> to plan before editing.",
+            },
+          ]);
+          break;
+      }
+    },
+    [
+      client,
+      handleCheckpoint,
+      handleCompress,
+      activeSession?.web_enabled,
+      handleUpdateSessionField,
+      ensureSession,
+      handleCreateSession,
+      handleExportMarkdown,
+    ],
+  );
+
+  const paletteActions: PaletteAction[] = useMemo(
+    () => [
+      {
+        id: "new_session",
+        label: "New Session",
+        hint: "/clear",
+        run: () => void handleCreateSession(),
+      },
+      {
+        id: "checkpoint",
+        label: "Checkpoint Subtask (~1.5k hot window)",
+        hint: "/checkpoint",
+        run: () => void handleCheckpoint(),
+      },
+      {
+        id: "compress",
+        label: "Compress Context (~2.8k hot window)",
+        hint: "/compress",
+        run: () => void handleCompress(),
+      },
+      {
+        id: "toggle_web",
+        label: `Toggle Web Search (${activeSession?.web_enabled ? "ON -> OFF" : "OFF -> ON"})`,
+        hint: "/web",
+        run: () => void handleSlashAction("/web", ""),
+      },
+      {
+        id: "graph_tab",
+        label: "Open Graphify AST Map & Rebuild",
+        hint: "/graph",
+        run: () => void handleSlashAction("/graph", ""),
+      },
+      {
+        id: "worklog_tab",
+        label: "Inspect Worklog & Model Handoff",
+        run: () => void openInspectorTab("worklog"),
+      },
+      {
+        id: "archives_tab",
+        label: "Browse Context Archives & Scratch Logs",
+        run: () => void openInspectorTab("archives"),
+      },
+      {
+        id: "terminal_tab",
+        label: "Open Isolated PTY Drawer Terminal",
+        run: () => void openInspectorTab("terminal"),
+      },
+      {
+        id: "export_md",
+        label: "Export Transcript as Markdown",
+        hint: "/export",
+        run: handleExportMarkdown,
+      },
+      {
+        id: "open_skills",
+        label: "Edit Markdown Skills (.md)",
+        run: () => setSkillsOpen(true),
+      },
+      {
+        id: "open_settings",
+        label: "Open Engine & Safety Settings",
+        run: () => setSettingsOpen(true),
+      },
+      {
+        id: "toggle_theme",
+        label: `Switch Theme (${theme === "light" ? "Dark" : "Light"})`,
+        run: () => setTheme((t) => (t === "light" ? "dark" : "light")),
+      },
+    ],
+    [
+      handleCreateSession,
+      handleCheckpoint,
+      handleCompress,
+      activeSession?.web_enabled,
+      handleSlashAction,
+      openInspectorTab,
+      handleExportMarkdown,
+      theme,
+    ],
+  );
+
+  if (bootError) {
+    return (
+      <div
+        style={{
+          maxWidth: 520,
+          margin: "80px auto",
+          padding: 20,
+          border: "1px solid var(--border-strong)",
+          borderRadius: 10,
+          background: "var(--bg-elevated)",
+        }}
+      >
+        <h2 style={{ marginTop: 0 }}>Daemon connection failed</h2>
+        <p className="mono" style={{ fontSize: 12.5, color: "var(--err)" }}>
+          {bootError}
+        </p>
+        <button
+          type="button"
+          className="icon-btn primary"
+          onClick={() => window.location.reload()}
+        >
+          Retry connection
+        </button>
+      </div>
+    );
+  }
+
+  const hotTokens = telemetry?.hot_tokens_estimate ?? activeSession?.last_prompt_tokens ?? 0;
+  const softCap = telemetry?.soft_token_cap ?? settings?.soft_token_cap ?? 10000;
+  const capPct = Math.min(100, Math.round((hotTokens / Math.max(1, softCap)) * 100));
+
+  return (
+    <div className={`app-shell ${drawerOpen ? "with-drawer" : ""}`}>
+      <Sidebar
+        workspaceRoot={workspaceRoot}
+        onChangeWorkspace={(ws) => {
+          setWorkspaceRoot(ws);
+          window.localStorage.setItem("harnass_workspace", ws);
+          void handleCreateSession(ws);
+        }}
+        onPickFolderDesktop={() => {
+          void pickWorkspaceViaDesktopDialog().then((chosen) => {
+            if (chosen) {
+              setWorkspaceRoot(chosen);
+              window.localStorage.setItem("harnass_workspace", chosen);
+              void handleCreateSession(chosen);
+            }
+          });
+        }}
+        provider={provider}
+        onChangeProvider={(p) => {
+          setProvider(p);
+          if (client) void refreshModels(client, p);
+          void handleUpdateSessionField({ provider: p });
+        }}
+        models={models}
+        modelsError={modelsError}
+        activeModelId={activeModelId}
+        onSelectModel={(modelId) => {
+          setActiveModelId(modelId);
+          void handleUpdateSessionField({ active_model_id: modelId });
+        }}
+        onRefreshModels={() => {
+          if (client) void refreshModels(client, provider);
+        }}
+        sessions={sessions}
+        activeSessionId={activeSession?.id ?? null}
+        onSelectSession={(s) => {
+          if (client) void loadSessionDetails(client, s);
+        }}
+        onNewSession={() => void handleCreateSession()}
+        onOpenSkills={() => setSkillsOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === "light" ? "dark" : "light"))}
+      />
+
+      <main className="main-pane">
+        <header className="topbar">
+          <div className="telemetry-strip">
+            <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
+              {activeSession?.title || "harnassLLM"}
+            </span>
+            <span className="pill mono">
+              Hot: {hotTokens.toLocaleString()} / {softCap.toLocaleString()}
+            </span>
+            <div
+              className="telemetry-bar-track"
+              title={`${capPct}% of 10k hot context cap`}
+            >
+              <div className="telemetry-bar-fill" style={{ width: `${capPct}%` }} />
+            </div>
+            {telemetry?.engine_context_length && (
+              <span className="pill mono">
+                Engine: {Math.round(telemetry.engine_context_length / 1024)}k
+              </span>
+            )}
+            <span className="pill mono">
+              KV: {telemetry?.kv_cache_status || "Cold"}
+            </span>
+            {typeof telemetry?.gen_tok_s === "number" && (
+              <span className="pill mono">
+                {telemetry.prefill_tok_s ? `${telemetry.prefill_tok_s}p / ` : ""}
+                {telemetry.gen_tok_s} g/s
+              </span>
+            )}
+          </div>
+
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void handleCheckpoint()}
+              title="Archive completed subtask & reset hot window"
+            >
+              <Layers size={13} />
+              Checkpoint
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => void handleCompress()}
+              title="Compress oldest turns to chunk archive"
+            >
+              <Archive size={13} />
+              Compress
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleExportMarkdown}
+              title="Export transcript Markdown"
+            >
+              <Download size={13} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setPaletteOpen(true)}
+              title="Command Palette (Ctrl+K)"
+            >
+              <Command size={13} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setDrawerOpen((v) => !v)}
+              aria-label="Toggle Inspector"
+            >
+              {drawerOpen ? <PanelRightClose size={14} /> : <PanelRightOpen size={14} />}
+              Inspector
+            </button>
+          </div>
+        </header>
+
+        {bannerError && (
+          <div
+            style={{
+              padding: "8px 18px",
+              background: "var(--err-subtle)",
+              color: "var(--err)",
+              borderBottom: "1px solid var(--border-hairline)",
+              fontSize: 12.5,
+              display: "flex",
+              justifyContent: "space-between",
+              alignItems: "center",
+            }}
+          >
+            <span className="mono">{bannerError}</span>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setBannerError(null)}
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
+        <div
+          ref={chatScrollRef}
+          className="chat-scroll"
+          onScroll={(e) => {
+            stickyScrollRef.current = isNearScrollBottom(e.currentTarget);
+          }}
+        >
+          <ErrorBoundary title="Conversation Timeline">
+            <div className="chat-column">
+              {timeline.length === 0 && !streamingTurn && (
+                <div
+                  style={{
+                    padding: "28px 20px",
+                    border: "1px solid var(--border-hairline)",
+                    borderRadius: 10,
+                    background: "var(--bg-surface)",
+                  }}
+                >
+                  <div style={{ fontWeight: 600, fontSize: 15, marginBottom: 6 }}>
+                    Ready for local 26B–36B MoE coding
+                  </div>
+                  <div style={{ color: "var(--text-secondary)", fontSize: 13.5 }}>
+                    Static prompt stays lean (~280 tokens, KV-cached). Type a task below,
+                    reference files with <code className="mono">@path</code>, or press{" "}
+                    <code className="mono">Ctrl+K</code> for commands.
+                  </div>
+                </div>
+              )}
+
+              {timeline.map((entry) => (
+                <HistoryEntryRow
+                  key={entry.id}
+                  entry={entry}
+                  snapshotsByStep={snapshotsByStep}
+                  onRestoreSnapshot={(stepId) => void handleRestoreSnapshot(stepId)}
+                />
+              ))}
+
+              {streamingTurn && (
+                <div className="turn-block">
+                  {streamingTurn.notices.map((note, idx) => (
+                    <div key={idx} className="pill" style={{ alignSelf: "flex-start" }}>
+                      <Sparkles size={11} />
+                      <span>{note}</span>
+                    </div>
+                  ))}
+                  {streamingTurn.thinking && (
+                    <ThoughtAccordion
+                      thinking={streamingTurn.thinking}
+                      durationSec={streamingTurn.durationSec}
+                    />
+                  )}
+                  {streamingTurn.toolItems.map((item, idx) => {
+                    const match = item.result?.output?.match(/snapshot=step_(\d+)/);
+                    const snap = match ? snapshotsByStep.get(Number(match[1])) : undefined;
+                    return (
+                      <ToolEventRow
+                        key={item.call.id || `live_t_${idx}`}
+                        item={item}
+                        matchingSnapshot={snap}
+                        onRestoreSnapshot={(stepId) => void handleRestoreSnapshot(stepId)}
+                      />
+                    );
+                  })}
+                  {streamingTurn.content && <MarkdownCanvas content={streamingTurn.content} />}
+                </div>
+              )}
+
+              {permissionPrompt && (
+                <PermissionBar
+                  prompt={permissionPrompt}
+                  onResolve={(scope, note) => void handleResolvePermission(scope, note)}
+                />
+              )}
+            </div>
+          </ErrorBoundary>
+        </div>
+
+        <Composer
+          phase={fsm.phase}
+          reasoningMode={activeSession?.reasoning_mode ?? "fast"}
+          webEnabled={activeSession?.web_enabled ?? false}
+          terminalMode={activeSession?.terminal_mode ?? "advanced"}
+          skills={skills}
+          onFetchWorkspaceFiles={async (q) => {
+            if (!client) return [];
+            const res = await client.listWorkspaceFiles(
+              workspaceRoot && workspaceRoot !== "." ? workspaceRoot : undefined,
+              q,
+            );
+            return res.files;
+          }}
+          onChangeReasoningMode={(mode) => {
+            void handleUpdateSessionField({ reasoning_mode: mode });
+          }}
+          onToggleWeb={() => {
+            void handleUpdateSessionField({
+              web_enabled: !(activeSession?.web_enabled ?? false),
+            });
+          }}
+          onChangeTerminalMode={(mode) => {
+            void handleUpdateSessionField({ terminal_mode: mode });
+          }}
+          onSendMessage={(txt, opts) => void handleSendMessage(txt, opts)}
+          onSlashAction={(cmd, arg) => void handleSlashAction(cmd, arg)}
+          onStopStream={() => void handleStopStream()}
+          onOpenPalette={() => setPaletteOpen(true)}
+        />
+      </main>
+
+      <ContextDrawer
+        open={drawerOpen}
+        activeTab={drawerTab}
+        onSelectTab={(t) => void openInspectorTab(t)}
+        onClose={() => setDrawerOpen(false)}
+        session={activeSession}
+        telemetry={telemetry}
+        worklogData={worklogData}
+        graphData={graphData}
+        archivesData={archivesData}
+        scratchData={scratchData}
+        terminalHistory={terminalHistory}
+        modelOptions={
+          models.length > 0
+            ? models.map((m) => m.model_id)
+            : activeModelId
+              ? [activeModelId]
+              : []
+        }
+        onRefreshWorklog={() => {
+          if (client && activeSession) {
+            void client.getWorklog(activeSession.id).then(setWorklogData);
+          }
+        }}
+        onRefreshGraph={() => {
+          if (client && activeSession) {
+            void client
+              .refreshGraph(activeSession.id)
+              .then(() => client.getGraph(activeSession.id))
+              .then(setGraphData);
+          }
+        }}
+        onRefreshArchives={() => {
+          if (client && activeSession) {
+            void Promise.all([
+              client.getArchives(activeSession.id).then(setArchivesData),
+              client.listScratch(activeSession.id).then(setScratchData),
+            ]);
+          }
+        }}
+        onReadArchiveChunk={async (name) => {
+          if (!client || !activeSession) {
+            throw new Error("No active session");
+          }
+          return client.readArchiveSlice(activeSession.id, name, 1);
+        }}
+        onReadScratchFile={async (name) => {
+          if (!client || !activeSession) {
+            throw new Error("No active session");
+          }
+          return client.readScratchSlice(activeSession.id, name, 1);
+        }}
+        onCheckpoint={() => void handleCheckpoint()}
+        onCompress={() => void handleCompress()}
+        onChangeRolloverMode={(mode) => {
+          void handleUpdateSessionField({ rollover_mode: mode });
+        }}
+        onHandoffModel={(targetModel) => {
+          setActiveModelId(targetModel);
+          void handleUpdateSessionField({ active_model_id: targetModel });
+        }}
+        onRunTerminalCommand={async (cmd) => {
+          if (!client) return;
+          const sess = await ensureSession();
+          if (!sess) return;
+          setTerminalHistory((prev) => [...prev, `\r\n$ ${cmd}\r\n`]);
+          try {
+            const res = await client.execTerminal(sess.id, cmd);
+            const txt = res.ok
+              ? res.output || "(ok, no output)\r\n"
+              : `ERROR: ${res.error || res.output || "command failed"}\r\n`;
+            setTerminalHistory((prev) => [...prev, txt]);
+          } catch (err) {
+            setTerminalHistory((prev) => [
+              ...prev,
+              `ERROR: ${err instanceof Error ? err.message : String(err)}\r\n`,
+            ]);
+          }
+        }}
+      />
+
+      <CommandPaletteModal
+        open={paletteOpen}
+        actions={paletteActions}
+        onClose={() => setPaletteOpen(false)}
+      />
+
+      <SettingsModal
+        open={settingsOpen}
+        settings={settings}
+        rules={rules}
+        preflight={preflight}
+        onRunPreflight={() => {
+          if (!client) return;
+          void client
+            .preflight(provider, activeModelId || models[0]?.model_id || "local-model")
+            .then(setPreflight)
+            .catch((err) => setBannerError(err instanceof Error ? err.message : String(err)));
+        }}
+        onSaveSettings={async (patch: UpdateSettingsRequest) => {
+          if (!client) return;
+          const updated = await client.updateSettings(patch);
+          setSettings(updated);
+          if (patch.default_provider) {
+            setProvider(patch.default_provider);
+          }
+        }}
+        onRevokeRule={async (ruleId) => {
+          if (!client) return;
+          await client.deletePermissionRule(ruleId);
+          setRules((prev) => prev.filter((r) => r.id !== ruleId));
+        }}
+        onClose={() => setSettingsOpen(false)}
+      />
+
+      <SkillsModal
+        open={skillsOpen}
+        skills={skills}
+        onSaveSkill={async (name, content, scope) => {
+          if (!client) return;
+          await client.saveSkill(name, content, scope, workspaceRoot);
+          const refreshed = await client.listSkills(workspaceRoot);
+          setSkills(refreshed);
+        }}
+        onClose={() => setSkillsOpen(false)}
+      />
+    </div>
+  );
+}

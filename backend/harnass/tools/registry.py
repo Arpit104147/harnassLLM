@@ -159,7 +159,7 @@ def attach_phase2_tools(
         step_id = await _next_snapshot_step(sess, tools)
         res = await tools.fs_tools.fs_edit(sess, tc, step_id=step_id)
         if res.ok:
-            bundle.graph_manager.invalidate(sess.workspace_root)
+            bundle.graph_manager.invalidate(Path(sess.workspace_root))
         return res
 
     async def _exec_cmd(tc: ToolCall) -> ToolExecutionResult:

@@ -269,3 +269,13 @@ async def test_fastapi_session_auto_graph_and_graph_endpoints(tmp_path: Path) ->
 
             r_resp = (await client.post(f"/sessions/{sid}/graph/refresh")).json()
             assert r_resp["ok"] is True and r_resp["status"] == "updated"
+
+
+def test_graph_manager_accepts_string_paths_defensively(tmp_path: Path) -> None:
+    ws = tmp_path / "str_repo"
+    ws.mkdir()
+    _write_sample_repo(ws)
+    gm = GraphManager(HarnessConfig(workspace_root=ws))
+    chk, _ = gm.inspect_workspace(str(ws))
+    assert chk.eligible is True
+    gm.invalidate(str(ws))

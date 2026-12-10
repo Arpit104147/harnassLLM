@@ -195,9 +195,9 @@ class GraphManager:
         self._last_build_monotonic: dict[Path, float] = {}
         self._cache: dict[Path, _LoadedGraph] = {}
 
-    def invalidate(self, workspace_root: Path) -> None:
+    def invalidate(self, workspace_root: Path | str) -> None:
         """Clear debounce & graph cache after local code edits so next query refreshes."""
-        ws = workspace_root.expanduser().resolve()
+        ws = Path(workspace_root).expanduser().resolve()
         self._last_build_monotonic.pop(ws, None)
         self._cache.pop(ws, None)
 
@@ -209,10 +209,10 @@ class GraphManager:
         return lock
 
     def inspect_workspace(
-        self, workspace_root: Path
+        self, workspace_root: Path | str
     ) -> tuple[WorkspaceGraphCheck, dict[str, float]]:
         """Check workspace safety limits and gather tracked code file mtimes."""
-        ws = workspace_root.expanduser().resolve()
+        ws = Path(workspace_root).expanduser().resolve()
         if not ws.exists() or not ws.is_dir():
             return (
                 WorkspaceGraphCheck(
@@ -348,10 +348,10 @@ class GraphManager:
         return False, False
 
     async def ensure_graph(
-        self, workspace_root: Path, *, force: bool = False
+        self, workspace_root: Path | str, *, force: bool = False
     ) -> GraphBuildResult:
         """Build or incrementally refresh `graphify-out/graph.json` with 0 LLM tokens."""
-        ws = workspace_root.expanduser().resolve()
+        ws = Path(workspace_root).expanduser().resolve()
         async with self._get_lock(ws):
             t0 = time.perf_counter()
             check, code_mtimes = await asyncio.to_thread(self.inspect_workspace, ws)
