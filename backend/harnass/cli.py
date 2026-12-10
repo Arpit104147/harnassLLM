@@ -9,7 +9,14 @@ from pathlib import Path
 
 import uvicorn
 
-from harnass.config import HarnessConfig, ProviderType, ReasoningMode, TerminalMode
+from harnass.config import (
+    HarnessConfig,
+    ProviderType,
+    ReasoningMode,
+    RolloverMode,
+    TerminalMode,
+)
+from harnass.engine.archive import ChunkArchiver
 from harnass.engine.loop import AgentLoop
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.permissions.broker import (
@@ -259,6 +266,11 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         print(f"[tool_result:{status}] {ev.data.get('tool_name')}{tail}{extra}")
                     elif ev.type == "doom_loop":
                         print(f"\n[DOOM LOOP BREAKER] {ev.data.get('message')}")
+                    elif ev.type == "rollover":
+                        print(
+                            f"\n[{ev.data.get('kind', 'rollover').upper()}] {ev.data.get('reason')} "
+                            f"({ev.data.get('before_tokens')} -> {ev.data.get('after_tokens')} tok)"
+                        )
                     elif ev.type == "telemetry":
                         d = ev.data
                         print(
@@ -282,6 +294,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         )
         print(
             "Commands: /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
+            "/rollover auto|ask|off, /checkpoint [note], /compress, /archives, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
         )
         while True:
@@ -297,8 +310,43 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             if line == "/help":
                 print(
                     "Commands: /web, /fast, /think, /model <id>, "
-                    "/mode basic|advanced|bypass, /graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
+                    "/mode basic|advanced|bypass, /rollover auto|ask|off, "
+                    "/checkpoint [note], /compress, /archives, "
+                    "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
                 )
+                continue
+            if line == "/checkpoint" or line.startswith("/checkpoint "):
+                note = line[11:].strip() if len(line) > 11 else ""
+                graph_ready = (Path(session.workspace_root) / "graphify-out" / "graph.json").exists()
+                out = await ChunkArchiver(config=cfg, store=store).checkpoint(
+                    session=session, layout=layout, note=note, graph_ready=graph_ready
+                )
+                session = await store.get_session(session.id) or session
+                print(f"[CHECKPOINT] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
+                continue
+            if line == "/compress":
+                graph_ready = (Path(session.workspace_root) / "graphify-out" / "graph.json").exists()
+                out = await ChunkArchiver(config=cfg, store=store).compress_turns(
+                    session=session, layout=layout, force=True, graph_ready=graph_ready
+                )
+                session = await store.get_session(session.id) or session
+                print(f"[COMPRESS] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
+                continue
+            if line == "/archives":
+                chunks = await store.list_archive_chunks(session.id)
+                if not chunks:
+                    print("No archived chunks or checkpoints yet.")
+                for ch in chunks:
+                    print(
+                        f"- {ch.chunk_name} ({ch.kind}, turns {ch.turn_start}-{ch.turn_end}, {ch.line_count}L): {ch.summary}"
+                    )
+                continue
+            if line.startswith("/rollover "):
+                raw_rm = line[10:].strip().lower()
+                session = await store.update_session_settings(
+                    session.id, rollover_mode=RolloverMode(raw_rm)
+                )
+                print(f"Rollover mode: {session.rollover_mode.value}")
                 continue
             if line in ("/graph", "/graph rebuild"):
                 force_graph = line == "/graph rebuild"

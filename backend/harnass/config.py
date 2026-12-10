@@ -30,6 +30,14 @@ class ReasoningMode(StrEnum):
     THINK = "think"
 
 
+class RolloverMode(StrEnum):
+    """Controls 10k-token automatic archival rollover behavior."""
+
+    AUTO = "auto"
+    ASK = "ask"
+    OFF = "off"
+
+
 class HarnessConfig(BaseModel):
     """Top-level configuration tuned for iGPU 26B-36B MoE execution."""
 
@@ -54,6 +62,8 @@ class HarnessConfig(BaseModel):
     igpu_ctx_warn_threshold: int = 32_768
     recommended_ctx_min: int = 16_384
     recommended_ctx_max: int = 24_576
+    rollover_mode: RolloverMode = RolloverMode.AUTO
+    rollover_keep_recent_turns: int = 2
     auto_rollover_silent: bool = True
 
     # Bounded tool / scratch / recall limits

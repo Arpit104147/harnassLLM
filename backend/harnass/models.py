@@ -7,7 +7,7 @@ from enum import StrEnum
 from typing import Any, Literal
 from pydantic import BaseModel, Field
 
-from harnass.config import ProviderType, ReasoningMode, TerminalMode
+from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
 
 
 def utc_now_iso() -> str:
@@ -226,8 +226,24 @@ class SessionInfo(BaseModel):
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
+    rollover_mode: RolloverMode = RolloverMode.AUTO
     last_prompt_tokens: int = 0
     last_prefix_hash: str = ""
     last_prefix_len: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class RolloverOutcome(BaseModel):
+    """Outcome emitted when auto-rollover, /compress, or /checkpoint archives context."""
+
+    triggered: bool
+    kind: Literal["rollover", "checkpoint", "suggested", "none"] = "none"
+    reason: str = ""
+    archived_messages: int = 0
+    turn_start: int | None = None
+    turn_end: int | None = None
+    before_tokens: int = 0
+    after_tokens: int = 0
+    chunk: ArchiveChunkRecord | None = None
+    manifest: str = ""

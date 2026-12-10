@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from harnass.config import HarnessConfig
+from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import (
@@ -69,6 +70,7 @@ class AgentLoop:
         self.store = store
         self.adapter = adapter
         self.tool_handlers: dict[str, ToolHandler] = dict(tool_handlers or {})
+        self.archiver = ChunkArchiver(config=config, store=store)
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         """Register or override an async tool handler."""
@@ -184,12 +186,31 @@ class AgentLoop:
                 yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                 return
 
+            rollover = await self.archiver.compress_turns(
+                session=session,
+                layout=self.layout,
+                force=False,
+                protect_turn_index=turn_idx,
+                graph_ready=graph_ready,
+            )
+            if rollover.triggered:
+                prev_prefix_hash = ""
+                prev_prefix_len = 0
+                session = await self.store.get_session(session.id) or session
+                yield StreamEvent(type="rollover", data=rollover.model_dump())
+            elif rollover.kind == "suggested" and loop_idx == 1:
+                yield StreamEvent(type="rollover", data=rollover.model_dump())
+
+            archive_manifest = rollover.manifest or build_archive_manifest(
+                await self.store.list_archive_chunks(session.id)
+            )
             active_messages = await self.store.get_active_messages(session.id)
             assembled = PromptAssembler.assemble(
                 workspace_root=workspace_root,
                 active_messages=active_messages,
                 web_enabled=session.web_enabled,
                 graph_ready=graph_ready,
+                archive_manifest=archive_manifest,
                 handoff_block=pending_handoff,
                 injected_skill_note=pending_skill_note,
                 previous_prefix_len=prev_prefix_len,

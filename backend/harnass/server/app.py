@@ -15,12 +15,20 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from harnass import __version__
-from harnass.config import HarnessConfig, ProviderType, ReasoningMode, TerminalMode
+from harnass.config import (
+    HarnessConfig,
+    ProviderType,
+    ReasoningMode,
+    RolloverMode,
+    TerminalMode,
+)
+from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.models import (
     LoadedModelInfo,
     PreflightReport,
+    RolloverOutcome,
     SessionInfo,
     StreamEvent,
     ToolCall,
@@ -51,6 +59,7 @@ class CreateSessionRequest(BaseModel):
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
+    rollover_mode: RolloverMode = RolloverMode.AUTO
 
 
 class UpdateSessionRequest(BaseModel):
@@ -61,6 +70,19 @@ class UpdateSessionRequest(BaseModel):
     web_enabled: bool | None = None
     terminal_mode: TerminalMode | None = None
     reasoning_mode: ReasoningMode | None = None
+    rollover_mode: RolloverMode | None = None
+
+
+class CheckpointRequest(BaseModel):
+    """Optional note for archiving the active subtask via `/checkpoint`."""
+
+    note: str = ""
+
+
+class CompressRequest(BaseModel):
+    """Parameters for manual `/compress` chunk rollover."""
+
+    keep_recent_turns: int | None = None
 
 
 class ChatTurnRequest(BaseModel):
@@ -220,6 +242,7 @@ def create_app(
             web_enabled=body.web_enabled,
             terminal_mode=body.terminal_mode,
             reasoning_mode=body.reasoning_mode,
+            rollover_mode=body.rollover_mode,
         )
         ws_layout.session_paths(session.id)
         if cfg.auto_index_graph:
@@ -249,6 +272,7 @@ def create_app(
                 web_enabled=body.web_enabled,
                 terminal_mode=body.terminal_mode,
                 reasoning_mode=body.reasoning_mode,
+                rollover_mode=body.rollover_mode,
             )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -294,6 +318,55 @@ def create_app(
             "messages": [m.model_dump() for m in messages],
             "jsonl_count": len(entries),
         }
+
+    @app.get("/sessions/{session_id}/archives")
+    async def list_session_archives(session_id: str) -> dict[str, Any]:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        chunks = await store.list_archive_chunks(session_id)
+        return {
+            "session_id": session_id,
+            "chunks": [c.model_dump() for c in chunks],
+            "manifest": build_archive_manifest(chunks),
+        }
+
+    @app.post("/sessions/{session_id}/compress", response_model=RolloverOutcome)
+    async def compress_session(
+        session_id: str, body: CompressRequest | None = None
+    ) -> RolloverOutcome:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_root = Path(session.workspace_root)
+        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
+        archiver = ChunkArchiver(config=cfg, store=store)
+        graph_ready = (ws_root / "graphify-out" / "graph.json").exists()
+        return await archiver.compress_turns(
+            session=session,
+            layout=ws_layout,
+            force=True,
+            keep_recent_turns=body.keep_recent_turns if body else None,
+            graph_ready=graph_ready,
+        )
+
+    @app.post("/sessions/{session_id}/checkpoint", response_model=RolloverOutcome)
+    async def checkpoint_session(
+        session_id: str, body: CheckpointRequest | None = None
+    ) -> RolloverOutcome:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_root = Path(session.workspace_root)
+        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
+        archiver = ChunkArchiver(config=cfg, store=store)
+        graph_ready = (ws_root / "graphify-out" / "graph.json").exists()
+        return await archiver.checkpoint(
+            session=session,
+            layout=ws_layout,
+            note=body.note if body else "",
+            graph_ready=graph_ready,
+        )
 
     @app.post("/sessions/{session_id}/abort")
     async def abort_session(session_id: str) -> dict[str, Any]:

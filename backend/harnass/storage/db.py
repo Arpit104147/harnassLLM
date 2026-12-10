@@ -8,7 +8,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from harnass.config import ProviderType, ReasoningMode, TerminalMode
+from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
 from harnass.models import (
     ArchiveChunkRecord,
     ChatMessage,
@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     web_enabled INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
+    rollover_mode TEXT NOT NULL DEFAULT 'auto',
     last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
     last_prefix_hash TEXT NOT NULL DEFAULT '',
     last_prefix_len INTEGER NOT NULL DEFAULT 0,
@@ -123,6 +124,13 @@ class SessionStore:
         self._conn = await aiosqlite.connect(self.db_path)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(_SCHEMA_SQL)
+        # Migrate pre-Phase-4 sessions DBs cleanly if column missing
+        async with self._conn.execute("PRAGMA table_info(sessions)") as cur:
+            cols = {r["name"] for r in await cur.fetchall()}
+        if "rollover_mode" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN rollover_mode TEXT NOT NULL DEFAULT 'auto'"
+            )
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -145,6 +153,7 @@ class SessionStore:
         web_enabled: bool = False,
         terminal_mode: TerminalMode = TerminalMode.ADVANCED,
         reasoning_mode: ReasoningMode = ReasoningMode.FAST,
+        rollover_mode: RolloverMode = RolloverMode.AUTO,
         session_id: str | None = None,
     ) -> SessionInfo:
         """Create and persist a new session row."""
@@ -160,6 +169,7 @@ class SessionStore:
             web_enabled=web_enabled,
             terminal_mode=terminal_mode,
             reasoning_mode=reasoning_mode,
+            rollover_mode=rollover_mode,
             created_at=now,
             updated_at=now,
         )
@@ -167,10 +177,10 @@ class SessionStore:
             """
             INSERT INTO sessions (
                 id, workspace_root, title, provider, active_model_id,
-                web_enabled, terminal_mode, reasoning_mode,
+                web_enabled, terminal_mode, reasoning_mode, rollover_mode,
                 last_prompt_tokens, last_prefix_hash, last_prefix_len,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id,
@@ -181,6 +191,7 @@ class SessionStore:
                 int(info.web_enabled),
                 info.terminal_mode.value,
                 info.reasoning_mode.value,
+                info.rollover_mode.value,
                 0,
                 "",
                 0,
@@ -225,6 +236,7 @@ class SessionStore:
         web_enabled: bool | None = None,
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
+        rollover_mode: RolloverMode | None = None,
         last_prompt_tokens: int | None = None,
         last_prefix_hash: str | None = None,
         last_prefix_len: int | None = None,
@@ -255,6 +267,11 @@ class SessionStore:
                     if reasoning_mode is not None
                     else existing.reasoning_mode
                 ),
+                "rollover_mode": (
+                    rollover_mode
+                    if rollover_mode is not None
+                    else existing.rollover_mode
+                ),
                 "last_prompt_tokens": (
                     last_prompt_tokens
                     if last_prompt_tokens is not None
@@ -282,6 +299,7 @@ class SessionStore:
                 web_enabled = ?,
                 terminal_mode = ?,
                 reasoning_mode = ?,
+                rollover_mode = ?,
                 last_prompt_tokens = ?,
                 last_prefix_hash = ?,
                 last_prefix_len = ?,
@@ -294,6 +312,7 @@ class SessionStore:
                 int(updated.web_enabled),
                 updated.terminal_mode.value,
                 updated.reasoning_mode.value,
+                updated.rollover_mode.value,
                 updated.last_prompt_tokens,
                 updated.last_prefix_hash,
                 updated.last_prefix_len,
@@ -650,6 +669,9 @@ class SessionStore:
             web_enabled=bool(row["web_enabled"]),
             terminal_mode=TerminalMode(row["terminal_mode"]),
             reasoning_mode=ReasoningMode(row["reasoning_mode"]),
+            rollover_mode=RolloverMode(
+                row["rollover_mode"] if "rollover_mode" in row.keys() and row["rollover_mode"] else "auto"
+            ),
             last_prompt_tokens=row["last_prompt_tokens"],
             last_prefix_hash=row["last_prefix_hash"],
             last_prefix_len=row["last_prefix_len"],

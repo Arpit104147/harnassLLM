@@ -1,0 +1,534 @@
+"""Zero-token iGPU 10k->3k chunk rollover, /checkpoint reset, and archive manifest builder."""
+
+from __future__ import annotations
+
+import json
+import re
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any, Literal
+
+from harnass.config import HarnessConfig, RolloverMode
+from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens
+from harnass.engine.worklog import SecretScrubber
+from harnass.models import ArchiveChunkRecord, RolloverOutcome, SessionInfo, StoredMessage
+from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
+
+
+_CONSTRAINT_RE = re.compile(
+    r"\b(?:must|never|always|constraint|important|port|deadline|rule|avoid)\b",
+    re.IGNORECASE,
+)
+
+
+def group_turns(rows: list[StoredMessage]) -> list[tuple[int, list[StoredMessage]]]:
+    """Group StoredMessage rows cleanly by integer `turn_index` without splitting pairs."""
+    grouped: OrderedDict[int, list[StoredMessage]] = OrderedDict()
+    for row in rows:
+        grouped.setdefault(row.turn_index, []).append(row)
+    return list(grouped.items())
+
+
+def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
+    """Deterministically extract topic, files, commands, errors, and pins (<2 ms, 0 LLM tokens)."""
+    topic = ""
+    files: list[str] = []
+    seen_files: set[str] = set()
+    commands: list[str] = []
+    seen_cmds: set[str] = set()
+    errors: list[str] = []
+    seen_errs: set[str] = set()
+    pins: list[str] = []
+
+    for row in turns:
+        msg = row.message
+        cleaned = SecretScrubber.scrub(msg.content or "").strip()
+        if msg.role == "user" and cleaned:
+            if not topic:
+                first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+                topic = first_line[:96]
+            for line in cleaned.splitlines():
+                s = line.strip()
+                if s and _CONSTRAINT_RE.search(s) and len(pins) < 4 and s[:110] not in pins:
+                    pins.append(s[:110])
+
+        for tc in msg.tool_calls:
+            p = tc.arguments.get("path")
+            if p and str(p) not in seen_files and len(files) < 10:
+                seen_files.add(str(p))
+                files.append(str(p))
+            cmd = tc.arguments.get("command")
+            if cmd and str(cmd) not in seen_cmds and len(commands) < 6:
+                seen_cmds.add(str(cmd))
+                commands.append(str(cmd).replace("\n", " ")[:64])
+
+        if msg.role == "tool" and cleaned.startswith("ERROR:"):
+            first_err = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+            short_err = first_err[:120]
+            if short_err and short_err not in seen_errs and len(errors) < 4:
+                seen_errs.add(short_err)
+                errors.append(short_err)
+
+    return {
+        "topic": topic or "General task discussion",
+        "files": files,
+        "commands": commands,
+        "errors": errors,
+        "pins": pins,
+    }
+
+
+def format_turns_markdown(
+    turns: list[StoredMessage],
+    *,
+    kind: Literal["rollover", "checkpoint"],
+    chunk_name: str,
+    turn_start: int,
+    turn_end: int,
+    metadata: dict[str, Any],
+    note: str = "",
+) -> tuple[str, list[tuple[int, int, str, str]]]:
+    """Render clean Markdown archive chunk and compute exact 1-based FTS5 line index."""
+    title_kind = "Task Checkpoint" if kind == "checkpoint" else "Rollover Chunk"
+    header = [
+        f"# {title_kind}: `{chunk_name}` (Turns {turn_start}-{turn_end})",
+        f"- **Topic:** {metadata.get('topic', 'Task context')}",
+    ]
+    if note.strip():
+        header.append(f"- **Checkpoint Note:** {SecretScrubber.scrub(note.strip())}")
+    if metadata.get("files"):
+        header.append(f"- **Files:** {', '.join(metadata['files'])}")
+    if metadata.get("commands"):
+        header.append(f"- **Commands:** {'; '.join(metadata['commands'])}")
+    if metadata.get("errors"):
+        header.append(f"- **Errors:** {' | '.join(metadata['errors'])}")
+    if metadata.get("pins"):
+        header.append(f"- **Constraints:** {' | '.join(metadata['pins'])}")
+    header.append("")
+
+    # Build tuple list `(line_no, turn_index, role, line_text)` cleanly
+    lines: list[str] = list(header)
+    fts_rows: list[tuple[int, int, str, str]] = [
+        (idx, turn_start, "meta", ln) for idx, ln in enumerate(header, start=1) if ln.strip()
+    ]
+
+    for turn_idx, items in group_turns(turns):
+        t_head = f"## Turn {turn_idx}"
+        lines.append(t_head)
+        lines.append("")
+        for row in items:
+            msg = row.message
+            if msg.role == "user":
+                role_hdr = "### User"
+            elif msg.role == "assistant":
+                model_tag = f" (`{msg.model_id}`)" if msg.model_id else ""
+                role_hdr = f"### Assistant{model_tag}"
+            elif msg.role == "tool":
+                tname = msg.name or "tool"
+                role_hdr = f"### Tool (`{tname}`)"
+            else:
+                role_hdr = f"### {msg.role.title()}"
+
+            lines.append(role_hdr)
+            body = SecretScrubber.scrub(msg.content or "").strip()
+            if body:
+                for b_ln in body.splitlines():
+                    lines.append(b_ln)
+                    fts_rows.append((len(lines), turn_idx, msg.role, b_ln))
+
+            if msg.tool_calls:
+                calls_desc = "; ".join(
+                    f"{tc.name}({json.dumps(tc.arguments, ensure_ascii=False)[:140]})"
+                    for tc in msg.tool_calls
+                )
+                call_line = f"[Tool calls: {SecretScrubber.scrub(calls_desc)}]"
+                lines.append(call_line)
+                fts_rows.append((len(lines), turn_idx, msg.role, call_line))
+            lines.append("")
+
+    text = "\n".join(lines).rstrip() + "\n"
+    return text, fts_rows
+
+
+def build_archive_manifest(
+    chunks: list[ArchiveChunkRecord],
+    *,
+    max_recent: int = 5,
+) -> str:
+    """Build compact Slot 3 `[COMPRESSED HISTORY MANIFEST]` (<300 tokens)."""
+    if not chunks:
+        return ""
+    lines = ["[COMPRESSED HISTORY MANIFEST — ARCHIVED ON DISK]"]
+    if len(chunks) > max_recent:
+        older = chunks[:-max_recent]
+        lines.append(
+            f"- Earlier chunks ({older[0].chunk_name}..{older[-1].chunk_name}): "
+            f"{len(older)} chunks covering turns {older[0].turn_start}-{older[-1].turn_end}."
+        )
+
+    for ch in chunks[-max_recent:]:
+        meta = ch.metadata or {}
+        parts = [
+            f"- `{ch.chunk_name}` (turns {ch.turn_start}-{ch.turn_end}, {ch.line_count}L): {ch.summary}"
+        ]
+        if meta.get("files"):
+            parts.append(f"  Files: {', '.join(meta['files'][:5])}")
+        if meta.get("errors"):
+            parts.append(f"  Errors: {meta['errors'][0]}")
+        parts.append(f"  Path: `{ch.file_path}`")
+        lines.extend(parts)
+
+    archive_dir = str(Path(chunks[-1].file_path).parent)
+    lines.append(
+        f"Recall: `fs_search(mode='grep', pattern='<kw>', path='{archive_dir}')` -> "
+        "`fs_read(path=..., start_line=N, end_line=N+60)` (never read whole chunks)."
+    )
+    return "\n".join(lines)
+
+
+class ChunkArchiver:
+    """Deterministic <10ms rollover and /checkpoint context compression manager."""
+
+    def __init__(self, *, config: HarnessConfig, store: SessionStore) -> None:
+        self.config = config
+        self.store = store
+
+    def _estimate_active_tokens(
+        self,
+        session: SessionInfo,
+        active_turns: list[StoredMessage],
+        chunks: list[ArchiveChunkRecord],
+        *,
+        graph_ready: bool,
+        handoff_block: str = "",
+    ) -> int:
+        manifest = build_archive_manifest(chunks)
+        assembled = PromptAssembler.assemble(
+            workspace_root=Path(session.workspace_root),
+            active_messages=[r.message for r in active_turns],
+            web_enabled=session.web_enabled,
+            graph_ready=graph_ready,
+            archive_manifest=manifest,
+            handoff_block=handoff_block,
+            last_prompt_path=None,
+        )
+        return assembled.estimated_tokens
+
+    def _write_and_index(
+        self,
+        *,
+        layout: WorkspaceLayout,
+        session: SessionInfo,
+        turns_to_archive: list[StoredMessage],
+        kind: Literal["rollover", "checkpoint"],
+        chunk_name: str,
+        note: str = "",
+    ) -> tuple[ArchiveChunkRecord, list[tuple[int, int, str, str]]]:
+        paths = layout.session_paths(session.id)
+        turn_start = turns_to_archive[0].turn_index
+        turn_end = turns_to_archive[-1].turn_index
+        meta = extract_chunk_metadata(turns_to_archive)
+        topic = str(meta.get("topic") or "Task context")
+        summary = f"{topic[:72]}"
+        if note.strip():
+            summary = f"{SecretScrubber.scrub(note.strip())[:72]} ({topic[:40]})"
+
+        md_text, fts_rows = format_turns_markdown(
+            turns_to_archive,
+            kind=kind,
+            chunk_name=chunk_name,
+            turn_start=turn_start,
+            turn_end=turn_end,
+            metadata=meta,
+            note=note,
+        )
+        chunk_path = paths.archive_dir / chunk_name
+        chunk_path.write_text(md_text, encoding="utf-8")
+        line_count = len(md_text.splitlines())
+
+        record = ArchiveChunkRecord(
+            session_id=session.id,
+            chunk_name=chunk_name,
+            kind=kind,
+            turn_start=turn_start,
+            turn_end=turn_end,
+            file_path=str(chunk_path),
+            line_count=line_count,
+            summary=summary,
+            metadata=meta,
+        )
+        return record, fts_rows
+
+    def _update_handoff_for_checkpoint(
+        self,
+        layout: WorkspaceLayout,
+        record: ArchiveChunkRecord,
+        note: str,
+    ) -> None:
+        layout.ensure_initialized()
+        existing = (
+            layout.handoff_path.read_text(encoding="utf-8")
+            if layout.handoff_path.exists()
+            else "# Workspace Model Handoff\n"
+        )
+        marker = "\n## Latest Subtask Checkpoint\n"
+        base = existing.split(marker, 1)[0].rstrip()
+        meta = record.metadata or {}
+        lines = [
+            base,
+            marker.strip("\n"),
+            f"- **Archive Chunk:** `{record.file_path}` (Turns {record.turn_start}-{record.turn_end}, {record.line_count} lines)",
+            f"- **Summary:** {record.summary}",
+        ]
+        if note.strip():
+            lines.append(f"- **Checkpoint Note:** {SecretScrubber.scrub(note.strip())}")
+        if meta.get("files"):
+            lines.append(f"- **Files:** {', '.join(meta['files'])}")
+        if meta.get("errors"):
+            lines.append(f"- **Captured Errors:** {' | '.join(meta['errors'])}")
+        lines.append("")
+        layout.handoff_path.write_text("\n".join(lines), encoding="utf-8")
+
+    async def compress_turns(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        force: bool = False,
+        protect_turn_index: int | None = None,
+        keep_recent_turns: int | None = None,
+        graph_ready: bool = False,
+    ) -> RolloverOutcome:
+        """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k)."""
+        active_turns = await self.store.get_active_turns(session.id)
+        chunks = await self.store.list_archive_chunks(session.id)
+        before_tokens = self._estimate_active_tokens(
+            session, active_turns, chunks, graph_ready=graph_ready
+        )
+
+        if not active_turns:
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="No active messages to compress.",
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        if not force and before_tokens <= self.config.soft_token_cap:
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="Hot prompt is within soft token cap.",
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        if not force and session.rollover_mode == RolloverMode.OFF:
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="Auto-rollover is OFF.",
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        if not force and session.rollover_mode == RolloverMode.ASK:
+            return RolloverOutcome(
+                triggered=False,
+                kind="suggested",
+                reason=(
+                    f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
+                    f"({self.config.soft_token_cap:,}); awaiting user confirmation to compress."
+                ),
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        groups = group_turns(active_turns)
+        keep_n = (
+            keep_recent_turns
+            if keep_recent_turns is not None
+            else self.config.rollover_keep_recent_turns
+        )
+        # Partition into archivable prefix vs protected recent tail
+        if protect_turn_index is not None:
+            cand_groups = [(t, ms) for t, ms in groups if t < protect_turn_index]
+            protected_groups = [(t, ms) for t, ms in groups if t >= protect_turn_index]
+            if len(cand_groups) > keep_n:
+                extra_keep = max(0, keep_n - len(protected_groups))
+                if extra_keep > 0:
+                    protected_groups = cand_groups[-extra_keep:] + protected_groups
+                    cand_groups = cand_groups[:-extra_keep]
+        else:
+            if len(groups) <= 1:
+                cand_groups = []
+                protected_groups = groups
+            else:
+                eff_keep = min(keep_n, len(groups) - 1)
+                cand_groups = groups[:-eff_keep] if eff_keep > 0 else groups[:-1]
+                protected_groups = groups[-eff_keep:] if eff_keep > 0 else groups[-1:]
+
+        if not cand_groups:
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="Too few completed older turns to archive safely.",
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        # Estimate base token overhead with current manifest + kept groups
+        keep_msgs = [r for _, ms in protected_groups for r in ms]
+        to_archive_groups: list[tuple[int, list[StoredMessage]]] = []
+        floor = self.config.rollover_floor_tokens
+
+        # Greedily move oldest candidate groups to archive until remaining <= floor
+        rem_candidates = list(cand_groups)
+        while rem_candidates:
+            candidate_hot = [r for _, ms in rem_candidates for r in ms] + keep_msgs
+            est_hot = self._estimate_active_tokens(
+                session, candidate_hot, chunks, graph_ready=graph_ready
+            )
+            if est_hot <= floor and to_archive_groups:
+                break
+            to_archive_groups.append(rem_candidates.pop(0))
+
+        if not to_archive_groups:
+            to_archive_groups = list(cand_groups)
+
+        turns_flat = [r for _, ms in to_archive_groups for r in ms]
+        seq = await self.store.next_archive_sequence(session.id, kind="rollover")
+        t_start = turns_flat[0].turn_index
+        t_end = turns_flat[-1].turn_index
+        chunk_name = f"chunk_{seq:03d}_t{t_start:03d}-t{t_end:03d}.md"
+
+        record, fts_rows = self._write_and_index(
+            layout=layout,
+            session=session,
+            turns_to_archive=turns_flat,
+            kind="rollover",
+            chunk_name=chunk_name,
+        )
+        saved = await self.store.save_archive_chunk(record)
+        await self.store.index_archive_lines(
+            session.id, saved.chunk_name, saved.file_path, fts_rows
+        )
+        await self.store.mark_messages_archived(session.id, [r.id for r in turns_flat])
+        await self.store.update_session_settings(
+            session.id, last_prefix_hash="", last_prefix_len=0
+        )
+
+        paths = layout.session_paths(session.id)
+        TranscriptLogger.append_marker(
+            paths.transcript_path,
+            "rollover",
+            {
+                "chunk_name": saved.chunk_name,
+                "turn_start": t_start,
+                "turn_end": t_end,
+                "archived_messages": len(turns_flat),
+            },
+        )
+
+        new_active = await self.store.get_active_turns(session.id)
+        new_chunks = await self.store.list_archive_chunks(session.id)
+        after_tokens = self._estimate_active_tokens(
+            session, new_active, new_chunks, graph_ready=graph_ready
+        )
+        manifest = build_archive_manifest(new_chunks)
+        return RolloverOutcome(
+            triggered=True,
+            kind="rollover",
+            reason=f"Archived turns {t_start}-{t_end} to `{saved.chunk_name}`.",
+            archived_messages=len(turns_flat),
+            turn_start=t_start,
+            turn_end=t_end,
+            before_tokens=before_tokens,
+            after_tokens=after_tokens,
+            chunk=saved,
+            manifest=manifest,
+        )
+
+    async def checkpoint(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        note: str = "",
+        graph_ready: bool = False,
+    ) -> RolloverOutcome:
+        """Archive completed subtask turns cleanly into `task_NNN.md` and reset hot prompt."""
+        active_turns = await self.store.get_active_turns(session.id)
+        chunks = await self.store.list_archive_chunks(session.id)
+        before_tokens = self._estimate_active_tokens(
+            session, active_turns, chunks, graph_ready=graph_ready
+        )
+
+        if not active_turns:
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="No active turns to checkpoint.",
+                before_tokens=before_tokens,
+                after_tokens=before_tokens,
+                manifest=build_archive_manifest(chunks),
+            )
+
+        seq = await self.store.next_archive_sequence(session.id, kind="checkpoint")
+        t_start = active_turns[0].turn_index
+        t_end = active_turns[-1].turn_index
+        chunk_name = f"task_{seq:03d}_t{t_start:03d}-t{t_end:03d}.md"
+
+        record, fts_rows = self._write_and_index(
+            layout=layout,
+            session=session,
+            turns_to_archive=active_turns,
+            kind="checkpoint",
+            chunk_name=chunk_name,
+            note=note,
+        )
+        saved = await self.store.save_archive_chunk(record)
+        await self.store.index_archive_lines(
+            session.id, saved.chunk_name, saved.file_path, fts_rows
+        )
+        await self.store.mark_messages_archived(session.id, [r.id for r in active_turns])
+        self._update_handoff_for_checkpoint(layout, saved, note)
+        await self.store.update_session_settings(
+            session.id, last_prefix_hash="", last_prefix_len=0
+        )
+
+        paths = layout.session_paths(session.id)
+        TranscriptLogger.append_marker(
+            paths.transcript_path,
+            "checkpoint",
+            {
+                "chunk_name": saved.chunk_name,
+                "turn_start": t_start,
+                "turn_end": t_end,
+                "note": note,
+            },
+        )
+
+        new_chunks = await self.store.list_archive_chunks(session.id)
+        after_tokens = self._estimate_active_tokens(
+            session, [], new_chunks, graph_ready=graph_ready
+        )
+        manifest = build_archive_manifest(new_chunks)
+        return RolloverOutcome(
+            triggered=True,
+            kind="checkpoint",
+            reason=f"Checkpointed turns {t_start}-{t_end} into `{saved.chunk_name}`.",
+            archived_messages=len(active_turns),
+            turn_start=t_start,
+            turn_end=t_end,
+            before_tokens=before_tokens,
+            after_tokens=after_tokens,
+            chunk=saved,
+            manifest=manifest,
+        )
