@@ -203,6 +203,13 @@ class ChunkArchiver:
         handoff_block: str = "",
     ) -> int:
         manifest = build_archive_manifest(chunks)
+        project_rules, project_brief = (
+            WorkspaceLayout(
+                Path(session.workspace_root), self.config.global_config_dir
+            ).read_project_prompts()
+            if not session.chat_only
+            else ("", "")
+        )
         assembled = PromptAssembler.assemble(
             workspace_root=Path(session.workspace_root),
             active_messages=[r.message for r in active_turns],
@@ -211,6 +218,8 @@ class ChunkArchiver:
             graph_ready=graph_ready,
             archive_manifest=manifest,
             handoff_block=handoff_block,
+            project_rules=project_rules,
+            project_brief=project_brief,
             preserve_thinking=session.preserve_thinking,
             last_prompt_path=None,
         )

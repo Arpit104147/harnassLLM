@@ -29,6 +29,8 @@ class WorkspaceLayout:
         self.scratch_dir = self.harness_dir / "scratch"
         self.skills_dir = self.harness_dir / "skills"
         self.handoff_path = self.harness_dir / "HANDOFF.md"
+        self.project_rules_path = self.harness_dir / "PROJECT_RULES.md"
+        self.project_brief_path = self.harness_dir / "PROJECT_BRIEF.md"
         self.graph_dir = self.workspace_root / "graphify-out"
         self.graph_json_path = self.graph_dir / "graph.json"
         self.graph_report_path = self.graph_dir / "GRAPH_REPORT.md"
@@ -60,6 +62,43 @@ class WorkspaceLayout:
                 "_Automatically maintained by harnassLLM after each step._\n",
                 encoding="utf-8",
             )
+
+    def read_project_prompts(self) -> tuple[str, str]:
+        """Return `(project_rules, project_brief)` scoped to this workspace."""
+        rules = ""
+        brief = ""
+        if self.project_rules_path.exists():
+            try:
+                rules = self.project_rules_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                rules = ""
+        if self.project_brief_path.exists():
+            try:
+                brief = self.project_brief_path.read_text(encoding="utf-8").strip()
+            except OSError:
+                brief = ""
+        return rules, brief
+
+    def write_project_prompts(
+        self,
+        *,
+        project_rules: str | None = None,
+        project_brief: str | None = None,
+    ) -> tuple[str, str]:
+        """Persist non-empty workspace rules/brief `.md` files (or unlink when cleared)."""
+        self.ensure_initialized()
+        for target, val in (
+            (self.project_rules_path, project_rules),
+            (self.project_brief_path, project_brief),
+        ):
+            if val is None:
+                continue
+            cleaned = val.strip()
+            if cleaned:
+                target.write_text(cleaned + "\n", encoding="utf-8")
+            elif target.exists():
+                target.unlink()
+        return self.read_project_prompts()
 
     def session_paths(self, session_id: str) -> SessionPaths:
         """Return and initialize directories for a specific session."""

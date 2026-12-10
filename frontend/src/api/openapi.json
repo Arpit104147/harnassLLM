@@ -77,6 +77,88 @@
         }
       }
     },
+    "/workspace/prompts": {
+      "get": {
+        "summary": "Get Project Prompts",
+        "operationId": "get_project_prompts_workspace_prompts_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPromptsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Update Project Prompts",
+        "operationId": "update_project_prompts_workspace_prompts_put",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateProjectPromptsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectPromptsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/workspace/files": {
       "get": {
         "summary": "List Workspace Files",
@@ -2036,6 +2118,45 @@
         "title": "PreflightRequest",
         "description": "Payload to run an iGPU engine preflight check."
       },
+      "ProjectPromptsResponse": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "project_rules": {
+            "type": "string",
+            "title": "Project Rules"
+          },
+          "project_brief": {
+            "type": "string",
+            "title": "Project Brief"
+          },
+          "rules_path": {
+            "type": "string",
+            "title": "Rules Path"
+          },
+          "brief_path": {
+            "type": "string",
+            "title": "Brief Path"
+          },
+          "estimated_tokens": {
+            "type": "integer",
+            "title": "Estimated Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "project_rules",
+          "project_brief",
+          "rules_path",
+          "brief_path",
+          "estimated_tokens"
+        ],
+        "title": "ProjectPromptsResponse",
+        "description": "Per-project agent rules prompt and project brief stored in `<ws>/.harness/`."
+      },
       "ProviderType": {
         "type": "string",
         "enum": [
@@ -2792,6 +2913,46 @@
         ],
         "title": "TranscriptResponse",
         "description": "Full lossless session transcript metadata and messages."
+      },
+      "UpdateProjectPromptsRequest": {
+        "properties": {
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "project_rules": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Rules"
+          },
+          "project_brief": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Project Brief"
+          }
+        },
+        "type": "object",
+        "title": "UpdateProjectPromptsRequest",
+        "description": "Partial update for workspace-scoped agent project rules and brief."
       },
       "UpdateSessionRequest": {
         "properties": {

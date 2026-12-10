@@ -136,8 +136,26 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await page.getByRole("button", { name: /^Settings$/i }).click();
     const settingsDlg = page.getByRole("dialog", { name: "Settings" });
     await expect(settingsDlg).toBeVisible();
+    await settingsDlg
+      .getByLabel("Agent Project Rules Prompt")
+      .fill("Always run tests before finishing.");
+    await settingsDlg
+      .getByLabel("Agent Project Brief")
+      .fill("E2E test workspace for harnassLLM.");
+    await settingsDlg.getByRole("button", { name: /Save Project Prompts/i }).click();
+    await expect(settingsDlg.getByText(/Saved for this project\./i)).toBeVisible();
     await settingsDlg.getByRole("button", { name: /Run iGPU Preflight/i }).click();
     await expect(settingsDlg.getByText(/Loaded ctx:/i)).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // Reopen Settings to verify per-project rules & brief stayed loaded
+    await page.getByRole("button", { name: /^Settings$/i }).click();
+    await expect(settingsDlg.getByLabel("Agent Project Rules Prompt")).toHaveValue(
+      "Always run tests before finishing.",
+    );
+    await expect(settingsDlg.getByLabel("Agent Project Brief")).toHaveValue(
+      "E2E test workspace for harnassLLM.",
+    );
     await page.keyboard.press("Escape");
 
     expect(consoleErrors, `Unexpected console.error: ${consoleErrors.join(" | ")}`).toEqual([]);

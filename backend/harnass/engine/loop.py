@@ -160,11 +160,15 @@ class AgentLoop:
     ) -> AsyncIterator[StreamEvent]:
         """Run one user turn (potentially multi-step tool loop) and yield SSE events."""
         workspace_root = Path(session.workspace_root)
-        paths = self.layout.session_paths(session.id)
+        ws_layout = WorkspaceLayout(workspace_root, self.layout.global_config_dir)
+        paths = ws_layout.session_paths(session.id)
         dialect = ModelDialectRegistry.detect(session.active_model_id)
         graph_ready = (
             (workspace_root / "graphify-out" / "graph.json").exists()
             and not session.chat_only
+        )
+        project_rules, project_brief = (
+            ws_layout.read_project_prompts() if not session.chat_only else ("", "")
         )
 
         # Check if model switched since previous turn/step for seamless handoff
@@ -290,6 +294,8 @@ class AgentLoop:
                 graph_ready=graph_ready,
                 archive_manifest=archive_manifest,
                 handoff_block=pending_handoff,
+                project_rules=project_rules,
+                project_brief=project_brief,
                 injected_skill_note=pending_skill_note,
                 preserve_thinking=session.preserve_thinking,
                 previous_prefix_len=prev_prefix_len,

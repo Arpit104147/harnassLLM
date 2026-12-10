@@ -107,3 +107,69 @@ def test_chat_only_prompt_omits_coding_tools_and_cwd_header(tmp_path: Path) -> N
     assert chat_prompt.estimated_tokens <= 60
     assert chat_prompt.estimated_tokens < agent_prompt.estimated_tokens - 300
     assert chat_prompt.static_prefix_hash != agent_prompt.static_prefix_hash
+
+
+def test_per_project_rules_and_brief_isolated_and_kv_stable(tmp_path: Path) -> None:
+    from harnass.storage import WorkspaceLayout
+
+    proj_a = tmp_path / "proj_a"
+    proj_b = tmp_path / "proj_b"
+    proj_a.mkdir()
+    proj_b.mkdir()
+    gcfg = tmp_path / ".global"
+
+    lay_a = WorkspaceLayout(proj_a, gcfg)
+    lay_b = WorkspaceLayout(proj_b, gcfg)
+
+    lay_a.write_project_prompts(
+        project_rules="Always run pytest after edits.",
+        project_brief="Mini ecommerce API; keep diffs small.",
+    )
+    lay_b.write_project_prompts(
+        project_rules="Never mutate migrations/.",
+        project_brief="Analytics pipeline.",
+    )
+
+    assert lay_a.read_project_prompts() == (
+        "Always run pytest after edits.",
+        "Mini ecommerce API; keep diffs small.",
+    )
+    assert lay_b.read_project_prompts() == (
+        "Never mutate migrations/.",
+        "Analytics pipeline.",
+    )
+
+    rules_a, brief_a = lay_a.read_project_prompts()
+    m1 = ChatMessage(role="user", content="Check pricing.py")
+    p_agent = PromptAssembler.assemble(
+        workspace_root=proj_a,
+        active_messages=[m1],
+        project_rules=rules_a,
+        project_brief=brief_a,
+    )
+    header = p_agent.messages[1]["content"]
+    assert "[PROJECT BRIEF]\nMini ecommerce API; keep diffs small." in header
+    assert "[PROJECT RULES — MUST FOLLOW]\nAlways run pytest after edits." in header
+
+    # KV prefix stays byte-identical on next turn while rules/brief stay fixed
+    post_t1 = [*p_agent.messages, {"role": "assistant", "content": "Checked pricing.py"}]
+    cached_hash = p_agent.hash_prefix(post_t1, p_agent.tools)
+    p_turn2 = PromptAssembler.assemble(
+        workspace_root=proj_a,
+        active_messages=[m1, ChatMessage(role="assistant", content="Checked pricing.py"), ChatMessage(role="user", content="Fix it")],
+        project_rules=rules_a,
+        project_brief=brief_a,
+        previous_prefix_len=len(post_t1),
+    )
+    assert p_turn2.kv_hit_check_hash == cached_hash
+
+    # Chat-only mode stays clean and excludes project prompts
+    p_chat = PromptAssembler.assemble(
+        workspace_root=proj_a,
+        active_messages=[m1],
+        chat_only=True,
+        project_rules=rules_a,
+        project_brief=brief_a,
+    )
+    assert len(p_chat.messages) == 2
+    assert "PROJECT RULES" not in json.dumps(p_chat.messages)

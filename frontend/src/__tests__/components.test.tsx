@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "../components/Composer";
 import { MarkdownCanvas } from "../components/MarkdownCanvas";
+import { SettingsModal } from "../components/Modals";
 import { PermissionBar, ThoughtAccordion, ToolEventRow } from "../components/ToolEventRow";
 
 describe("MarkdownCanvas & ThoughtAccordion", () => {
@@ -211,5 +212,48 @@ describe("Composer template-adaptive reasoning controls", () => {
     expect(screen.getByPlaceholderText(/Chat with local model/i)).toBeInTheDocument();
     expect(screen.getByRole("combobox", { name: /Terminal isolation mode/i })).toBeDisabled();
     expect(screen.getByRole("button", { name: /Web: OFF/i })).toBeEnabled();
+  });
+});
+
+describe("SettingsModal per-project prompts", () => {
+  it("loads and saves Agent Project Rules Prompt and Agent Project Brief per workspace", () => {
+    const onSaveProjectPrompts = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SettingsModal
+        open={true}
+        settings={null}
+        workspaceRoot="/tmp/proj-alpha"
+        projectPrompts={{
+          workspace_root: "/tmp/proj-alpha",
+          project_rules: "Always run pytest.",
+          project_brief: "FastAPI service; prefer minimal diffs.",
+          rules_path: "/tmp/proj-alpha/.harness/PROJECT_RULES.md",
+          brief_path: "/tmp/proj-alpha/.harness/PROJECT_BRIEF.md",
+          estimated_tokens: 24,
+        }}
+        rules={[]}
+        preflight={null}
+        onRunPreflight={vi.fn()}
+        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
+        onSaveProjectPrompts={onSaveProjectPrompts}
+        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText("/tmp/proj-alpha")).toBeInTheDocument();
+    const rulesBox = screen.getByLabelText("Agent Project Rules Prompt") as HTMLTextAreaElement;
+    const briefBox = screen.getByLabelText("Agent Project Brief") as HTMLTextAreaElement;
+    expect(rulesBox.value).toBe("Always run pytest.");
+    expect(briefBox.value).toBe("FastAPI service; prefer minimal diffs.");
+
+    fireEvent.change(rulesBox, { target: { value: "Never edit db/migrations/." } });
+    fireEvent.change(briefBox, { target: { value: "Billing service." } });
+    fireEvent.click(screen.getByRole("button", { name: /Save Project Prompts/i }));
+
+    expect(onSaveProjectPrompts).toHaveBeenCalledWith({
+      project_rules: "Never edit db/migrations/.",
+      project_brief: "Billing service.",
+    });
   });
 });

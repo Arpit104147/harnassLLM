@@ -15,6 +15,9 @@ from harnass.server import create_app
 
 
 class _FakeUiAdapter(BaseProviderAdapter):
+    def __init__(self) -> None:
+        self.requests: list[ProviderRequest] = []
+
     async def list_models(self) -> list[LoadedModelInfo]:
         return [LoadedModelInfo(model_id="google/gemma-4-26b-a4b-qat", context_length=16384)]
 
@@ -22,6 +25,7 @@ class _FakeUiAdapter(BaseProviderAdapter):
         return True
 
     async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+        self.requests.append(request)
         yield ProviderStreamChunk(content_delta="ok")
 
 
@@ -38,9 +42,10 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
         lmstudio_api_key="sk-secret-local-9876",
         auto_index_graph=False,
     )
+    fake_adapter = _FakeUiAdapter()
     app = create_app(
         cfg,
-        adapter_overrides={ProviderType.LM_STUDIO: _FakeUiAdapter()},
+        adapter_overrides={ProviderType.LM_STUDIO: fake_adapter},
         auth_token="tok-51-secret",
     )
 
@@ -145,6 +150,49 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
                 )
             ).json()
             assert toggled["chat_only"] is False
+
+            # 7. Per-project Agent Rules & Project Brief endpoints isolate across workspaces and inject into Slot 3
+            ws_other = tmp_path / "other_repo"
+            ws_other.mkdir()
+            saved_a = (
+                await client.put(
+                    "/workspace/prompts",
+                    headers=headers,
+                    json={
+                        "workspace_root": str(ws),
+                        "project_rules": "Run pytest after every edit.",
+                        "project_brief": "Payment service repo; be extra careful.",
+                    },
+                )
+            ).json()
+            assert saved_a["project_rules"] == "Run pytest after every edit."
+            assert saved_a["project_brief"] == "Payment service repo; be extra careful."
+            assert saved_a["estimated_tokens"] > 0
+            assert Path(saved_a["rules_path"]).exists()
+            assert Path(saved_a["brief_path"]).exists()
+
+            other_prompts = (
+                await client.get(
+                    "/workspace/prompts",
+                    headers=headers,
+                    params={"workspace_root": str(ws_other)},
+                )
+            ).json()
+            assert other_prompts["project_rules"] == ""
+            assert other_prompts["project_brief"] == ""
+            assert other_prompts["estimated_tokens"] == 0
+
+            async with client.stream(
+                "POST",
+                f"/sessions/{sid}/chat",
+                headers=headers,
+                json={"message": "Inspect main.py"},
+            ) as resp:
+                assert resp.status_code == 200
+                await resp.aread()
+            slot3 = fake_adapter.requests[-1].messages[1]["content"]
+            assert "[PROJECT BRIEF]\nPayment service repo; be extra careful." in slot3
+            assert "[PROJECT RULES — MUST FOLLOW]\nRun pytest after every edit." in slot3
 
 
 async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> None:

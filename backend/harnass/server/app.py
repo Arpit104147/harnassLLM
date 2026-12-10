@@ -27,6 +27,7 @@ from harnass.config import (
 )
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.skills import SkillDocument, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.engine.dialects import ModelDialectRegistry
@@ -279,6 +280,25 @@ class UpdateSettingsRequest(BaseModel):
     terminal_mode: TerminalMode | None = None
 
 
+class ProjectPromptsResponse(BaseModel):
+    """Per-project agent rules prompt and project brief stored in `<ws>/.harness/`."""
+
+    workspace_root: str
+    project_rules: str
+    project_brief: str
+    rules_path: str
+    brief_path: str
+    estimated_tokens: int
+
+
+class UpdateProjectPromptsRequest(BaseModel):
+    """Partial update for workspace-scoped agent project rules and brief."""
+
+    workspace_root: str | None = None
+    project_rules: str | None = None
+    project_brief: str | None = None
+
+
 def create_app(
     config: HarnessConfig | None = None,
     adapter_overrides: dict[ProviderType, BaseProviderAdapter] | None = None,
@@ -495,16 +515,53 @@ def create_app(
                             await res
         return _settings_response()
 
+    def _resolve_ws(raw: str | None) -> Path:
+        return Path(raw).expanduser().resolve() if raw else cfg.resolve_workspace()
+
+    def _project_prompts_response(ws_root: Path) -> ProjectPromptsResponse:
+        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
+        rules_txt, brief_txt = ws_layout.read_project_prompts()
+        sections = PromptAssembler.format_project_sections(
+            project_rules=rules_txt,
+            project_brief=brief_txt,
+        )
+        est = estimate_tokens("\n\n".join(sections)) if sections else 0
+        return ProjectPromptsResponse(
+            workspace_root=str(ws_layout.workspace_root),
+            project_rules=rules_txt,
+            project_brief=brief_txt,
+            rules_path=str(ws_layout.project_rules_path),
+            brief_path=str(ws_layout.project_brief_path),
+            estimated_tokens=est,
+        )
+
+    @app.get("/workspace/prompts", response_model=ProjectPromptsResponse)
+    async def get_project_prompts(
+        workspace_root: str | None = Query(default=None),
+    ) -> ProjectPromptsResponse:
+        return _project_prompts_response(_resolve_ws(workspace_root))
+
+    @app.put("/workspace/prompts", response_model=ProjectPromptsResponse)
+    async def update_project_prompts(
+        body: UpdateProjectPromptsRequest,
+    ) -> ProjectPromptsResponse:
+        ws_root = _resolve_ws(body.workspace_root)
+        if not ws_root.exists() or not ws_root.is_dir():
+            raise HTTPException(
+                status_code=404, detail=f"Workspace directory not found: {ws_root}"
+            )
+        WorkspaceLayout(ws_root, cfg.global_config_dir).write_project_prompts(
+            project_rules=body.project_rules,
+            project_brief=body.project_brief,
+        )
+        return _project_prompts_response(ws_root)
+
     @app.get("/workspace/files", response_model=WorkspaceFilesResponse)
     async def list_workspace_files(
         workspace_root: str | None = Query(default=None),
         q: str = Query(default=""),
     ) -> WorkspaceFilesResponse:
-        ws_root = (
-            Path(workspace_root).expanduser().resolve()
-            if workspace_root
-            else cfg.resolve_workspace()
-        )
+        ws_root = _resolve_ws(workspace_root)
         if not ws_root.exists() or not ws_root.is_dir():
             return WorkspaceFilesResponse(workspace_root=str(ws_root), files=[])
         ignored = {

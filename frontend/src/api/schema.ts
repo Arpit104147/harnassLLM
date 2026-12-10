@@ -39,6 +39,24 @@ export interface paths {
         patch: operations["update_settings_settings_patch"];
         trace?: never;
     };
+    "/workspace/prompts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Project Prompts */
+        get: operations["get_project_prompts_workspace_prompts_get"];
+        /** Update Project Prompts */
+        put: operations["update_project_prompts_workspace_prompts_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/workspace/files": {
         parameters: {
             query?: never;
@@ -821,6 +839,24 @@ export interface components {
             model_id: string;
         };
         /**
+         * ProjectPromptsResponse
+         * @description Per-project agent rules prompt and project brief stored in `<ws>/.harness/`.
+         */
+        ProjectPromptsResponse: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Project Rules */
+            project_rules: string;
+            /** Project Brief */
+            project_brief: string;
+            /** Rules Path */
+            rules_path: string;
+            /** Brief Path */
+            brief_path: string;
+            /** Estimated Tokens */
+            estimated_tokens: number;
+        };
+        /**
          * ProviderType
          * @description Supported local inference backends.
          * @enum {string}
@@ -1202,6 +1238,18 @@ export interface components {
             jsonl_count: number;
         };
         /**
+         * UpdateProjectPromptsRequest
+         * @description Partial update for workspace-scoped agent project rules and brief.
+         */
+        UpdateProjectPromptsRequest: {
+            /** Workspace Root */
+            workspace_root?: string | null;
+            /** Project Rules */
+            project_rules?: string | null;
+            /** Project Brief */
+            project_brief?: string | null;
+        };
+        /**
          * UpdateSessionRequest
          * @description Payload to mutate session runtime settings or switch models.
          */
@@ -1358,6 +1406,70 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RuntimeSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_project_prompts_workspace_prompts_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPromptsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_project_prompts_workspace_prompts_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateProjectPromptsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectPromptsResponse"];
                 };
             };
             /** @description Validation Error */

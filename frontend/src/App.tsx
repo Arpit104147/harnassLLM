@@ -7,6 +7,7 @@ import {
   HarnassClient,
   type LoadedModelInfo,
   type PreflightReport,
+  type ProjectPromptsResponse,
   type ProviderType,
   type ReasoningMode,
   resolveBackendConnection,
@@ -298,6 +299,7 @@ export function App() {
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [skills, setSkills] = useState<SkillDocument[]>([]);
   const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
+  const [projectPrompts, setProjectPrompts] = useState<ProjectPromptsResponse | null>(null);
   const [rules, setRules] = useState<StoredPermissionRule[]>([]);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
 
@@ -361,16 +363,18 @@ export function App() {
       dispatchFsm({ type: "RESET" });
 
       try {
-        const [tr, snaps, arch, scr] = await Promise.all([
+        const [tr, snaps, arch, scr, pr] = await Promise.all([
           c.getTranscript(sess.id),
           c.listSnapshots(sess.id),
           c.getArchives(sess.id),
           c.listScratch(sess.id),
+          c.getProjectPrompts(sess.workspace_root).catch(() => null),
         ]);
         setTimeline(buildTimelineFromMessages(tr.messages));
         setSnapshots(snaps);
         setArchivesData(arch);
         setScratchData(scr);
+        if (pr) setProjectPrompts(pr);
         setTelemetry(
           buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta),
         );
@@ -426,10 +430,14 @@ export function App() {
         }
         if (cancelled) return;
         setWorkspaceRoot(resolvedWorkspace);
-        const loadedSkills = await c.listSkills(resolvedWorkspace);
+        const [loadedSkills, loadedProjectPrompts] = await Promise.all([
+          c.listSkills(resolvedWorkspace),
+          c.getProjectPrompts(resolvedWorkspace).catch(() => null),
+        ]);
         if (cancelled) return;
 
         setSettings(loadedSettings);
+        setProjectPrompts(loadedProjectPrompts);
         setRules(loadedRules);
         setSessions(loadedSessions);
         setSkills(loadedSkills);
@@ -482,8 +490,12 @@ export function App() {
       });
       await refreshSessionsList(client);
       await loadSessionDetails(client, created);
-      const updatedSkills = await client.listSkills(ws);
+      const [updatedSkills, updatedPrompts] = await Promise.all([
+        client.listSkills(ws),
+        client.getProjectPrompts(ws).catch(() => null),
+      ]);
       setSkills(updatedSkills);
+      if (updatedPrompts) setProjectPrompts(updatedPrompts);
       return created;
     },
     [client, workspaceRoot, activeModelId, models, provider, activeSession?.web_enabled, activeSession?.chat_only, draftReasoningLevel, draftPreserveThinking, draftChatOnly, settings, refreshSessionsList, loadSessionDetails],
@@ -505,6 +517,14 @@ export function App() {
       }
     }
   }, [client, activeSession]);
+
+  useEffect(() => {
+    if (!settingsOpen || !client) return;
+    void client
+      .getProjectPrompts(workspaceRoot && workspaceRoot !== "." ? workspaceRoot : undefined)
+      .then(setProjectPrompts)
+      .catch(() => {});
+  }, [settingsOpen, client, workspaceRoot]);
 
   // Global keyboard shortcuts: Esc abort / modal close, Ctrl+K Command Palette
   useEffect(() => {
@@ -1601,6 +1621,8 @@ export function App() {
       <SettingsModal
         open={settingsOpen}
         settings={settings}
+        workspaceRoot={workspaceRoot}
+        projectPrompts={projectPrompts}
         rules={rules}
         preflight={preflight}
         onRunPreflight={() => {
@@ -1617,6 +1639,15 @@ export function App() {
           if (patch.default_provider) {
             setProvider(patch.default_provider);
           }
+        }}
+        onSaveProjectPrompts={async (patch) => {
+          if (!client) return;
+          const updated = await client.updateProjectPrompts({
+            workspace_root:
+              workspaceRoot && workspaceRoot !== "." ? workspaceRoot : undefined,
+            ...patch,
+          });
+          setProjectPrompts(updated);
         }}
         onRevokeRule={async (ruleId) => {
           if (!client) return;

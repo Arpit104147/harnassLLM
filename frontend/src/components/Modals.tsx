@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Trash2, X } from "lucide-react";
 import type {
   PreflightReport,
+  ProjectPromptsResponse,
   ProviderType,
   RolloverMode,
   RuntimeSettingsResponse,
@@ -92,24 +93,37 @@ export function CommandPaletteModal({
 export function SettingsModal({
   open,
   settings,
+  workspaceRoot = "",
+  projectPrompts = null,
   rules,
   preflight,
   onRunPreflight,
   onSaveSettings,
+  onSaveProjectPrompts,
   onRevokeRule,
   onClose,
 }: {
   open: boolean;
   settings: RuntimeSettingsResponse | null;
+  workspaceRoot?: string;
+  projectPrompts?: ProjectPromptsResponse | null;
   rules: StoredPermissionRule[];
   preflight: PreflightReport | null;
   onRunPreflight: () => void;
   onSaveSettings: (patch: UpdateSettingsRequest) => Promise<void>;
+  onSaveProjectPrompts?: (patch: {
+    project_rules: string;
+    project_brief: string;
+  }) => Promise<void>;
   onRevokeRule: (ruleId: number) => Promise<void>;
   onClose: () => void;
 }) {
   const [draft, setDraft] = useState<UpdateSettingsRequest>({});
+  const [rulesDraft, setRulesDraft] = useState("");
+  const [briefDraft, setBriefDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [savingPrompts, setSavingPrompts] = useState(false);
+  const [promptsStatus, setPromptsStatus] = useState("");
 
   useEffect(() => {
     if (settings) {
@@ -127,7 +141,30 @@ export function SettingsModal({
     }
   }, [settings, open]);
 
+  useEffect(() => {
+    setRulesDraft(projectPrompts?.project_rules ?? "");
+    setBriefDraft(projectPrompts?.project_brief ?? "");
+  }, [projectPrompts?.project_rules, projectPrompts?.project_brief, open, workspaceRoot]);
+
+  useEffect(() => {
+    setPromptsStatus("");
+  }, [open, workspaceRoot]);
+
   if (!open) return null;
+
+  const estPromptTokens =
+    rulesDraft.trim() || briefDraft.trim()
+      ? Math.ceil(
+          (rulesDraft.trim().length +
+            briefDraft.trim().length +
+            (briefDraft.trim() ? 18 : 0) +
+            (rulesDraft.trim() ? 32 : 0)) /
+            3.7,
+        )
+      : 0;
+  const promptsDirty =
+    rulesDraft !== (projectPrompts?.project_rules ?? "") ||
+    briefDraft !== (projectPrompts?.project_brief ?? "");
 
   return (
     <div className="modal-backdrop" onClick={onClose}>
@@ -145,6 +182,108 @@ export function SettingsModal({
         </div>
 
         <div className="modal-content">
+          {/* Per-Project Agent Rules & Brief */}
+          <div
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: 8,
+              paddingBottom: 12,
+              borderBottom: "1px solid var(--border-hairline)",
+            }}
+          >
+            <div
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: 8,
+                flexWrap: "wrap",
+              }}
+            >
+              <span className="section-label">Project Agent Prompts (Per-Workspace)</span>
+              <div style={{ display: "flex", gap: 6, alignItems: "center", flexWrap: "wrap" }}>
+                {(workspaceRoot || projectPrompts?.workspace_root) && (
+                  <span
+                    className="pill mono"
+                    title="Stored independently inside this project's .harness/ directory"
+                  >
+                    {workspaceRoot || projectPrompts?.workspace_root}
+                  </span>
+                )}
+                <span
+                  className="pill mono"
+                  title="Estimated Slot 3 prompt tokens added in agent mode (0 in Chat-Only)"
+                >
+                  ~{estPromptTokens} tok
+                </span>
+              </div>
+            </div>
+
+            <label style={{ fontSize: 12 }}>
+              <span className="section-label">
+                1. Agent Project Rules Prompt (.harness/PROJECT_RULES.md)
+              </span>
+              <textarea
+                rows={3}
+                className="input-line mono"
+                aria-label="Agent Project Rules Prompt"
+                placeholder="Strict rules for this project (e.g., always run pytest after edits, never touch migrations/, keep functions short)."
+                value={rulesDraft}
+                onChange={(e) => {
+                  setRulesDraft(e.target.value);
+                  setPromptsStatus("");
+                }}
+              />
+            </label>
+
+            <label style={{ fontSize: 12 }}>
+              <span className="section-label">
+                2. Agent Project Brief (.harness/PROJECT_BRIEF.md)
+              </span>
+              <textarea
+                rows={3}
+                className="input-line mono"
+                aria-label="Agent Project Brief"
+                placeholder="What this project is about & how the agent should behave here (e.g., FastAPI + React app; explain tradeoffs first, prefer minimal diffs)."
+                value={briefDraft}
+                onChange={(e) => {
+                  setBriefDraft(e.target.value);
+                  setPromptsStatus("");
+                }}
+              />
+            </label>
+
+            <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+              <button
+                type="button"
+                className="icon-btn primary"
+                disabled={savingPrompts || !onSaveProjectPrompts}
+                onClick={() => {
+                  if (!onSaveProjectPrompts) return;
+                  setSavingPrompts(true);
+                  void onSaveProjectPrompts({
+                    project_rules: rulesDraft,
+                    project_brief: briefDraft,
+                  })
+                    .then(() => setPromptsStatus("Saved for this project."))
+                    .catch((err) =>
+                      setPromptsStatus(
+                        err instanceof Error ? err.message : "Failed to save project prompts.",
+                      ),
+                    )
+                    .finally(() => setSavingPrompts(false));
+                }}
+              >
+                {savingPrompts ? "Saving..." : "Save Project Prompts"}
+              </button>
+              {promptsStatus && (
+                <span style={{ fontSize: 12, color: "var(--ok)" }}>{promptsStatus}</span>
+              )}
+            </div>
+          </div>
+
+          <div className="section-label">Global Engine & Safety Settings</div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
             <label style={{ fontSize: 12 }}>
               <span className="section-label">LM Studio URL</span>
@@ -267,7 +406,16 @@ export function SettingsModal({
               disabled={saving}
               onClick={() => {
                 setSaving(true);
-                void onSaveSettings(draft).finally(() => setSaving(false));
+                const jobs: Promise<void>[] = [onSaveSettings(draft)];
+                if (promptsDirty && onSaveProjectPrompts) {
+                  jobs.push(
+                    onSaveProjectPrompts({
+                      project_rules: rulesDraft,
+                      project_brief: briefDraft,
+                    }).then(() => setPromptsStatus("Saved for this project.")),
+                  );
+                }
+                void Promise.all(jobs).finally(() => setSaving(false));
               }}
             >
               {saving ? "Saving..." : "Save Settings"}

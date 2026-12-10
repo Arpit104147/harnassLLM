@@ -224,20 +224,41 @@ class PromptAssembler:
     """Builds strictly KV-cache-stable prompt payloads (`Slots 0..4`)."""
 
     @staticmethod
+    def format_project_sections(
+        project_rules: str = "",
+        project_brief: str = "",
+    ) -> list[str]:
+        """Format non-empty per-project brief & rules blocks for Slot 3."""
+        sections: list[str] = []
+        if project_brief.strip():
+            sections.append(f"[PROJECT BRIEF]\n{project_brief.strip()}")
+        if project_rules.strip():
+            sections.append(f"[PROJECT RULES — MUST FOLLOW]\n{project_rules.strip()}")
+        return sections
+
+    @staticmethod
     def build_session_header(
         workspace_root: Path,
         graph_ready: bool = False,
         archive_manifest: str = "",
         handoff_block: str = "",
         chat_only: bool = False,
+        project_rules: str = "",
+        project_brief: str = "",
     ) -> str:
-        """Build minimal Slot 3 session header (~10-20 tokens at Turn 1, empty in bare Chat-only)."""
+        """Build minimal Slot 3 session header (~10-20 tokens base, plus optional per-project prompts)."""
         parts: list[str] = []
         if not chat_only:
             cwd_line = f"CWD: {workspace_root.resolve()}"
             if graph_ready:
                 cwd_line += " | Graph: graph_query"
             parts.append(cwd_line)
+            parts.extend(
+                PromptAssembler.format_project_sections(
+                    project_rules=project_rules,
+                    project_brief=project_brief,
+                )
+            )
         if archive_manifest.strip():
             parts.append(archive_manifest.strip())
         if handoff_block.strip():
@@ -255,6 +276,8 @@ class PromptAssembler:
         graph_ready: bool = False,
         archive_manifest: str = "",
         handoff_block: str = "",
+        project_rules: str = "",
+        project_brief: str = "",
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
         previous_prefix_len: int = 0,
@@ -269,6 +292,8 @@ class PromptAssembler:
             archive_manifest=archive_manifest,
             handoff_block=handoff_block,
             chat_only=chat_only,
+            project_rules=project_rules,
+            project_brief=project_brief,
         )
 
         outbound: list[dict[str, Any]] = [

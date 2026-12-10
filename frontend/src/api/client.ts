@@ -19,6 +19,8 @@ export type TextSliceResponse = Schema["TextSliceResponse"];
 export type TerminalExecResponse = Schema["TerminalExecResponse"];
 export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
 export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
+export type ProjectPromptsResponse = Schema["ProjectPromptsResponse"];
+export type UpdateProjectPromptsRequest = Schema["UpdateProjectPromptsRequest"];
 export type ProviderType = Schema["ProviderType"];
 export type TerminalMode = Schema["TerminalMode"];
 export type ReasoningMode = Schema["ReasoningMode"];
@@ -374,6 +376,20 @@ export class HarnassClient {
   updateSettings(body: UpdateSettingsRequest) {
     return this.req<RuntimeSettingsResponse>("/settings", {
       method: "PATCH",
+      body: JSON.stringify(body),
+    });
+  }
+
+  getProjectPrompts(workspaceRoot?: string) {
+    const q = workspaceRoot
+      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
+      : "";
+    return this.req<ProjectPromptsResponse>(`/workspace/prompts${q}`);
+  }
+
+  updateProjectPrompts(body: UpdateProjectPromptsRequest) {
+    return this.req<ProjectPromptsResponse>("/workspace/prompts", {
+      method: "PUT",
       body: JSON.stringify(body),
     });
   }
