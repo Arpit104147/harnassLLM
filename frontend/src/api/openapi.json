@@ -258,6 +258,48 @@
         }
       }
     },
+    "/models/load": {
+      "post": {
+        "summary": "Load Provider Model",
+        "operationId": "load_provider_model_models_load_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadModelRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/LoadedModelInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Load Provider Model Models Load Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/preflight": {
       "post": {
         "summary": "Run Preflight",
@@ -1936,6 +1978,36 @@
         "title": "HealthResponse",
         "description": "Daemon liveness and auth status."
       },
+      "LoadModelRequest": {
+        "properties": {
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType",
+            "default": "lmstudio"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length",
+            "default": 24576
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id"
+        ],
+        "title": "LoadModelRequest",
+        "description": "Payload to load an on-disk model into LM Studio with safe iGPU context."
+      },
       "LoadedModelInfo": {
         "properties": {
           "model_id": {
@@ -1986,6 +2058,26 @@
             "type": "boolean",
             "title": "Is Loaded",
             "default": true
+          },
+          "approx_ram_gb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Approx Ram Gb"
+          },
+          "capability_source": {
+            "type": "string",
+            "enum": [
+              "api",
+              "profile"
+            ],
+            "title": "Capability Source",
+            "default": "profile"
           },
           "reasoning_ui_mode": {
             "type": "string",

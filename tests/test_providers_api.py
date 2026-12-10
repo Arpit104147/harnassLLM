@@ -50,7 +50,10 @@ async def test_lmstudio_v1_and_v0_discovery_and_dual_streaming(tmp_path: Path) -
             return httpx.Response(200, content=sse.encode(), headers={"content-type": "text/event-stream"})
         return httpx.Response(404)
 
-    cfg = HarnessConfig(workspace_root=tmp_path)
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+    )
     async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
         lms = LMStudioAdapter(cfg, client=client)
         models = await lms.list_models()
@@ -214,3 +217,74 @@ async def test_fastapi_daemon_endpoints_and_sse_stream(tmp_path: Path) -> None:
             worklog_data = (await client.get(f"/sessions/{sid}/worklog")).json()
             assert worklog_data["session_id"] == sid
             assert "Session Worklog" in worklog_data["worklog"]
+
+
+async def test_lmstudio_api_capabilities_and_load_model(tmp_path: Path) -> None:
+    loaded = False
+    load_payloads: list[dict[str, object]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal loaded
+        if req.url.path == "/api/v1/models":
+            instances = (
+                [{"id": "ifm/k2-horizon-mova-36b-a4b", "config": {"context_length": 24576}}]
+                if loaded
+                else []
+            )
+            return httpx.Response(
+                200,
+                json={
+                    "models": [
+                        {
+                            "key": "ifm/k2-horizon-mova-36b-a4b",
+                            "type": "llm",
+                            "quantization": {"size_bytes": 24_051_816_857},
+                            "capabilities": {
+                                "reasoning": {
+                                    "allowed_options": ["low", "medium", "high"],
+                                    "default": "low",
+                                }
+                            },
+                            "loaded_instances": instances,
+                        }
+                    ]
+                },
+            )
+        if req.url.path == "/api/v1/models/load":
+            load_payloads.append(json.loads(req.content.decode("utf-8")))
+            loaded = True
+            return httpx.Response(200, json={"status": "loaded"})
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http_client:
+        lms = LMStudioAdapter(cfg, client=http_client)
+        app = create_app(cfg, adapter_overrides={ProviderType.LM_STUDIO: lms})
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                listed = (await client.get("/models?provider=lmstudio")).json()
+                assert len(listed) == 1
+                assert listed[0]["is_loaded"] is False
+                assert listed[0]["capability_source"] == "api"
+                assert listed[0]["reasoning_levels"] == ["low", "medium", "high"]
+                assert listed[0]["approx_ram_gb"] == 22.4
+
+                reloaded = (
+                    await client.post(
+                        "/models/load",
+                        json={
+                            "provider": "lmstudio",
+                            "model_id": "ifm/k2-horizon-mova-36b-a4b",
+                            "context_length": 24576,
+                        },
+                    )
+                ).json()
+                assert len(load_payloads) == 1
+                assert load_payloads[0]["flash_attention"] is True
+                assert reloaded[0]["is_loaded"] is True
+                assert reloaded[0]["context_length"] == 24576

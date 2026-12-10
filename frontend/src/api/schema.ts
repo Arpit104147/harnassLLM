@@ -91,6 +91,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/models/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Load Provider Model */
+        post: operations["load_provider_model_models_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/preflight": {
         parameters: {
             query?: never;
@@ -758,6 +775,21 @@ export interface components {
             auth_required: boolean;
         };
         /**
+         * LoadModelRequest
+         * @description Payload to load an on-disk model into LM Studio with safe iGPU context.
+         */
+        LoadModelRequest: {
+            /** @default lmstudio */
+            provider: components["schemas"]["ProviderType"];
+            /** Model Id */
+            model_id: string;
+            /**
+             * Context Length
+             * @default 24576
+             */
+            context_length: number | null;
+        };
+        /**
          * LoadedModelInfo
          * @description Discovered model instance from LM Studio or Unsloth Studio.
          */
@@ -778,6 +810,14 @@ export interface components {
              * @default true
              */
             is_loaded: boolean;
+            /** Approx Ram Gb */
+            approx_ram_gb?: number | null;
+            /**
+             * Capability Source
+             * @default profile
+             * @enum {string}
+             */
+            capability_source: "api" | "profile";
             /**
              * Reasoning Ui Mode
              * @default toggle
@@ -1527,6 +1567,39 @@ export interface operations {
             cookie?: never;
         };
         requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoadedModelInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    load_provider_model_models_load_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadModelRequest"];
+            };
+        };
         responses: {
             /** @description Successful Response */
             200: {

@@ -199,6 +199,22 @@ def test_per_model_reasoning_slider_toggle_and_preserve_thinking(tmp_path) -> No
         == "xhigh"
     )
 
+    # K2-Horizon uses low..high only and clamps off -> low, xhigh -> high
+    k2_prof = ModelDialectRegistry.get_profile("IFM/k2-horizon-mova-36b-a4b")
+    assert k2_prof.reasoning_levels == ["low", "medium", "high"]
+    assert (
+        ModelDialectRegistry.resolve_reasoning_level(
+            "IFM/k2-horizon-mova-36b-a4b", ReasoningMode.FAST, "off"
+        )
+        == "low"
+    )
+    assert (
+        ModelDialectRegistry.resolve_reasoning_level(
+            "IFM/k2-horizon-mova-36b-a4b", ReasoningMode.THINK, "xhigh"
+        )
+        == "high"
+    )
+
     # Gemma 4 uses binary thinking toggle (`off`/`on`) + preserve_thinking
     gem_prof = ModelDialectRegistry.get_profile("google/gemma-4-26b-a4b-qat")
     assert gem_prof.reasoning_ui_mode == "toggle"

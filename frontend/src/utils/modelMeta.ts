@@ -30,7 +30,7 @@ const DIALECT_META: Record<string, DialectBadgeInfo> = {
     label: "k2-mova",
     ramHint: "~22.4 GB",
     reasoningUiMode: "slider",
-    reasoningLevels: ["off", "low", "medium", "high", "xhigh"],
+    reasoningLevels: ["low", "medium", "high"],
     defaultReasoningLevel: "low",
     supportsPreserveThinking: true,
   },
@@ -78,23 +78,47 @@ export function getDialectMeta(dialect: string | undefined): DialectBadgeInfo {
   return DIALECT_META[dialect ?? "generic_openai"] ?? DIALECT_META.generic_openai;
 }
 
+export function findMatchingModel(
+  models: LoadedModelInfo[],
+  modelId: string | undefined,
+): LoadedModelInfo | null {
+  if (!modelId) return null;
+  const exact = models.find((m) => m.model_id === modelId);
+  if (exact) return exact;
+  const low = modelId.toLowerCase();
+  return models.find((m) => m.model_id.toLowerCase() === low) ?? null;
+}
+
 export function getModelCapabilities(
   modelId: string | undefined,
   loadedInfo?: LoadedModelInfo | null,
-): DialectBadgeInfo & { dialect: string } {
+): DialectBadgeInfo & { dialect: string; capabilitySource: "api" | "profile" } {
   const dialect = loadedInfo?.dialect ?? detectDialectFromModelId(modelId);
   const fallback = getDialectMeta(dialect);
+  const apiLevels =
+    loadedInfo?.capability_source === "api" &&
+    Array.isArray(loadedInfo.reasoning_levels) &&
+    loadedInfo.reasoning_levels.length > 0
+      ? loadedInfo.reasoning_levels
+      : null;
+  const fromApi = Boolean(apiLevels && loadedInfo);
   return {
     dialect,
     label: fallback.label,
-    ramHint: fallback.ramHint,
-    reasoningUiMode: loadedInfo?.reasoning_ui_mode ?? fallback.reasoningUiMode,
-    reasoningLevels:
-      loadedInfo?.reasoning_levels && loadedInfo.reasoning_levels.length > 0
-        ? loadedInfo.reasoning_levels
-        : fallback.reasoningLevels,
+    ramHint:
+      typeof loadedInfo?.approx_ram_gb === "number" && loadedInfo.approx_ram_gb > 0
+        ? `~${loadedInfo.approx_ram_gb} GB`
+        : fallback.ramHint,
+    capabilitySource: fromApi ? "api" : "profile",
+    reasoningUiMode:
+      fromApi && loadedInfo?.reasoning_ui_mode
+        ? loadedInfo.reasoning_ui_mode
+        : fallback.reasoningUiMode,
+    reasoningLevels: apiLevels ?? fallback.reasoningLevels,
     defaultReasoningLevel:
-      loadedInfo?.default_reasoning_level || fallback.defaultReasoningLevel,
+      fromApi && loadedInfo?.default_reasoning_level
+        ? loadedInfo.default_reasoning_level
+        : fallback.defaultReasoningLevel,
     supportsPreserveThinking:
       loadedInfo?.supports_preserve_thinking ?? fallback.supportsPreserveThinking,
   };
@@ -114,11 +138,13 @@ export function resolveEffectiveReasoningLevel(
     return levels.includes(defaultLevel) ? defaultLevel : levels[0];
   }
   if (levels.includes(clean)) return clean;
-  if (clean === "off" || clean === "none") return levels[0];
+  if (clean === "off" || clean === "none") {
+    return levels.includes("off") ? "off" : levels[0];
+  }
   if (clean === "on") {
     return levels.includes("high") ? "high" : levels[levels.length - 1];
   }
-  if (clean === "max" && !levels.includes("max")) {
+  if (clean === "xhigh" || clean === "max") {
     return levels.includes("xhigh") ? "xhigh" : levels[levels.length - 1];
   }
   if (levels.includes("on")) return "on";

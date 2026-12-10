@@ -28,7 +28,11 @@ import {
   type WorklogResponse,
   pickWorkspaceViaDesktopDialog,
 } from "./api/client";
-import { getModelCapabilities, resolveEffectiveReasoningLevel } from "./utils/modelMeta";
+import {
+  findMatchingModel,
+  getModelCapabilities,
+  resolveEffectiveReasoningLevel,
+} from "./utils/modelMeta";
 import { Composer } from "./components/Composer";
 import { ContextDrawer, type DrawerTab } from "./components/ContextDrawer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -288,6 +292,7 @@ export function App() {
   const [provider, setProvider] = useState<ProviderType>("lmstudio");
   const [models, setModels] = useState<LoadedModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
   const [activeModelId, setActiveModelId] = useState<string>("");
   const [draftReasoningLevel, setDraftReasoningLevel] = useState<string>("");
   const [draftPreserveThinking, setDraftPreserveThinking] = useState<boolean>(false);
@@ -343,7 +348,7 @@ export function App() {
   }, [snapshots]);
 
   const activeModelMeta = useMemo(
-    () => models.find((m) => m.model_id === activeModelId) ?? null,
+    () => findMatchingModel(models, activeModelId),
     [models, activeModelId],
   );
 
@@ -403,8 +408,14 @@ export function App() {
         setModelsError(null);
         const list = await c.listModels(targetProvider);
         setModels(list);
-        if (list.length > 0 && !list.some((m) => m.model_id === activeModelId)) {
-          setActiveModelId(list[0].model_id);
+        const matched = activeModelId ? findMatchingModel(list, activeModelId) : null;
+        if (matched) {
+          if (matched.model_id !== activeModelId) {
+            setActiveModelId(matched.model_id);
+          }
+        } else if (list.length > 0) {
+          const loadedFirst = list.find((m) => m.is_loaded) ?? list[0];
+          setActiveModelId(loadedFirst.model_id);
         }
       } catch (err) {
         setModels([]);
@@ -1276,6 +1287,24 @@ export function App() {
         }}
         onRefreshModels={() => {
           if (client) void refreshModels(client, provider);
+        }}
+        loadingModelId={loadingModelId}
+        onLoadModel={async (targetModelId) => {
+          if (!client) return;
+          setLoadingModelId(targetModelId);
+          setBannerError(null);
+          try {
+            const list = await client.loadModel(provider, targetModelId, 24576);
+            setModels(list);
+            const matched = findMatchingModel(list, targetModelId);
+            if (matched) {
+              setActiveModelId(matched.model_id);
+            }
+          } catch (err) {
+            setBannerError(err instanceof Error ? err.message : String(err));
+          } finally {
+            setLoadingModelId(null);
+          }
         }}
         sessions={sessions}
         activeSessionId={activeSession?.id ?? null}

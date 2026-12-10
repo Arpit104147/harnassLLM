@@ -336,4 +336,63 @@ describe("Sidebar workspace picker and Composer starter draft", () => {
     const box = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
     expect(box.value).toBe("Run pytest cleanly");
   });
+
+  it("hides Preset duplicates when engine is connected and renders Load control for On-Disk K2", () => {
+    const onLoadModel = vi.fn().mockResolvedValue(undefined);
+    render(
+      <Sidebar
+        workspaceRoot="/tmp/proj-one"
+        onChangeWorkspace={vi.fn()}
+        onPickFolderDesktop={vi.fn()}
+        provider="lmstudio"
+        onChangeProvider={vi.fn()}
+        models={[
+          {
+            model_id: "unsloth/inkling-2-mini",
+            provider: "lmstudio",
+            is_loaded: true,
+            dialect: "inkling_loop",
+            context_length: 24576,
+            capability_source: "profile",
+            reasoning_ui_mode: "slider",
+            reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+            default_reasoning_level: "low",
+            supports_preserve_thinking: true,
+          },
+          {
+            model_id: "ifm/k2-horizon-mova-36b-a4b",
+            provider: "lmstudio",
+            is_loaded: false,
+            dialect: "k2_horizon",
+            approx_ram_gb: 22.4,
+            capability_source: "api",
+            reasoning_ui_mode: "slider",
+            reasoning_levels: ["low", "medium", "high"],
+            default_reasoning_level: "low",
+            supports_preserve_thinking: true,
+          },
+        ]}
+        modelsError={null}
+        activeModelId="IFM/k2-horizon-mova-36b-a4b"
+        onSelectModel={vi.fn()}
+        onRefreshModels={vi.fn()}
+        onLoadModel={onLoadModel}
+        sessions={[]}
+        activeSessionId={null}
+        onSelectSession={vi.fn()}
+        onNewSession={vi.fn()}
+        onOpenSkills={vi.fn()}
+        onOpenSettings={vi.fn()}
+        theme="dark"
+        onToggleTheme={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/○ On-Disk/i)).toBeInTheDocument();
+    expect(screen.getByText(/Effort: low\.\.high · API/i)).toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /◇/ })).not.toBeInTheDocument();
+    const loadBtn = screen.getByRole("button", { name: /Load in LM Studio/i });
+    fireEvent.click(loadBtn);
+    expect(onLoadModel).toHaveBeenCalledWith("ifm/k2-horizon-mova-36b-a4b");
+  });
 });

@@ -203,6 +203,17 @@ export class HarnassClient {
     );
   }
 
+  loadModel(provider: ProviderType, modelId: string, contextLength = 24576) {
+    return this.req<LoadedModelInfo[]>("/models/load", {
+      method: "POST",
+      body: JSON.stringify({
+        provider,
+        model_id: modelId,
+        context_length: contextLength,
+      }),
+    });
+  }
+
   preflight(provider: ProviderType, modelId: string) {
     return this.req<PreflightReport>("/preflight", {
       method: "POST",

@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 import type { LoadedModelInfo, ProviderType, SessionInfo } from "../api/client";
 import {
+  findMatchingModel,
   formatContextLen,
   getModelCapabilities,
   isIgpuCtxWarning,
@@ -28,6 +29,8 @@ interface SidebarProps {
   activeModelId: string;
   onSelectModel: (modelId: string) => void;
   onRefreshModels: () => void;
+  onLoadModel?: (modelId: string) => Promise<void>;
+  loadingModelId?: string | null;
   sessions: SessionInfo[];
   activeSessionId: string | null;
   onSelectSession: (s: SessionInfo) => void;
@@ -49,6 +52,8 @@ export function Sidebar({
   activeModelId,
   onSelectModel,
   onRefreshModels,
+  onLoadModel,
+  loadingModelId = null,
   sessions,
   activeSessionId,
   onSelectSession,
@@ -81,16 +86,20 @@ export function Sidebar({
     );
   }, [sessions, search]);
 
-  const selectedModelInfo = models.find((m) => m.model_id === activeModelId) ?? null;
+  const selectedModelInfo = findMatchingModel(models, activeModelId);
   const caps = getModelCapabilities(activeModelId, selectedModelInfo);
   const ctxDanger = isIgpuCtxWarning(selectedModelInfo?.context_length);
 
   const modelOptions = useMemo(() => {
-    const ids = new Set(models.map((m) => m.model_id));
-    if (activeModelId) ids.add(activeModelId);
-    for (const rec of RECOMMENDED_LOCAL_MODELS) {
-      ids.add(rec);
+    if (models.length > 0) {
+      const ids = new Set(models.map((m) => m.model_id));
+      if (activeModelId && !findMatchingModel(models, activeModelId)) {
+        ids.add(activeModelId);
+      }
+      return Array.from(ids);
     }
+    const ids = new Set<string>(RECOMMENDED_LOCAL_MODELS);
+    if (activeModelId) ids.add(activeModelId);
     return Array.from(ids);
   }, [models, activeModelId]);
 
@@ -212,18 +221,15 @@ export function Sidebar({
 
         <select
           className="input-line mono"
-          style={{ fontSize: 12 }}
+          style={{ fontSize: 11.5 }}
           value={activeModelId}
+          title={activeModelId}
           onChange={(e) => onSelectModel(e.target.value)}
           aria-label="Active model selector"
         >
           {modelOptions.map((id) => {
-            const found = models.find((m) => m.model_id === id);
-            const tag = found
-              ? found.is_loaded
-                ? "[Loaded]"
-                : "[On-Disk]"
-              : "[Preset]";
+            const found = findMatchingModel(models, id);
+            const tag = found ? (found.is_loaded ? "●" : "○") : "◇";
             const suffix = found?.context_length
               ? ` (${formatContextLen(found.context_length)})`
               : "";
@@ -238,14 +244,14 @@ export function Sidebar({
 
         <div className="model-meta-row">
           <span
-            className={`pill ${selectedModelInfo ? (selectedModelInfo.is_loaded ? "ok" : "") : ""}`}
+            className={`pill ${selectedModelInfo ? (selectedModelInfo.is_loaded ? "ok" : "warn") : ""}`}
             title="Model runtime load status in active provider"
           >
             {selectedModelInfo
               ? selectedModelInfo.is_loaded
                 ? "● Loaded"
                 : "○ On-Disk"
-              : "○ Preset"}
+              : "◇ Preset"}
           </span>
           <span className="pill">{caps.label}</span>
           <span className="pill">{caps.ramHint}</span>
@@ -255,12 +261,38 @@ export function Sidebar({
               {ctxDanger ? " · iGPU >32k!" : ""}
             </span>
           )}
-          <span className="pill mono" title="Chat template reasoning control">
+          <span
+            className="pill mono"
+            title={
+              caps.capabilitySource === "api"
+                ? "Reasoning modes returned live from engine /api/v1/models"
+                : "Predefined dialect profile (engine API did not advertise reasoning capabilities)"
+            }
+          >
             {caps.reasoningUiMode === "slider"
               ? `Effort: ${caps.reasoningLevels[0]}..${caps.reasoningLevels[caps.reasoningLevels.length - 1]}`
-              : "Thinking btn"}
+              : "Thinking btn"}{" "}
+            · {caps.capabilitySource === "api" ? "API" : "Profile"}
           </span>
         </div>
+
+        {selectedModelInfo &&
+          !selectedModelInfo.is_loaded &&
+          provider === "lmstudio" &&
+          onLoadModel && (
+            <button
+              type="button"
+              className="icon-btn primary"
+              style={{ width: "100%" }}
+              disabled={loadingModelId === selectedModelInfo.model_id}
+              onClick={() => void onLoadModel(selectedModelInfo.model_id)}
+              title="Load this downloaded model into LM Studio at safe 24k iGPU context with Flash Attention"
+            >
+              {loadingModelId === selectedModelInfo.model_id
+                ? "Loading into LM Studio..."
+                : "Load in LM Studio (24k ctx)"}
+            </button>
+          )}
 
         {modelsError && (
           <div style={{ fontSize: 11.5, color: "var(--warn)" }}>

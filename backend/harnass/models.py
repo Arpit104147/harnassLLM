@@ -62,6 +62,8 @@ class LoadedModelInfo(BaseModel):
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
     igpu_warning: str | None = None
     is_loaded: bool = True
+    approx_ram_gb: float | None = None
+    capability_source: Literal["api", "profile"] = "profile"
     reasoning_ui_mode: Literal["slider", "toggle"] = "toggle"
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
     default_reasoning_level: str = "off"

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from typing import Any, Literal
 
 import httpx
 
@@ -57,6 +58,41 @@ class LMStudioAdapter(BaseProviderAdapter):
         """Discover models from `/api/v1/models` with `/api/v0/models` and `/v1/models` fallbacks."""
         headers = self._headers()
 
+        def _parse_v1_meta(
+            item: dict[str, Any],
+        ) -> tuple[
+            float | None,
+            list[str],
+            str,
+            Literal["slider", "toggle"],
+            Literal["api", "profile"],
+        ]:
+            quant = item.get("quantization") or {}
+            size_bytes = quant.get("size_bytes") if isinstance(quant, dict) else None
+            ram_gb = (
+                round(float(size_bytes) / (1024**3), 1)
+                if isinstance(size_bytes, (int, float)) and size_bytes > 0
+                else None
+            )
+            caps = item.get("capabilities")
+            if isinstance(caps, dict):
+                r_cfg = caps.get("reasoning")
+                if isinstance(r_cfg, dict):
+                    opts = [
+                        str(o).strip().lower()
+                        for o in (r_cfg.get("allowed_options") or [])
+                        if str(o).strip()
+                    ]
+                    if opts:
+                        default_opt = str(r_cfg.get("default") or opts[0]).strip().lower()
+                        if default_opt not in opts:
+                            default_opt = opts[0]
+                        ui_mode: Literal["slider", "toggle"] = (
+                            "slider" if len(opts) > 2 else "toggle"
+                        )
+                        return ram_gb, opts, default_opt, ui_mode, "api"
+            return ram_gb, [], "", "toggle", "profile"
+
         # 1. LM Studio v1 REST API (0.4.0+)
         try:
             resp = await self._client.get(f"{self.base_url}/api/v1/models", headers=headers)
@@ -69,6 +105,7 @@ class LMStudioAdapter(BaseProviderAdapter):
                     key = item.get("key") or item.get("id", "")
                     max_ctx = item.get("max_context_length")
                     loaded = item.get("loaded_instances") or []
+                    ram_gb, r_levels, r_def, ui_mode, cap_src = _parse_v1_meta(item)
                     if loaded:
                         for inst in loaded:
                             inst_id = inst.get("id") or key
@@ -83,6 +120,11 @@ class LMStudioAdapter(BaseProviderAdapter):
                                     dialect=ModelDialectRegistry.detect(inst_id or key),
                                     igpu_warning=self._make_warning(ctx_len),
                                     is_loaded=True,
+                                    approx_ram_gb=ram_gb,
+                                    capability_source=cap_src,
+                                    reasoning_ui_mode=ui_mode,
+                                    reasoning_levels=r_levels or ["off", "on"],
+                                    default_reasoning_level=r_def or "off",
                                 )
                             )
                     elif key:
@@ -94,6 +136,11 @@ class LMStudioAdapter(BaseProviderAdapter):
                                 max_context_length=max_ctx,
                                 dialect=ModelDialectRegistry.detect(key),
                                 is_loaded=False,
+                                approx_ram_gb=ram_gb,
+                                capability_source=cap_src,
+                                reasoning_ui_mode=ui_mode,
+                                reasoning_levels=r_levels or ["off", "on"],
+                                default_reasoning_level=r_def or "off",
                             )
                         )
                 return models
@@ -146,6 +193,33 @@ class LMStudioAdapter(BaseProviderAdapter):
         except httpx.HTTPError as exc:
             raise ProviderError(
                 f"Failed to query LM Studio models at {self.base_url}: {exc}"
+            ) from exc
+
+    async def load_model(
+        self, model_id: str, context_length: int | None = None
+    ) -> dict[str, Any]:
+        """Load an on-disk model into LM Studio via POST `/api/v1/models/load`."""
+        payload: dict[str, Any] = {
+            "model": model_id,
+            "context_length": context_length or 24_576,
+            "flash_attention": True,
+            "echo_load_config": True,
+        }
+        try:
+            resp = await self._client.post(
+                f"{self.base_url}/api/v1/models/load",
+                headers=self._headers(),
+                json=payload,
+            )
+            if resp.status_code >= 400:
+                raise ProviderError(
+                    f"LM Studio failed to load `{model_id}` (HTTP {resp.status_code}): {resp.text[:300]}"
+                )
+            data = resp.json()
+            return data if isinstance(data, dict) else {"status": "loaded"}
+        except httpx.HTTPError as exc:
+            raise ProviderError(
+                f"Failed to load `{model_id}` at {self.base_url}: {exc}"
             ) from exc
 
     async def health_check(self) -> bool:

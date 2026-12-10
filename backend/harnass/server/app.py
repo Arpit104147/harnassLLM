@@ -135,6 +135,14 @@ class PreflightRequest(BaseModel):
     model_id: str
 
 
+class LoadModelRequest(BaseModel):
+    """Payload to load an on-disk model into LM Studio with safe iGPU context."""
+
+    provider: ProviderType = ProviderType.LM_STUDIO
+    model_id: str
+    context_length: int | None = 24_576
+
+
 class PermissionResolveRequest(BaseModel):
     """User resolution for a pending permission request."""
 
@@ -405,6 +413,8 @@ def create_app(
         allow_origins=[
             "http://localhost:5173",
             "http://127.0.0.1:5173",
+            "http://localhost:15173",
+            "http://127.0.0.1:15173",
             "tauri://localhost",
             "http://tauri.localhost",
             "https://tauri.localhost",
@@ -597,9 +607,29 @@ def create_app(
         adapter = get_adapter(provider)
         try:
             raw_models = await adapter.list_models()
-            return [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
+            enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
+            enriched.sort(key=lambda m: (not m.is_loaded, m.model_id.lower()))
+            return enriched
         except ProviderError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+    @app.post("/models/load", response_model=list[LoadedModelInfo])
+    async def load_provider_model(body: LoadModelRequest) -> list[LoadedModelInfo]:
+        adapter = get_adapter(body.provider)
+        load_fn = getattr(adapter, "load_model", None)
+        if not callable(load_fn):
+            raise HTTPException(
+                status_code=400,
+                detail=f"{body.provider.value} does not support programmatic loading; load `{body.model_id}` inside its server UI.",
+            )
+        try:
+            await load_fn(body.model_id, context_length=body.context_length)
+            raw_models = await adapter.list_models()
+            enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
+            enriched.sort(key=lambda m: (not m.is_loaded, m.model_id.lower()))
+            return enriched
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
 
     @app.post("/preflight", response_model=PreflightReport)
     async def run_preflight(body: PreflightRequest) -> PreflightReport:

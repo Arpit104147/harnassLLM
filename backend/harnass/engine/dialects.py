@@ -56,10 +56,10 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         approx_ram_gb=22.4,
         supports_reasoning_effort=True,
         reasoning_ui_mode="slider",
-        reasoning_levels=["off", "low", "medium", "high", "xhigh"],
+        reasoning_levels=["low", "medium", "high"],
         default_reasoning_level="low",
         supports_preserve_thinking=True,
-        igpu_note="Heavy agentic escalation (~22.4 GB); supports reasoning_effort up to xhigh + preserve_thinking.",
+        igpu_note="Heavy agentic escalation (~22.4 GB); official template supports low/medium/high effort + preserve_thinking.",
     ),
     ModelDialect.GEMMA4: ModelProfile(
         dialect=ModelDialect.GEMMA4,
@@ -116,14 +116,33 @@ class ModelDialectRegistry:
 
     @classmethod
     def enrich_loaded_model(cls, info: LoadedModelInfo) -> LoadedModelInfo:
-        """Attach chat-template reasoning capabilities from ModelDialectRegistry."""
-        profile = cls.get_profile(info.dialect if info.dialect != ModelDialect.GENERIC_OPENAI else info.model_id)
+        """Attach chat-template reasoning capabilities, preserving API-provided levels."""
+        profile = cls.get_profile(
+            info.dialect if info.dialect != ModelDialect.GENERIC_OPENAI else info.model_id
+        )
+        from_api = info.capability_source == "api" and len(info.reasoning_levels) > 0
         return info.model_copy(
             update={
                 "dialect": profile.dialect,
-                "reasoning_ui_mode": profile.reasoning_ui_mode,
-                "reasoning_levels": list(profile.reasoning_levels),
-                "default_reasoning_level": profile.default_reasoning_level,
+                "approx_ram_gb": (
+                    info.approx_ram_gb
+                    if info.approx_ram_gb is not None
+                    else profile.approx_ram_gb
+                ),
+                "capability_source": "api" if from_api else "profile",
+                "reasoning_ui_mode": (
+                    info.reasoning_ui_mode if from_api else profile.reasoning_ui_mode
+                ),
+                "reasoning_levels": (
+                    list(info.reasoning_levels)
+                    if from_api
+                    else list(profile.reasoning_levels)
+                ),
+                "default_reasoning_level": (
+                    info.default_reasoning_level
+                    if from_api and info.default_reasoning_level
+                    else profile.default_reasoning_level
+                ),
                 "supports_preserve_thinking": profile.supports_preserve_thinking,
             }
         )
@@ -147,12 +166,12 @@ class ModelDialectRegistry:
         if raw in levels:
             return raw
 
-        # Cross-dialect normalization when switching models (e.g. max -> xhigh, on -> high)
+        # Cross-dialect normalization when switching models (e.g. off -> low, max -> xhigh/high, on -> high)
         if raw in ("off", "none"):
-            return "off"
+            return "off" if "off" in levels else levels[0]
         if raw == "on":
             return "on" if "on" in levels else ("high" if "high" in levels else levels[-1])
-        if raw == "max" and "max" not in levels:
+        if raw in ("xhigh", "max") and raw not in levels:
             return "xhigh" if "xhigh" in levels else levels[-1]
         if raw in ("low", "medium", "high", "xhigh", "max") and "on" in levels:
             return "on"
