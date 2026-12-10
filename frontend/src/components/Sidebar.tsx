@@ -1,0 +1,273 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  BookOpen,
+  FolderOpen,
+  Moon,
+  Plus,
+  RefreshCw,
+  Settings,
+  Sun,
+} from "lucide-react";
+import type { LoadedModelInfo, ProviderType, SessionInfo } from "../api/client";
+import {
+  formatContextLen,
+  getDialectMeta,
+  isIgpuCtxWarning,
+  RECOMMENDED_LOCAL_MODELS,
+} from "../utils/modelMeta";
+
+interface SidebarProps {
+  workspaceRoot: string;
+  onChangeWorkspace: (ws: string) => void;
+  onPickFolderDesktop: () => void;
+  provider: ProviderType;
+  onChangeProvider: (p: ProviderType) => void;
+  models: LoadedModelInfo[];
+  modelsError: string | null;
+  activeModelId: string;
+  onSelectModel: (modelId: string) => void;
+  onRefreshModels: () => void;
+  sessions: SessionInfo[];
+  activeSessionId: string | null;
+  onSelectSession: (s: SessionInfo) => void;
+  onNewSession: () => void;
+  onOpenSkills: () => void;
+  onOpenSettings: () => void;
+  theme: "light" | "dark";
+  onToggleTheme: () => void;
+}
+
+export function Sidebar({
+  workspaceRoot,
+  onChangeWorkspace,
+  onPickFolderDesktop,
+  provider,
+  onChangeProvider,
+  models,
+  modelsError,
+  activeModelId,
+  onSelectModel,
+  onRefreshModels,
+  sessions,
+  activeSessionId,
+  onSelectSession,
+  onNewSession,
+  onOpenSkills,
+  onOpenSettings,
+  theme,
+  onToggleTheme,
+}: SidebarProps) {
+  const [search, setSearch] = useState("");
+  const [wsDraft, setWsDraft] = useState(workspaceRoot);
+
+  useEffect(() => {
+    setWsDraft(workspaceRoot);
+  }, [workspaceRoot]);
+
+  const filteredSessions = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return sessions;
+    return sessions.filter(
+      (s) =>
+        s.title.toLowerCase().includes(q) ||
+        s.active_model_id.toLowerCase().includes(q) ||
+        s.workspace_root.toLowerCase().includes(q),
+    );
+  }, [sessions, search]);
+
+  const selectedModelInfo = models.find((m) => m.model_id === activeModelId);
+  const dialectInfo = getDialectMeta(selectedModelInfo?.dialect);
+  const ctxDanger = isIgpuCtxWarning(selectedModelInfo?.context_length);
+
+  const modelOptions = useMemo(() => {
+    const ids = new Set(models.map((m) => m.model_id));
+    if (activeModelId) ids.add(activeModelId);
+    for (const rec of RECOMMENDED_LOCAL_MODELS) {
+      ids.add(rec);
+    }
+    return Array.from(ids);
+  }, [models, activeModelId]);
+
+  return (
+    <aside className="sidebar" aria-label="Workspace and Sessions Sidebar">
+      <div className="sidebar-head">
+        <div className="brand-mark">
+          <span className="brand-dot" />
+          <span>harnassLLM</span>
+        </div>
+        <button
+          type="button"
+          className="icon-btn primary"
+          onClick={onNewSession}
+          title="New session"
+        >
+          <Plus size={14} />
+          New
+        </button>
+      </div>
+
+      {/* Workspace Picker */}
+      <div className="sidebar-section">
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span className="section-label">Workspace</span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onPickFolderDesktop}
+            title="Choose folder"
+          >
+            <FolderOpen size={12} />
+            Open
+          </button>
+        </div>
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            onChangeWorkspace(wsDraft.trim() || workspaceRoot);
+          }}
+          style={{ display: "flex", gap: 4 }}
+        >
+          <input
+            type="text"
+            className="input-line mono"
+            style={{ fontSize: 11.5 }}
+            value={wsDraft}
+            onChange={(e) => setWsDraft(e.target.value)}
+            aria-label="Workspace path"
+          />
+        </form>
+      </div>
+
+      {/* Provider & 5-Model Switcher */}
+      <div className="sidebar-section">
+        <div
+          style={{
+            display: "flex",
+            justifyContent: "space-between",
+            alignItems: "center",
+          }}
+        >
+          <span className="section-label">Provider & Local MoE</span>
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onRefreshModels}
+            title="Refresh loaded models"
+          >
+            <RefreshCw size={12} />
+          </button>
+        </div>
+
+        <select
+          className="input-line"
+          value={provider}
+          onChange={(e) => onChangeProvider(e.target.value as ProviderType)}
+          aria-label="Inference provider"
+        >
+          <option value="lmstudio">LM Studio (localhost:1234)</option>
+          <option value="unsloth">Unsloth Studio (localhost:8000)</option>
+          <option value="openai_compat">OpenAI-Compatible Local</option>
+        </select>
+
+        <select
+          className="input-line mono"
+          style={{ fontSize: 12 }}
+          value={activeModelId}
+          onChange={(e) => onSelectModel(e.target.value)}
+          aria-label="Active model selector"
+        >
+          {modelOptions.map((id) => {
+            const found = models.find((m) => m.model_id === id);
+            const suffix = found
+              ? ` (${formatContextLen(found.context_length)})`
+              : "";
+            return (
+              <option key={id} value={id}>
+                {id}
+                {suffix}
+              </option>
+            );
+          })}
+        </select>
+
+        <div className="model-meta-row">
+          <span className="pill">{dialectInfo.label}</span>
+          <span className="pill">{dialectInfo.ramHint}</span>
+          {selectedModelInfo?.context_length && (
+            <span className={`pill ${ctxDanger ? "warn" : "ok"}`}>
+              {formatContextLen(selectedModelInfo.context_length)}
+              {ctxDanger ? " · iGPU >32k!" : ""}
+            </span>
+          )}
+        </div>
+
+        {modelsError && (
+          <div style={{ fontSize: 11.5, color: "var(--warn)" }}>
+            Engine offline: start LM Studio or Unsloth Studio server ({modelsError}).
+          </div>
+        )}
+      </div>
+
+      {/* Searchable Sessions */}
+      <div className="sidebar-section" style={{ borderBottom: "none", paddingBottom: 4 }}>
+        <span className="section-label">Sessions</span>
+        <input
+          type="text"
+          className="input-line"
+          placeholder="Search sessions..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          aria-label="Search sessions"
+        />
+      </div>
+
+      <div className="session-list">
+        {filteredSessions.length === 0 ? (
+          <div style={{ padding: 10, fontSize: 12, color: "var(--text-muted)" }}>
+            No sessions yet.
+          </div>
+        ) : (
+          filteredSessions.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              className={`session-row ${s.id === activeSessionId ? "active" : ""}`}
+              onClick={() => onSelectSession(s)}
+            >
+              <span className="session-title">{s.title || "Untitled"}</span>
+              <span className="session-sub mono">
+                {s.active_model_id.split("/").pop()}
+              </span>
+            </button>
+          ))
+        )}
+      </div>
+
+      <div className="sidebar-foot">
+        <button type="button" className="icon-btn" onClick={onOpenSkills}>
+          <BookOpen size={13} />
+          Skills
+        </button>
+        <button type="button" className="icon-btn" onClick={onOpenSettings}>
+          <Settings size={13} />
+          Settings
+        </button>
+        <button
+          type="button"
+          className="icon-btn"
+          onClick={onToggleTheme}
+          title={`Switch to ${theme === "light" ? "dark" : "light"} theme`}
+          aria-label="Toggle theme"
+        >
+          {theme === "light" ? <Moon size={13} /> : <Sun size={13} />}
+        </button>
+      </div>
+    </aside>
+  );
+}
