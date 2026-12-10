@@ -1,0 +1,132 @@
+import { expect, test } from "@playwright/test";
+
+test.describe("harnassLLM Desktop App E2E Gate", () => {
+  test("streaming chat, Esc abort, interactive diff approval, snapshot restore, drawers, modals, and zero errors", async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = [];
+    const pageErrors: string[] = [];
+
+    page.on("console", (msg) => {
+      if (msg.type() === "error") {
+        consoleErrors.push(msg.text());
+      }
+    });
+    page.on("pageerror", (err) => {
+      pageErrors.push(err.message);
+    });
+
+    await page.goto("/");
+
+    // 1. Sidebar, loaded model metadata & @file autocomplete work out of the box
+    const composer = page.getByPlaceholder(/Message local model/i);
+    await expect(composer).toBeVisible();
+    await expect(
+      page.locator("select").filter({ hasText: "google/gemma-4-26b-a4b-qat" }).first(),
+    ).toBeVisible();
+
+    await composer.fill("@app");
+    await expect(page.getByRole("button", { name: /@src\/app\.py/i })).toBeVisible();
+    await page.getByRole("button", { name: /@src\/app\.py/i }).click();
+    await expect(composer).toHaveValue(/@src\/app\.py/);
+
+    // 2. Normal streaming chat with ThoughtAccordion + MarkdownCanvas + Telemetry update
+    await composer.fill("hello workspace");
+    await composer.press("Enter");
+    await expect(page.getByText("Summary")).toBeVisible();
+    await expect(page.getByText(/print\('harnassLLM'\)/)).toBeVisible();
+    await expect(page.getByText(/Thought for/i)).toBeVisible();
+
+    // 3. Esc abort mid-stream restores IDLE/ABORTED composer cleanly
+    await composer.fill("slow stream test");
+    await composer.press("Enter");
+    await expect(page.getByRole("button", { name: /^Stop$/ })).toBeVisible();
+    await expect(page.getByText(/chunk0/)).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(page.getByText(/Aborted by user/i)).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
+
+    // 4. Interactive Permission Gate + Diff Preview + Allow Once + Snapshot Restore
+    await composer.fill("edit app");
+    await composer.press("Enter");
+    const permDialog = page.getByRole("dialog", { name: "Permission Required" });
+    await expect(permDialog).toBeVisible();
+    await expect(permDialog.getByText("+VERSION = 2")).toBeVisible();
+    await expect(permDialog.getByText("-VERSION = 1")).toBeVisible();
+    await permDialog.getByRole("button", { name: "Allow Once" }).click();
+
+    await expect(page.getByText(/Updated/i)).toBeVisible();
+    const restoreBtn = page.getByRole("button", { name: /Restore Snapshot/i }).first();
+    await expect(restoreBtn).toBeVisible();
+    await restoreBtn.click();
+    await expect(page.getByText(/Restored snapshot step_/i)).toBeVisible();
+
+    // 5. Model switcher emits KV warm handoff divider pill
+    const modelSelect = page
+      .locator(".sidebar select")
+      .filter({ hasText: "unsloth/inkling-2-mini" });
+    await modelSelect.selectOption("unsloth/inkling-2-mini");
+    await expect(
+      page.getByText(/Model switched: .*unsloth\/inkling-2-mini/i),
+    ).toBeVisible();
+
+    // 6. Topbar Checkpoint + 5-tab Inspector Drawer (Tokens, Worklog, Graph, Archives, Terminal)
+    await page.getByRole("button", { name: /Checkpoint/i }).first().click();
+    await expect(page.getByText(/Checkpoint archived/i)).toBeVisible();
+
+    await page.getByRole("button", { name: "Toggle Inspector" }).click();
+    await expect(page.getByLabel("Context and Telemetry Drawer")).toBeVisible();
+
+    // Tokens tab
+    await expect(page.getByText(/Hot Estimate:/i)).toBeVisible();
+
+    // Worklog tab
+    await page.getByRole("tab", { name: "Worklog" }).click();
+    await expect(page.getByText("HANDOFF.md", { exact: true })).toBeVisible();
+    await expect(page.getByText("WORKLOG.md", { exact: true })).toBeVisible();
+
+    // Graph tab
+    const drawer = page.getByLabel("Context and Telemetry Drawer");
+    await page.getByRole("tab", { name: "Graph" }).click();
+    await drawer.getByRole("button", { name: /Refresh AST/i }).click();
+    await expect(drawer.getByText(/\d+\s+nodes/i)).toBeVisible();
+
+    // Archives tab
+    await page.getByRole("tab", { name: "Archives" }).click();
+    await expect(drawer.getByText("Archived Chunks (FTS5)")).toBeVisible();
+    const chunkBtn = drawer.getByRole("button", { name: /task_001_/i }).first();
+    await expect(chunkBtn).toBeVisible();
+    await chunkBtn.click();
+    await expect(drawer.getByText(/hello workspace/i)).toBeVisible();
+
+    // Terminal tab (PTY drawer command execution)
+    await page.getByRole("tab", { name: "Terminal" }).click();
+    const termInput = drawer.getByPlaceholder(/Run workspace cmd/i);
+    await expect(termInput).toBeVisible();
+    await termInput.fill("ls");
+    await drawer.getByRole("button", { name: /^Run$/ }).click();
+    await expect(drawer.getByRole("button", { name: /^Run$/ })).toBeEnabled();
+
+    // 7. Ctrl+K Command Palette
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog", { name: "Command Palette" })).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    // 8. Skills Modal & Settings Modal (with iGPU preflight)
+    await page.getByRole("button", { name: /^Skills$/i }).click();
+    await expect(
+      page.getByRole("dialog", { name: "Markdown Skills Editor" }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.getByRole("button", { name: /^Settings$/i }).click();
+    const settingsDlg = page.getByRole("dialog", { name: "Settings" });
+    await expect(settingsDlg).toBeVisible();
+    await settingsDlg.getByRole("button", { name: /Run iGPU Preflight/i }).click();
+    await expect(settingsDlg.getByText(/Loaded ctx:/i)).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    expect(consoleErrors, `Unexpected console.error: ${consoleErrors.join(" | ")}`).toEqual([]);
+    expect(pageErrors, `Unexpected uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
+  });
+});

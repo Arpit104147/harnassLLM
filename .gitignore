@@ -16,10 +16,14 @@ build/
 .harness/*.db-*
 graphify-out/
 
-# Node / Tauri (Phase 5)
+# Node / Tauri / Tests (Phase 5)
 node_modules/
 frontend/dist/
 frontend/src-tauri/target/
+playwright-report/
+test-results/
+frontend/playwright-report/
+frontend/test-results/
 
 # Environment
 .env

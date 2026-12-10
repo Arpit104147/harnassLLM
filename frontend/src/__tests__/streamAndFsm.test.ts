@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import { parseSseBuffer } from "../api/client";
+import {
+  canSubmitPrompt,
+  chatFsmReducer,
+  initialChatFsmState,
+  isTurnActive,
+} from "../state/chatFsm";
+import {
+  classifyDiffLines,
+  isNearScrollBottom,
+  parseMarkdownBlocks,
+} from "../utils/streamBlocks";
+
+describe("parseSseBuffer", () => {
+  it("parses chunked SSE frames split across reads", () => {
+    const chunk1 = 'event: content_delta\ndata: {"delta":"Hel';
+    const r1 = parseSseBuffer(chunk1);
+    expect(r1.events).toHaveLength(0);
+    expect(r1.rest).toBe(chunk1);
+
+    const chunk2 = 'lo"}\n\nevent: done\ndata: {"stop_reason":"end_turn"}\n\n';
+    const r2 = parseSseBuffer(r1.rest + chunk2);
+    expect(r2.rest).toBe("");
+    expect(r2.events).toHaveLength(2);
+    expect(r2.events[0]).toEqual({
+      type: "content_delta",
+      data: { delta: "Hello" },
+    });
+    expect(r2.events[1]).toEqual({
+      type: "done",
+      data: { stop_reason: "end_turn" },
+    });
+  });
+
+  it("supports CRLF framing delimiters", () => {
+    const raw = 'event: thinking_delta\r\ndata: {"delta":"plan"}\r\n\r\n';
+    const res = parseSseBuffer(raw);
+    expect(res.rest).toBe("");
+    expect(res.events).toEqual([
+      { type: "thinking_delta", data: { delta: "plan" } },
+    ]);
+  });
+});
+
+describe("streamBlocks utilities", () => {
+  it("splits markdown blocks including open code fences mid-stream", () => {
+    const blocks = parseMarkdownBlocks(
+      "# Summary\n\nParagraph text.\n\n- item one\n- item two\n\n```python\ndef hi():",
+    );
+    expect(blocks.map((b) => b.kind)).toEqual([
+      "heading",
+      "paragraph",
+      "list",
+      "code",
+    ]);
+    expect(blocks[0].level).toBe(1);
+    expect(blocks[3].lang).toBe("python");
+    expect(blocks[3].content).toBe("def hi():");
+  });
+
+  it("classifies unified diff lines deterministically", () => {
+    const lines = classifyDiffLines(
+      "--- a/main.py\n+++ b/main.py\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx",
+    );
+    expect(lines.map((l) => l.kind)).toEqual([
+      "meta",
+      "meta",
+      "hunk",
+      "del",
+      "add",
+      "ctx",
+    ]);
+  });
+
+  it("checks sticky scroll threshold accurately", () => {
+    expect(
+      isNearScrollBottom({ scrollHeight: 1000, scrollTop: 480, clientHeight: 500 }),
+    ).toBe(true);
+    expect(
+      isNearScrollBottom({ scrollHeight: 1000, scrollTop: 300, clientHeight: 500 }),
+    ).toBe(false);
+  });
+});
+
+describe("chatFsmReducer", () => {
+  it("enforces double-send guard and transitions cleanly through tool, permission, abort, and done", () => {
+    expect(initialChatFsmState.phase).toBe("IDLE");
+    expect(canSubmitPrompt(initialChatFsmState.phase)).toBe(true);
+
+    const streaming = chatFsmReducer(initialChatFsmState, { type: "SEND_MESSAGE" });
+    expect(streaming.phase).toBe("STREAMING");
+    expect(canSubmitPrompt(streaming.phase)).toBe(false);
+    expect(isTurnActive(streaming.phase)).toBe(true);
+
+    // Duplicate SEND_MESSAGE while streaming is ignored
+    const duplicate = chatFsmReducer(streaming, { type: "SEND_MESSAGE" });
+    expect(duplicate.phase).toBe("STREAMING");
+
+    const toolPhase = chatFsmReducer(streaming, {
+      type: "SSE_TOOL_CALL",
+      toolName: "fs_edit",
+    });
+    expect(toolPhase.phase).toBe("EXECUTING_TOOL");
+
+    const permPhase = chatFsmReducer(toolPhase, {
+      type: "SSE_PERMISSION_REQUEST",
+      prompt: {
+        request_id: "req_1",
+        session_id: "sess_1",
+        action: "fs_edit",
+        target: "src/app.py",
+        summary: "Edit src/app.py",
+        risk_level: "write",
+      },
+    });
+    expect(permPhase.phase).toBe("AWAITING_PERMISSION");
+
+    const resumed = chatFsmReducer(permPhase, { type: "PERMISSION_RESOLVED" });
+    expect(resumed.phase).toBe("EXECUTING_TOOL");
+
+    const done = chatFsmReducer(resumed, { type: "SSE_DONE" });
+    expect(done.phase).toBe("IDLE");
+    expect(canSubmitPrompt(done.phase)).toBe(true);
+
+    const aborted = chatFsmReducer(streaming, { type: "SSE_ABORTED" });
+    expect(aborted.phase).toBe("ABORTED");
+    expect(canSubmitPrompt(aborted.phase)).toBe(true);
+
+    const errored = chatFsmReducer(streaming, {
+      type: "SSE_ERROR",
+      message: "Backend timeout",
+    });
+    expect(errored.phase).toBe("ERROR");
+    expect(canSubmitPrompt(errored.phase)).toBe(true);
+  });
+});

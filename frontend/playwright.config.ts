@@ -1,0 +1,33 @@
+import { defineConfig } from "@playwright/test";
+
+export default defineConfig({
+  testDir: "./e2e",
+  timeout: 45_000,
+  expect: {
+    timeout: 10_000,
+  },
+  fullyParallel: false,
+  workers: 1,
+  use: {
+    baseURL: "http://127.0.0.1:5173",
+    trace: "retain-on-failure",
+  },
+  webServer: [
+    {
+      command: "../.venv/bin/python e2e/mock_backend.py",
+      url: "http://127.0.0.1:18765/health",
+      reuseExistingServer: false,
+      timeout: 20_000,
+    },
+    {
+      command: "npx vite --host 127.0.0.1 --port 5173 --strictPort",
+      url: "http://127.0.0.1:5173",
+      reuseExistingServer: false,
+      timeout: 20_000,
+      env: {
+        VITE_DAEMON_URL: "http://127.0.0.1:18765",
+        VITE_DAEMON_TOKEN: "e2e-secret-token",
+      },
+    },
+  ],
+});

@@ -1,0 +1,92 @@
+import { fireEvent, render, screen } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { MarkdownCanvas } from "../components/MarkdownCanvas";
+import { PermissionBar, ThoughtAccordion, ToolEventRow } from "../components/ToolEventRow";
+
+describe("MarkdownCanvas & ThoughtAccordion", () => {
+  it("renders markdown headings, paragraphs, inline code, and fenced code blocks", () => {
+    render(
+      <MarkdownCanvas
+        content={"## Heading\n\nUse `fs_read` safely.\n\n```ts\nconst ok = true;\n```"}
+      />,
+    );
+    expect(screen.getByText("Heading")).toBeInTheDocument();
+    expect(screen.getByText("fs_read")).toBeInTheDocument();
+    expect(screen.getByText("const ok = true;")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+  });
+
+  it("toggles collapsed reasoning trace cleanly", () => {
+    render(<ThoughtAccordion thinking="Inspecting AST neighbors first" durationSec={3} />);
+    expect(screen.queryByText("Inspecting AST neighbors first")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Thought for 3s/i }));
+    expect(screen.getByText("Inspecting AST neighbors first")).toBeInTheDocument();
+  });
+});
+
+describe("ToolEventRow", () => {
+  it("renders edit summary, snapshot restore button, and expands output details", () => {
+    const onRestore = vi.fn();
+    render(
+      <ToolEventRow
+        item={{
+          call: { id: "c1", name: "fs_edit", arguments: { path: "src/app.py" } },
+          result: {
+            tool_call_id: "c1",
+            tool_name: "fs_edit",
+            ok: true,
+            output: "Edited src/app.py (+2 -1) snapshot=step_7",
+            error: null,
+          },
+        }}
+        matchingSnapshot={{
+          step_id: 7,
+          session_id: "s1",
+          target_path: "src/app.py",
+          created_new: false,
+        }}
+        onRestoreSnapshot={onRestore}
+      />,
+    );
+
+    expect(screen.getByText(/Edited src\/app\.py \(\+2 -1\)/)).toBeInTheDocument();
+    const restoreBtn = screen.getByRole("button", { name: /Restore Snapshot/i });
+    fireEvent.click(restoreBtn);
+    expect(onRestore).toHaveBeenCalledWith(7);
+
+    fireEvent.click(screen.getByText(/Edited src\/app\.py/));
+    expect(screen.getByText(/snapshot=step_7/)).toBeInTheDocument();
+  });
+});
+
+describe("PermissionBar", () => {
+  it("renders diff preview and resolves approval or denial with user note", () => {
+    const onResolve = vi.fn();
+    render(
+      <PermissionBar
+        prompt={{
+          request_id: "req_42",
+          session_id: "s1",
+          action: "fs_edit",
+          target: "src/main.py",
+          summary: "Update return code in src/main.py",
+          risk_level: "write",
+          diff_preview: "--- a/src/main.py\n+++ b/src/main.py\n@@ -1 +1 @@\n-return 1\n+return 0",
+        }}
+        onResolve={onResolve}
+      />,
+    );
+
+    expect(screen.getByText("+return 0")).toBeInTheDocument();
+    expect(screen.getByText("-return 1")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Allow Once" }));
+    expect(onResolve).toHaveBeenCalledWith("once");
+
+    const noteInput = screen.getByPlaceholderText(/Optional note to agent/i);
+    fireEvent.change(noteInput, { target: { value: "Keep exit code 1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onResolve).toHaveBeenCalledWith("deny", "Keep exit code 1");
+  });
+});
