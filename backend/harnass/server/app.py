@@ -336,6 +336,7 @@ def create_app(
     adapter_overrides: dict[ProviderType, BaseProviderAdapter] | None = None,
     auto_allow_workspace_edits: bool = False,
     auth_token: str | None = None,
+    sse_keepalive_s: float = 10.0,
 ) -> FastAPI:
     """Create configured FastAPI app instance."""
     cfg = config or HarnessConfig()
@@ -1294,7 +1295,13 @@ def create_app(
             driver = asyncio.create_task(_drive_turn())
             try:
                 while True:
-                    ev = await event_queue.get()
+                    try:
+                        ev = await asyncio.wait_for(
+                            event_queue.get(), timeout=sse_keepalive_s
+                        )
+                    except asyncio.TimeoutError:
+                        yield ": keepalive\n\n"
+                        continue
                     if ev is None:
                         break
                     payload = json.dumps(ev.data, ensure_ascii=False)

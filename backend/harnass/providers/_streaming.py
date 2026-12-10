@@ -13,7 +13,7 @@ from harnass.providers.base import ProviderError, ProviderRequest, ProviderStrea
 
 
 def diagnose_provider_error(raw_msg: str) -> str:
-    """Attach clear remediation hints for common local Vulkan/iGPU/OOM failures."""
+    """Attach clear remediation hints for common local Vulkan/iGPU/timeout/OOM failures."""
     msg = (raw_msg or "Unknown provider stream error").strip()
     low = msg.lower()
     if any(k in low for k in ("errordevicelost", "waitforfences", "vk::", "queue::submit")):
@@ -26,7 +26,42 @@ def diagnose_provider_error(raw_msg: str) -> str:
             f"{msg} — Insufficient unified iGPU/VRAM memory. "
             "Reduce context_length or close other memory-heavy processes before retrying."
         )
+    if "readtimeout" in low or "read timed out" in low:
+        return (
+            f"{msg} — Engine took too long before streaming tokens (heavy CPU or large-prompt prefill). "
+            "Lower Effort (off/low), split large prompts, or use partial GPU offload for faster first tokens."
+        )
+    if "connecterror" in low or "connecttimeout" in low:
+        return (
+            f"{msg} — Could not reach local inference server. "
+            "Verify LM Studio / Unsloth Studio is running and listening."
+        )
     return msg
+
+
+def build_stream_timeout(read_timeout_s: float | None = None) -> httpx.Timeout:
+    """Fail fast on dead connects/writes while allowing slow CPU/iGPU prefill reads."""
+    return httpx.Timeout(connect=15.0, write=30.0, pool=15.0, read=read_timeout_s)
+
+
+def _format_stream_http_error(exc: httpx.HTTPError) -> str:
+    """Format `httpx.HTTPError` cleanly even when `str(exc)` is empty (e.g. ReadTimeout)."""
+    detail = str(exc).strip()
+    base = (
+        f"Engine stream interrupted ({type(exc).__name__}): {detail}"
+        if detail
+        else f"Engine stream interrupted ({type(exc).__name__})"
+    )
+    return diagnose_provider_error(base)
+
+
+async def _raise_for_stream_status(resp: httpx.Response, url: str) -> None:
+    """Raise a diagnosed ProviderError on HTTP error responses."""
+    if resp.status_code >= 400:
+        body = (await resp.aread()).decode("utf-8", errors="replace")
+        raise ProviderError(
+            diagnose_provider_error(f"HTTP {resp.status_code} from {url}: {body[:400]}")
+        )
 
 
 def _extract_sse_error(event_name: str | None, data: dict[str, Any]) -> str | None:
@@ -192,18 +227,16 @@ async def stream_openai_chat(
     headers: dict[str, str],
     request: ProviderRequest,
     cancel_event: asyncio.Event | None = None,
+    timeout: httpx.Timeout | None = None,
 ) -> AsyncIterator[ProviderStreamChunk]:
     """Stream `/v1/chat/completions` responses into ProviderStreamChunks."""
     payload = build_openai_payload(request)
+    stream_kwargs: dict[str, Any] = {"headers": headers, "json": payload}
+    if timeout is not None:
+        stream_kwargs["timeout"] = timeout
     try:
-        async with client.stream("POST", url, headers=headers, json=payload) as resp:
-            if resp.status_code >= 400:
-                body = (await resp.aread()).decode("utf-8", errors="replace")
-                raise ProviderError(
-                    diagnose_provider_error(
-                        f"HTTP {resp.status_code} from {url}: {body[:400]}"
-                    )
-                )
+        async with client.stream("POST", url, **stream_kwargs) as resp:
+            await _raise_for_stream_status(resp, url)
             async for event_name, data in _iter_sse_json(resp, cancel_event):
                 sse_err = _extract_sse_error(event_name, data)
                 if sse_err:
@@ -243,11 +276,7 @@ async def stream_openai_chat(
                     finish_reason=choice.get("finish_reason"),
                 )
     except httpx.HTTPError as exc:
-        raise ProviderError(
-            diagnose_provider_error(
-                f"Engine stream interrupted ({type(exc).__name__}): {exc}"
-            )
-        ) from exc
+        raise ProviderError(_format_stream_http_error(exc)) from exc
 
 
 async def stream_anthropic_messages(
@@ -256,21 +285,17 @@ async def stream_anthropic_messages(
     headers: dict[str, str],
     request: ProviderRequest,
     cancel_event: asyncio.Event | None = None,
+    timeout: httpx.Timeout | None = None,
 ) -> AsyncIterator[ProviderStreamChunk]:
     """Stream Anthropic `/v1/messages` SSE responses into ProviderStreamChunks."""
     payload = build_anthropic_payload(request)
     merged_headers = {"anthropic-version": "2023-06-01", **headers}
+    stream_kwargs: dict[str, Any] = {"headers": merged_headers, "json": payload}
+    if timeout is not None:
+        stream_kwargs["timeout"] = timeout
     try:
-        async with client.stream(
-            "POST", url, headers=merged_headers, json=payload
-        ) as resp:
-            if resp.status_code >= 400:
-                body = (await resp.aread()).decode("utf-8", errors="replace")
-                raise ProviderError(
-                    diagnose_provider_error(
-                        f"HTTP {resp.status_code} from {url}: {body[:400]}"
-                    )
-                )
+        async with client.stream("POST", url, **stream_kwargs) as resp:
+            await _raise_for_stream_status(resp, url)
 
             active_tools: dict[int, dict[str, Any]] = {}
             async for event_name, data in _iter_sse_json(resp, cancel_event):
@@ -325,8 +350,4 @@ async def stream_anthropic_messages(
                         finish_reason=delta.get("stop_reason"),
                     )
     except httpx.HTTPError as exc:
-        raise ProviderError(
-            diagnose_provider_error(
-                f"Engine stream interrupted ({type(exc).__name__}): {exc}"
-            )
-        ) from exc
+        raise ProviderError(_format_stream_http_error(exc)) from exc

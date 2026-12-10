@@ -1,5 +1,6 @@
 """Tests for LM Studio / Unsloth Studio HTTP adapters and FastAPI SSE daemon."""
 
+import asyncio
 import json
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.loop import AgentLoop
 from harnass.models import LoadedModelInfo, ModelDialect
 from harnass.providers import LMStudioAdapter, ProviderError, ProviderRequest, UnslothStudioAdapter
+from harnass.providers._streaming import build_stream_timeout
 from harnass.providers.base import BaseProviderAdapter, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -350,3 +352,83 @@ async def test_stream_raises_on_midstream_sse_error_and_empty_stream(tmp_path: P
         assert not any(ev.type == "done" for ev in events)
     finally:
         await store.close()
+
+
+async def test_streaming_unlimited_read_timeout_readtimeout_diagnosis_and_sse_keepalive(
+    tmp_path: Path,
+) -> None:
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+    )
+    assert cfg.stream_read_timeout_s is None
+    default_timeout = build_stream_timeout(cfg.stream_read_timeout_s)
+    assert default_timeout.connect == 15.0
+    assert default_timeout.read is None
+
+    def timeout_handler(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("", request=req)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(timeout_handler)) as client:
+        lms = LMStudioAdapter(cfg, client=client)
+        with pytest.raises(ProviderError) as exc_info:
+            async for _ in lms.stream_chat(
+                ProviderRequest(
+                    model_id="unsloth/inkling-2-mini",
+                    messages=[{"role": "user", "content": "hi"}],
+                )
+            ):
+                pass
+        msg = str(exc_info.value)
+        assert "Engine stream interrupted (ReadTimeout) — " in msg
+        assert "ReadTimeout):" not in msg
+        assert "heavy CPU or large-prompt prefill" in msg
+
+    class _SlowPrefillAdapter(BaseProviderAdapter):
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return [
+                LoadedModelInfo(
+                    model_id="unsloth/inkling-2-mini",
+                    provider=ProviderType.LM_STUDIO,
+                    is_loaded=True,
+                )
+            ]
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+            await asyncio.sleep(0.06)
+            yield ProviderStreamChunk(content_delta="prefill done", finish_reason="stop")
+
+    app = create_app(
+        cfg,
+        adapter_overrides={ProviderType.LM_STUDIO: _SlowPrefillAdapter()},
+        sse_keepalive_s=0.015,
+    )
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://testserver",
+        ) as api:
+            sess_resp = await api.post(
+                "/sessions",
+                json={
+                    "provider": "lmstudio",
+                    "active_model_id": "unsloth/inkling-2-mini",
+                    "workspace_root": str(tmp_path),
+                    "chat_only": True,
+                },
+            )
+            assert sess_resp.status_code == 200
+            sid = sess_resp.json()["id"]
+            async with api.stream(
+                "POST",
+                f"/sessions/{sid}/chat",
+                json={"message": "hi"},
+            ) as resp:
+                raw_sse = (await resp.aread()).decode("utf-8")
+            assert ": keepalive\n\n" in raw_sse
+            assert "event: content_delta" in raw_sse
+            assert "prefill done" in raw_sse
+            assert "event: done" in raw_sse

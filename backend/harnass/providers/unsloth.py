@@ -10,7 +10,11 @@ import httpx
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo
-from harnass.providers._streaming import stream_anthropic_messages, stream_openai_chat
+from harnass.providers._streaming import (
+    build_stream_timeout,
+    stream_anthropic_messages,
+    stream_openai_chat,
+)
 from harnass.providers.base import (
     BaseProviderAdapter,
     ProviderError,
@@ -30,8 +34,11 @@ class UnslothStudioAdapter(BaseProviderAdapter):
         self.base_url = config.unsloth_url.rstrip("/")
         self.api_key = config.unsloth_api_key
         self.warn_ctx_threshold = config.igpu_ctx_warn_threshold
+        self._stream_read_timeout_s = config.stream_read_timeout_s
         self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(timeout=config.request_timeout_s)
+        self._client = client or httpx.AsyncClient(
+            timeout=httpx.Timeout(config.request_timeout_s, connect=15.0)
+        )
 
     def _headers(self) -> dict[str, str]:
         headers = {"Content-Type": "application/json"}
@@ -96,15 +103,20 @@ class UnslothStudioAdapter(BaseProviderAdapter):
     ) -> AsyncIterator[ProviderStreamChunk]:
         """Stream completion via Anthropic `/v1/messages` or OpenAI `/v1/chat/completions`."""
         headers = self._headers()
+        stream_timeout = (
+            build_stream_timeout(self._stream_read_timeout_s)
+            if (self._owns_client or self._stream_read_timeout_s is not None)
+            else None
+        )
         if request.use_anthropic_endpoint:
             url = f"{self.base_url}/v1/messages"
             async for chunk in stream_anthropic_messages(
-                self._client, url, headers, request, cancel_event
+                self._client, url, headers, request, cancel_event, timeout=stream_timeout
             ):
                 yield chunk
         else:
             url = f"{self.base_url}/v1/chat/completions"
             async for chunk in stream_openai_chat(
-                self._client, url, headers, request, cancel_event
+                self._client, url, headers, request, cancel_event, timeout=stream_timeout
             ):
                 yield chunk

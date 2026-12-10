@@ -57,6 +57,8 @@ class HarnessConfig(BaseModel):
     unsloth_api_key: str = ""
     prefer_anthropic_endpoint: bool = False
     request_timeout_s: float = 300.0
+    # Unlimited per-chunk streaming read wait (`None`) so CPU/iGPU prefill on long prompts never aborts at 300s
+    stream_read_timeout_s: float | None = None
 
     # iGPU Hot-Prompt & Rollover thresholds
     soft_token_cap: int = 10_000

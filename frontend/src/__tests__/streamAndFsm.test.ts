@@ -41,6 +41,15 @@ describe("parseSseBuffer", () => {
       { type: "thinking_delta", data: { delta: "plan" } },
     ]);
   });
+
+  it("ignores SSE keepalive comment frames cleanly", () => {
+    const raw = ': keepalive\n\n: keepalive\n\nevent: content_delta\ndata: {"delta":"ok"}\n\n';
+    const res = parseSseBuffer(raw);
+    expect(res.rest).toBe("");
+    expect(res.events).toEqual([
+      { type: "content_delta", data: { delta: "ok" } },
+    ]);
+  });
 });
 
 describe("streamBlocks utilities", () => {
