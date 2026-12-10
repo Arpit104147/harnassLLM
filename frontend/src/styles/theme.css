@@ -596,6 +596,45 @@ select {
   cursor: pointer;
 }
 
+.reasoning-slider-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 8px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 6px;
+  background: var(--bg-surface);
+}
+
+.reasoning-slider {
+  width: 92px;
+  accent-color: var(--accent);
+  cursor: pointer;
+  margin: 0;
+}
+
+.reasoning-ticks {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.reasoning-tick-btn {
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.reasoning-tick-btn.active {
+  background: var(--accent-subtle);
+  color: var(--accent);
+  font-weight: 600;
+}
+
 .popover-menu {
   position: absolute;
   bottom: calc(100% + 6px);

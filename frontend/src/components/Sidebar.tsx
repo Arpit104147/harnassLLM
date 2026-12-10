@@ -11,7 +11,7 @@ import {
 import type { LoadedModelInfo, ProviderType, SessionInfo } from "../api/client";
 import {
   formatContextLen,
-  getDialectMeta,
+  getModelCapabilities,
   isIgpuCtxWarning,
   RECOMMENDED_LOCAL_MODELS,
 } from "../utils/modelMeta";
@@ -75,8 +75,8 @@ export function Sidebar({
     );
   }, [sessions, search]);
 
-  const selectedModelInfo = models.find((m) => m.model_id === activeModelId);
-  const dialectInfo = getDialectMeta(selectedModelInfo?.dialect);
+  const selectedModelInfo = models.find((m) => m.model_id === activeModelId) ?? null;
+  const caps = getModelCapabilities(activeModelId, selectedModelInfo);
   const ctxDanger = isIgpuCtxWarning(selectedModelInfo?.context_length);
 
   const modelOptions = useMemo(() => {
@@ -184,12 +184,17 @@ export function Sidebar({
         >
           {modelOptions.map((id) => {
             const found = models.find((m) => m.model_id === id);
-            const suffix = found
+            const tag = found
+              ? found.is_loaded
+                ? "[Loaded]"
+                : "[On-Disk]"
+              : "[Preset]";
+            const suffix = found?.context_length
               ? ` (${formatContextLen(found.context_length)})`
               : "";
             return (
               <option key={id} value={id}>
-                {id}
+                {tag} {id}
                 {suffix}
               </option>
             );
@@ -197,14 +202,29 @@ export function Sidebar({
         </select>
 
         <div className="model-meta-row">
-          <span className="pill">{dialectInfo.label}</span>
-          <span className="pill">{dialectInfo.ramHint}</span>
+          <span
+            className={`pill ${selectedModelInfo ? (selectedModelInfo.is_loaded ? "ok" : "") : ""}`}
+            title="Model runtime load status in active provider"
+          >
+            {selectedModelInfo
+              ? selectedModelInfo.is_loaded
+                ? "● Loaded"
+                : "○ On-Disk"
+              : "○ Preset"}
+          </span>
+          <span className="pill">{caps.label}</span>
+          <span className="pill">{caps.ramHint}</span>
           {selectedModelInfo?.context_length && (
             <span className={`pill ${ctxDanger ? "warn" : "ok"}`}>
               {formatContextLen(selectedModelInfo.context_length)}
               {ctxDanger ? " · iGPU >32k!" : ""}
             </span>
           )}
+          <span className="pill mono" title="Chat template reasoning control">
+            {caps.reasoningUiMode === "slider"
+              ? `Effort: ${caps.reasoningLevels[0]}..${caps.reasoningLevels[caps.reasoningLevels.length - 1]}`
+              : "Thinking btn"}
+          </span>
         </div>
 
         {modelsError && (

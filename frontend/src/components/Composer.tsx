@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import { Command, CornerDownLeft, Square } from "lucide-react";
-import type { ReasoningMode, SkillDocument, TerminalMode } from "../api/client";
+import type { LoadedModelInfo, ReasoningMode, SkillDocument, TerminalMode } from "../api/client";
 import type { ChatPhase } from "../state/chatFsm";
 import { canSubmitPrompt, isTurnActive } from "../state/chatFsm";
+import { getModelCapabilities, resolveEffectiveReasoningLevel } from "../utils/modelMeta";
 
 export const SLASH_COMMANDS = [
   { cmd: "/plan", desc: "Force plan-task checklist for next task" },
@@ -17,12 +18,17 @@ export const SLASH_COMMANDS = [
 
 interface ComposerProps {
   phase: ChatPhase;
+  activeModelId: string;
+  activeModelInfo: LoadedModelInfo | null;
   reasoningMode: ReasoningMode;
+  reasoningLevel: string;
+  preserveThinking: boolean;
   webEnabled: boolean;
   terminalMode: TerminalMode;
   skills: SkillDocument[];
   onFetchWorkspaceFiles: (q: string) => Promise<string[]>;
-  onChangeReasoningMode: (mode: ReasoningMode) => void;
+  onChangeReasoningLevel: (level: string) => void;
+  onTogglePreserveThinking: () => void;
   onToggleWeb: () => void;
   onChangeTerminalMode: (mode: TerminalMode) => void;
   onSendMessage: (
@@ -36,12 +42,17 @@ interface ComposerProps {
 
 export function Composer({
   phase,
+  activeModelId,
+  activeModelInfo,
   reasoningMode,
+  reasoningLevel,
+  preserveThinking,
   webEnabled,
   terminalMode,
   skills,
   onFetchWorkspaceFiles,
-  onChangeReasoningMode,
+  onChangeReasoningLevel,
+  onTogglePreserveThinking,
   onToggleWeb,
   onChangeTerminalMode,
   onSendMessage,
@@ -204,16 +215,78 @@ export function Composer({
 
         <div className="composer-controls">
           <div className="control-group">
-            <select
-              className="select-pill"
-              value={reasoningMode}
-              onChange={(e) => onChangeReasoningMode(e.target.value as ReasoningMode)}
-              aria-label="Reasoning mode"
-              title="Fast vs Think mode per turn"
-            >
-              <option value="fast">Mode: Fast</option>
-              <option value="think">Mode: Think</option>
-            </select>
+            {(() => {
+              const caps = getModelCapabilities(activeModelId, activeModelInfo);
+              const levels = caps.reasoningLevels;
+              const effectiveLevel = resolveEffectiveReasoningLevel(
+                levels,
+                reasoningLevel,
+                reasoningMode,
+                caps.defaultReasoningLevel,
+              );
+              const levelIdx = Math.max(0, levels.indexOf(effectiveLevel));
+              const thinkingOn = effectiveLevel !== "off";
+
+              return (
+                <>
+                  {caps.reasoningUiMode === "slider" ? (
+                    <div className="reasoning-slider-wrap" title={`Reasoning level (${levels.join(" → ")})`}>
+                      <span className="mono" style={{ fontSize: 11.5, color: "var(--text-secondary)" }}>
+                        Effort
+                      </span>
+                      <input
+                        type="range"
+                        className="reasoning-slider"
+                        min={0}
+                        max={levels.length - 1}
+                        step={1}
+                        value={levelIdx}
+                        aria-label="Reasoning level slider"
+                        onChange={(e) => {
+                          const lvl = levels[Number(e.target.value)] ?? levels[0];
+                          onChangeReasoningLevel(lvl);
+                        }}
+                      />
+                      <div className="reasoning-ticks" role="group" aria-label="Reasoning level steps">
+                        {levels.map((lvl) => (
+                          <button
+                            key={lvl}
+                            type="button"
+                            className={`reasoning-tick-btn mono ${lvl === effectiveLevel ? "active" : ""}`}
+                            onClick={() => onChangeReasoningLevel(lvl)}
+                            aria-label={`Set reasoning level ${lvl}`}
+                          >
+                            {lvl === "medium" ? "med" : lvl}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`icon-btn ${thinkingOn ? "primary" : ""}`}
+                      aria-pressed={thinkingOn}
+                      onClick={() => onChangeReasoningLevel(thinkingOn ? "off" : "on")}
+                      title="Toggle model internal thinking block (enable_thinking)"
+                    >
+                      Thinking: {thinkingOn ? "ON" : "OFF"}
+                    </button>
+                  )}
+
+                  {caps.supportsPreserveThinking && (
+                    <button
+                      type="button"
+                      className={`icon-btn ${preserveThinking ? "primary" : ""}`}
+                      aria-pressed={preserveThinking}
+                      onClick={onTogglePreserveThinking}
+                      title="Keep prior assistant thinking traces across multi-turn chat template history (preserve_thinking)"
+                    >
+                      Preserve: {preserveThinking ? "ON" : "OFF"}
+                    </button>
+                  )}
+                </>
+              );
+            })()}
 
             <button
               type="button"

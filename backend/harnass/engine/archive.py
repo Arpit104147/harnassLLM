@@ -210,6 +210,7 @@ class ChunkArchiver:
             graph_ready=graph_ready,
             archive_manifest=manifest,
             handoff_block=handoff_block,
+            preserve_thinking=session.preserve_thinking,
             last_prompt_path=None,
         )
         return assembled.estimated_tokens

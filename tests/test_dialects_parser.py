@@ -1,9 +1,13 @@
 """Tests for the 5-model dialect registry, stream tag segmenter, and tool repair."""
 
-from harnass.config import ReasoningMode
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output, repair_json_args
-from harnass.models import ModelDialect
+from harnass.engine.prompt import PromptAssembler
+from harnass.models import ChatMessage, ModelDialect
+from harnass.providers._streaming import build_anthropic_payload
+from harnass.providers.base import ProviderRequest
+from harnass.server import create_app
 
 
 def test_detect_all_five_user_models() -> None:
@@ -147,3 +151,140 @@ def test_parse_qwen_xml_and_ifm_tool_calls() -> None:
     assert k_out.thinking == "check graph"
     assert k_out.tool_calls[0].name == "graph_query"
     assert k_out.tool_calls[0].arguments == {"mode": "overview"}
+
+
+def test_per_model_reasoning_slider_toggle_and_preserve_thinking(tmp_path) -> None:
+    # Inkling 2 Mini supports effort slider up to `max`
+    ink_prof = ModelDialectRegistry.get_profile("unsloth/inkling-2-mini")
+    assert ink_prof.reasoning_ui_mode == "slider"
+    assert ink_prof.reasoning_levels == ["off", "low", "medium", "high", "xhigh", "max"]
+    ink_body = ModelDialectRegistry.build_reasoning_extra_body(
+        "unsloth/inkling-2-mini",
+        ReasoningMode.THINK,
+        reasoning_level="max",
+        preserve_thinking=True,
+    )
+    assert ink_body == {
+        "reasoning_effort": "max",
+        "chat_template_kwargs": {
+            "reasoning_effort": "max",
+            "preserve_thinking": True,
+        },
+    }
+
+    # Qwen4 & Ornith support effort slider up to `xhigh` + preserve_thinking
+    q4_prof = ModelDialectRegistry.get_profile("qwen/qwen4-35b-a3b")
+    assert q4_prof.reasoning_ui_mode == "slider"
+    assert q4_prof.reasoning_levels == ["off", "low", "medium", "high", "xhigh"]
+    q4_body = ModelDialectRegistry.build_reasoning_extra_body(
+        "qwen/qwen4-35b-a3b",
+        ReasoningMode.THINK,
+        reasoning_level="xhigh",
+        preserve_thinking=True,
+    )
+    assert q4_body == {
+        "reasoning_effort": "xhigh",
+        "chat_template_kwargs": {
+            "enable_thinking": True,
+            "reasoning_effort": "xhigh",
+            "preserve_thinking": True,
+        },
+    }
+
+    # Switching from Inkling `max` to Qwen4 cleanly clamps `max` -> `xhigh`
+    assert (
+        ModelDialectRegistry.resolve_reasoning_level(
+            "qwen/qwen4-35b-a3b", ReasoningMode.THINK, "max"
+        )
+        == "xhigh"
+    )
+
+    # Gemma 4 uses binary thinking toggle (`off`/`on`) + preserve_thinking
+    gem_prof = ModelDialectRegistry.get_profile("google/gemma-4-26b-a4b-qat")
+    assert gem_prof.reasoning_ui_mode == "toggle"
+    assert gem_prof.reasoning_levels == ["off", "on"]
+    gem_body = ModelDialectRegistry.build_reasoning_extra_body(
+        "google/gemma-4-26b-a4b-qat",
+        ReasoningMode.THINK,
+        reasoning_level="on",
+        preserve_thinking=True,
+    )
+    assert gem_body == {
+        "chat_template_kwargs": {
+            "enable_thinking": True,
+            "preserve_thinking": True,
+        }
+    }
+
+    # PromptAssembler + build_anthropic_payload preserve thinking when enabled
+    msgs = [
+        ChatMessage(role="user", content="Check billing"),
+        ChatMessage(role="assistant", content="Checked", thinking="Verify line 10 tax rate"),
+    ]
+    no_preserve = PromptAssembler.assemble(
+        workspace_root=tmp_path, active_messages=msgs, preserve_thinking=False
+    )
+    assert "reasoning_content" not in no_preserve.messages[-1]
+
+    with_preserve = PromptAssembler.assemble(
+        workspace_root=tmp_path, active_messages=msgs, preserve_thinking=True
+    )
+    assert with_preserve.messages[-1]["reasoning_content"] == "Verify line 10 tax rate"
+    ant = build_anthropic_payload(
+        ProviderRequest(model_id="qwen/qwen4-35b-a3b", messages=with_preserve.messages)
+    )
+    assert ant["messages"][-1]["content"][0] == {
+        "type": "thinking",
+        "thinking": "Verify line 10 tax rate",
+    }
+
+
+async def test_session_patch_clamps_reasoning_level_and_preserve_thinking(tmp_path) -> None:
+    import httpx
+    from harnass.models import LoadedModelInfo
+    from harnass.providers.base import BaseProviderAdapter, ProviderStreamChunk
+
+    class _MockAdapter(BaseProviderAdapter):
+        async def list_models(self):
+            return [LoadedModelInfo(model_id="unsloth/inkling-2-mini", provider=ProviderType.LM_STUDIO)]
+
+        async def health_check(self):
+            return True
+
+        async def stream_chat(self, request, cancel_event=None):
+            yield ProviderStreamChunk(content_delta="ok")
+
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", auto_index_graph=False)
+    app = create_app(cfg, adapter_overrides={ProviderType.LM_STUDIO: _MockAdapter()})
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            models_resp = (await client.get("/models", params={"provider": "lmstudio"})).json()
+            assert models_resp[0]["reasoning_ui_mode"] == "slider"
+            assert "max" in models_resp[0]["reasoning_levels"]
+
+            sess = (
+                await client.post(
+                    "/sessions",
+                    json={
+                        "workspace_root": str(tmp_path),
+                        "provider": "lmstudio",
+                        "active_model_id": "unsloth/inkling-2-mini",
+                        "reasoning_level": "max",
+                        "preserve_thinking": True,
+                    },
+                )
+            ).json()
+            assert sess["reasoning_level"] == "max"
+            assert sess["preserve_thinking"] is True
+
+            # Switching model to qwen4 automatically clamps `max` -> `xhigh`
+            switched = (
+                await client.patch(
+                    f"/sessions/{sess['id']}",
+                    json={"active_model_id": "qwen/qwen4-35b-a3b"},
+                )
+            ).json()
+            assert switched["reasoning_level"] == "xhigh"
+            assert switched["preserve_thinking"] is True

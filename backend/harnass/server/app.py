@@ -29,6 +29,7 @@ from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillDocument, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
+from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
     ArchiveChunkRecord,
     LoadedModelInfo,
@@ -73,6 +74,8 @@ class CreateSessionRequest(BaseModel):
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
+    reasoning_level: str = ""
+    preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
 
 
@@ -84,6 +87,8 @@ class UpdateSessionRequest(BaseModel):
     web_enabled: bool | None = None
     terminal_mode: TerminalMode | None = None
     reasoning_mode: ReasoningMode | None = None
+    reasoning_level: str | None = None
+    preserve_thinking: bool | None = None
     rollover_mode: RolloverMode | None = None
 
 
@@ -107,6 +112,8 @@ class ChatTurnRequest(BaseModel):
     plan_mode: bool = False
     skill: str | None = None
     reasoning_mode: ReasoningMode | None = None
+    reasoning_level: str | None = None
+    preserve_thinking: bool | None = None
 
 
 class SaveSkillRequest(BaseModel):
@@ -528,7 +535,8 @@ def create_app(
     ) -> list[LoadedModelInfo]:
         adapter = get_adapter(provider)
         try:
-            return await adapter.list_models()
+            raw_models = await adapter.list_models()
+            return [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
         except ProviderError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
 
@@ -546,6 +554,20 @@ def create_app(
         )
         ws_layout = WorkspaceLayout(ws_path, cfg.global_config_dir)
         ws_layout.ensure_initialized()
+        eff_level = (
+            ModelDialectRegistry.resolve_reasoning_level(
+                body.active_model_id,
+                body.reasoning_mode,
+                body.reasoning_level or None,
+            )
+            if body.reasoning_level
+            else ""
+        )
+        eff_mode = (
+            ModelDialectRegistry.mode_from_level(eff_level)
+            if eff_level
+            else body.reasoning_mode
+        )
         session = await store.create_session(
             workspace_root=ws_path,
             provider=body.provider,
@@ -553,7 +575,9 @@ def create_app(
             title=body.title,
             web_enabled=body.web_enabled,
             terminal_mode=body.terminal_mode,
-            reasoning_mode=body.reasoning_mode,
+            reasoning_mode=eff_mode,
+            reasoning_level=eff_level,
+            preserve_thinking=body.preserve_thinking,
             rollover_mode=body.rollover_mode,
         )
         ws_layout.session_paths(session.id)
@@ -577,13 +601,36 @@ def create_app(
         session_id: str, body: UpdateSessionRequest
     ) -> SessionInfo:
         try:
+            existing = await store.get_session(session_id)
+            if existing is None:
+                raise KeyError(f"Unknown session: {session_id}")
+            target_model = body.active_model_id or existing.active_model_id
+            next_level = body.reasoning_level
+            next_mode = body.reasoning_mode
+            if next_level is not None:
+                next_level = ModelDialectRegistry.resolve_reasoning_level(
+                    target_model,
+                    next_mode or existing.reasoning_mode,
+                    next_level,
+                )
+                if next_mode is None:
+                    next_mode = ModelDialectRegistry.mode_from_level(next_level)
+            elif body.active_model_id and existing.reasoning_level:
+                # Re-clamp stored reasoning level smoothly when switching between models
+                next_level = ModelDialectRegistry.resolve_reasoning_level(
+                    target_model,
+                    next_mode or existing.reasoning_mode,
+                    existing.reasoning_level,
+                )
             return await store.update_session_settings(
                 session_id,
                 provider=body.provider,
                 active_model_id=body.active_model_id,
                 web_enabled=body.web_enabled,
                 terminal_mode=body.terminal_mode,
-                reasoning_mode=body.reasoning_mode,
+                reasoning_mode=next_mode,
+                reasoning_level=next_level,
+                preserve_thinking=body.preserve_thinking,
                 rollover_mode=body.rollover_mode,
             )
         except KeyError as exc:
@@ -924,9 +971,29 @@ def create_app(
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
-        if body.reasoning_mode is not None and body.reasoning_mode != session.reasoning_mode:
+        next_mode = body.reasoning_mode
+        next_level = body.reasoning_level
+        if next_level is not None:
+            next_level = ModelDialectRegistry.resolve_reasoning_level(
+                session.active_model_id,
+                next_mode or session.reasoning_mode,
+                next_level,
+            )
+            if next_mode is None:
+                next_mode = ModelDialectRegistry.mode_from_level(next_level)
+        if (
+            (next_mode is not None and next_mode != session.reasoning_mode)
+            or (next_level is not None and next_level != session.reasoning_level)
+            or (
+                body.preserve_thinking is not None
+                and body.preserve_thinking != session.preserve_thinking
+            )
+        ):
             session = await store.update_session_settings(
-                session_id, reasoning_mode=body.reasoning_mode
+                session_id,
+                reasoning_mode=next_mode,
+                reasoning_level=next_level,
+                preserve_thinking=body.preserve_thinking,
             )
 
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)

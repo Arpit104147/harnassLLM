@@ -598,6 +598,10 @@ export interface components {
             /** Skill */
             skill?: string | null;
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
+            /** Reasoning Level */
+            reasoning_level?: string | null;
+            /** Preserve Thinking */
+            preserve_thinking?: boolean | null;
         };
         /**
          * CheckpointRequest
@@ -643,6 +647,16 @@ export interface components {
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
             reasoning_mode: components["schemas"]["ReasoningMode"];
+            /**
+             * Reasoning Level
+             * @default
+             */
+            reasoning_level: string;
+            /**
+             * Preserve Thinking
+             * @default false
+             */
+            preserve_thinking: boolean;
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
         };
@@ -737,6 +751,24 @@ export interface components {
              * @default true
              */
             is_loaded: boolean;
+            /**
+             * Reasoning Ui Mode
+             * @default toggle
+             * @enum {string}
+             */
+            reasoning_ui_mode: "slider" | "toggle";
+            /** Reasoning Levels */
+            reasoning_levels?: string[];
+            /**
+             * Default Reasoning Level
+             * @default off
+             */
+            default_reasoning_level: string;
+            /**
+             * Supports Preserve Thinking
+             * @default true
+             */
+            supports_preserve_thinking: boolean;
         };
         /**
          * ModelDialect
@@ -943,6 +975,16 @@ export interface components {
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
             reasoning_mode: components["schemas"]["ReasoningMode"];
+            /**
+             * Reasoning Level
+             * @default
+             */
+            reasoning_level: string;
+            /**
+             * Preserve Thinking
+             * @default false
+             */
+            preserve_thinking: boolean;
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
             /**
@@ -1159,6 +1201,10 @@ export interface components {
             web_enabled?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
+            /** Reasoning Level */
+            reasoning_level?: string | null;
+            /** Preserve Thinking */
+            preserve_thinking?: boolean | null;
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
         };
         /**

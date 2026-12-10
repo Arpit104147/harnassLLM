@@ -27,6 +27,7 @@ import {
   type WorklogResponse,
   pickWorkspaceViaDesktopDialog,
 } from "./api/client";
+import { getModelCapabilities, resolveEffectiveReasoningLevel } from "./utils/modelMeta";
 import { Composer } from "./components/Composer";
 import { ContextDrawer, type DrawerTab } from "./components/ContextDrawer";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -280,6 +281,8 @@ export function App() {
   const [models, setModels] = useState<LoadedModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
   const [activeModelId, setActiveModelId] = useState<string>("");
+  const [draftReasoningLevel, setDraftReasoningLevel] = useState<string>("");
+  const [draftPreserveThinking, setDraftPreserveThinking] = useState<boolean>(false);
 
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
@@ -348,6 +351,8 @@ export function App() {
       window.localStorage.setItem("harnass_workspace", sess.workspace_root);
       setProvider(sess.provider);
       setActiveModelId(sess.active_model_id);
+      setDraftReasoningLevel(sess.reasoning_level || "");
+      setDraftPreserveThinking(Boolean(sess.preserve_thinking));
       setBannerError(null);
       setStreamingTurn(null);
       setPermissionPrompt(null);
@@ -464,7 +469,12 @@ export function App() {
         active_model_id: modelId,
         web_enabled: activeSession?.web_enabled ?? false,
         terminal_mode: settings?.terminal_mode ?? "advanced",
-        reasoning_mode: "fast",
+        reasoning_mode:
+          draftReasoningLevel && !["off", "none", "low"].includes(draftReasoningLevel)
+            ? "think"
+            : "fast",
+        reasoning_level: draftReasoningLevel,
+        preserve_thinking: draftPreserveThinking,
         rollover_mode: settings?.rollover_mode ?? "auto",
       });
       await refreshSessionsList(client);
@@ -761,6 +771,8 @@ export function App() {
             plan_mode: opts?.planMode ?? false,
             skill: opts?.forcedSkill ?? undefined,
             reasoning_mode: sess.reasoning_mode,
+            reasoning_level: (activeSession?.reasoning_level ?? draftReasoningLevel) || undefined,
+            preserve_thinking: activeSession?.preserve_thinking ?? draftPreserveThinking,
           },
           handleEvent,
           controller.signal,
@@ -835,14 +847,24 @@ export function App() {
       web_enabled?: boolean;
       terminal_mode?: TerminalMode;
       reasoning_mode?: ReasoningMode;
+      reasoning_level?: string;
+      preserve_thinking?: boolean;
       rollover_mode?: RolloverMode;
     }) => {
+      if (patch.reasoning_level !== undefined) {
+        setDraftReasoningLevel(patch.reasoning_level);
+      }
+      if (patch.preserve_thinking !== undefined) {
+        setDraftPreserveThinking(patch.preserve_thinking);
+      }
       if (!client) return;
       const sess = activeSession;
       if (!sess) return;
       const prevModel = sess.active_model_id;
       const updated = await client.updateSession(sess.id, patch);
       setActiveSession(updated);
+      setDraftReasoningLevel(updated.reasoning_level || "");
+      setDraftPreserveThinking(Boolean(updated.preserve_thinking));
       setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
       if (patch.active_model_id && patch.active_model_id !== prevModel) {
         setTimeline((prev) => [
@@ -1187,6 +1209,40 @@ export function App() {
             <span style={{ fontWeight: 600, color: "var(--text-primary)" }}>
               {activeSession?.title || "harnassLLM"}
             </span>
+            {(() => {
+              const effModel = activeModelId || activeSession?.active_model_id || "";
+              const caps = getModelCapabilities(effModel, activeModelMeta);
+              const effLevel = resolveEffectiveReasoningLevel(
+                caps.reasoningLevels,
+                activeSession?.reasoning_level ?? draftReasoningLevel,
+                activeSession?.reasoning_mode ?? "fast",
+                caps.defaultReasoningLevel,
+              );
+              const effPreserve = activeSession?.preserve_thinking ?? draftPreserveThinking;
+              const loadLabel = activeModelMeta
+                ? activeModelMeta.is_loaded
+                  ? "Loaded"
+                  : "On-Disk"
+                : "Preset";
+              return (
+                <>
+                  {effModel && (
+                    <span
+                      className={`pill mono ${activeModelMeta?.is_loaded ? "ok" : ""}`}
+                      title={`Active model: ${effModel} (${loadLabel})`}
+                    >
+                      {effModel.split("/").pop()} · {loadLabel}
+                    </span>
+                  )}
+                  <span className="pill mono" title="Active reasoning mode and preserve_thinking">
+                    {caps.reasoningUiMode === "slider"
+                      ? `Effort: ${effLevel}`
+                      : `Thinking: ${effLevel === "off" ? "OFF" : "ON"}`}
+                    {effPreserve ? " · Preserve" : ""}
+                  </span>
+                </>
+              );
+            })()}
             <span className="pill mono">
               Hot: {hotTokens.toLocaleString()} / {softCap.toLocaleString()}
             </span>
@@ -1363,7 +1419,11 @@ export function App() {
 
         <Composer
           phase={fsm.phase}
+          activeModelId={activeModelId || activeSession?.active_model_id || ""}
+          activeModelInfo={activeModelMeta}
           reasoningMode={activeSession?.reasoning_mode ?? "fast"}
+          reasoningLevel={activeSession?.reasoning_level ?? draftReasoningLevel}
+          preserveThinking={activeSession?.preserve_thinking ?? draftPreserveThinking}
           webEnabled={activeSession?.web_enabled ?? false}
           terminalMode={activeSession?.terminal_mode ?? "advanced"}
           skills={skills}
@@ -1375,8 +1435,16 @@ export function App() {
             );
             return res.files;
           }}
-          onChangeReasoningMode={(mode) => {
-            void handleUpdateSessionField({ reasoning_mode: mode });
+          onChangeReasoningLevel={(level) => {
+            void handleUpdateSessionField({
+              reasoning_level: level,
+              reasoning_mode: ["off", "none", "low"].includes(level) ? "fast" : "think",
+            });
+          }}
+          onTogglePreserveThinking={() => {
+            void handleUpdateSessionField({
+              preserve_thinking: !(activeSession?.preserve_thinking ?? draftPreserveThinking),
+            });
           }}
           onToggleWeb={() => {
             void handleUpdateSessionField({

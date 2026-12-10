@@ -264,6 +264,7 @@ class AgentLoop:
                 archive_manifest=archive_manifest,
                 handoff_block=pending_handoff,
                 injected_skill_note=pending_skill_note,
+                preserve_thinking=session.preserve_thinking,
                 previous_prefix_len=prev_prefix_len,
                 last_prompt_path=paths.last_prompt_path,
             )
@@ -279,8 +280,16 @@ class AgentLoop:
             else:
                 kv_status = "Re-prefilled"
 
+            effective_level = ModelDialectRegistry.resolve_reasoning_level(
+                session.active_model_id,
+                session.reasoning_mode,
+                session.reasoning_level or None,
+            )
             extra_body = ModelDialectRegistry.build_reasoning_extra_body(
-                session.active_model_id, session.reasoning_mode
+                session.active_model_id,
+                session.reasoning_mode,
+                reasoning_level=session.reasoning_level or None,
+                preserve_thinking=session.preserve_thinking,
             )
             request = ProviderRequest(
                 model_id=session.active_model_id,
@@ -414,6 +423,8 @@ class AgentLoop:
                 "role": "assistant",
                 "content": parsed.content,
             }
+            if session.preserve_thinking and parsed.thinking.strip():
+                cached_assistant_dict["reasoning_content"] = parsed.thinking
             if parsed.tool_calls:
                 cached_assistant_dict["tool_calls"] = [
                     {
@@ -452,6 +463,8 @@ class AgentLoop:
                 soft_token_cap=self.config.soft_token_cap,
                 engine_context_length=engine_context_length,
                 kv_cache_status=kv_status,
+                reasoning_level=effective_level,
+                preserve_thinking=session.preserve_thinking,
             )
             yield StreamEvent(type="telemetry", data=telemetry.model_dump())
 

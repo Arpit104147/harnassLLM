@@ -38,6 +38,8 @@ export interface TelemetryEventData {
   soft_token_cap: number;
   engine_context_length: number | null;
   kv_cache_status: "Warm" | "Re-prefilled" | "Cold";
+  reasoning_level?: string;
+  preserve_thinking?: boolean;
 }
 
 export interface ToolCallEventData {

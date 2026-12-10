@@ -62,11 +62,13 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
                 anthropic_messages.append({"role": "user", "content": [block]})
             continue
 
-        if role == "assistant" and msg.get("tool_calls"):
+        if role == "assistant" and (msg.get("tool_calls") or msg.get("reasoning_content")):
             blocks: list[dict[str, Any]] = []
+            if msg.get("reasoning_content"):
+                blocks.append({"type": "thinking", "thinking": str(msg["reasoning_content"])})
             if msg.get("content"):
                 blocks.append({"type": "text", "text": str(msg["content"])})
-            for tc in msg["tool_calls"]:
+            for tc in msg.get("tool_calls") or []:
                 fn = tc.get("function", {})
                 raw_args = fn.get("arguments", "{}")
                 try:

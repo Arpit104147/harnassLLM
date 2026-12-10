@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     web_enabled INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
+    reasoning_level TEXT NOT NULL DEFAULT '',
+    preserve_thinking INTEGER NOT NULL DEFAULT 0,
     rollover_mode TEXT NOT NULL DEFAULT 'auto',
     active_handoff_note TEXT NOT NULL DEFAULT '',
     last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
@@ -137,6 +139,14 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN active_handoff_note TEXT NOT NULL DEFAULT ''"
             )
+        if "reasoning_level" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN reasoning_level TEXT NOT NULL DEFAULT ''"
+            )
+        if "preserve_thinking" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN preserve_thinking INTEGER NOT NULL DEFAULT 0"
+            )
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -165,6 +175,8 @@ class SessionStore:
         web_enabled: bool = False,
         terminal_mode: TerminalMode = TerminalMode.ADVANCED,
         reasoning_mode: ReasoningMode = ReasoningMode.FAST,
+        reasoning_level: str = "",
+        preserve_thinking: bool = False,
         rollover_mode: RolloverMode = RolloverMode.AUTO,
         session_id: str | None = None,
     ) -> SessionInfo:
@@ -181,6 +193,8 @@ class SessionStore:
             web_enabled=web_enabled,
             terminal_mode=terminal_mode,
             reasoning_mode=reasoning_mode,
+            reasoning_level=reasoning_level,
+            preserve_thinking=preserve_thinking,
             rollover_mode=rollover_mode,
             created_at=now,
             updated_at=now,
@@ -189,10 +203,10 @@ class SessionStore:
             """
             INSERT INTO sessions (
                 id, workspace_root, title, provider, active_model_id,
-                web_enabled, terminal_mode, reasoning_mode, rollover_mode,
-                active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
+                web_enabled, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
+                rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id,
@@ -203,6 +217,8 @@ class SessionStore:
                 int(info.web_enabled),
                 info.terminal_mode.value,
                 info.reasoning_mode.value,
+                info.reasoning_level,
+                int(info.preserve_thinking),
                 info.rollover_mode.value,
                 "",
                 0,
@@ -249,6 +265,8 @@ class SessionStore:
         web_enabled: bool | None = None,
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
+        reasoning_level: str | None = None,
+        preserve_thinking: bool | None = None,
         rollover_mode: RolloverMode | None = None,
         active_handoff_note: str | None = None,
         last_prompt_tokens: int | None = None,
@@ -280,6 +298,16 @@ class SessionStore:
                     reasoning_mode
                     if reasoning_mode is not None
                     else existing.reasoning_mode
+                ),
+                "reasoning_level": (
+                    reasoning_level
+                    if reasoning_level is not None
+                    else existing.reasoning_level
+                ),
+                "preserve_thinking": (
+                    preserve_thinking
+                    if preserve_thinking is not None
+                    else existing.preserve_thinking
                 ),
                 "rollover_mode": (
                     rollover_mode
@@ -318,6 +346,8 @@ class SessionStore:
                 web_enabled = ?,
                 terminal_mode = ?,
                 reasoning_mode = ?,
+                reasoning_level = ?,
+                preserve_thinking = ?,
                 rollover_mode = ?,
                 active_handoff_note = ?,
                 last_prompt_tokens = ?,
@@ -332,6 +362,8 @@ class SessionStore:
                 int(updated.web_enabled),
                 updated.terminal_mode.value,
                 updated.reasoning_mode.value,
+                updated.reasoning_level,
+                int(updated.preserve_thinking),
                 updated.rollover_mode.value,
                 updated.active_handoff_note,
                 updated.last_prompt_tokens,
@@ -692,6 +724,16 @@ class SessionStore:
             web_enabled=bool(row["web_enabled"]),
             terminal_mode=TerminalMode(row["terminal_mode"]),
             reasoning_mode=ReasoningMode(row["reasoning_mode"]),
+            reasoning_level=(
+                row["reasoning_level"]
+                if "reasoning_level" in row.keys() and row["reasoning_level"] is not None
+                else ""
+            ),
+            preserve_thinking=bool(
+                row["preserve_thinking"]
+                if "preserve_thinking" in row.keys() and row["preserve_thinking"] is not None
+                else 0
+            ),
             rollover_mode=RolloverMode(
                 row["rollover_mode"] if "rollover_mode" in row.keys() and row["rollover_mode"] else "auto"
             ),

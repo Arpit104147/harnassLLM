@@ -1578,6 +1578,28 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoning_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Level"
+          },
+          "preserve_thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preserve Thinking"
           }
         },
         "type": "object",
@@ -1655,6 +1677,16 @@
           "reasoning_mode": {
             "$ref": "#/components/schemas/ReasoningMode",
             "default": "fast"
+          },
+          "reasoning_level": {
+            "type": "string",
+            "title": "Reasoning Level",
+            "default": ""
+          },
+          "preserve_thinking": {
+            "type": "boolean",
+            "title": "Preserve Thinking",
+            "default": false
           },
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode",
@@ -1844,6 +1876,32 @@
           "is_loaded": {
             "type": "boolean",
             "title": "Is Loaded",
+            "default": true
+          },
+          "reasoning_ui_mode": {
+            "type": "string",
+            "enum": [
+              "slider",
+              "toggle"
+            ],
+            "title": "Reasoning Ui Mode",
+            "default": "toggle"
+          },
+          "reasoning_levels": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasoning Levels"
+          },
+          "default_reasoning_level": {
+            "type": "string",
+            "title": "Default Reasoning Level",
+            "default": "off"
+          },
+          "supports_preserve_thinking": {
+            "type": "boolean",
+            "title": "Supports Preserve Thinking",
             "default": true
           }
         },
@@ -2276,6 +2334,16 @@
           "reasoning_mode": {
             "$ref": "#/components/schemas/ReasoningMode",
             "default": "fast"
+          },
+          "reasoning_level": {
+            "type": "string",
+            "title": "Reasoning Level",
+            "default": ""
+          },
+          "preserve_thinking": {
+            "type": "boolean",
+            "title": "Preserve Thinking",
+            "default": false
           },
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode",
@@ -2757,6 +2825,28 @@
                 "type": "null"
               }
             ]
+          },
+          "reasoning_level": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Level"
+          },
+          "preserve_thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Preserve Thinking"
           },
           "rollover_mode": {
             "anyOf": [

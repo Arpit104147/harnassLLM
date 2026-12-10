@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from harnass.config import ReasoningMode
-from harnass.models import ModelDialect, ModelProfile
+from harnass.models import LoadedModelInfo, ModelDialect, ModelProfile
 
 
 _PROFILES: dict[ModelDialect, ModelProfile] = {
@@ -15,7 +15,12 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         thinking_style="reasoning_field",
         tool_style="openai_json",
         approx_ram_gb=18.9,
-        igpu_note="Fast daily reasoning (~18-19 GB); keep prompts <10k since looped layers amplify prefill.",
+        supports_reasoning_effort=True,
+        reasoning_ui_mode="slider",
+        reasoning_levels=["off", "low", "medium", "high", "xhigh", "max"],
+        default_reasoning_level="low",
+        supports_preserve_thinking=True,
+        igpu_note="Fast daily reasoning (~18-19 GB); supports effort up to max; keep hot prompts <10k.",
     ),
     ModelDialect.QWEN_MOE: ModelProfile(
         dialect=ModelDialect.QWEN_MOE,
@@ -23,7 +28,12 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         thinking_style="xml_think",
         tool_style="qwen_xml",
         approx_ram_gb=22.6,
-        igpu_note="Heavy coding escalation (~22.6 GB); parses both JSON tool_calls and XML <tool_call>.",
+        supports_reasoning_effort=True,
+        reasoning_ui_mode="slider",
+        reasoning_levels=["off", "low", "medium", "high", "xhigh"],
+        default_reasoning_level="low",
+        supports_preserve_thinking=True,
+        igpu_note="Heavy coding escalation (~22.6 GB); supports effort up to xhigh + preserve_thinking.",
     ),
     ModelDialect.QWEN4_HYBRID: ModelProfile(
         dialect=ModelDialect.QWEN4_HYBRID,
@@ -31,7 +41,12 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         thinking_style="xml_think",
         tool_style="qwen_xml",
         approx_ram_gb=36.5,
-        igpu_note="High RAM footprint (~36-37 GB); load at 16k ctx to avoid iGPU swap and use clean chunk rollovers.",
+        supports_reasoning_effort=True,
+        reasoning_ui_mode="slider",
+        reasoning_levels=["off", "low", "medium", "high", "xhigh"],
+        default_reasoning_level="low",
+        supports_preserve_thinking=True,
+        igpu_note="High RAM footprint (~36-37 GB); supports effort up to xhigh + preserve_thinking; load at 16k ctx.",
     ),
     ModelDialect.K2_HORIZON: ModelProfile(
         dialect=ModelDialect.K2_HORIZON,
@@ -40,7 +55,11 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         tool_style="ifm_xml_json",
         approx_ram_gb=22.4,
         supports_reasoning_effort=True,
-        igpu_note="Heavy agentic escalation (~22.4 GB); supports reasoning_effort low/high toggle.",
+        reasoning_ui_mode="slider",
+        reasoning_levels=["off", "low", "medium", "high", "xhigh"],
+        default_reasoning_level="low",
+        supports_preserve_thinking=True,
+        igpu_note="Heavy agentic escalation (~22.4 GB); supports reasoning_effort up to xhigh + preserve_thinking.",
     ),
     ModelDialect.GEMMA4: ModelProfile(
         dialect=ModelDialect.GEMMA4,
@@ -48,14 +67,22 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         thinking_style="gemma4_channel",
         tool_style="gemma4_call",
         approx_ram_gb=15.6,
-        igpu_note="Fastest daily iGPU driver (~15.6 GB); parses <|channel>thought and call:fn(k=v) kwargs fallback.",
+        reasoning_ui_mode="toggle",
+        reasoning_levels=["off", "on"],
+        default_reasoning_level="off",
+        supports_preserve_thinking=True,
+        igpu_note="Fastest daily iGPU driver (~15.6 GB); binary Thinking toggle + preserve_thinking.",
     ),
     ModelDialect.GENERIC_OPENAI: ModelProfile(
         dialect=ModelDialect.GENERIC_OPENAI,
         family_name="Generic OpenAI-Compatible Model",
         thinking_style="xml_think",
         tool_style="openai_json",
-        igpu_note="Fallback dialect supporting standard OpenAI JSON tool_calls and <think> blocks.",
+        reasoning_ui_mode="toggle",
+        reasoning_levels=["off", "on"],
+        default_reasoning_level="off",
+        supports_preserve_thinking=True,
+        igpu_note="Fallback dialect supporting binary Thinking toggle + <think> blocks.",
     ),
 }
 
@@ -88,24 +115,117 @@ class ModelDialectRegistry:
         return _PROFILES[dialect]
 
     @classmethod
+    def enrich_loaded_model(cls, info: LoadedModelInfo) -> LoadedModelInfo:
+        """Attach chat-template reasoning capabilities from ModelDialectRegistry."""
+        profile = cls.get_profile(info.dialect if info.dialect != ModelDialect.GENERIC_OPENAI else info.model_id)
+        return info.model_copy(
+            update={
+                "dialect": profile.dialect,
+                "reasoning_ui_mode": profile.reasoning_ui_mode,
+                "reasoning_levels": list(profile.reasoning_levels),
+                "default_reasoning_level": profile.default_reasoning_level,
+                "supports_preserve_thinking": profile.supports_preserve_thinking,
+            }
+        )
+
+    @classmethod
+    def resolve_reasoning_level(
+        cls,
+        model_id: str,
+        reasoning_mode: ReasoningMode,
+        reasoning_level: str | None = None,
+    ) -> str:
+        """Normalize `reasoning_level` cleanly onto the active model's chat-template levels."""
+        profile = cls.get_profile(model_id)
+        levels = profile.reasoning_levels
+        raw = (reasoning_level or "").strip().lower()
+        if not raw:
+            if reasoning_mode == ReasoningMode.FAST:
+                return profile.default_reasoning_level
+            return "high" if "high" in levels else levels[-1]
+
+        if raw in levels:
+            return raw
+
+        # Cross-dialect normalization when switching models (e.g. max -> xhigh, on -> high)
+        if raw in ("off", "none"):
+            return "off"
+        if raw == "on":
+            return "on" if "on" in levels else ("high" if "high" in levels else levels[-1])
+        if raw == "max" and "max" not in levels:
+            return "xhigh" if "xhigh" in levels else levels[-1]
+        if raw in ("low", "medium", "high", "xhigh", "max") and "on" in levels:
+            return "on"
+        return profile.default_reasoning_level
+
+    @classmethod
+    def mode_from_level(cls, level: str) -> ReasoningMode:
+        """Derive coarse FAST vs THINK mode from an explicit reasoning level."""
+        clean = (level or "").strip().lower()
+        return (
+            ReasoningMode.FAST
+            if clean in ("", "off", "none", "low")
+            else ReasoningMode.THINK
+        )
+
+    @classmethod
     def build_reasoning_extra_body(
-        cls, model_id: str, reasoning_mode: ReasoningMode
+        cls,
+        model_id: str,
+        reasoning_mode: ReasoningMode,
+        *,
+        reasoning_level: str | None = None,
+        preserve_thinking: bool = False,
     ) -> dict[str, Any]:
-        """Build dialect-specific Fast vs Think request hints without altering prompt prefix."""
+        """Build dialect-specific effort/thinking request hints without altering prompt prefix."""
         dialect = cls.detect(model_id)
-        if dialect == ModelDialect.K2_HORIZON:
-            effort = "low" if reasoning_mode == ReasoningMode.FAST else "high"
-            return {"chat_template_kwargs": {"reasoning_effort": effort}}
-        if dialect in (ModelDialect.QWEN_MOE, ModelDialect.QWEN4_HYBRID):
-            return {
-                "chat_template_kwargs": {
-                    "enable_thinking": reasoning_mode == ReasoningMode.THINK
+        clean_level = (reasoning_level or "").strip().lower()
+
+        # Legacy fast/think defaults when neither explicit slider level nor preserve_thinking is set
+        if not clean_level and not preserve_thinking:
+            if dialect == ModelDialect.K2_HORIZON:
+                effort = "low" if reasoning_mode == ReasoningMode.FAST else "high"
+                return {"chat_template_kwargs": {"reasoning_effort": effort}}
+            if dialect in (ModelDialect.QWEN_MOE, ModelDialect.QWEN4_HYBRID, ModelDialect.GEMMA4):
+                return {
+                    "chat_template_kwargs": {
+                        "enable_thinking": reasoning_mode == ReasoningMode.THINK
+                    }
                 }
-            }
-        if dialect == ModelDialect.GEMMA4:
-            return {
-                "chat_template_kwargs": {
-                    "enable_thinking": reasoning_mode == ReasoningMode.THINK
-                }
-            }
-        return {}
+            return {}
+
+        effective = cls.resolve_reasoning_level(model_id, reasoning_mode, clean_level)
+        body: dict[str, Any] = {}
+        kwargs: dict[str, Any] = {}
+
+        if dialect == ModelDialect.INKLING_LOOP:
+            mapped_effort = "none" if effective == "off" else effective
+            body["reasoning_effort"] = mapped_effort
+            kwargs["reasoning_effort"] = mapped_effort
+            if effective == "off":
+                kwargs["enable_thinking"] = False
+        elif dialect in (
+            ModelDialect.QWEN_MOE,
+            ModelDialect.QWEN4_HYBRID,
+            ModelDialect.K2_HORIZON,
+        ):
+            if effective == "off":
+                kwargs["enable_thinking"] = False
+            else:
+                body["reasoning_effort"] = effective
+                kwargs["enable_thinking"] = True
+                kwargs["reasoning_effort"] = effective
+        elif dialect == ModelDialect.GEMMA4:
+            kwargs["enable_thinking"] = effective != "off"
+        else:
+            if effective in ("on", "low", "medium", "high", "xhigh", "max"):
+                kwargs["enable_thinking"] = True
+            elif effective == "off":
+                kwargs["enable_thinking"] = False
+
+        if preserve_thinking:
+            kwargs["preserve_thinking"] = True
+
+        if kwargs:
+            body["chat_template_kwargs"] = kwargs
+        return body

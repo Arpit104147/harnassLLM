@@ -46,6 +46,10 @@ class ModelProfile(BaseModel):
     approx_ram_gb: float | None = None
     igpu_note: str = ""
     supports_reasoning_effort: bool = False
+    reasoning_ui_mode: Literal["slider", "toggle"] = "toggle"
+    reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
+    default_reasoning_level: str = "off"
+    supports_preserve_thinking: bool = True
 
 
 class LoadedModelInfo(BaseModel):
@@ -58,6 +62,10 @@ class LoadedModelInfo(BaseModel):
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
     igpu_warning: str | None = None
     is_loaded: bool = True
+    reasoning_ui_mode: Literal["slider", "toggle"] = "toggle"
+    reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
+    default_reasoning_level: str = "off"
+    supports_preserve_thinking: bool = True
 
 
 class PreflightReport(BaseModel):
@@ -174,6 +182,8 @@ class TelemetrySnapshot(BaseModel):
     soft_token_cap: int = 10_000
     engine_context_length: int | None = None
     kv_cache_status: Literal["Warm", "Re-prefilled", "Cold"] = "Cold"
+    reasoning_level: str = ""
+    preserve_thinking: bool = False
 
 
 class StepRecord(BaseModel):
@@ -227,6 +237,8 @@ class SessionInfo(BaseModel):
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
+    reasoning_level: str = ""
+    preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
     active_handoff_note: str = ""
     last_prompt_tokens: int = 0

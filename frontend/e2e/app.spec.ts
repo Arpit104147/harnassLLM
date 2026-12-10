@@ -18,12 +18,19 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
 
     await page.goto("/");
 
-    // 1. Sidebar, loaded model metadata & @file autocomplete work out of the box
+    // 1. Sidebar shows loaded model metadata, Thinking/Preserve toggles & @file autocomplete
     const composer = page.getByPlaceholder(/Message local model/i);
     await expect(composer).toBeVisible();
     await expect(
       page.locator("select").filter({ hasText: "google/gemma-4-26b-a4b-qat" }).first(),
     ).toBeVisible();
+    await expect(page.locator(".sidebar").getByText("● Loaded")).toBeVisible();
+    await page.getByRole("button", { name: /Thinking: OFF/i }).click();
+    await expect(page.getByRole("button", { name: /Thinking: ON/i })).toBeVisible();
+    await page.getByRole("button", { name: /Preserve: OFF/i }).click();
+    await expect(page.getByRole("button", { name: /Preserve: ON/i })).toBeVisible();
+    await page.getByRole("button", { name: /Thinking: ON/i }).click();
+    await page.getByRole("button", { name: /Preserve: ON/i }).click();
 
     await composer.fill("@app");
     await expect(page.getByRole("button", { name: /@src\/app\.py/i })).toBeVisible();
@@ -61,7 +68,7 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await restoreBtn.click();
     await expect(page.getByText(/Restored snapshot step_/i)).toBeVisible();
 
-    // 5. Model switcher emits KV warm handoff divider pill
+    // 5. Model switcher emits KV warm handoff & adapts UI to Inkling 2 Mini slider (up to max)
     const modelSelect = page
       .locator(".sidebar select")
       .filter({ hasText: "unsloth/inkling-2-mini" });
@@ -69,6 +76,9 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await expect(
       page.getByText(/Model switched: .*unsloth\/inkling-2-mini/i),
     ).toBeVisible();
+    await expect(page.getByRole("slider", { name: /Reasoning level slider/i })).toBeVisible();
+    await page.getByRole("button", { name: "Set reasoning level max" }).click();
+    await expect(page.locator(".topbar").getByText(/Effort: max/i)).toBeVisible();
 
     // 6. Topbar Checkpoint + 5-tab Inspector Drawer (Tokens, Worklog, Graph, Archives, Terminal)
     await page.getByRole("button", { name: /Checkpoint/i }).first().click();

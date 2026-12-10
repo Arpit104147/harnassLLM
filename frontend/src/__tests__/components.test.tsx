@@ -1,5 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
+import { Composer } from "../components/Composer";
 import { MarkdownCanvas } from "../components/MarkdownCanvas";
 import { PermissionBar, ThoughtAccordion, ToolEventRow } from "../components/ToolEventRow";
 
@@ -88,5 +89,84 @@ describe("PermissionBar", () => {
     fireEvent.change(noteInput, { target: { value: "Keep exit code 1" } });
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(onResolve).toHaveBeenCalledWith("deny", "Keep exit code 1");
+  });
+});
+
+describe("Composer template-adaptive reasoning controls", () => {
+  const baseProps = {
+    phase: "IDLE" as const,
+    reasoningMode: "fast" as const,
+    webEnabled: false,
+    terminalMode: "advanced" as const,
+    skills: [],
+    onFetchWorkspaceFiles: async () => [],
+    onToggleWeb: vi.fn(),
+    onChangeTerminalMode: vi.fn(),
+    onSendMessage: vi.fn(),
+    onSlashAction: vi.fn(),
+    onStopStream: vi.fn(),
+    onOpenPalette: vi.fn(),
+  };
+
+  it("renders Thinking and Preserve toggles for binary-template Gemma 4", () => {
+    const onChangeLevel = vi.fn();
+    const onTogglePreserve = vi.fn();
+    render(
+      <Composer
+        {...baseProps}
+        activeModelId="google/gemma-4-26b-a4b-qat"
+        activeModelInfo={null}
+        reasoningLevel="off"
+        preserveThinking={false}
+        onChangeReasoningLevel={onChangeLevel}
+        onTogglePreserveThinking={onTogglePreserve}
+      />,
+    );
+
+    const thinkBtn = screen.getByRole("button", { name: /Thinking: OFF/i });
+    const preserveBtn = screen.getByRole("button", { name: /Preserve: OFF/i });
+    expect(screen.queryByRole("slider", { name: /Reasoning level slider/i })).not.toBeInTheDocument();
+
+    fireEvent.click(thinkBtn);
+    expect(onChangeLevel).toHaveBeenCalledWith("on");
+    fireEvent.click(preserveBtn);
+    expect(onTogglePreserve).toHaveBeenCalled();
+  });
+
+  it("renders reasoning slider up to max for Inkling 2 Mini and xhigh for Qwen4", () => {
+    const onChangeLevel = vi.fn();
+    const { rerender } = render(
+      <Composer
+        {...baseProps}
+        activeModelId="unsloth/inkling-2-mini"
+        activeModelInfo={null}
+        reasoningLevel="high"
+        preserveThinking={true}
+        onChangeReasoningLevel={onChangeLevel}
+        onTogglePreserveThinking={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("slider", { name: /Reasoning level slider/i })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Set reasoning level max" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Preserve: ON/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Set reasoning level max" }));
+    expect(onChangeLevel).toHaveBeenCalledWith("max");
+
+    rerender(
+      <Composer
+        {...baseProps}
+        activeModelId="qwen/qwen4-35b-a3b"
+        activeModelInfo={null}
+        reasoningLevel="xhigh"
+        preserveThinking={false}
+        onChangeReasoningLevel={onChangeLevel}
+        onTogglePreserveThinking={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("button", { name: "Set reasoning level xhigh" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Set reasoning level max" })).not.toBeInTheDocument();
   });
 });

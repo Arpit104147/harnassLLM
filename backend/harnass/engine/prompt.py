@@ -161,6 +161,8 @@ def estimate_messages_tokens(
     for msg in messages:
         total += 6  # role + template framing overhead
         total += estimate_tokens(str(msg.get("content", "")))
+        if msg.get("reasoning_content"):
+            total += estimate_tokens(str(msg["reasoning_content"]))
         if msg.get("tool_calls"):
             total += estimate_tokens(
                 json.dumps(msg["tool_calls"], separators=(",", ":"))
@@ -240,6 +242,7 @@ class PromptAssembler:
         archive_manifest: str = "",
         handoff_block: str = "",
         injected_skill_note: str = "",
+        preserve_thinking: bool = False,
         previous_prefix_len: int = 0,
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
@@ -278,6 +281,8 @@ class PromptAssembler:
                 "role": msg.role,
                 "content": content_text,
             }
+            if preserve_thinking and msg.role == "assistant" and msg.thinking.strip():
+                payload_msg["reasoning_content"] = msg.thinking
             if msg.role == "assistant" and msg.tool_calls:
                 payload_msg["tool_calls"] = [
                     {

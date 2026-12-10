@@ -1,19 +1,128 @@
+import type { LoadedModelInfo, ReasoningMode } from "../api/client";
+
 export interface DialectBadgeInfo {
   label: string;
   ramHint: string;
+  reasoningUiMode: "slider" | "toggle";
+  reasoningLevels: string[];
+  defaultReasoningLevel: string;
+  supportsPreserveThinking: boolean;
 }
 
 const DIALECT_META: Record<string, DialectBadgeInfo> = {
-  gemma4: { label: "gemma4", ramHint: "~15.6 GB" },
-  inkling_loop: { label: "inkling2", ramHint: "~18.5 GB" },
-  k2_horizon: { label: "k2-mova", ramHint: "~22.4 GB" },
-  qwen_moe: { label: "qwen3.5", ramHint: "~22.6 GB" },
-  qwen4_hybrid: { label: "qwen4", ramHint: "~36.5 GB" },
-  generic_openai: { label: "openai", ramHint: "local" },
+  gemma4: {
+    label: "gemma4",
+    ramHint: "~15.6 GB",
+    reasoningUiMode: "toggle",
+    reasoningLevels: ["off", "on"],
+    defaultReasoningLevel: "off",
+    supportsPreserveThinking: true,
+  },
+  inkling_loop: {
+    label: "inkling2",
+    ramHint: "~18.5 GB",
+    reasoningUiMode: "slider",
+    reasoningLevels: ["off", "low", "medium", "high", "xhigh", "max"],
+    defaultReasoningLevel: "low",
+    supportsPreserveThinking: true,
+  },
+  k2_horizon: {
+    label: "k2-mova",
+    ramHint: "~22.4 GB",
+    reasoningUiMode: "slider",
+    reasoningLevels: ["off", "low", "medium", "high", "xhigh"],
+    defaultReasoningLevel: "low",
+    supportsPreserveThinking: true,
+  },
+  qwen_moe: {
+    label: "qwen3.5",
+    ramHint: "~22.6 GB",
+    reasoningUiMode: "slider",
+    reasoningLevels: ["off", "low", "medium", "high", "xhigh"],
+    defaultReasoningLevel: "low",
+    supportsPreserveThinking: true,
+  },
+  qwen4_hybrid: {
+    label: "qwen4",
+    ramHint: "~36.5 GB",
+    reasoningUiMode: "slider",
+    reasoningLevels: ["off", "low", "medium", "high", "xhigh"],
+    defaultReasoningLevel: "low",
+    supportsPreserveThinking: true,
+  },
+  generic_openai: {
+    label: "openai",
+    ramHint: "local",
+    reasoningUiMode: "toggle",
+    reasoningLevels: ["off", "on"],
+    defaultReasoningLevel: "off",
+    supportsPreserveThinking: true,
+  },
 };
+
+export function detectDialectFromModelId(modelId: string | undefined): string {
+  const lower = (modelId ?? "").toLowerCase();
+  if (lower.includes("gemma-4") || lower.includes("gemma4")) return "gemma4";
+  if (lower.includes("k2-horizon") || lower.includes("mova") || lower.includes("ifm/")) {
+    return "k2_horizon";
+  }
+  if (lower.includes("qwen4") || lower.includes("qwen-4")) return "qwen4_hybrid";
+  if (lower.includes("ornith") || lower.includes("qwen35") || lower.includes("qwen3.5")) {
+    return "qwen_moe";
+  }
+  if (lower.includes("inkling")) return "inkling_loop";
+  return "generic_openai";
+}
 
 export function getDialectMeta(dialect: string | undefined): DialectBadgeInfo {
   return DIALECT_META[dialect ?? "generic_openai"] ?? DIALECT_META.generic_openai;
+}
+
+export function getModelCapabilities(
+  modelId: string | undefined,
+  loadedInfo?: LoadedModelInfo | null,
+): DialectBadgeInfo & { dialect: string } {
+  const dialect = loadedInfo?.dialect ?? detectDialectFromModelId(modelId);
+  const fallback = getDialectMeta(dialect);
+  return {
+    dialect,
+    label: fallback.label,
+    ramHint: fallback.ramHint,
+    reasoningUiMode: loadedInfo?.reasoning_ui_mode ?? fallback.reasoningUiMode,
+    reasoningLevels:
+      loadedInfo?.reasoning_levels && loadedInfo.reasoning_levels.length > 0
+        ? loadedInfo.reasoning_levels
+        : fallback.reasoningLevels,
+    defaultReasoningLevel:
+      loadedInfo?.default_reasoning_level || fallback.defaultReasoningLevel,
+    supportsPreserveThinking:
+      loadedInfo?.supports_preserve_thinking ?? fallback.supportsPreserveThinking,
+  };
+}
+
+export function resolveEffectiveReasoningLevel(
+  levels: string[],
+  storedLevel: string | undefined,
+  reasoningMode: ReasoningMode | undefined,
+  defaultLevel: string,
+): string {
+  const clean = (storedLevel ?? "").trim().toLowerCase();
+  if (!clean) {
+    if (reasoningMode === "think") {
+      return levels.includes("high") ? "high" : levels[levels.length - 1];
+    }
+    return levels.includes(defaultLevel) ? defaultLevel : levels[0];
+  }
+  if (levels.includes(clean)) return clean;
+  if (clean === "off" || clean === "none") return levels[0];
+  if (clean === "on") {
+    return levels.includes("high") ? "high" : levels[levels.length - 1];
+  }
+  if (clean === "max" && !levels.includes("max")) {
+    return levels.includes("xhigh") ? "xhigh" : levels[levels.length - 1];
+  }
+  if (levels.includes("on")) return "on";
+  return levels.includes(defaultLevel) ? defaultLevel : levels[0];
 }
 
 export function formatContextLen(ctx: number | null | undefined): string {
