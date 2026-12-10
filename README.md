@@ -1,32 +1,162 @@
-# harnassLLM — Low-Overhead Local LLM Harness
+# harnassLLM
 
-A lightweight, high-accuracy local coding & research harness optimized for 26B–36B MoE models on laptop iGPUs (`~250 tok/s` prefill, `5–6 tok/s` generation), built for LM Studio and Unsloth Studio on Ubuntu Linux.
+A low-overhead, KV-cache-stable local LLM coding and research harness with a native Ubuntu desktop client (`Tauri v2` + `React/TypeScript` + `FastAPI`), engineered for 26B–36B MoE models running on laptop iGPUs (`~250 tok/s` prefill, `5–6 tok/s` generation).
 
-## Implemented Architecture (Phases 1–6)
+---
 
-- **Core Daemon & Engine (`Phase 1`)**: FastAPI streaming daemon + CLI supporting LM Studio (`/api/v1/models`, `/v1/messages`, `/v1/chat/completions`) and Unsloth Studio across 5 local MoE dialects (`unsloth/inkling-2-mini`, `ornith-ai/ornith-1.5-35b-a3b`, `qwen/qwen4-35b-a3b`, `IFM/k2-horizon-mova-36b-a4b`, `google/gemma-4-26b-a4b-qat`), strictly KV-stable Slots 0–1, per-step `WORKLOG.md`/`HANDOFF.md`, secret scrubbing, mistake reflection, and 2-strike doom-loop breaking.
-- **Permissions, FS & Isolated PTY (`Phase 2`)**: SQLite `PermissionManager`, deterministic 3-mode terminal isolation (`basic` / `advanced` / `bypass` with non-bypassable catastrophic guardrails), Hashline (`line:hash|`) file tools with Read-Before-Edit + pre-commit AST/syntax validation + per-step shadow undo snapshots, and isolated Linux PTY runner offloading large logs to `.harness/scratch/`.
-- **Graphify AST & User-Gated Web (`Phase 3`)**: Zero-token local Tree-sitter AST indexing via `graphifyy` (`graph_query` tool with workspace/file-count safety guards) and explicit user-toggled `web` search/fetch (`ddgs` + `trafilatura` capped Markdown reader with scratch URL caching).
-- **10k iGPU Rollover, Skills & Handoff (`Phase 4`)**: Lossless `.harness/sessions/<id>/archive/` chunk rollover (`10k -> 2.8k`) & `/checkpoint` (`~1.5k`) with SQLite FTS5 `40–80` line search-then-slice recall, zero-static-token `.md` intent skill routing, and KV-warm cross-model handoff.
-- **Handcrafted Native Desktop App (`Phase 5`)**: Tauri v2 + React/TypeScript client (`frontend/`) spawning the authenticated Python sidecar on localhost (`--port 0 --auth-token`), featuring memoized block streaming, finite-state turn controls, diff/snapshot restore cards, `@file` / slash composer, and a 5-tab Inspector drawer (`Tokens`, `Worklog`, `Graph`, `Archives`, `Terminal`).
-- **Automated Evals & Dialect Tuning (`Phase 6`)**: 21-task benchmark runner (`evals/`), OpenAI vs Anthropic dialect comparator across all 5 MoE models, and iGPU threshold/skill-router precision verifier.
+## Supported Local Models & Inference Backends
 
-## Quickstart & Verification
+- **Backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://localhost:8000` OpenAI & Anthropic endpoints), and generic OpenAI-compatible local servers.
+- **Native Dialects (`ModelDialectRegistry`):**
+  - `google/gemma-4-26b-a4b-qat` (`gemma4`) — asymmetric `<|channel>thought...<channel|>` + `<|tool_call>call:fn{...}` / `<|"|>` / Python kwargs repair
+  - `unsloth/inkling-2-mini` / `thinkingmachines/inkling-2-mini` (`inkling_loop`) — reasoning field + OpenAI JSON tool calls
+  - `ornith-ai/ornith-1.5-35b-a3b` (`qwen_moe`) — `<think>` tags + Qwen XML `<tool_call>`
+  - `IFM/k2-horizon-mova-36b-a4b` (`k2_horizon`) — `<ifm|think>` + `<ifm|tool_calls>` + `reasoning_effort` (`low`/`high`)
+  - `qwen/qwen4-35b-a3b` (`qwen4_hybrid`) — `<think>` + JSON / `<function=...><parameter=...>` XML recovery
+- **iGPU Preflight:** `harnassllm preflight` warns when loaded `context_length > 32,768` and recommends `16,384–24,576` with Flash Attention + `Q8_0` KV cache.
+
+---
+
+## Core Architecture
+
+- **Minimal KV-Stable Prompt Assembly (`backend/harnass/engine/prompt.py`):**
+  - Lean offline `SYSTEM_PROMPT` (`<= 60` words) + `5` core tools (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`), keeping offline Slots `0+1+3` `<= 520` tokens.
+  - Byte-identical static prompt prefix between rollovers so iGPU KV caches remain `Warm`.
+  - Per-step mistake diagnosis prompt (`[Step failed — diagnose the exact mistake before retrying]`) and deterministic 2-strike doom-loop breaker (`engine/loop.py`).
+- **iGPU `10k -> 2.8k` Rollover & Lossless FTS5 Recall (`engine/archive.py`, `storage/`):**
+  - All messages persist losslessly to `.harness/sessions/<id>/transcript.jsonl` and SQLite.
+  - When hot context crosses `10,000` tokens (`soft_token_cap`), older turns archive automatically to `.harness/sessions/<id>/archive/*.md` indexed in SQLite FTS5 (`turns_fts`), shrinking active context toward `~2,800` tokens (`rollover_floor_tokens`); `/checkpoint` resets completed subtasks down to `~1,500` tokens.
+  - Archive queries via `fs_search` route to `turns_fts` and `fs_read` enforces a `40–80` line slice cap (`recall_line_cap = 80`) so recalled facts never re-bloat the hot window.
+- **Hashline FS Edits, AST Guard & Shadow Snapshots (`tools/fs.py`, `tools/snapshots.py`):**
+  - `fs_read` returns `line:hash|` (`xxh32`) anchors bounded to `180` lines.
+  - `fs_edit` enforces Read-Before-Edit, rejects stale anchors, runs a pre-commit syntax/AST check before modifying disk, and stores pre-edit bytes under `.harness/sessions/<id>/snapshots/step_N/` for 1-click **Restore Snapshot**.
+- **3-Mode Isolated Linux PTY Terminal (`tools/pty_runner.py`, `permissions/policy.py`):**
+  - Executes workspace commands in `pty.openpty()` with secret-scrubbed environment (`PYTHONDONTWRITEBYTECODE=1`), offloading outputs over `100` lines to `.harness/scratch/cmd_<n>.log`.
+  - Policies: `basic` (strict zero-shell allowlist), `advanced` *(default: workspace-scoped + sensitive command/path blocks)*, and `bypass` (auto-runs dev commands while retaining non-bypassable catastrophic guardrails).
+- **Zero-Token Graphify AST & User-Gated Web (`tools/graph.py`, `tools/web.py`):**
+  - Local Tree-sitter AST indexing via `graphifyy` (`graph_query`), automatically skipped on non-code or oversized folders.
+  - `web` (`ddgs` + `trafilatura`/`beautifulsoup4`/`markdownify`) is disabled and hidden offline (`0` schema tokens) until explicitly activated via `[Web: ON]` / `/web` / `--web`, enforcing SSRF checks and `100`-line bounded slices.
+- **Zero-Static-Token Editable `.md` Skills & Cross-Model Handoff (`engine/skills.py`, `engine/worklog.py`):**
+  - 7 editable `.md` checklists (`repo-explore`, `plan-task`, `safe-edit`, `debug-verify`, `web-research`, `chat-recall`, `model-handoff`) stored in `.harness/skills/` and `~/.config/local-harness/skills/`, injected inline only when triggered by turn intent.
+  - Every step appends secret-scrubbed status & error diagnostics to `.harness/sessions/<id>/WORKLOG.md` and `.harness/HANDOFF.md` on disk (`<2 ms`) so switching models mid-task preserves prior error context without repeating failed steps.
+- **Native Ubuntu Desktop App (`frontend/`):**
+  - Built on **Tauri v2** (`frontend/src-tauri/`) + **React 19 / TypeScript / Vite** with Warm Alabaster/Charcoal palette, memoized block Markdown streaming, finite-state turn controls (`Esc` abort), diff/snapshot approval cards, `@file` / slash composer, and a 5-tab Inspector drawer (`Tokens`, `Worklog`, `Graph`, `Archives`, `Terminal` via `xterm.js`).
+
+---
+
+## Installation
+
+### 1. Python Backend (`>= 3.12`)
+
+Using `pip` with `requirements.txt`:
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+pip install --no-deps -e .
+```
+
+Or using `uv`:
 
 ```bash
 uv sync --extra dev
-.venv/bin/pytest -v
-.venv/bin/harnassllm eval --mode deterministic --dialect-compare --tune
+source .venv/bin/activate
 ```
 
-### Desktop Frontend & E2E Tests
+### 2. Desktop UI (`frontend/`)
 
 ```bash
+npm --prefix frontend install
+```
+
+*(Optional — only needed if building native Ubuntu `.deb` / `.AppImage` bundles via `cargo tauri build`:)*
+
+```bash
+sudo apt install pkg-config patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
+```
+
+---
+
+## Usage
+
+### CLI Commands
+
+```bash
+# Discover loaded models and dialect detection
+harnassllm models --provider lmstudio
+
+# Check loaded context length & iGPU KV recommendations
+harnassllm preflight --provider lmstudio --model google/gemma-4-26b-a4b-qat
+
+# Interactive or single-shot terminal chat
+harnassllm chat --provider lmstudio --workspace /path/to/repo --terminal-mode advanced
+harnassllm chat -m "Trace callers of verify_token" --think --web
+
+# Run FastAPI daemon manually (ephemeral port + Bearer auth supported)
+harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
+
+# Run automated 21-task eval suite + OpenAI/Anthropic dialect compare + threshold tuner
+harnassllm eval --mode deterministic --dialect-compare --tune
+harnassllm eval --mode live --provider lmstudio --model google/gemma-4-26b-a4b-qat --dialect-compare --tune --out-md eval_report.md
+```
+
+### Desktop App (Browser Dev Mode or Native Tauri Window)
+
+```bash
+# Browser dev mode (backend + Vite dev UI)
+.venv/bin/harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
+npm --prefix frontend run dev
+
+# Native Ubuntu desktop window / bundle (requires apt -dev headers listed above)
+npm --prefix frontend run tauri dev
+npm --prefix frontend run tauri build
+```
+
+---
+
+## Verification & Tests
+
+```bash
+# Backend unit, safety, integration, and Phase 6 deterministic eval tests
+.venv/bin/pytest -v
+
+# Frontend TypeScript check + Vite production bundle + Vitest unit suite
 npm --prefix frontend run build
 npm --prefix frontend test
+
+# Browser E2E suite (Playwright Chromium against live FastAPI daemon)
 npm --prefix frontend run test:e2e
 ```
 
-To compile native Ubuntu `.deb`/AppImage bundles via `npm --prefix frontend run tauri build`, ensure system WebKitGTK dev headers are installed:
-`sudo apt install pkg-config patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev`
+---
 
+## Project Layout
+
+```text
+.
+├── backend/harnass/
+│   ├── cli.py              # CLI commands (models, preflight, chat, serve, eval)
+│   ├── config.py           # Runtime settings, iGPU caps, ~/.config/local-harness persistence
+│   ├── models.py           # Pydantic domain models & SSE event schemas
+│   ├── engine/             # PromptAssembler, AgentLoop, StreamSegmenter, ChunkArchiver, Skills, Worklog
+│   ├── permissions/        # PermissionManager SQLite store + 3-mode terminal policy validator
+│   ├── providers/          # LM Studio & Unsloth Studio OpenAI/Anthropic SSE adapters
+│   ├── server/             # Authenticated FastAPI daemon + typed REST/SSE UI endpoints
+│   ├── storage/            # WorkspaceLayout, SQLite SessionStore + FTS5, JSONL TranscriptLogger
+│   └── tools/              # Hashline FS tools, SnapshotManager, GraphManager, PTY runner, WebTools
+├── evals/                  # 21-task eval suite, OpenAI vs Anthropic dialect comparator, iGPU threshold tuner
+├── frontend/
+│   ├── src/                # React 19 UI (App, Sidebar, Composer, MarkdownCanvas, ToolEventRow, ContextDrawer, Modals)
+│   ├── src-tauri/          # Tauri v2 Rust sidecar launcher & native folder dialog wrapper
+│   └── e2e/                # Playwright E2E spec + live deterministic FastAPI backend harness
+├── tests/                  # Pytest suite covering Phases 1–6
+├── pyproject.toml          # Project metadata & hatchling build config
+├── requirements.txt        # Lockfile-exported pip dependencies
+├── uv.lock                 # Reproducible uv lockfile
+└── LICENSE                 # MIT License
+```
+
+## License
+
+[MIT](LICENSE)
