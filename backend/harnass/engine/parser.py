@@ -1,0 +1,452 @@
+"""Incremental thinking/content stream parser and self-healing tool-call repair."""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+from typing import Any
+
+from harnass.models import ModelDialect, ParsedModelOutput, ToolCall
+
+
+_THINK_OPEN_TAGS = (
+    ("<|channel>thought\n", "<channel|>"),
+    ("<|channel>thought", "<channel|>"),
+    ("<ifm|think>", "</ifm|think>"),
+    ("<think>", "</think>"),
+)
+_TOOL_OPEN_TAGS = (
+    ("<|tool_call>", "<tool_call|>"),
+    ("<ifm|tool_calls>", "</ifm|tool_calls>"),
+    ("<tool_call>", "</tool_call>"),
+)
+_ALL_OPEN_TAGS = tuple(
+    [(o, c, "think") for o, c in _THINK_OPEN_TAGS]
+    + [(o, c, "tool") for o, c in _TOOL_OPEN_TAGS]
+)
+_ALL_TAG_PREFIXES = tuple(
+    [o for o, _, _ in _ALL_OPEN_TAGS] + [c for _, c, _ in _ALL_OPEN_TAGS]
+)
+_MAX_TAG_LEN = max(len(t) for t in _ALL_TAG_PREFIXES)
+
+_GEMMA_CALL_RE = re.compile(
+    r"<\|tool_call>call:([A-Za-z0-9_.\-]+)\s*(\{.*?\}|\(.*?\))\s*<tool_call\|>",
+    re.DOTALL,
+)
+_XML_TOOL_RE = re.compile(
+    r"<tool_call>\s*(.*?)\s*</tool_call>",
+    re.DOTALL,
+)
+_IFM_TOOL_RE = re.compile(
+    r"<ifm\|tool_calls>\s*(.*?)\s*</ifm\|tool_calls>",
+    re.DOTALL,
+)
+_THINK_STRIP_RE = re.compile(
+    r"<\|channel>thought\n?.*?<channel\|>|<ifm\|think>.*?</ifm\|think>|<think>.*?</think>",
+    re.DOTALL,
+)
+
+
+def _trailing_partial_tag_len(text: str, candidates: tuple[str, ...]) -> int:
+    """Return length of any trailing suffix that is a proper prefix of a known tag."""
+    max_check = min(len(text), _MAX_TAG_LEN - 1)
+    for size in range(max_check, 0, -1):
+        suffix = text[-size:]
+        if any(tag.startswith(suffix) for tag in candidates):
+            return size
+    return 0
+
+
+class StreamSegmenter:
+    """Incremental state machine separating thinking and inline tool tags from visible text."""
+
+    def __init__(self, dialect: ModelDialect = ModelDialect.GENERIC_OPENAI) -> None:
+        self.dialect = dialect
+        self._buf = ""
+        self._mode: str = "visible"  # "visible" | "think" | "tool"
+        self._close_tag = ""
+
+    def feed(self, text: str) -> tuple[str, str]:
+        """Consume a content delta and emit `(visible_content_delta, thinking_delta)`."""
+        if not text:
+            return "", ""
+        self._buf += text
+        out_content: list[str] = []
+        out_think: list[str] = []
+
+        while self._buf:
+            if self._mode != "visible":
+                idx = self._buf.find(self._close_tag)
+                if idx != -1:
+                    if self._mode == "think":
+                        out_think.append(self._buf[:idx])
+                    self._buf = self._buf[idx + len(self._close_tag) :]
+                    self._mode = "visible"
+                    self._close_tag = ""
+                    continue
+                hold = _trailing_partial_tag_len(self._buf, (self._close_tag,))
+                if hold:
+                    emit = self._buf[:-hold]
+                    self._buf = self._buf[-hold:]
+                    if emit and self._mode == "think":
+                        out_think.append(emit)
+                    break
+                if self._mode == "think":
+                    out_think.append(self._buf)
+                self._buf = ""
+                break
+
+            # Visible mode: look for earliest opening tag (thinking or inline tool call)
+            earliest_idx = -1
+            matched_open = ""
+            matched_close = ""
+            matched_mode = "visible"
+            for open_tag, close_tag, mode in _ALL_OPEN_TAGS:
+                pos = self._buf.find(open_tag)
+                if pos != -1 and (earliest_idx == -1 or pos < earliest_idx):
+                    earliest_idx = pos
+                    matched_open = open_tag
+                    matched_close = close_tag
+                    matched_mode = mode
+
+            if earliest_idx != -1:
+                if earliest_idx > 0:
+                    out_content.append(self._buf[:earliest_idx])
+                self._buf = self._buf[earliest_idx + len(matched_open) :]
+                self._mode = matched_mode
+                self._close_tag = matched_close
+                continue
+
+            hold = _trailing_partial_tag_len(
+                self._buf, tuple(o for o, _, _ in _ALL_OPEN_TAGS)
+            )
+            if hold:
+                emit = self._buf[:-hold]
+                self._buf = self._buf[-hold:]
+                if emit:
+                    out_content.append(emit)
+                break
+
+            out_content.append(self._buf)
+            self._buf = ""
+            break
+
+        return "".join(out_content), "".join(out_think)
+
+    def flush(self) -> tuple[str, str]:
+        """Flush any buffered trailing characters at end of stream."""
+        if not self._buf:
+            return "", ""
+        rem = self._buf
+        self._buf = ""
+        if self._mode == "think":
+            return "", rem
+        if self._mode == "tool":
+            return "", ""
+        return rem, ""
+
+
+def _quote_bare_keys(raw: str) -> str:
+    """Quote unquoted JS-style object keys `{path: "a"}` outside string literals."""
+    out: list[str] = []
+    i = 0
+    n = len(raw)
+    in_str = False
+    quote_ch = ""
+    while i < n:
+        ch = raw[i]
+        if in_str:
+            out.append(ch)
+            if ch == "\\" and i + 1 < n:
+                out.append(raw[i + 1])
+                i += 2
+                continue
+            if ch == quote_ch:
+                in_str = False
+            i += 1
+            continue
+        if ch in ('"', "'"):
+            in_str = True
+            quote_ch = ch
+            out.append(ch)
+            i += 1
+            continue
+        if ch in ("{", ","):
+            out.append(ch)
+            i += 1
+            while i < n and raw[i].isspace():
+                out.append(raw[i])
+                i += 1
+            # Check for bare identifier followed by ':'
+            m = re.match(r"([A-Za-z_][A-Za-z0-9_]*)\s*:", raw[i:])
+            if m:
+                out.append(f'"{m.group(1)}":')
+                i += len(m.group(0))
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def repair_json_args(raw: str) -> tuple[dict[str, Any], bool, str | None]:
+    """Parse tool arguments JSON with deterministic repair for common local LLM errors."""
+    text = raw.strip()
+    if not text:
+        return {}, False, None
+
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed, False, None
+    except json.JSONDecodeError:
+        pass
+
+    reasons: list[str] = []
+    candidate = text
+
+    # Strip markdown code fences if wrapped
+    if candidate.startswith("```"):
+        candidate = re.sub(r"^```[A-Za-z0-9_-]*\s*", "", candidate)
+        candidate = re.sub(r"\s*```$", "", candidate).strip()
+        reasons.append("stripped_code_fence")
+
+    # Remove trailing commas before } or ]
+    no_trailing = re.sub(r",\s*([}\]])", r"\1", candidate)
+    if no_trailing != candidate:
+        candidate = no_trailing
+        reasons.append("removed_trailing_comma")
+
+    # Try clean JSON after basic repairs
+    try:
+        parsed = json.loads(candidate)
+        if isinstance(parsed, dict):
+            return parsed, True, "+".join(reasons) or "json_repaired"
+    except json.JSONDecodeError:
+        pass
+
+    # Quote bare keys like Gemma 4's {path: "foo.py", start_line: 1}
+    quoted = _quote_bare_keys(candidate)
+    if quoted != candidate:
+        reasons.append("quoted_bare_keys")
+        try:
+            parsed = json.loads(quoted)
+            if isinstance(parsed, dict):
+                return parsed, True, "+".join(reasons)
+        except json.JSONDecodeError:
+            pass
+
+    # Safe Python dict literal fallback (single quotes, True/False/None)
+    try:
+        py_val = ast.literal_eval(quoted)
+        if isinstance(py_val, dict):
+            reasons.append("python_literal_eval")
+            return py_val, True, "+".join(reasons)
+    except (SyntaxError, ValueError):
+        pass
+
+    return {"_raw": raw}, True, "unparseable_args_fallback"
+
+
+def _parse_python_kwargs(inner: str) -> tuple[dict[str, Any], str | None]:
+    """Safely parse Gemma 4 degraded kwargs `arg1='val', arg2=10` using AST only."""
+    try:
+        expr = ast.parse(f"_fn{inner}", mode="eval")
+    except SyntaxError:
+        return {"_raw": inner}, "gemma4_kwargs_syntax_fallback"
+    if not isinstance(expr.body, ast.Call):
+        return {"_raw": inner}, "gemma4_kwargs_not_call"
+
+    args_dict: dict[str, Any] = {}
+    for kw in expr.body.keywords:
+        if kw.arg is None:
+            continue
+        try:
+            args_dict[kw.arg] = ast.literal_eval(kw.value)
+        except (ValueError, SyntaxError):
+            args_dict[kw.arg] = ast.unparse(kw.value)
+    if expr.body.args and not args_dict:
+        # Positional fallback e.g. fs_read("foo.py")
+        args_dict["_positional"] = [
+            ast.literal_eval(a) if isinstance(a, ast.Constant) else ast.unparse(a)
+            for a in expr.body.args
+        ]
+    return args_dict, "gemma4_kwargs_to_json"
+
+
+def _normalize_tool_dict(
+    item: dict[str, Any], idx: int
+) -> ToolCall | None:
+    """Convert an OpenAI/XML/IFM parsed dict into a normalized ToolCall."""
+    if "function" in item and isinstance(item["function"], dict):
+        fn = item["function"]
+        name = str(fn.get("name", "")).strip()
+        raw_args = fn.get("arguments", {})
+    else:
+        name = str(item.get("name", "")).strip()
+        raw_args = item.get("arguments", item.get("parameters", {}))
+
+    if not name:
+        return None
+
+    repaired = False
+    repair_reason: str | None = None
+    if isinstance(raw_args, dict):
+        args = raw_args
+    elif isinstance(raw_args, str):
+        args, repaired, repair_reason = repair_json_args(raw_args)
+    else:
+        args = {}
+
+    return ToolCall(
+        id=str(item.get("id") or f"call_{idx}"),
+        name=name,
+        arguments=args,
+        raw_text=json.dumps(item, ensure_ascii=False),
+        repaired=repaired,
+        repair_reason=repair_reason,
+    )
+
+
+def merge_tool_call_deltas(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Assemble streamed OpenAI/Anthropic `tool_calls` delta fragments by index."""
+    by_idx: dict[int, dict[str, Any]] = {}
+    for delta in deltas:
+        idx = int(delta.get("index", 0))
+        entry = by_idx.setdefault(
+            idx,
+            {
+                "id": delta.get("id") or f"call_{idx}",
+                "type": "function",
+                "function": {"name": "", "arguments": ""},
+            },
+        )
+        if delta.get("id"):
+            entry["id"] = delta["id"]
+        fn = delta.get("function") or {}
+        if fn.get("name"):
+            entry["function"]["name"] += fn["name"]
+        if fn.get("arguments"):
+            entry["function"]["arguments"] += fn["arguments"]
+    return [by_idx[k] for k in sorted(by_idx)]
+
+
+def extract_intent_and_diagnosis(visible_text: str) -> tuple[str | None, str | None]:
+    """Extract concise 1-line intent and optional mistake diagnosis from model prose."""
+    lines = [ln.strip() for ln in visible_text.splitlines() if ln.strip()]
+    if not lines:
+        return None, None
+
+    diagnosis: str | None = None
+    intent_candidates: list[str] = []
+    for ln in lines:
+        lower = ln.lower()
+        if lower.startswith(("mistake:", "diagnosis:", "error cause:", "root cause:")):
+            diagnosis = ln.split(":", 1)[1].strip() or ln
+        elif not ln.startswith("```"):
+            intent_candidates.append(ln)
+
+    intent = intent_candidates[-1][:180] if intent_candidates else None
+    return intent, diagnosis
+
+
+def parse_model_output(
+    raw_content: str,
+    api_thinking: str = "",
+    api_tool_call_deltas: list[dict[str, Any]] | None = None,
+    dialect: ModelDialect = ModelDialect.GENERIC_OPENAI,
+) -> ParsedModelOutput:
+    """Normalize thinking, visible content, tool calls, and intent across all 5 dialects."""
+    segmenter = StreamSegmenter(dialect=dialect)
+    vis, tag_think = segmenter.feed(raw_content)
+    rem_vis, rem_think = segmenter.flush()
+    visible_with_tools = vis + rem_vis
+    combined_think = "\n".join(
+        part.strip() for part in (api_thinking, tag_think + rem_think) if part.strip()
+    )
+
+    tool_calls: list[ToolCall] = []
+
+    # 1. Native API tool_calls
+    if api_tool_call_deltas:
+        merged = merge_tool_call_deltas(api_tool_call_deltas)
+        for idx, item in enumerate(merged):
+            tc = _normalize_tool_dict(item, idx)
+            if tc is not None:
+                tool_calls.append(tc)
+
+    # 2. Inline fallback parsers run against thinking-stripped raw content
+    # (StreamSegmenter hides tool tags from `visible_with_tools` during live UI streaming).
+    cleaned_visible = visible_with_tools.strip()
+    tool_search_source = _THINK_STRIP_RE.sub("", raw_content)
+    if not tool_calls:
+        # 2a. Gemma 4 `<|tool_call>call:name{...}<tool_call|>` or `(k=v)`
+        for idx, m in enumerate(_GEMMA_CALL_RE.finditer(tool_search_source)):
+            name, body = m.group(1), m.group(2).strip()
+            if body.startswith("{"):
+                args, repaired, reason = repair_json_args(body)
+                if not repaired:
+                    repaired = True
+                    reason = "gemma4_call_block"
+            else:
+                args, reason = _parse_python_kwargs(body)
+                repaired = True
+            tool_calls.append(
+                ToolCall(
+                    id=f"call_gemma_{idx}",
+                    name=name,
+                    arguments=args,
+                    raw_text=m.group(0),
+                    repaired=repaired,
+                    repair_reason=reason,
+                )
+            )
+
+    if not tool_calls:
+        # 2b. Qwen XML `<tool_call>{...}</tool_call>`
+        for idx, m in enumerate(_XML_TOOL_RE.finditer(tool_search_source)):
+            raw_obj, _, _ = repair_json_args(m.group(1))
+            if "name" in raw_obj or "function" in raw_obj:
+                tc = _normalize_tool_dict(raw_obj, idx)
+                if tc is not None:
+                    tc.repaired = True
+                    tc.repair_reason = tc.repair_reason or "qwen_xml_tool_call"
+                    tool_calls.append(tc)
+
+    if not tool_calls:
+        # 2c. IFM K2-Horizon `<ifm|tool_calls>...</ifm|tool_calls>`
+        for m in _IFM_TOOL_RE.finditer(tool_search_source):
+            body = m.group(1).strip()
+            parsed_items: list[dict[str, Any]] = []
+            try:
+                loaded = json.loads(body)
+                if isinstance(loaded, list):
+                    parsed_items = [x for x in loaded if isinstance(x, dict)]
+                elif isinstance(loaded, dict):
+                    parsed_items = [loaded]
+            except json.JSONDecodeError:
+                obj, _, _ = repair_json_args(body)
+                if "name" in obj or "function" in obj:
+                    parsed_items = [obj]
+            for idx, item in enumerate(parsed_items):
+                tc = _normalize_tool_dict(item, idx)
+                if tc is not None:
+                    tc.repaired = True
+                    tc.repair_reason = tc.repair_reason or "ifm_tool_calls"
+                    tool_calls.append(tc)
+
+    # Strip any residual thinking/tool tags from visible text
+    cleaned_visible = _GEMMA_CALL_RE.sub("", cleaned_visible)
+    cleaned_visible = _XML_TOOL_RE.sub("", cleaned_visible)
+    cleaned_visible = _IFM_TOOL_RE.sub("", cleaned_visible)
+    cleaned_visible = _THINK_STRIP_RE.sub("", cleaned_visible).strip()
+    intent, diagnosis = extract_intent_and_diagnosis(cleaned_visible)
+
+    return ParsedModelOutput(
+        thinking=combined_think,
+        content=cleaned_visible,
+        tool_calls=tool_calls,
+        intent=intent,
+        mistake_diagnosis=diagnosis,
+        raw_content=raw_content,
+    )

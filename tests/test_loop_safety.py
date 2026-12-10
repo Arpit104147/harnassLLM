@@ -1,0 +1,280 @@
+"""Integration tests for AgentLoop scheduling, doom-loop breaker, KV status, and model handoff."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.loop import AgentLoop
+from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
+from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.storage import SessionStore, WorkspaceLayout
+
+
+class ScriptedProviderAdapter(BaseProviderAdapter):
+    """Fake streaming provider yielding pre-scripted responses per turn/step."""
+
+    def __init__(self, script: list[list[ProviderStreamChunk]]) -> None:
+        self.script = list(script)
+        self.requests: list[ProviderRequest] = []
+
+    async def list_models(self) -> list[LoadedModelInfo]:
+        return []
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def stream_chat(
+        self,
+        request: ProviderRequest,
+        cancel_event: asyncio.Event | None = None,
+    ) -> AsyncIterator[ProviderStreamChunk]:
+        self.requests.append(request)
+        chunks = self.script.pop(0)
+        for ch in chunks:
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            await asyncio.sleep(0)
+            yield ch
+
+
+async def _setup_loop(tmp_path: Path, adapter: BaseProviderAdapter, model_id: str = "google/gemma-4-26b-a4b-qat"):
+    cfg = HarnessConfig(
+        workspace_root=tmp_path,
+        global_config_dir=tmp_path / ".global",
+        doom_loop_threshold=2,
+    )
+    layout = WorkspaceLayout(tmp_path, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    session = await store.create_session(
+        workspace_root=tmp_path,
+        provider=ProviderType.LM_STUDIO,
+        active_model_id=model_id,
+    )
+    loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+    return cfg, layout, store, session, loop
+
+
+async def test_parallel_reads_sequential_writes_and_mistake_hook(tmp_path: Path) -> None:
+    # Step 1: 2 parallel read calls + 2 sequential write calls (first write fails -> second skipped)
+    # Step 2: Model finishes cleanly after mistake reflection
+    adapter = ScriptedProviderAdapter(
+        [
+            [
+                ProviderStreamChunk(
+                    content_delta="<|channel>thought\nCheck files\n<channel|>Inspect and edit",
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": "r1",
+                            "function": {"name": "fs_read", "arguments": '{"path":"a.py"}'},
+                        },
+                        {
+                            "index": 1,
+                            "id": "r2",
+                            "function": {"name": "graph_query", "arguments": '{"mode":"overview"}'},
+                        },
+                        {
+                            "index": 2,
+                            "id": "w1",
+                            "function": {"name": "fs_edit", "arguments": '{"path":"a.py"}'},
+                        },
+                        {
+                            "index": 3,
+                            "id": "w2",
+                            "function": {"name": "exec_cmd", "arguments": '{"command":"pytest"}'},
+                        },
+                    ],
+                    prompt_tokens=280,
+                    completion_tokens=40,
+                )
+            ],
+            [
+                ProviderStreamChunk(
+                    content_delta="Fixed after diagnosing mistake.",
+                    prompt_tokens=410,
+                    completion_tokens=12,
+                )
+            ],
+        ]
+    )
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        active_reads = 0
+        max_concurrent_reads = 0
+        exec_called = False
+
+        async def fake_read(tc: ToolCall) -> ToolExecutionResult:
+            nonlocal active_reads, max_concurrent_reads
+            active_reads += 1
+            max_concurrent_reads = max(max_concurrent_reads, active_reads)
+            await asyncio.sleep(0.02)
+            active_reads -= 1
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=True, output="1:aa| x=1"
+            )
+
+        async def fake_graph(tc: ToolCall) -> ToolExecutionResult:
+            nonlocal active_reads, max_concurrent_reads
+            active_reads += 1
+            max_concurrent_reads = max(max_concurrent_reads, active_reads)
+            await asyncio.sleep(0.02)
+            active_reads -= 1
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=True, output="Graph OK"
+            )
+
+        async def fake_edit(tc: ToolCall) -> ToolExecutionResult:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error="SyntaxError line 3",
+                is_mutating=True,
+            )
+
+        async def fake_exec(tc: ToolCall) -> ToolExecutionResult:
+            nonlocal exec_called
+            exec_called = True
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=True, output="ok", is_mutating=True
+            )
+
+        loop.register_tool("fs_read", fake_read)
+        loop.register_tool("graph_query", fake_graph)
+        loop.register_tool("fs_edit", fake_edit)
+        loop.register_tool("exec_cmd", fake_exec)
+
+        events = [
+            ev
+            async for ev in loop.run_turn(session=session, user_text="Fix a.py")
+        ]
+        assert max_concurrent_reads == 2
+        assert exec_called is False  # Sequential guard skipped exec after fs_edit failed
+        assert any(e.type == "mistake_reflection" for e in events)
+
+        # Second model request must receive the mistake prompt and maintain Warm KV status
+        assert len(adapter.requests) == 2
+        tool_msgs = [m for m in adapter.requests[1].messages if m["role"] == "tool"]
+        assert any("[Step failed — diagnose the exact mistake before retrying.]" in m["content"] for m in tool_msgs)
+        tele_events = [e for e in events if e.type == "telemetry"]
+        assert tele_events[0].data["kv_cache_status"] == "Cold"
+        assert tele_events[1].data["kv_cache_status"] == "Warm"
+    finally:
+        await store.close()
+
+
+async def test_doom_loop_breaker_trips_after_two_identical_failures(tmp_path: Path) -> None:
+    failing_chunk = ProviderStreamChunk(
+        content_delta='<|tool_call>call:exec_cmd{command: "pytest"}<tool_call|>',
+        prompt_tokens=290,
+        completion_tokens=20,
+    )
+    adapter = ScriptedProviderAdapter([[failing_chunk], [failing_chunk], [failing_chunk]])
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        calls = 0
+
+        async def fail_exec(tc: ToolCall) -> ToolExecutionResult:
+            nonlocal calls
+            calls += 1
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error="exit_code=1",
+                is_mutating=True,
+            )
+
+        loop.register_tool("exec_cmd", fail_exec)
+        events = [ev async for ev in loop.run_turn(session=session, user_text="Run tests")]
+        assert calls == 2  # 3rd identical failure was blocked BEFORE executing
+        assert any(e.type == "doom_loop" for e in events)
+        done = [e for e in events if e.type == "done"][-1]
+        assert done.data["stopped_by"] == "doom_loop_breaker"
+    finally:
+        await store.close()
+
+
+async def test_kv_warm_across_turns_and_cross_model_handoff(tmp_path: Path) -> None:
+    adapter = ScriptedProviderAdapter(
+        [
+            [
+                ProviderStreamChunk(
+                    content_delta='<tool_call>{"name":"fs_read","arguments":{"path":"x.py"}}</tool_call>',
+                    prompt_tokens=270,
+                )
+            ],
+            [ProviderStreamChunk(content_delta="Read x.py", prompt_tokens=320)],
+            [ProviderStreamChunk(content_delta="Followup answer", prompt_tokens=350)],
+            [ProviderStreamChunk(content_delta="K2 resuming work", prompt_tokens=410)],
+        ]
+    )
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        async def ok_read(tc: ToolCall) -> ToolExecutionResult:
+            return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output="1:aa| ok")
+
+        loop.register_tool("fs_read", ok_read)
+
+        # Turn 1
+        [ev async for ev in loop.run_turn(session=session, user_text="Read x.py")]
+        session = await store.get_session(session.id)
+        assert session is not None
+
+        # Turn 2 on SAME model -> KV must be Warm!
+        t2_events = [ev async for ev in loop.run_turn(session=session, user_text="Explain x.py")]
+        t2_tele = [e for e in t2_events if e.type == "telemetry"][-1]
+        assert t2_tele.data["kv_cache_status"] == "Warm"
+
+        # Switch to K2 Horizon -> triggers handoff block injection + Re-prefilled status
+        session = await store.update_session_settings(
+            session.id, active_model_id="IFM/k2-horizon-mova-36b-a4b"
+        )
+        t3_events = [ev async for ev in loop.run_turn(session=session, user_text="Continue")]
+        t3_tele = [e for e in t3_events if e.type == "telemetry"][-1]
+        assert t3_tele.data["kv_cache_status"] == "Re-prefilled"
+        header_msg = adapter.requests[-1].messages[1]["content"]
+        assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in header_msg
+    finally:
+        await store.close()
+
+
+async def test_web_tool_is_blocked_when_disabled_and_abort_stops_stream(tmp_path: Path) -> None:
+    adapter = ScriptedProviderAdapter(
+        [
+            [
+                ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {"index": 0, "id": "w", "function": {"name": "web", "arguments": '{"target":"python"}'}}
+                    ]
+                )
+            ],
+            [ProviderStreamChunk(content_delta="Web is off, please enable.")],
+            [ProviderStreamChunk(content_delta="part1 "), ProviderStreamChunk(content_delta="part2")],
+        ]
+    )
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        ev1 = [ev async for ev in loop.run_turn(session=session, user_text="Search python")]
+        tool_res = [e for e in ev1 if e.type == "tool_result"][0]
+        assert tool_res.data["ok"] is False
+        assert "Web search is currently OFF" in tool_res.data["error"]
+
+        # Test mid-stream cancellation
+        cancel_ev = asyncio.Event()
+        cancel_ev.set()
+        session = await store.get_session(session.id)
+        ev2 = [
+            ev
+            async for ev in loop.run_turn(
+                session=session, user_text="Abort me", cancel_event=cancel_ev
+            )
+        ]
+        assert ev2[-1].type == "aborted"
+    finally:
+        await store.close()

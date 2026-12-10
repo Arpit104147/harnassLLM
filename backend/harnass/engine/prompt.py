@@ -1,0 +1,342 @@
+"""KV-cache-stable prompt assembly, minimal tool schemas, and token estimation."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from harnass.models import ChatMessage, StepRecord
+
+
+SYSTEM_PROMPT = (
+    "Ubuntu coding/research agent. Rules:\n"
+    "- Never guess code, outputs, or URLs; verify with tools.\n"
+    "- Read lines (`fs_read`) before `fs_edit`; prefer minimal diffs, then verify (`exec_cmd`).\n"
+    "- Prefix each tool call with 1-line intent; if a step fails, diagnose the mistake before retrying.\n"
+    "- Use `web` only when enabled. Report failures/unverified items honestly."
+)
+
+READ_ONLY_TOOLS: frozenset[str] = frozenset(
+    {"fs_read", "fs_search", "graph_query", "web"}
+)
+MUTATING_TOOLS: frozenset[str] = frozenset({"fs_edit", "exec_cmd"})
+
+_CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
+    {
+        "type": "function",
+        "function": {
+            "name": "fs_read",
+            "description": "Read lines with line:hash",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "start_line": {"type": "integer"},
+                    "end_line": {"type": "integer"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fs_edit",
+            "description": "Patch via line:hash or exact text",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "edits": {
+                        "type": "array",
+                        "description": "{start_anchor,end_anchor,new} or {target,replacement}",
+                        "items": {"type": "object"},
+                    },
+                    "content": {"type": "string"},
+                },
+                "required": ["path"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "fs_search",
+            "description": "Glob/grep workspace or archive",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {"type": "string", "enum": ["glob", "grep"]},
+                    "pattern": {"type": "string"},
+                    "path": {"type": "string"},
+                },
+                "required": ["mode", "pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "exec_cmd",
+            "description": "Run workspace command",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {"type": "string"},
+                    "cwd": {"type": "string"},
+                    "timeout_s": {"type": "integer"},
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "graph_query",
+            "description": "Query repo AST graph",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "mode": {
+                        "type": "string",
+                        "enum": [
+                            "overview",
+                            "query",
+                            "node",
+                            "neighbors",
+                            "path",
+                            "god_nodes",
+                        ],
+                    },
+                    "target": {"type": "string"},
+                    "depth": {"type": "integer"},
+                },
+                "required": ["mode"],
+            },
+        },
+    },
+)
+
+_WEB_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "function",
+    "function": {
+        "name": "web",
+        "description": "ddgs search or URL fetch",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "target": {"type": "string", "description": "Query or http(s) URL"},
+                "start_line": {"type": "integer"},
+            },
+            "required": ["target"],
+        },
+    },
+}
+
+
+def build_tool_schemas(web_enabled: bool = False) -> list[dict[str, Any]]:
+    """Return 5 core schemas offline, or 6 schemas when Web Search is activated."""
+    schemas = list(_CORE_TOOL_SCHEMAS)
+    if web_enabled:
+        schemas.append(_WEB_TOOL_SCHEMA)
+    return schemas
+
+
+def estimate_tokens(text: str) -> int:
+    """Fast local subword token approximation (~3.7 chars/token) with zero HTTP latency."""
+    if not text:
+        return 0
+    return max(1, (len(text) * 10 + 36) // 37)
+
+
+def estimate_messages_tokens(
+    messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+) -> int:
+    """Estimate total tokens across messages and JSON tool schemas."""
+    total = estimate_tokens(json.dumps(tools, separators=(",", ":"))) if tools else 0
+    for msg in messages:
+        total += 6  # role + template framing overhead
+        total += estimate_tokens(str(msg.get("content", "")))
+        if msg.get("tool_calls"):
+            total += estimate_tokens(
+                json.dumps(msg["tool_calls"], separators=(",", ":"))
+            )
+    return total
+
+
+def format_handoff_block(steps: list[StepRecord], previous_model: str) -> str:
+    """Render concise model-switch handoff context from recent disk steps."""
+    if not steps:
+        return ""
+    lines = [f"[MODEL HANDOFF FROM `{previous_model}` — RECENT STEPS]"]
+    for st in steps[-6:]:
+        err = f" | Err: {st.error_snippet}" if st.error_snippet else ""
+        diag = f" | Mistake: {st.mistake_diagnosis}" if st.mistake_diagnosis else ""
+        lines.append(
+            f"- Step {st.step_number} ({st.status}): {st.action} `{st.target}` "
+            f"— {st.intent}{diag}{err}"
+        )
+    lines.append("Inspect `.harness/HANDOFF.md` or `WORKLOG.md` via `fs_read` if more history is needed.")
+    return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class AssembledPrompt:
+    """Complete outbound message/tool payload plus KV-prefix hash tracking."""
+
+    messages: list[dict[str, Any]]
+    tools: list[dict[str, Any]]
+    static_prefix_hash: str
+    kv_hit_check_hash: str
+    full_payload_hash: str
+    full_message_count: int
+    estimated_tokens: int
+
+    @staticmethod
+    def hash_prefix(
+        messages: list[dict[str, Any]], tools: list[dict[str, Any]]
+    ) -> str:
+        """Compute deterministic SHA256 prefix hash for KV-cache comparison."""
+        raw = json.dumps(
+            {"messages": messages, "tools": tools},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:16]
+
+
+class PromptAssembler:
+    """Builds strictly KV-cache-stable prompt payloads (`Slots 0..4`)."""
+
+    @staticmethod
+    def build_session_header(
+        workspace_root: Path,
+        graph_ready: bool = False,
+        archive_manifest: str = "",
+        handoff_block: str = "",
+    ) -> str:
+        """Build minimal Slot 3 session header (~10-20 tokens at Turn 1)."""
+        parts = [f"CWD: {workspace_root.resolve()}"]
+        if graph_ready:
+            parts[0] += " | Graph: graph_query"
+        if archive_manifest.strip():
+            parts.append(archive_manifest.strip())
+        if handoff_block.strip():
+            parts.append(handoff_block.strip())
+        return "\n\n".join(parts)
+
+    @classmethod
+    def assemble(
+        cls,
+        *,
+        workspace_root: Path,
+        active_messages: list[ChatMessage],
+        web_enabled: bool = False,
+        graph_ready: bool = False,
+        archive_manifest: str = "",
+        handoff_block: str = "",
+        injected_skill_note: str = "",
+        previous_prefix_len: int = 0,
+        last_prompt_path: Path | None = None,
+    ) -> AssembledPrompt:
+        """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
+        tools = build_tool_schemas(web_enabled=web_enabled)
+        header = cls.build_session_header(
+            workspace_root=workspace_root,
+            graph_ready=graph_ready,
+            archive_manifest=archive_manifest,
+            handoff_block=handoff_block,
+        )
+
+        outbound: list[dict[str, Any]] = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": header},
+        ]
+
+        # Append active messages deterministically; attach one-turn skill note only
+        # to the latest user message if supplied so earlier turns remain byte-identical.
+        last_user_idx = -1
+        if injected_skill_note.strip():
+            for i in range(len(active_messages) - 1, -1, -1):
+                if active_messages[i].role == "user":
+                    last_user_idx = i
+                    break
+
+        for idx, msg in enumerate(active_messages):
+            payload_msg: dict[str, Any] = {
+                "role": msg.role,
+                "content": msg.content,
+            }
+            if idx == last_user_idx and injected_skill_note.strip():
+                payload_msg["content"] = (
+                    f"{msg.content}\n\n{injected_skill_note.strip()}"
+                )
+            if msg.role == "assistant" and msg.tool_calls:
+                payload_msg["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        },
+                    }
+                    for tc in msg.tool_calls
+                ]
+            if msg.role == "tool":
+                if msg.tool_call_id:
+                    payload_msg["tool_call_id"] = msg.tool_call_id
+                if msg.name:
+                    payload_msg["name"] = msg.name
+            outbound.append(payload_msg)
+
+        static_bytes = json.dumps(
+            {"system": SYSTEM_PROMPT, "tools": tools},
+            sort_keys=True,
+            separators=(",", ":"),
+        ).encode("utf-8")
+        static_hash = hashlib.sha256(static_bytes).hexdigest()[:16]
+
+        # Exact byte-stability check: slice outbound[:previous_prefix_len] and compare
+        # against the previously cached full payload hash (including prior assistant turn).
+        if 0 < previous_prefix_len <= len(outbound):
+            kv_check_hash = AssembledPrompt.hash_prefix(
+                outbound[:previous_prefix_len], tools
+            )
+        else:
+            kv_check_hash = ""
+        full_hash = AssembledPrompt.hash_prefix(outbound, tools)
+
+        est_tokens = estimate_messages_tokens(outbound, tools)
+
+        if last_prompt_path is not None:
+            last_prompt_path.parent.mkdir(parents=True, exist_ok=True)
+            last_prompt_path.write_text(
+                json.dumps(
+                    {
+                        "static_prefix_hash": static_hash,
+                        "kv_hit_check_hash": kv_check_hash,
+                        "full_payload_hash": full_hash,
+                        "estimated_tokens": est_tokens,
+                        "tools": tools,
+                        "messages": outbound,
+                    },
+                    indent=2,
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+
+        return AssembledPrompt(
+            messages=outbound,
+            tools=tools,
+            static_prefix_hash=static_hash,
+            kv_hit_check_hash=kv_check_hash,
+            full_payload_hash=full_hash,
+            full_message_count=len(outbound),
+            estimated_tokens=est_tokens,
+        )

@@ -1,0 +1,242 @@
+"""Shared OpenAI and Anthropic SSE streaming helpers for local providers."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import AsyncIterator
+from typing import Any
+
+import httpx
+
+from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
+
+
+def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
+    """Translate ProviderRequest into an OpenAI `/v1/chat/completions` JSON body."""
+    payload: dict[str, Any] = {
+        "model": request.model_id,
+        "messages": request.messages,
+        "max_tokens": request.max_tokens,
+        "temperature": request.temperature,
+        "top_p": request.top_p,
+        "stream": True,
+        "stream_options": {"include_usage": True},
+    }
+    if request.tools:
+        payload["tools"] = request.tools
+        payload["tool_choice"] = "auto"
+    if request.extra_body:
+        payload.update(request.extra_body)
+    return payload
+
+
+def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
+    """Translate ProviderRequest into an Anthropic `/v1/messages` JSON body."""
+    system_parts: list[str] = []
+    anthropic_messages: list[dict[str, Any]] = []
+
+    for msg in request.messages:
+        role = msg.get("role")
+        if role == "system":
+            if msg.get("content"):
+                system_parts.append(str(msg["content"]))
+            continue
+
+        if role == "tool":
+            anthropic_messages.append(
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": msg.get("tool_call_id") or "call_0",
+                            "content": str(msg.get("content", "")),
+                        }
+                    ],
+                }
+            )
+            continue
+
+        if role == "assistant" and msg.get("tool_calls"):
+            blocks: list[dict[str, Any]] = []
+            if msg.get("content"):
+                blocks.append({"type": "text", "text": str(msg["content"])})
+            for tc in msg["tool_calls"]:
+                fn = tc.get("function", {})
+                raw_args = fn.get("arguments", "{}")
+                try:
+                    parsed_args = (
+                        json.loads(raw_args) if isinstance(raw_args, str) else raw_args
+                    )
+                except json.JSONDecodeError:
+                    parsed_args = {}
+                blocks.append(
+                    {
+                        "type": "tool_use",
+                        "id": tc.get("id") or "call_0",
+                        "name": fn.get("name", ""),
+                        "input": parsed_args if isinstance(parsed_args, dict) else {},
+                    }
+                )
+            anthropic_messages.append({"role": "assistant", "content": blocks})
+            continue
+
+        anthropic_messages.append(
+            {"role": role, "content": str(msg.get("content", ""))}
+        )
+
+    payload: dict[str, Any] = {
+        "model": request.model_id,
+        "messages": anthropic_messages,
+        "max_tokens": request.max_tokens,
+        "temperature": request.temperature,
+        "stream": True,
+    }
+    if system_parts:
+        payload["system"] = "\n\n".join(system_parts)
+    if request.tools:
+        payload["tools"] = [
+            {
+                "name": t["function"]["name"],
+                "description": t["function"].get("description", ""),
+                "input_schema": t["function"].get("parameters", {"type": "object"}),
+            }
+            for t in request.tools
+        ]
+    return payload
+
+
+async def _iter_sse_json(
+    response: httpx.Response, cancel_event: asyncio.Event | None
+) -> AsyncIterator[tuple[str | None, dict[str, Any]]]:
+    """Yield `(event_name, parsed_json)` pairs from an SSE stream."""
+    event_name: str | None = None
+    async for raw_line in response.aiter_lines():
+        if cancel_event is not None and cancel_event.is_set():
+            await response.aclose()
+            return
+        line = raw_line.strip()
+        if not line:
+            event_name = None
+            continue
+        if line.startswith("event:"):
+            event_name = line[6:].strip()
+            continue
+        if not line.startswith("data:"):
+            continue
+        data_str = line[5:].strip()
+        if data_str == "[DONE]":
+            return
+        try:
+            parsed = json.loads(data_str)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(parsed, dict):
+            yield event_name, parsed
+
+
+async def stream_openai_chat(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    request: ProviderRequest,
+    cancel_event: asyncio.Event | None = None,
+) -> AsyncIterator[ProviderStreamChunk]:
+    """Stream `/v1/chat/completions` responses into ProviderStreamChunks."""
+    payload = build_openai_payload(request)
+    async with client.stream("POST", url, headers=headers, json=payload) as resp:
+        if resp.status_code >= 400:
+            body = (await resp.aread()).decode("utf-8", errors="replace")
+            raise ProviderError(f"HTTP {resp.status_code} from {url}: {body[:400]}")
+        async for _, data in _iter_sse_json(resp, cancel_event):
+            usage = data.get("usage") or {}
+            p_tok = usage.get("prompt_tokens")
+            c_tok = usage.get("completion_tokens")
+            choices = data.get("choices") or []
+            if not choices:
+                if p_tok is not None or c_tok is not None:
+                    yield ProviderStreamChunk(
+                        prompt_tokens=p_tok, completion_tokens=c_tok
+                    )
+                continue
+            choice = choices[0]
+            delta = choice.get("delta") or {}
+            thinking = (
+                delta.get("reasoning")
+                or delta.get("reasoning_content")
+                or ""
+            )
+            content = delta.get("content") or ""
+            tool_deltas = delta.get("tool_calls") or []
+            yield ProviderStreamChunk(
+                content_delta=content,
+                thinking_delta=thinking,
+                tool_call_deltas=tool_deltas,
+                prompt_tokens=p_tok,
+                completion_tokens=c_tok,
+                finish_reason=choice.get("finish_reason"),
+            )
+
+
+async def stream_anthropic_messages(
+    client: httpx.AsyncClient,
+    url: str,
+    headers: dict[str, str],
+    request: ProviderRequest,
+    cancel_event: asyncio.Event | None = None,
+) -> AsyncIterator[ProviderStreamChunk]:
+    """Stream Anthropic `/v1/messages` SSE responses into ProviderStreamChunks."""
+    payload = build_anthropic_payload(request)
+    merged_headers = {"anthropic-version": "2023-06-01", **headers}
+    async with client.stream(
+        "POST", url, headers=merged_headers, json=payload
+    ) as resp:
+        if resp.status_code >= 400:
+            body = (await resp.aread()).decode("utf-8", errors="replace")
+            raise ProviderError(f"HTTP {resp.status_code} from {url}: {body[:400]}")
+
+        active_tools: dict[int, dict[str, Any]] = {}
+        async for event_name, data in _iter_sse_json(resp, cancel_event):
+            etype = event_name or data.get("type")
+            if etype == "message_start":
+                msg = data.get("message") or {}
+                usage = msg.get("usage") or {}
+                if "input_tokens" in usage:
+                    yield ProviderStreamChunk(prompt_tokens=usage["input_tokens"])
+            elif etype == "content_block_start":
+                idx = int(data.get("index", 0))
+                block = data.get("content_block") or {}
+                if block.get("type") == "tool_use":
+                    active_tools[idx] = {
+                        "index": idx,
+                        "id": block.get("id", f"call_{idx}"),
+                        "type": "function",
+                        "function": {"name": block.get("name", ""), "arguments": ""},
+                    }
+                    yield ProviderStreamChunk(tool_call_deltas=[active_tools[idx]])
+            elif etype == "content_block_delta":
+                idx = int(data.get("index", 0))
+                delta = data.get("delta") or {}
+                dtype = delta.get("type")
+                if dtype == "text_delta":
+                    yield ProviderStreamChunk(content_delta=delta.get("text", ""))
+                elif dtype == "thinking_delta":
+                    yield ProviderStreamChunk(thinking_delta=delta.get("thinking", ""))
+                elif dtype == "input_json_delta":
+                    partial = delta.get("partial_json", "")
+                    yield ProviderStreamChunk(
+                        tool_call_deltas=[
+                            {
+                                "index": idx,
+                                "function": {"arguments": partial},
+                            }
+                        ]
+                    )
+            elif etype == "message_delta":
+                usage = data.get("usage") or {}
+                delta = data.get("delta") or {}
+                yield ProviderStreamChunk(
+                    completion_tokens=usage.get("output_tokens"),
+                    finish_reason=delta.get("stop_reason"),
+                )

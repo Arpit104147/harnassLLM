@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+dist/
+build/
+
+# Harness runtime artifacts (keep project .harness/skills/ trackable)
+.harness/.gitignore
+.harness/HANDOFF.md
+.harness/scratch/
+.harness/sessions/
+.harness/*.db
+.harness/*.db-*
+graphify-out/
+
+# Node / Tauri (Phase 5)
+node_modules/
+frontend/dist/
+frontend/src-tauri/target/
+
+# Environment
+.env
+.env.*

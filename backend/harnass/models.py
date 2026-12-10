@@ -1,0 +1,192 @@
+"""Core domain models shared across daemon, providers, loop, and API."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from enum import StrEnum
+from typing import Any, Literal
+from pydantic import BaseModel, Field
+
+from harnass.config import ProviderType, ReasoningMode, TerminalMode
+
+
+def utc_now_iso() -> str:
+    """Return current UTC timestamp in ISO-8601 format."""
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class ModelDialect(StrEnum):
+    """Supported local MoE model output/template dialects."""
+
+    INKLING_LOOP = "inkling_loop"
+    QWEN_MOE = "qwen_moe"
+    QWEN4_HYBRID = "qwen4_hybrid"
+    K2_HORIZON = "k2_horizon"
+    GEMMA4 = "gemma4"
+    GENERIC_OPENAI = "generic_openai"
+
+
+class ModelProfile(BaseModel):
+    """Dialect metadata and iGPU footprint profile for a local model family."""
+
+    dialect: ModelDialect
+    family_name: str
+    thinking_style: Literal[
+        "xml_think",
+        "gemma4_channel",
+        "ifm_think",
+        "reasoning_field",
+    ]
+    tool_style: Literal[
+        "openai_json",
+        "qwen_xml",
+        "ifm_xml_json",
+        "gemma4_call",
+    ]
+    approx_ram_gb: float | None = None
+    igpu_note: str = ""
+    supports_reasoning_effort: bool = False
+
+
+class LoadedModelInfo(BaseModel):
+    """Discovered model instance from LM Studio or Unsloth Studio."""
+
+    model_id: str
+    provider: ProviderType
+    context_length: int | None = None
+    max_context_length: int | None = None
+    dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
+    igpu_warning: str | None = None
+    is_loaded: bool = True
+
+
+class PreflightReport(BaseModel):
+    """iGPU health and readiness check for an active provider/model."""
+
+    ok: bool
+    provider: ProviderType
+    model_id: str
+    dialect: ModelDialect
+    loaded_context_length: int | None = None
+    warnings: list[str] = Field(default_factory=list)
+    recommendations: list[str] = Field(default_factory=list)
+
+
+class ToolCall(BaseModel):
+    """Normalized tool invocation extracted from model output."""
+
+    id: str
+    name: str
+    arguments: dict[str, Any] = Field(default_factory=dict)
+    raw_text: str = ""
+    repaired: bool = False
+    repair_reason: str | None = None
+
+
+class ParsedModelOutput(BaseModel):
+    """Structured separation of thinking, visible content, intent, and tools."""
+
+    thinking: str = ""
+    content: str = ""
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    intent: str | None = None
+    mistake_diagnosis: str | None = None
+    raw_content: str = ""
+
+
+class ChatMessage(BaseModel):
+    """Single message stored in session history."""
+
+    role: Literal["system", "user", "assistant", "tool"]
+    content: str = ""
+    thinking: str = ""
+    tool_calls: list[ToolCall] = Field(default_factory=list)
+    tool_call_id: str | None = None
+    name: str | None = None
+    model_id: str | None = None
+    created_at: str = Field(default_factory=utc_now_iso)
+
+
+class ToolExecutionResult(BaseModel):
+    """Outcome returned by a tool handler to the agent loop."""
+
+    tool_call_id: str
+    tool_name: str
+    ok: bool
+    output: str
+    error: str | None = None
+    exit_code: int | None = None
+    scratch_path: str | None = None
+    is_mutating: bool = False
+
+
+class TelemetrySnapshot(BaseModel):
+    """Live iGPU inference and KV-cache metrics."""
+
+    provider: ProviderType
+    active_model_id: str
+    dialect: ModelDialect
+    ttft_ms: float | None = None
+    prefill_tok_s: float | None = None
+    gen_tok_s: float | None = None
+    prompt_tokens: int = 0
+    completion_tokens: int = 0
+    hot_tokens_estimate: int = 0
+    soft_token_cap: int = 10_000
+    engine_context_length: int | None = None
+    kv_cache_status: Literal["Warm", "Re-prefilled", "Cold"] = "Cold"
+
+
+class StepRecord(BaseModel):
+    """Deterministic per-step entry appended to WORKLOG.md."""
+
+    step_number: int
+    timestamp: str = Field(default_factory=utc_now_iso)
+    model_id: str
+    intent: str
+    action: str
+    target: str
+    status: Literal["OK", "ERROR", "ABORTED", "BLOCKED"]
+    mistake_diagnosis: str | None = None
+    error_snippet: str | None = None
+    scratch_log_path: str | None = None
+
+
+class StreamEvent(BaseModel):
+    """Typed SSE event emitted by AgentLoop for CLI and UI consumers."""
+
+    type: Literal[
+        "thinking_delta",
+        "content_delta",
+        "tool_call",
+        "tool_result",
+        "permission_request",
+        "terminal_delta",
+        "mistake_reflection",
+        "doom_loop",
+        "worklog_appended",
+        "telemetry",
+        "preflight_warning",
+        "done",
+        "aborted",
+        "error",
+    ]
+    data: dict[str, Any] = Field(default_factory=dict)
+
+
+class SessionInfo(BaseModel):
+    """Persisted harness session metadata."""
+
+    id: str
+    workspace_root: str
+    title: str
+    provider: ProviderType
+    active_model_id: str
+    web_enabled: bool = False
+    terminal_mode: TerminalMode = TerminalMode.ADVANCED
+    reasoning_mode: ReasoningMode = ReasoningMode.FAST
+    last_prompt_tokens: int = 0
+    last_prefix_hash: str = ""
+    last_prefix_len: int = 0
+    created_at: str = Field(default_factory=utc_now_iso)
+    updated_at: str = Field(default_factory=utc_now_iso)

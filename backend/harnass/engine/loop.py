@@ -1,0 +1,554 @@
+"""Multi-step agent loop with read/write scheduling, mistake reflection, and doom-loop breaker."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from pathlib import Path
+from typing import Any
+
+from harnass.config import HarnessConfig
+from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.parser import StreamSegmenter, parse_model_output
+from harnass.engine.prompt import (
+    MUTATING_TOOLS,
+    READ_ONLY_TOOLS,
+    AssembledPrompt,
+    PromptAssembler,
+    format_handoff_block,
+)
+from harnass.engine.worklog import SecretScrubber, WorklogManager
+from harnass.models import (
+    ChatMessage,
+    SessionInfo,
+    StepRecord,
+    StreamEvent,
+    TelemetrySnapshot,
+    ToolCall,
+    ToolExecutionResult,
+)
+from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.storage import SessionStore, WorkspaceLayout
+
+
+ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
+
+
+def _tool_signature(tc: ToolCall) -> str:
+    """Deterministic hash key for doom-loop detection."""
+    try:
+        args_norm = json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)
+    except TypeError:
+        args_norm = str(tc.arguments)
+    return f"{tc.name}:{args_norm}"
+
+
+def _error_signature(res: ToolExecutionResult) -> str:
+    """Normalize an error string into a short stable signature."""
+    raw = (res.error or res.output or "unknown_error").strip().splitlines()
+    first = raw[0][:160] if raw else "unknown_error"
+    return f"{res.tool_name}:{first}"
+
+
+class AgentLoop:
+    """Executes multi-step streaming model turns with deterministic safety guards."""
+
+    def __init__(
+        self,
+        *,
+        config: HarnessConfig,
+        layout: WorkspaceLayout,
+        store: SessionStore,
+        adapter: BaseProviderAdapter,
+        tool_handlers: dict[str, ToolHandler] | None = None,
+    ) -> None:
+        self.config = config
+        self.layout = layout
+        self.store = store
+        self.adapter = adapter
+        self.tool_handlers: dict[str, ToolHandler] = dict(tool_handlers or {})
+
+    def register_tool(self, name: str, handler: ToolHandler) -> None:
+        """Register or override an async tool handler."""
+        self.tool_handlers[name] = handler
+
+    async def _execute_tool(self, tc: ToolCall, web_enabled: bool) -> ToolExecutionResult:
+        """Dispatch a single tool call with Web gating and error safety."""
+        if tc.name == "web" and not web_enabled:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error="Web search is currently OFF. Ask user to enable `[Web: ON]` or run `/web`.",
+                is_mutating=False,
+            )
+
+        handler = self.tool_handlers.get(tc.name)
+        if handler is None:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Tool `{tc.name}` is not registered in this phase/session.",
+                is_mutating=tc.name in MUTATING_TOOLS,
+            )
+
+        try:
+            res = await handler(tc)
+        except Exception as exc:  # pragma: no cover - defensive boundary
+            res = ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"{type(exc).__name__}: {exc}",
+                is_mutating=tc.name in MUTATING_TOOLS,
+            )
+
+        # Scrub secrets from output/error before returning to LLM or disk
+        res.output = SecretScrubber.scrub(res.output)
+        if res.error:
+            res.error = SecretScrubber.scrub(res.error)
+        return res
+
+    async def run_turn(
+        self,
+        *,
+        session: SessionInfo,
+        user_text: str,
+        cancel_event: asyncio.Event | None = None,
+        injected_skill_note: str = "",
+        engine_context_length: int | None = None,
+    ) -> AsyncIterator[StreamEvent]:
+        """Run one user turn (potentially multi-step tool loop) and yield SSE events."""
+        workspace_root = Path(session.workspace_root)
+        paths = self.layout.session_paths(session.id)
+        dialect = ModelDialectRegistry.detect(session.active_model_id)
+        graph_ready = (workspace_root / "graphify-out" / "graph.json").exists()
+
+        # Check if model switched since previous turn/step for seamless handoff
+        prior_messages = await self.store.get_active_messages(session.id)
+        last_assistant_model = next(
+            (
+                m.model_id
+                for m in reversed(prior_messages)
+                if m.role == "assistant" and m.model_id
+            ),
+            None,
+        )
+        recent_steps = await self.store.get_recent_steps(session.id, limit=8)
+        prev_model = (
+            recent_steps[-1].model_id if recent_steps else last_assistant_model
+        )
+        handoff_block = ""
+        model_switched = bool(prev_model and prev_model != session.active_model_id)
+        if model_switched and recent_steps and prev_model:
+            handoff_block = format_handoff_block(
+                recent_steps, previous_model=prev_model
+            )
+        elif model_switched and prev_model:
+            handoff_block = (
+                f"[MODEL HANDOFF FROM `{prev_model}`] "
+                "Continue the active task; check `.harness/HANDOFF.md` if needed."
+            )
+
+        # Persist user message
+        turn_idx = await self.store.next_turn_index(session.id)
+        user_msg = ChatMessage(role="user", content=user_text, model_id=session.active_model_id)
+        await self.store.append_message(session.id, user_msg, turn_idx)
+
+        failure_counts: dict[str, int] = {}
+        recent_err_cycle: list[str] = []
+        prev_prefix_hash = session.last_prefix_hash
+        prev_prefix_len = session.last_prefix_len
+        pending_skill_note = injected_skill_note
+        pending_handoff = handoff_block
+
+        for loop_idx in range(1, self.config.max_steps_per_turn + 1):
+            if cancel_event is not None and cancel_event.is_set():
+                yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+                return
+
+            active_messages = await self.store.get_active_messages(session.id)
+            assembled = PromptAssembler.assemble(
+                workspace_root=workspace_root,
+                active_messages=active_messages,
+                web_enabled=session.web_enabled,
+                graph_ready=graph_ready,
+                handoff_block=pending_handoff,
+                injected_skill_note=pending_skill_note,
+                previous_prefix_len=prev_prefix_len,
+                last_prompt_path=paths.last_prompt_path,
+            )
+            # Only inject turn-specific notes on step 1 of this turn
+            pending_skill_note = ""
+
+            if not prev_prefix_hash or prev_prefix_len == 0:
+                kv_status = "Cold"
+            elif model_switched and loop_idx == 1:
+                kv_status = "Re-prefilled"
+            elif assembled.kv_hit_check_hash == prev_prefix_hash:
+                kv_status = "Warm"
+            else:
+                kv_status = "Re-prefilled"
+
+            extra_body = ModelDialectRegistry.build_reasoning_extra_body(
+                session.active_model_id, session.reasoning_mode
+            )
+            request = ProviderRequest(
+                model_id=session.active_model_id,
+                messages=assembled.messages,
+                tools=assembled.tools,
+                reasoning_mode=session.reasoning_mode,
+                dialect=dialect,
+                use_anthropic_endpoint=self.config.prefer_anthropic_endpoint,
+                extra_body=extra_body,
+            )
+
+            segmenter = StreamSegmenter(dialect=dialect)
+            raw_content_parts: list[str] = []
+            api_thinking_parts: list[str] = []
+            tool_deltas: list[dict[str, Any]] = []
+            usage_prompt: int | None = None
+            usage_completion: int | None = None
+
+            t_start = time.perf_counter()
+            t_first_token: float | None = None
+            approx_out_chars = 0
+
+            try:
+                async for chunk in self.adapter.stream_chat(request, cancel_event):
+                    if cancel_event is not None and cancel_event.is_set():
+                        break
+                    if chunk.prompt_tokens is not None:
+                        usage_prompt = chunk.prompt_tokens
+                    if chunk.completion_tokens is not None:
+                        usage_completion = chunk.completion_tokens
+                    if chunk.tool_call_deltas:
+                        tool_deltas.extend(chunk.tool_call_deltas)
+                        if t_first_token is None:
+                            t_first_token = time.perf_counter()
+                    if chunk.thinking_delta:
+                        if t_first_token is None:
+                            t_first_token = time.perf_counter()
+                        api_thinking_parts.append(chunk.thinking_delta)
+                        approx_out_chars += len(chunk.thinking_delta)
+                        yield StreamEvent(
+                            type="thinking_delta",
+                            data={"delta": chunk.thinking_delta},
+                        )
+                    if chunk.content_delta:
+                        if t_first_token is None:
+                            t_first_token = time.perf_counter()
+                        raw_content_parts.append(chunk.content_delta)
+                        approx_out_chars += len(chunk.content_delta)
+                        vis_delta, tag_think = segmenter.feed(chunk.content_delta)
+                        if tag_think:
+                            yield StreamEvent(
+                                type="thinking_delta", data={"delta": tag_think}
+                            )
+                        if vis_delta:
+                            yield StreamEvent(
+                                type="content_delta", data={"delta": vis_delta}
+                            )
+            except ProviderError as exc:
+                step_num = await self.store.next_step_number(session.id)
+                err_step = StepRecord(
+                    step_number=step_num,
+                    model_id=session.active_model_id,
+                    intent=user_text[:120],
+                    action="provider_stream",
+                    target=session.active_model_id,
+                    status="ERROR",
+                    error_snippet=str(exc),
+                )
+                await self.store.append_step(session.id, err_step)
+                WorklogManager.append_step(
+                    paths.worklog_path, self.layout.handoff_path, err_step, recent_steps
+                )
+                yield StreamEvent(type="error", data={"message": str(exc)})
+                return
+
+            rem_vis, rem_think = segmenter.flush()
+            if rem_think:
+                yield StreamEvent(type="thinking_delta", data={"delta": rem_think})
+            if rem_vis:
+                yield StreamEvent(type="content_delta", data={"delta": rem_vis})
+
+            if cancel_event is not None and cancel_event.is_set():
+                step_num = await self.store.next_step_number(session.id)
+                abort_step = StepRecord(
+                    step_number=step_num,
+                    model_id=session.active_model_id,
+                    intent=user_text[:120],
+                    action="generation",
+                    target=session.active_model_id,
+                    status="ABORTED",
+                    error_snippet="Stream cancelled by user.",
+                )
+                await self.store.append_step(session.id, abort_step)
+                WorklogManager.append_step(
+                    paths.worklog_path, self.layout.handoff_path, abort_step, recent_steps
+                )
+                yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+                return
+
+            t_end = time.perf_counter()
+            ttft_ms = ((t_first_token - t_start) * 1000.0) if t_first_token else None
+            prompt_toks = usage_prompt or assembled.estimated_tokens
+            comp_toks = usage_completion or max(1, approx_out_chars // 4)
+            prefill_tok_s = (
+                round(prompt_toks / (ttft_ms / 1000.0), 1)
+                if ttft_ms and ttft_ms > 5
+                else None
+            )
+            decode_dur = (t_end - t_first_token) if t_first_token else 0.0
+            gen_tok_s = round(comp_toks / decode_dur, 2) if decode_dur > 0.05 else None
+
+            parsed = parse_model_output(
+                raw_content="".join(raw_content_parts),
+                api_thinking="".join(api_thinking_parts),
+                api_tool_call_deltas=tool_deltas,
+                dialect=dialect,
+            )
+
+            assistant_msg = ChatMessage(
+                role="assistant",
+                content=parsed.content,
+                thinking=parsed.thinking,
+                tool_calls=parsed.tool_calls,
+                model_id=session.active_model_id,
+            )
+            await self.store.append_message(session.id, assistant_msg, turn_idx)
+
+            # Compute exact end-of-step cached prefix hash including the assistant message
+            # so the next step/turn can test whether its prefix stayed 100% byte-identical.
+            cached_assistant_dict: dict[str, Any] = {
+                "role": "assistant",
+                "content": parsed.content,
+            }
+            if parsed.tool_calls:
+                cached_assistant_dict["tool_calls"] = [
+                    {
+                        "id": tc.id,
+                        "type": "function",
+                        "function": {
+                            "name": tc.name,
+                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        },
+                    }
+                    for tc in parsed.tool_calls
+                ]
+            post_messages = [*assembled.messages, cached_assistant_dict]
+            prev_prefix_hash = AssembledPrompt.hash_prefix(
+                post_messages, assembled.tools
+            )
+            prev_prefix_len = len(post_messages)
+
+            session = await self.store.update_session_settings(
+                session.id,
+                last_prompt_tokens=prompt_toks,
+                last_prefix_hash=prev_prefix_hash,
+                last_prefix_len=prev_prefix_len,
+            )
+
+            telemetry = TelemetrySnapshot(
+                provider=session.provider,
+                active_model_id=session.active_model_id,
+                dialect=dialect,
+                ttft_ms=round(ttft_ms, 1) if ttft_ms is not None else None,
+                prefill_tok_s=prefill_tok_s,
+                gen_tok_s=gen_tok_s,
+                prompt_tokens=prompt_toks,
+                completion_tokens=comp_toks,
+                hot_tokens_estimate=assembled.estimated_tokens,
+                soft_token_cap=self.config.soft_token_cap,
+                engine_context_length=engine_context_length,
+                kv_cache_status=kv_status,
+            )
+            yield StreamEvent(type="telemetry", data=telemetry.model_dump())
+
+            if not parsed.tool_calls:
+                yield StreamEvent(
+                    type="done",
+                    data={
+                        "content": parsed.content,
+                        "thinking": parsed.thinking,
+                        "steps_executed": loop_idx - 1,
+                    },
+                )
+                return
+
+            # Emit parsed tool_calls and execute with parallel read / sequential write
+            for tc in parsed.tool_calls:
+                yield StreamEvent(type="tool_call", data=tc.model_dump())
+
+            results_by_id: dict[str, ToolExecutionResult] = {}
+            read_batch = [tc for tc in parsed.tool_calls if tc.name in READ_ONLY_TOOLS]
+            write_batch = [
+                tc for tc in parsed.tool_calls if tc.name not in READ_ONLY_TOOLS
+            ]
+
+            # Check Doom-Loop breaker BEFORE executing repeated identical failures
+            blocked_calls: set[str] = set()
+            for tc in parsed.tool_calls:
+                sig = _tool_signature(tc)
+                if failure_counts.get(sig, 0) >= self.config.doom_loop_threshold:
+                    blocked_calls.add(tc.id)
+                    msg = (
+                        f"[DOOM LOOP BREAKER: `{tc.name}` failed "
+                        f"{failure_counts[sig]} times with identical arguments. "
+                        "Inspect WORKLOG.md, change strategy, or switch models.]"
+                    )
+                    results_by_id[tc.id] = ToolExecutionResult(
+                        tool_call_id=tc.id,
+                        tool_name=tc.name,
+                        ok=False,
+                        output="",
+                        error=msg,
+                        is_mutating=tc.name in MUTATING_TOOLS,
+                    )
+
+            run_reads = [tc for tc in read_batch if tc.id not in blocked_calls]
+            if run_reads:
+                read_results = await asyncio.gather(
+                    *(self._execute_tool(tc, session.web_enabled) for tc in run_reads)
+                )
+                for tc, res in zip(run_reads, read_results):
+                    results_by_id[tc.id] = res
+
+            mut_failed = False
+            for tc in write_batch:
+                if tc.id in blocked_calls:
+                    mut_failed = True
+                    continue
+                if mut_failed:
+                    results_by_id[tc.id] = ToolExecutionResult(
+                        tool_call_id=tc.id,
+                        tool_name=tc.name,
+                        ok=False,
+                        output="",
+                        error="Skipped remaining mutating call after previous failure in batch.",
+                        is_mutating=True,
+                    )
+                    continue
+                res = await self._execute_tool(tc, session.web_enabled)
+                results_by_id[tc.id] = res
+                if not res.ok:
+                    mut_failed = True
+
+            # Record worklog, check error cycles, persist tool results, inject mistake hook
+            doom_tripped = False
+            for tc in parsed.tool_calls:
+                res = results_by_id[tc.id]
+                yield StreamEvent(type="tool_result", data=res.model_dump())
+
+                sig = _tool_signature(tc)
+                if not res.ok:
+                    failure_counts[sig] = failure_counts.get(sig, 0) + 1
+                    recent_err_cycle.append(_error_signature(res))
+                else:
+                    failure_counts.pop(sig, None)
+
+                step_num = await self.store.next_step_number(session.id)
+                target_val = str(
+                    tc.arguments.get("path")
+                    or tc.arguments.get("command")
+                    or tc.arguments.get("target")
+                    or tc.arguments.get("pattern")
+                    or ""
+                )[:160]
+                status = (
+                    "BLOCKED"
+                    if tc.id in blocked_calls
+                    else ("OK" if res.ok else "ERROR")
+                )
+                step_rec = StepRecord(
+                    step_number=step_num,
+                    model_id=session.active_model_id,
+                    intent=parsed.intent or f"Invoke {tc.name}",
+                    action=tc.name,
+                    target=target_val,
+                    status=status,
+                    mistake_diagnosis=parsed.mistake_diagnosis,
+                    error_snippet=res.error,
+                    scratch_log_path=res.scratch_path,
+                )
+                await self.store.append_step(session.id, step_rec)
+                recent_steps.append(step_rec)
+                WorklogManager.append_step(
+                    paths.worklog_path, self.layout.handoff_path, step_rec, recent_steps
+                )
+                yield StreamEvent(
+                    type="worklog_appended",
+                    data={
+                        "step_number": step_num,
+                        "status": status,
+                        "worklog_path": str(paths.worklog_path),
+                    },
+                )
+
+                if res.ok:
+                    tool_payload = res.output
+                else:
+                    tool_payload = f"ERROR: {res.error}"
+                    if res.output and res.output not in (res.error or ""):
+                        tool_payload += f"\n{res.output}"
+                if not res.ok and tc.id not in blocked_calls:
+                    tool_payload += (
+                        "\n[Step failed — diagnose the exact mistake before retrying.]"
+                    )
+                    yield StreamEvent(
+                        type="mistake_reflection",
+                        data={"tool": tc.name, "error": res.error or ""},
+                    )
+
+                # Cyclic 3-error check (`A -> B -> A` or `A -> A -> A`)
+                if tc.id in blocked_calls or (
+                    len(recent_err_cycle) >= 3
+                    and (
+                        recent_err_cycle[-1] == recent_err_cycle[-2]
+                        or recent_err_cycle[-1] == recent_err_cycle[-3]
+                    )
+                    and failure_counts.get(sig, 0) >= self.config.doom_loop_threshold
+                ):
+                    doom_tripped = True
+
+                tool_msg = ChatMessage(
+                    role="tool",
+                    content=tool_payload,
+                    tool_call_id=tc.id,
+                    name=tc.name,
+                    model_id=session.active_model_id,
+                )
+                await self.store.append_message(session.id, tool_msg, turn_idx)
+
+            if doom_tripped:
+                yield StreamEvent(
+                    type="doom_loop",
+                    data={
+                        "message": "Repeated identical tool failure detected; stopping loop so you can pivot or switch models.",
+                        "recent_errors": recent_err_cycle[-3:],
+                    },
+                )
+                yield StreamEvent(
+                    type="done",
+                    data={
+                        "content": parsed.content,
+                        "stopped_by": "doom_loop_breaker",
+                        "steps_executed": loop_idx,
+                    },
+                )
+                return
+
+        yield StreamEvent(
+            type="done",
+            data={
+                "stopped_by": "max_steps_per_turn",
+                "steps_executed": self.config.max_steps_per_turn,
+            },
+        )
