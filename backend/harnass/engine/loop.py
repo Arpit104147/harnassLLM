@@ -157,8 +157,8 @@ class AgentLoop:
             None,
         )
         recent_steps = await self.store.get_recent_steps(session.id, limit=8)
-        prev_model = (
-            recent_steps[-1].model_id if recent_steps else last_assistant_model
+        prev_model = last_assistant_model or (
+            recent_steps[-1].model_id if recent_steps else None
         )
         handoff_block = ""
         model_switched = bool(prev_model and prev_model != session.active_model_id)
@@ -171,6 +171,19 @@ class AgentLoop:
                 f"[MODEL HANDOFF FROM `{prev_model}`] "
                 "Continue the active task; check `.harness/HANDOFF.md` if needed."
             )
+
+        if model_switched and handoff_block:
+            session = await self.store.update_session_settings(
+                session.id,
+                active_handoff_note=handoff_block,
+            )
+            TranscriptLogger.append_marker(
+                paths.transcript_path,
+                "model_handoff",
+                {"from_model": prev_model, "to_model": session.active_model_id},
+            )
+        else:
+            handoff_block = session.active_handoff_note
 
         # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
         persisted_skill_note = injected_skill_note.strip()
@@ -234,6 +247,7 @@ class AgentLoop:
                 prev_prefix_hash = ""
                 prev_prefix_len = 0
                 session = await self.store.get_session(session.id) or session
+                pending_handoff = session.active_handoff_note
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
             elif rollover.kind == "suggested" and loop_idx == 1:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
@@ -536,6 +550,13 @@ class AgentLoop:
                     if tc.id in blocked_calls
                     else ("OK" if res.ok else "ERROR")
                 )
+                err_snip = res.error
+                if not res.ok and res.output:
+                    tail = " | ".join(
+                        ln.strip() for ln in res.output.splitlines() if ln.strip()
+                    )[-160:]
+                    if tail and tail not in (err_snip or ""):
+                        err_snip = f"{err_snip} — {tail}" if err_snip else tail
                 step_rec = StepRecord(
                     step_number=step_num,
                     model_id=session.active_model_id,
@@ -544,7 +565,7 @@ class AgentLoop:
                     target=target_val,
                     status=status,
                     mistake_diagnosis=parsed.mistake_diagnosis,
-                    error_snippet=res.error,
+                    error_snippet=err_snip,
                     scratch_log_path=res.scratch_path,
                 )
                 await self.store.append_step(session.id, step_rec)

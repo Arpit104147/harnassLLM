@@ -421,7 +421,10 @@ class ChunkArchiver:
         )
         await self.store.mark_messages_archived(session.id, [r.id for r in turns_flat])
         await self.store.update_session_settings(
-            session.id, last_prefix_hash="", last_prefix_len=0
+            session.id,
+            active_handoff_note="",
+            last_prefix_hash="",
+            last_prefix_len=0,
         )
 
         paths = layout.session_paths(session.id)
@@ -500,7 +503,10 @@ class ChunkArchiver:
         await self.store.mark_messages_archived(session.id, [r.id for r in active_turns])
         self._update_handoff_for_checkpoint(layout, saved, note)
         await self.store.update_session_settings(
-            session.id, last_prefix_hash="", last_prefix_len=0
+            session.id,
+            active_handoff_note="",
+            last_prefix_hash="",
+            last_prefix_len=0,
         )
 
         paths = layout.session_paths(session.id)

@@ -228,6 +228,7 @@ class SessionInfo(BaseModel):
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     rollover_mode: RolloverMode = RolloverMode.AUTO
+    active_handoff_note: str = ""
     last_prompt_tokens: int = 0
     last_prefix_hash: str = ""
     last_prefix_len: int = 0

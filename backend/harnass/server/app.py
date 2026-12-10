@@ -93,6 +93,7 @@ class ChatTurnRequest(BaseModel):
     engine_context_length: int | None = None
     plan_mode: bool = False
     skill: str | None = None
+    reasoning_mode: ReasoningMode | None = None
 
 
 class SaveSkillRequest(BaseModel):
@@ -513,6 +514,10 @@ def create_app(
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
+        if body.reasoning_mode is not None and body.reasoning_mode != session.reasoning_mode:
+            session = await store.update_session_settings(
+                session_id, reasoning_mode=body.reasoning_mode
+            )
 
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
         adapter = get_adapter(session.provider)

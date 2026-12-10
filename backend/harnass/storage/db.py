@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
     rollover_mode TEXT NOT NULL DEFAULT 'auto',
+    active_handoff_note TEXT NOT NULL DEFAULT '',
     last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
     last_prefix_hash TEXT NOT NULL DEFAULT '',
     last_prefix_len INTEGER NOT NULL DEFAULT 0,
@@ -132,6 +133,10 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN rollover_mode TEXT NOT NULL DEFAULT 'auto'"
             )
+        if "active_handoff_note" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN active_handoff_note TEXT NOT NULL DEFAULT ''"
+            )
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -185,9 +190,9 @@ class SessionStore:
             INSERT INTO sessions (
                 id, workspace_root, title, provider, active_model_id,
                 web_enabled, terminal_mode, reasoning_mode, rollover_mode,
-                last_prompt_tokens, last_prefix_hash, last_prefix_len,
+                active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
                 created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id,
@@ -199,6 +204,7 @@ class SessionStore:
                 info.terminal_mode.value,
                 info.reasoning_mode.value,
                 info.rollover_mode.value,
+                "",
                 0,
                 "",
                 0,
@@ -244,6 +250,7 @@ class SessionStore:
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
         rollover_mode: RolloverMode | None = None,
+        active_handoff_note: str | None = None,
         last_prompt_tokens: int | None = None,
         last_prefix_hash: str | None = None,
         last_prefix_len: int | None = None,
@@ -279,6 +286,11 @@ class SessionStore:
                     if rollover_mode is not None
                     else existing.rollover_mode
                 ),
+                "active_handoff_note": (
+                    active_handoff_note
+                    if active_handoff_note is not None
+                    else existing.active_handoff_note
+                ),
                 "last_prompt_tokens": (
                     last_prompt_tokens
                     if last_prompt_tokens is not None
@@ -307,6 +319,7 @@ class SessionStore:
                 terminal_mode = ?,
                 reasoning_mode = ?,
                 rollover_mode = ?,
+                active_handoff_note = ?,
                 last_prompt_tokens = ?,
                 last_prefix_hash = ?,
                 last_prefix_len = ?,
@@ -320,6 +333,7 @@ class SessionStore:
                 updated.terminal_mode.value,
                 updated.reasoning_mode.value,
                 updated.rollover_mode.value,
+                updated.active_handoff_note,
                 updated.last_prompt_tokens,
                 updated.last_prefix_hash,
                 updated.last_prefix_len,
@@ -680,6 +694,11 @@ class SessionStore:
             reasoning_mode=ReasoningMode(row["reasoning_mode"]),
             rollover_mode=RolloverMode(
                 row["rollover_mode"] if "rollover_mode" in row.keys() and row["rollover_mode"] else "auto"
+            ),
+            active_handoff_note=(
+                row["active_handoff_note"]
+                if "active_handoff_note" in row.keys() and row["active_handoff_note"]
+                else ""
             ),
             last_prompt_tokens=row["last_prompt_tokens"],
             last_prefix_hash=row["last_prefix_hash"],
