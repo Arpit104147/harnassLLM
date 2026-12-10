@@ -25,8 +25,8 @@ from harnass.tools import attach_phase2_tools, build_phase2_bundle
 
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
-        prog="harnass",
-        description="Local 26B-36B MoE LLM Harness CLI",
+        prog="harnassllm",
+        description="harnassLLM: Local 26B-36B MoE LLM Harness CLI",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -277,7 +277,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             return 0
 
         print(
-            f"Harnass REPL | model={model_id} | web={'ON' if session.web_enabled else 'OFF'} | "
+            f"harnassLLM REPL | model={model_id} | web={'ON' if session.web_enabled else 'OFF'} | "
             f"term={session.terminal_mode.value} | mode={session.reasoning_mode.value}"
         )
         print(

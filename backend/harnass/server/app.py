@@ -178,7 +178,7 @@ def create_app(
                     if asyncio.iscoroutine(res):
                         await res
 
-    app = FastAPI(title="Harnass Daemon", version=__version__, lifespan=lifespan)
+    app = FastAPI(title="harnassLLM Daemon", version=__version__, lifespan=lifespan)
     app.state.config = cfg
     app.state.layout = layout
     app.state.store = store

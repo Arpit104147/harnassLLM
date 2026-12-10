@@ -1,7 +1,7 @@
 [project]
-name = "harnass"
+name = "harnassllm"
 version = "0.1.0"
-description = "Low-overhead, high-accuracy local LLM harness for 26B-36B MoE models on Ubuntu Linux"
+description = "harnassLLM: low-overhead, high-accuracy local LLM harness for 26B-36B MoE models on Ubuntu Linux"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"
@@ -25,6 +25,7 @@ dev = [
 ]
 
 [project.scripts]
+harnassllm = "harnass.cli:main"
 harnass = "harnass.cli:main"
 
 [build-system]

@@ -1,4 +1,4 @@
-# Harnass — Low-Overhead Local LLM Harness
+# harnassLLM — Low-Overhead Local LLM Harness
 
 A lightweight, high-accuracy local coding & research harness optimized for 26B–36B MoE models on laptop iGPUs (`~250 tok/s` prefill, `5–6 tok/s` generation), built for LM Studio and Unsloth Studio on Ubuntu Linux.
 
@@ -13,5 +13,5 @@ A lightweight, high-accuracy local coding & research harness optimized for 26B�
 ```bash
 uv sync --extra dev
 .venv/bin/pytest -v
-.venv/bin/harnass --help
+.venv/bin/harnassllm --help
 ```

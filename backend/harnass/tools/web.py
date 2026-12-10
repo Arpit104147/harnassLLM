@@ -152,7 +152,7 @@ class WebTools:
     async def _default_fetch(self, url: str) -> tuple[str, str]:
         """Download URL content bounded to 4 MB and return `(body_text, content_type)`."""
         headers = {
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) Harnass/0.1 (+https://localhost)"
+            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) harnassLLM/0.1 (+https://localhost)"
         }
         client = self._http_client
         if client is not None:
