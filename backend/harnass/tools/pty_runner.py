@@ -282,19 +282,26 @@ class PtyTerminalRunner:
         slave_open = True
         reader_registered = False
         chunks: list[bytes] = []
+        pending_output_tasks: set[asyncio.Task[object]] = set()
         eof_event = asyncio.Event()
         timed_out = False
         cancelled = False
         exit_code: int | None = None
 
+        def _emit_since(before_idx: int) -> None:
+            if on_output is None or len(chunks) <= before_idx:
+                return
+            raw_chunk = b"".join(chunks[before_idx:]).decode("utf-8", errors="replace")
+            cleaned_delta = clean_terminal_output(raw_chunk)
+            if cleaned_delta:
+                task = loop.create_task(on_output(cleaned_delta))
+                pending_output_tasks.add(task)
+                task.add_done_callback(pending_output_tasks.discard)
+
         def _on_readable() -> None:
             before = len(chunks)
             eof = _drain_fd_nonblocking(master_fd, chunks)
-            if on_output is not None and len(chunks) > before:
-                raw_chunk = b"".join(chunks[before:]).decode("utf-8", errors="replace")
-                cleaned_delta = clean_terminal_output(raw_chunk)
-                if cleaned_delta:
-                    loop.create_task(on_output(cleaned_delta))
+            _emit_since(before)
             if eof:
                 eof_event.set()
 
@@ -357,7 +364,9 @@ class PtyTerminalRunner:
             if not eof_event.is_set():
                 with suppress(asyncio.TimeoutError):
                     await asyncio.wait_for(eof_event.wait(), timeout=0.15)
+            before_final = len(chunks)
             _drain_fd_nonblocking(master_fd, chunks)
+            _emit_since(before_final)
         except OSError as exc:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
@@ -376,6 +385,9 @@ class PtyTerminalRunner:
                     loop.remove_reader(master_fd)
             with suppress(OSError):
                 os.close(master_fd)
+
+        if pending_output_tasks:
+            await asyncio.gather(*list(pending_output_tasks), return_exceptions=True)
 
         raw_output = b"".join(chunks).decode("utf-8", errors="replace")
         cleaned_output = clean_terminal_output(raw_output).strip("\n")

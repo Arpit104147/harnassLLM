@@ -185,6 +185,25 @@ async def test_pty_env_scrubbing_ansi_scratch_timeout_and_cancel(
         )
         assert byp_env.ok is True
         assert "HAS_KEY=True" in byp_env.output
+
+        # 7. Slow async on_output callbacks are awaited before exec_cmd returns
+        streamed_deltas: list[str] = []
+
+        async def _slow_cb(delta: str) -> None:
+            await asyncio.sleep(0.05)
+            streamed_deltas.append(delta)
+
+        cb_res = await runner.exec_cmd(
+            s_adv,
+            ToolCall(
+                id="9",
+                name="exec_cmd",
+                arguments={"command": "python3 -c \"print('FLUSH_OK_TOKEN')\""},
+            ),
+            on_output=_slow_cb,
+        )
+        assert cb_res.ok is True
+        assert "FLUSH_OK_TOKEN" in "".join(streamed_deltas)
     finally:
         await perms.close()
 
