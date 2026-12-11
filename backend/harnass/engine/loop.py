@@ -116,6 +116,9 @@ class AgentLoop:
         ws_layout: WorkspaceLayout,
         recent_steps: list[StepRecord],
         message: str,
+        turn_index: int | None = None,
+        partial_content: str = "",
+        partial_thinking: str = "",
     ) -> StreamEvent:
         """Log a failed engine stream to SQLite + WORKLOG and emit an error event."""
         step_num = await self.store.next_step_number(session.id)
@@ -132,6 +135,27 @@ class AgentLoop:
         WorklogManager.append_step(
             paths.worklog_path, ws_layout.handoff_path, err_step, recent_steps
         )
+        if turn_index is not None:
+            err_body = f"[Stream error: {message}]"
+            full_content = (
+                f"{partial_content.strip()}\n\n{err_body}"
+                if partial_content.strip()
+                else err_body
+            )
+            think_toks = (
+                estimate_tokens(partial_thinking) if partial_thinking.strip() else None
+            )
+            err_msg = ChatMessage(
+                role="assistant",
+                name="stream_error",
+                content=full_content,
+                thinking=partial_thinking,
+                thinking_tokens=think_toks,
+                model_id=session.active_model_id,
+            )
+            await self._persist_message(
+                paths.transcript_path, session.id, err_msg, turn_index
+            )
         return StreamEvent(type="error", data={"message": message})
 
     async def _execute_tool(
@@ -328,6 +352,15 @@ class AgentLoop:
 
         for loop_idx in range(1, self.config.max_steps_per_turn + 1):
             if cancel_event is not None and cancel_event.is_set():
+                abort_msg = ChatMessage(
+                    role="assistant",
+                    name="stream_aborted",
+                    content="[Aborted by user]",
+                    model_id=session.active_model_id,
+                )
+                await self._persist_message(
+                    paths.transcript_path, session.id, abort_msg, turn_idx
+                )
                 yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                 return
 
@@ -466,6 +499,12 @@ class AgentLoop:
                                 type="content_delta", data={"delta": vis_delta}
                             )
             except ProviderError as exc:
+                partial_parsed = parse_model_output(
+                    raw_content="".join(raw_content_parts),
+                    api_thinking="".join(api_thinking_parts),
+                    api_tool_call_deltas=tool_deltas,
+                    dialect=dialect,
+                )
                 yield await self._record_stream_error(
                     session=session,
                     user_text=user_text,
@@ -473,6 +512,9 @@ class AgentLoop:
                     ws_layout=ws_layout,
                     recent_steps=recent_steps,
                     message=str(exc),
+                    turn_index=turn_idx,
+                    partial_content=partial_parsed.content,
+                    partial_thinking=partial_parsed.thinking,
                 )
                 return
 
@@ -483,6 +525,12 @@ class AgentLoop:
                 yield StreamEvent(type="content_delta", data={"delta": rem_vis})
 
             if cancel_event is not None and cancel_event.is_set():
+                partial_parsed = parse_model_output(
+                    raw_content="".join(raw_content_parts),
+                    api_thinking="".join(api_thinking_parts),
+                    api_tool_call_deltas=tool_deltas,
+                    dialect=dialect,
+                )
                 step_num = await self.store.next_step_number(session.id)
                 abort_step = StepRecord(
                     step_number=step_num,
@@ -496,6 +544,23 @@ class AgentLoop:
                 await self.store.append_step(session.id, abort_step)
                 WorklogManager.append_step(
                     paths.worklog_path, ws_layout.handoff_path, abort_step, recent_steps
+                )
+                abort_content = partial_parsed.content.strip() or "[Aborted by user]"
+                abort_think_toks = (
+                    estimate_tokens(partial_parsed.thinking)
+                    if partial_parsed.thinking.strip()
+                    else None
+                )
+                abort_msg = ChatMessage(
+                    role="assistant",
+                    name="stream_aborted",
+                    content=abort_content,
+                    thinking=partial_parsed.thinking,
+                    thinking_tokens=abort_think_toks,
+                    model_id=session.active_model_id,
+                )
+                await self._persist_message(
+                    paths.transcript_path, session.id, abort_msg, turn_idx
                 )
                 yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                 return
@@ -533,6 +598,7 @@ class AgentLoop:
                         "Engine closed the stream with an empty response "
                         "(check LM Studio logs — Vulkan/iGPU backend may have crashed or restarted)."
                     ),
+                    turn_index=turn_idx,
                 )
                 return
             think_toks = (
@@ -803,6 +869,13 @@ class AgentLoop:
                 )
                 return
 
+        stop_msg = ChatMessage(
+            role="assistant",
+            name="stream_stopped",
+            content=f"[Stopped: reached max_steps_per_turn ({self.config.max_steps_per_turn}) limit.]",
+            model_id=session.active_model_id,
+        )
+        await self._persist_message(paths.transcript_path, session.id, stop_msg, turn_idx)
         yield StreamEvent(
             type="done",
             data={

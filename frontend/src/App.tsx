@@ -213,6 +213,23 @@ function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
       if (msg.skill_note) {
         notices.push(`Skill note: ${msg.skill_note}`);
       }
+      let content = msg.content || "";
+      let errorText: string | undefined;
+      if (msg.name === "stream_error") {
+        const match = content.match(/(?:^|\n\n)\[Stream error:\s*([\s\S]+?)\]$/);
+        if (match) {
+          errorText = match[1].trim();
+          content = content.slice(0, match.index).trim();
+        } else if (content.trim()) {
+          errorText = content.trim();
+          content = "";
+        }
+      } else if (msg.name === "stream_aborted") {
+        notices.push("Aborted by user");
+        if (content.trim() === "[Aborted by user]") {
+          content = "";
+        }
+      }
 
       entries.push({
         kind: "assistant",
@@ -220,9 +237,10 @@ function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
         modelId: msg.model_id || undefined,
         thinking: msg.thinking || "",
         thinkingTokens: msg.thinking_tokens ?? undefined,
-        content: msg.content || "",
+        content,
         toolItems,
         notices,
+        error: errorText,
         archived: row.is_archived,
       });
       continue;

@@ -389,3 +389,56 @@ async def test_loop_emits_and_persists_thinking_tokens(tmp_path: Path) -> None:
         assert (assistants[1].thinking_tokens or 0) > 0
     finally:
         await store.close()
+
+
+async def test_mid_turn_provider_error_closes_tool_chain_in_db(tmp_path: Path) -> None:
+    from harnass.providers.base import ProviderError
+
+    class MidTurnFailAdapter(BaseProviderAdapter):
+        def __init__(self) -> None:
+            self.step = 0
+
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return []
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(
+            self,
+            request: ProviderRequest,
+            cancel_event: asyncio.Event | None = None,
+        ) -> AsyncIterator[ProviderStreamChunk]:
+            self.step += 1
+            if self.step == 1:
+                yield ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": "call_read",
+                            "function": {"name": "fs_read", "arguments": '{"path":"x.py"}'},
+                        }
+                    ]
+                )
+                return
+            yield ProviderStreamChunk(content_delta="Partial before crash")
+            raise ProviderError("vk::Device::waitForFences: ErrorDeviceLost")
+
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, MidTurnFailAdapter())
+    try:
+        async def ok_read(tc: ToolCall) -> ToolExecutionResult:
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=True, output="1:aa| x=1"
+            )
+
+        loop.register_tool("fs_read", ok_read)
+        events = [ev async for ev in loop.run_turn(session=session, user_text="Read x.py")]
+        assert events[-1].type == "error"
+        rows = await store.get_all_messages(session.id)
+        assert [r.message.role for r in rows] == ["user", "assistant", "tool", "assistant"]
+        closing = rows[-1].message
+        assert closing.name == "stream_error"
+        assert "Partial before crash" in closing.content
+        assert "ErrorDeviceLost" in closing.content
+    finally:
+        await store.close()
