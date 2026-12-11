@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
@@ -588,6 +588,11 @@ class AgentLoop:
                 and not parsed.thinking.strip()
                 and not parsed.tool_calls
             ):
+                provider_label = {
+                    ProviderType.LM_STUDIO: "LM Studio",
+                    ProviderType.UNSLOTH_STUDIO: "Unsloth Studio",
+                    ProviderType.OPENAI_COMPAT: "OpenAI-compatible engine",
+                }.get(session.provider, str(session.provider))
                 yield await self._record_stream_error(
                     session=session,
                     user_text=user_text,
@@ -595,8 +600,8 @@ class AgentLoop:
                     ws_layout=ws_layout,
                     recent_steps=recent_steps,
                     message=(
-                        "Engine closed the stream with an empty response "
-                        "(check LM Studio logs — Vulkan/iGPU backend may have crashed or restarted)."
+                        f"Engine closed the stream with an empty response "
+                        f"(check {provider_label} logs — Vulkan/iGPU backend may have crashed or restarted)."
                     ),
                     turn_index=turn_idx,
                 )

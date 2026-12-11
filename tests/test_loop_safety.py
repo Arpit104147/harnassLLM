@@ -442,3 +442,18 @@ async def test_mid_turn_provider_error_closes_tool_chain_in_db(tmp_path: Path) -
         assert "ErrorDeviceLost" in closing.content
     finally:
         await store.close()
+
+
+async def test_empty_stream_error_uses_active_provider_label(tmp_path: Path) -> None:
+    adapter = ScriptedProviderAdapter([[ProviderStreamChunk(content_delta="")]])
+    cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    try:
+        session = await store.update_session_settings(
+            session.id, provider=ProviderType.UNSLOTH_STUDIO
+        )
+        events = [ev async for ev in loop.run_turn(session=session, user_text="Hello")]
+        assert events[-1].type == "error"
+        assert "Unsloth Studio" in events[-1].data["message"]
+        assert "LM Studio" not in events[-1].data["message"]
+    finally:
+        await store.close()
