@@ -1601,6 +1601,27 @@ export function App() {
     ],
   );
 
+  const handleLoadModel = useCallback(
+    async (targetModelId: string) => {
+      if (!client) return;
+      setLoadingModelId(targetModelId);
+      setBannerError(null);
+      try {
+        const list = await client.loadModel(provider, targetModelId, 24576);
+        setModels(list);
+        const matched = findMatchingModel(list, targetModelId);
+        if (matched) {
+          setActiveModelId(matched.model_id);
+        }
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setLoadingModelId(null);
+      }
+    },
+    [client, provider],
+  );
+
   if (bootError) {
     return (
       <div
@@ -1631,27 +1652,6 @@ export function App() {
   const hotTokens = telemetry?.hot_tokens_estimate ?? activeSession?.last_prompt_tokens ?? 0;
   const softCap = telemetry?.soft_token_cap ?? settings?.soft_token_cap ?? 10000;
   const capPct = Math.min(100, Math.round((hotTokens / Math.max(1, softCap)) * 100));
-
-  const handleLoadModel = useCallback(
-    async (targetModelId: string) => {
-      if (!client) return;
-      setLoadingModelId(targetModelId);
-      setBannerError(null);
-      try {
-        const list = await client.loadModel(provider, targetModelId, 24576);
-        setModels(list);
-        const matched = findMatchingModel(list, targetModelId);
-        if (matched) {
-          setActiveModelId(matched.model_id);
-        }
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : String(err));
-      } finally {
-        setLoadingModelId(null);
-      }
-    },
-    [client, provider],
-  );
 
   return (
     <div className={`app-shell ${drawerOpen ? "with-drawer" : ""}`}>
