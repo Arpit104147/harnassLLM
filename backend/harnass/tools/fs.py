@@ -318,9 +318,9 @@ class FileSystemTools:
         # 2. Exact `target` -> `replacement` fallback
         target = edit_spec.get("target")
         if target is not None:
-            replacement = str(edit_spec.get("replacement", ""))
+            replacement = str(edit_spec.get("replacement", "")).replace("\r\n", "\n")
             joined = "\n".join(lines)
-            t_str = str(target)
+            t_str = str(target).replace("\r\n", "\n")
             count = joined.count(t_str)
             if count == 1:
                 return joined.replace(t_str, replacement, 1).splitlines(), None
@@ -450,8 +450,9 @@ class FileSystemTools:
                             error=err,
                             is_mutating=True,
                         )
-                trailing_nl = "\n" if old_text.endswith("\n") or not old_text else ""
-                new_text = "\n".join(lines) + trailing_nl
+                eol = "\r\n" if "\r\n" in old_text else "\n"
+                trailing_nl = eol if old_text.endswith(("\n", "\r")) or not old_text else ""
+                new_text = eol.join(lines) + trailing_nl
             else:
                 return ToolExecutionResult(
                     tool_call_id=tc.id,
@@ -505,7 +506,7 @@ class FileSystemTools:
 
         snap = self.snapshots.save_before_write(session.id, snap_step, abs_path)
         abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_text(new_text, encoding="utf-8")
+        abs_path.write_text(new_text, encoding="utf-8", newline="")
 
         new_line_count = len(new_text.splitlines())
         self._record_file_state(

@@ -232,6 +232,26 @@ async def test_read_before_edit_hashline_patch_ast_check_and_snapshots(tmp_path:
         assert mod_py.read_text(encoding="utf-8") == original
         snaps.restore_snapshot(session.id, 2)
         assert not (ws / "new_helper.py").exists()
+
+        # 8. CRLF line endings are preserved on edits
+        crlf_file = ws / "win.txt"
+        crlf_file.write_bytes(b"alpha=1\r\nbeta=2\r\ngamma=3\r\n")
+        assert (await fs.fs_read(session, ToolCall(id="rcrlf", name="fs_read", arguments={"path": "win.txt"}))).ok
+        b_hash = line_hash("beta=2")
+        res_crlf = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="ecrlf",
+                name="fs_edit",
+                arguments={
+                    "path": "win.txt",
+                    "edits": [{"start_anchor": f"2:{b_hash}", "end_anchor": f"2:{b_hash}", "new": "beta=22"}],
+                },
+            ),
+            step_id=3,
+        )
+        assert res_crlf.ok is True
+        assert crlf_file.read_bytes() == b"alpha=1\r\nbeta=22\r\ngamma=3\r\n"
     finally:
         await perms.close()
 
