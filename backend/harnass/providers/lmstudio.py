@@ -13,6 +13,7 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo
 from harnass.providers._streaming import (
     build_stream_timeout,
+    diagnose_provider_error,
     normalize_openai_base_url,
     stream_anthropic_messages,
     stream_openai_chat,
@@ -120,35 +121,39 @@ class LMStudioAdapter(BaseProviderAdapter):
                             cfg = inst.get("config") or {}
                             ctx_len = cfg.get("context_length")
                             models.append(
+                                ModelDialectRegistry.enrich_loaded_model(
+                                    LoadedModelInfo(
+                                        model_id=inst_id,
+                                        provider=ProviderType.LM_STUDIO,
+                                        context_length=ctx_len,
+                                        max_context_length=max_ctx,
+                                        dialect=ModelDialectRegistry.detect(inst_id or key),
+                                        igpu_warning=self._make_warning(ctx_len),
+                                        is_loaded=True,
+                                        approx_ram_gb=ram_gb,
+                                        capability_source=cap_src,
+                                        reasoning_ui_mode=ui_mode,
+                                        reasoning_levels=r_levels or ["off", "on"],
+                                        default_reasoning_level=r_def or "off",
+                                    )
+                                )
+                            )
+                    elif key:
+                        models.append(
+                            ModelDialectRegistry.enrich_loaded_model(
                                 LoadedModelInfo(
-                                    model_id=inst_id,
+                                    model_id=key,
                                     provider=ProviderType.LM_STUDIO,
-                                    context_length=ctx_len,
+                                    context_length=None,
                                     max_context_length=max_ctx,
-                                    dialect=ModelDialectRegistry.detect(inst_id or key),
-                                    igpu_warning=self._make_warning(ctx_len),
-                                    is_loaded=True,
+                                    dialect=ModelDialectRegistry.detect(key),
+                                    is_loaded=False,
                                     approx_ram_gb=ram_gb,
                                     capability_source=cap_src,
                                     reasoning_ui_mode=ui_mode,
                                     reasoning_levels=r_levels or ["off", "on"],
                                     default_reasoning_level=r_def or "off",
                                 )
-                            )
-                    elif key:
-                        models.append(
-                            LoadedModelInfo(
-                                model_id=key,
-                                provider=ProviderType.LM_STUDIO,
-                                context_length=None,
-                                max_context_length=max_ctx,
-                                dialect=ModelDialectRegistry.detect(key),
-                                is_loaded=False,
-                                approx_ram_gb=ram_gb,
-                                capability_source=cap_src,
-                                reasoning_ui_mode=ui_mode,
-                                reasoning_levels=r_levels or ["off", "on"],
-                                default_reasoning_level=r_def or "off",
                             )
                         )
                 return models
@@ -169,14 +174,16 @@ class LMStudioAdapter(BaseProviderAdapter):
                     max_ctx = item.get("max_context_length")
                     state = item.get("state", "loaded")
                     models.append(
-                        LoadedModelInfo(
-                            model_id=mid,
-                            provider=ProviderType.LM_STUDIO,
-                            context_length=ctx_len,
-                            max_context_length=max_ctx,
-                            dialect=ModelDialectRegistry.detect(mid),
-                            igpu_warning=self._make_warning(ctx_len),
-                            is_loaded=state == "loaded",
+                        ModelDialectRegistry.enrich_loaded_model(
+                            LoadedModelInfo(
+                                model_id=mid,
+                                provider=ProviderType.LM_STUDIO,
+                                context_length=ctx_len,
+                                max_context_length=max_ctx,
+                                dialect=ModelDialectRegistry.detect(mid),
+                                igpu_warning=self._make_warning(ctx_len),
+                                is_loaded=state == "loaded",
+                            )
                         )
                     )
                 return models
@@ -188,19 +195,34 @@ class LMStudioAdapter(BaseProviderAdapter):
             resp = await self._client.get(f"{self.base_url}/v1/models", headers=headers)
             resp.raise_for_status()
             data = resp.json()
-            return [
-                LoadedModelInfo(
-                    model_id=item.get("id", ""),
-                    provider=ProviderType.LM_STUDIO,
-                    dialect=ModelDialectRegistry.detect(item.get("id", "")),
-                    is_loaded=True,
+            models = []
+            for item in data.get("data", []):
+                if not isinstance(item, dict) or not item.get("id"):
+                    continue
+                mid = str(item["id"])
+                raw_ctx = item.get("context_length") or item.get("max_model_len")
+                ctx_len = raw_ctx if isinstance(raw_ctx, int) and raw_ctx > 0 else None
+                raw_max = item.get("max_context_length") or item.get("native_context_length")
+                max_ctx = raw_max if isinstance(raw_max, int) and raw_max > 0 else None
+                models.append(
+                    ModelDialectRegistry.enrich_loaded_model(
+                        LoadedModelInfo(
+                            model_id=mid,
+                            provider=ProviderType.LM_STUDIO,
+                            context_length=ctx_len,
+                            max_context_length=max_ctx,
+                            dialect=ModelDialectRegistry.detect(mid),
+                            igpu_warning=self._make_warning(ctx_len),
+                            is_loaded=True,
+                        )
+                    )
                 )
-                for item in data.get("data", [])
-                if item.get("id")
-            ]
+            return models
         except httpx.HTTPError as exc:
             raise ProviderError(
-                f"Failed to query LM Studio models at {self.base_url}: {exc}"
+                diagnose_provider_error(
+                    f"Failed to query LM Studio models at {self.base_url}: {type(exc).__name__}: {exc}"
+                )
             ) from exc
 
     async def load_model(
@@ -221,13 +243,17 @@ class LMStudioAdapter(BaseProviderAdapter):
             )
             if resp.status_code >= 400:
                 raise ProviderError(
-                    f"LM Studio failed to load `{model_id}` (HTTP {resp.status_code}): {resp.text[:300]}"
+                    diagnose_provider_error(
+                        f"LM Studio failed to load `{model_id}` (HTTP {resp.status_code}): {resp.text[:300]}"
+                    )
                 )
             data = resp.json()
             return data if isinstance(data, dict) else {"status": "loaded"}
         except httpx.HTTPError as exc:
             raise ProviderError(
-                f"Failed to load `{model_id}` at {self.base_url}: {exc}"
+                diagnose_provider_error(
+                    f"Failed to load `{model_id}` at {self.base_url}: {type(exc).__name__}: {exc}"
+                )
             ) from exc
 
     async def health_check(self) -> bool:

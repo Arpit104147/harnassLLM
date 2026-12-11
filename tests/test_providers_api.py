@@ -565,3 +565,41 @@ async def test_streaming_unlimited_read_timeout_readtimeout_diagnosis_and_sse_ke
             assert "event: content_delta" in raw_sse
             assert "prefill done" in raw_sse
             assert "event: done" in raw_sse
+
+
+async def test_lmstudio_enrichment_v1_fallback_context_and_load_diagnosis(tmp_path: Path) -> None:
+    def fallback_handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path in ("/api/v1/models", "/api/v0/models"):
+            return httpx.Response(404)
+        if req.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "unsloth/inkling-2-mini",
+                            "max_model_len": 65536,
+                            "max_context_length": 131072,
+                        }
+                    ]
+                },
+            )
+        if req.url.path == "/api/v1/models/load":
+            return httpx.Response(
+                500,
+                json={"error": {"message": "vk::Device::allocateMemory: ErrorOutOfDeviceMemory"}},
+            )
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(fallback_handler)) as client:
+        lms = LMStudioAdapter(cfg, client=client)
+        models = await lms.list_models()
+        assert len(models) == 1
+        assert models[0].context_length == 65536
+        assert models[0].igpu_warning is not None
+        assert models[0].reasoning_ui_mode == "slider"
+        assert "max" in models[0].reasoning_levels
+
+        with pytest.raises(ProviderError, match="iGPU/VRAM memory"):
+            await lms.load_model("unsloth/inkling-2-mini", 65536)
