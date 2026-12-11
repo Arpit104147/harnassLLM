@@ -375,6 +375,8 @@ export function App() {
 
   const resetActiveChatView = useCallback(() => {
     setActiveSession(null);
+    userPickedModelRef.current = false;
+    setPreflight(null);
     setTimeline([]);
     setSnapshots([]);
     setArchivesData(null);
@@ -454,17 +456,20 @@ export function App() {
         const curSess = activeSessionRef.current;
         const candidateId =
           opts?.preferredModelId ??
-          activeModelIdRef.current ??
-          curSess?.active_model_id ??
-          "";
+          (activeModelIdRef.current || curSess?.active_model_id || "");
         const matched = candidateId ? findMatchingModel(list, candidateId) : null;
+        const hasExplicitSavedModel = Boolean(
+          curSess?.active_model_id &&
+            curSess.active_model_id !== "local-model" &&
+            candidateId === curSess.active_model_id,
+        );
 
         let resolvedId = candidateId;
         if (
           matched &&
           !matched.is_loaded &&
           loadedFirst?.is_loaded &&
-          (!userPickedModelRef.current || candidateId === "local-model")
+          ((!userPickedModelRef.current && !hasExplicitSavedModel) || candidateId === "local-model")
         ) {
           resolvedId = loadedFirst.model_id;
         } else if (matched) {
@@ -516,6 +521,9 @@ export function App() {
       if (effectiveSessModel) {
         setActiveModelId(effectiveSessModel);
       }
+      userPickedModelRef.current = Boolean(
+        sess.active_model_id && sess.active_model_id !== "local-model",
+      );
       setDraftReasoningLevel(sess.reasoning_level || "");
       setDraftPreserveThinking(Boolean(sess.preserve_thinking));
       setDraftChatOnly(Boolean(sess.chat_only));
