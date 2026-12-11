@@ -11,7 +11,7 @@ from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -150,26 +150,41 @@ class WebTools:
         self._http_client = http_client
 
     async def _default_fetch(self, url: str) -> tuple[str, str]:
-        """Download URL content bounded to 4 MB and return `(body_text, content_type)`."""
+        """Download URL content bounded to 4 MB while validating each redirect hop."""
         headers = {
             "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) harnassLLM/0.1 (+https://localhost)"
         }
+        check_dns = self._fetch_fn is None and self._http_client is None
+
+        async def _get_safe(active_client: httpx.AsyncClient) -> httpx.Response:
+            current = url
+            for _ in range(6):
+                resp = await active_client.get(
+                    current, headers=headers, follow_redirects=False, timeout=20.0
+                )
+                location = resp.headers.get("location")
+                if resp.is_redirect and location:
+                    next_url = urljoin(current, location.strip())
+                    err = validate_public_url(next_url, check_dns=check_dns)
+                    if err is not None:
+                        raise ValueError(f"Blocked unsafe redirect target `{next_url}`: {err}")
+                    current = next_url
+                    continue
+                resp.raise_for_status()
+                return resp
+            raise ValueError(f"Too many HTTP redirects fetching `{url}`.")
+
         client = self._http_client
         if client is not None:
-            resp = await client.get(url, headers=headers, follow_redirects=True, timeout=20.0)
-            resp.raise_for_status()
-            raw = resp.content[:_MAX_DOWNLOAD_BYTES]
-            return raw.decode(resp.encoding or "utf-8", errors="replace"), resp.headers.get(
-                "content-type", "text/html"
-            )
+            resp = await _get_safe(client)
+        else:
+            async with httpx.AsyncClient(follow_redirects=False, timeout=20.0) as local_client:
+                resp = await _get_safe(local_client)
 
-        async with httpx.AsyncClient(follow_redirects=True, timeout=20.0) as local_client:
-            resp = await local_client.get(url, headers=headers)
-            resp.raise_for_status()
-            raw = resp.content[:_MAX_DOWNLOAD_BYTES]
-            return raw.decode(resp.encoding or "utf-8", errors="replace"), resp.headers.get(
-                "content-type", "text/html"
-            )
+        raw = resp.content[:_MAX_DOWNLOAD_BYTES]
+        return raw.decode(resp.encoding or "utf-8", errors="replace"), resp.headers.get(
+            "content-type", "text/html"
+        )
 
     def _scratch_url_path(self, url: str) -> Path:
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]

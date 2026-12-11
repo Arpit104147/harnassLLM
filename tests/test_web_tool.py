@@ -258,3 +258,65 @@ async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
     finally:
         await bundle.close()
         await store.close()
+
+
+async def test_web_fetch_blocks_ssrf_redirects(tmp_path: Path) -> None:
+    ws = tmp_path / "ws"
+    ws.mkdir()
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".global")
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    perms = PermissionManager(layout.global_config_dir / "permissions.db")
+    await perms.initialize()
+
+    requested_hosts: list[str] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        requested_hosts.append(req.url.host or "")
+        if req.url.path == "/evil-redirect":
+            return httpx.Response(
+                302, headers={"location": "http://169.254.169.254/latest/meta-data"}
+            )
+        if req.url.path == "/good-redirect":
+            return httpx.Response(302, headers={"location": "https://docs.example.org/final"})
+        return httpx.Response(
+            200,
+            content=b"<html><body><p>Safe destination page content.</p></body></html>",
+            headers={"content-type": "text/html"},
+        )
+
+    sess = SessionInfo(
+        id="s_redir",
+        workspace_root=str(ws),
+        title="Redirect Test",
+        provider=ProviderType.LM_STUDIO,
+        active_model_id="google/gemma-4-26b-a4b-qat",
+        web_enabled=True,
+    )
+    try:
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+            web = WebTools(config=cfg, layout=layout, permissions=perms, http_client=client)
+            blocked = await web.web(
+                sess,
+                ToolCall(
+                    id="r1",
+                    name="web",
+                    arguments={"target": "https://docs.example.org/evil-redirect"},
+                ),
+            )
+            assert blocked.ok is False
+            assert "Blocked" in (blocked.error or "")
+            assert "169.254.169.254" not in requested_hosts
+
+            allowed = await web.web(
+                sess,
+                ToolCall(
+                    id="r2",
+                    name="web",
+                    arguments={"target": "https://docs.example.org/good-redirect"},
+                ),
+            )
+            assert allowed.ok is True
+            assert "Safe destination" in allowed.output
+    finally:
+        await perms.close()
