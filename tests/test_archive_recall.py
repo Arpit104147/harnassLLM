@@ -99,6 +99,37 @@ async def test_fts5_archive_search_and_80_line_recall_cap(tmp_path: Path) -> Non
         assert len(hash_lines) <= 80
         assert "26379" in read_res.output
         assert paths.archive_dir.exists()
+
+        # 3. Loose OR FTS candidates or exact regexes must be verified accurately
+        miss_res = await fs_tools.fs_search(
+            sess,
+            ToolCall(
+                id="sr_miss",
+                name="fs_search",
+                arguments={
+                    "mode": "grep",
+                    "pattern": "REDIS_SENTINEL_PORT definitely_missing_token",
+                    "path": f".harness/sessions/{sess.id}/archive",
+                },
+            ),
+        )
+        assert miss_res.ok is True
+        assert miss_res.output == "(no matches)"
+
+        regex_res = await fs_tools.fs_search(
+            sess,
+            ToolCall(
+                id="sr_rx",
+                name="fs_search",
+                arguments={
+                    "mode": "grep",
+                    "pattern": r"REDIS_SENTINEL_PORT\s+is\s+\d+",
+                    "path": f".harness/sessions/{sess.id}/archive",
+                },
+            ),
+        )
+        assert regex_res.ok is True
+        assert "26379" in regex_res.output
     finally:
         await bundle.close()
         await store.close()

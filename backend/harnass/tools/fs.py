@@ -570,15 +570,35 @@ class FileSystemTools:
         is_archive_search = _is_archive_path(search_root)
 
         if is_archive_search and mode == "grep" and self.store is not None:
+            try:
+                arch_regex = re.compile(pattern)
+            except re.error:
+                arch_regex = re.compile(re.escape(pattern))
+            is_regex_syntax = bool(re.search(r"[\\^$.*+?()[\]{}|]", pattern))
+            plain_terms = [t.lower() for t in re.findall(r"[A-Za-z0-9_]+", pattern)]
+
             fts_hits = await self.store.search_archive_fts(
                 None,
                 pattern,
-                limit=30,
+                limit=50,
                 path_prefix=str(search_root),
             )
-            if fts_hits:
+            verified_hits = []
+            for hit in fts_hits:
+                haystack = hit.snippet
+                if is_regex_syntax:
+                    matched = bool(arch_regex.search(haystack))
+                else:
+                    matched = bool(arch_regex.search(haystack)) or (
+                        bool(plain_terms)
+                        and all(term in haystack.lower() for term in plain_terms)
+                    )
+                if matched:
+                    verified_hits.append(hit)
+
+            if verified_hits:
                 lines_out: list[str] = []
-                for hit in fts_hits:
+                for hit in verified_hits[:30]:
                     hp = Path(hit.file_path)
                     try:
                         rel_hit = (
