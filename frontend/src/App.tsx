@@ -1211,9 +1211,9 @@ export function App() {
             plan_mode: opts?.planMode ?? false,
             skill: opts?.forcedSkill ?? undefined,
             reasoning_mode: sess.reasoning_mode,
-            reasoning_level: (activeSession?.reasoning_level ?? draftReasoningLevel) || undefined,
-            preserve_thinking: activeSession?.preserve_thinking ?? draftPreserveThinking,
-            chat_only: activeSession?.chat_only ?? draftChatOnly,
+            reasoning_level: (sess.reasoning_level ?? draftReasoningLevel) || undefined,
+            preserve_thinking: sess.preserve_thinking ?? draftPreserveThinking,
+            chat_only: sess.chat_only ?? draftChatOnly,
           },
           handleEvent,
           controller.signal,
@@ -1234,7 +1234,7 @@ export function App() {
         abortControllerRef.current = null;
       }
     },
-    [client, fsm.phase, ensureSession, activeModelId, activeModelMeta?.context_length, activeSession, draftReasoningLevel, draftPreserveThinking, draftChatOnly, refreshSessionsList],
+    [client, fsm.phase, ensureSession, activeModelMeta?.context_length, draftReasoningLevel, draftPreserveThinking, draftChatOnly, refreshSessionsList],
   );
 
   const handleResolvePermission = useCallback(
@@ -2179,6 +2179,9 @@ export function App() {
           const prevDefaultProvider = settingsRef.current?.default_provider;
           const updated = await client.updateSettings(patch);
           setSettings(updated);
+          if (patch.terminal_mode && !activeSessionRef.current) {
+            setDraftTerminalMode(updated.terminal_mode ?? patch.terminal_mode);
+          }
           const defaultProviderChanged =
             Boolean(patch.default_provider) &&
             patch.default_provider !== prevDefaultProvider;
