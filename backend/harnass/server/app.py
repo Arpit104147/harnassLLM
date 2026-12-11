@@ -286,6 +286,10 @@ class UpdateSettingsRequest(BaseModel):
     checkpoint_floor_tokens: int | None = None
     rollover_mode: RolloverMode | None = None
     rollover_keep_recent_turns: int | None = None
+    fs_read_line_cap: int | None = None
+    scratch_line_cap: int | None = None
+    recall_line_cap: int | None = None
+    web_line_cap: int | None = None
     auto_index_graph: bool | None = None
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
@@ -543,6 +547,10 @@ def create_app(
             "checkpoint_floor_tokens",
             "rollover_mode",
             "rollover_keep_recent_turns",
+            "fs_read_line_cap",
+            "scratch_line_cap",
+            "recall_line_cap",
+            "web_line_cap",
             "auto_index_graph",
             "terminal_mode",
             "saved_workspaces",
@@ -556,6 +564,7 @@ def create_app(
                     "lmstudio_api_key",
                     "unsloth_url",
                     "unsloth_api_key",
+                    "prefer_anthropic_endpoint",
                 ):
                     endpoint_changed = True
                 setattr(cfg, field_name, val)
@@ -1263,7 +1272,7 @@ def create_app(
 
         attach_phase2_tools(
             loop,
-            session,
+            lambda: session,
             bundle,
             store,
             cancel_event=cancel_ev,

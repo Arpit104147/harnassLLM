@@ -76,11 +76,18 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
                 await client.patch(
                     "/settings",
                     headers=headers,
-                    json={"soft_token_cap": 8500, "lmstudio_url": "http://127.0.0.1:1235"},
+                    json={
+                        "soft_token_cap": 8500,
+                        "lmstudio_url": "http://127.0.0.1:1235",
+                        "fs_read_line_cap": 120,
+                        "web_line_cap": 90,
+                    },
                 )
             ).json()
             assert updated["soft_token_cap"] == 8500
             assert updated["lmstudio_url"] == "http://127.0.0.1:1235"
+            assert updated["fs_read_line_cap"] == 120
+            assert updated["web_line_cap"] == 90
             assert Path(updated["settings_path"]).exists()
 
             # 4. @file autocomplete workspace scanner

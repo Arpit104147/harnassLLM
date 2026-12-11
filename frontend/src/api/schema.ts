@@ -1372,6 +1372,14 @@ export interface components {
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns?: number | null;
+            /** Fs Read Line Cap */
+            fs_read_line_cap?: number | null;
+            /** Scratch Line Cap */
+            scratch_line_cap?: number | null;
+            /** Recall Line Cap */
+            recall_line_cap?: number | null;
+            /** Web Line Cap */
+            web_line_cap?: number | null;
             /** Auto Index Graph */
             auto_index_graph?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
