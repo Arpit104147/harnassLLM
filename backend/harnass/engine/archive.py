@@ -309,12 +309,17 @@ class ChunkArchiver:
         protect_turn_index: int | None = None,
         keep_recent_turns: int | None = None,
         graph_ready: bool = False,
+        preserve_handoff_note: bool = False,
     ) -> RolloverOutcome:
         """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k)."""
         active_turns = await self.store.get_active_turns(session.id)
         chunks = await self.store.list_archive_chunks(session.id)
         before_tokens = self._estimate_active_tokens(
-            session, active_turns, chunks, graph_ready=graph_ready
+            session,
+            active_turns,
+            chunks,
+            graph_ready=graph_ready,
+            handoff_block=session.active_handoff_note,
         )
 
         if not active_turns:
@@ -404,7 +409,11 @@ class ChunkArchiver:
         while rem_candidates:
             candidate_hot = [r for _, ms in rem_candidates for r in ms] + keep_msgs
             est_hot = self._estimate_active_tokens(
-                session, candidate_hot, chunks, graph_ready=graph_ready
+                session,
+                candidate_hot,
+                chunks,
+                graph_ready=graph_ready,
+                handoff_block=session.active_handoff_note,
             )
             if est_hot <= floor and to_archive_groups:
                 break
@@ -431,12 +440,13 @@ class ChunkArchiver:
             session.id, saved.chunk_name, saved.file_path, fts_rows
         )
         await self.store.mark_messages_archived(session.id, [r.id for r in turns_flat])
-        await self.store.update_session_settings(
-            session.id,
-            active_handoff_note="",
-            last_prefix_hash="",
-            last_prefix_len=0,
-        )
+        update_kwargs: dict[str, Any] = {
+            "last_prefix_hash": "",
+            "last_prefix_len": 0,
+        }
+        if not preserve_handoff_note:
+            update_kwargs["active_handoff_note"] = ""
+        await self.store.update_session_settings(session.id, **update_kwargs)
 
         paths = layout.session_paths(session.id)
         TranscriptLogger.append_marker(
@@ -453,7 +463,11 @@ class ChunkArchiver:
         new_active = await self.store.get_active_turns(session.id)
         new_chunks = await self.store.list_archive_chunks(session.id)
         after_tokens = self._estimate_active_tokens(
-            session, new_active, new_chunks, graph_ready=graph_ready
+            session,
+            new_active,
+            new_chunks,
+            graph_ready=graph_ready,
+            handoff_block=session.active_handoff_note if preserve_handoff_note else "",
         )
         manifest = build_archive_manifest(new_chunks)
         return RolloverOutcome(
@@ -481,7 +495,11 @@ class ChunkArchiver:
         active_turns = await self.store.get_active_turns(session.id)
         chunks = await self.store.list_archive_chunks(session.id)
         before_tokens = self._estimate_active_tokens(
-            session, active_turns, chunks, graph_ready=graph_ready
+            session,
+            active_turns,
+            chunks,
+            graph_ready=graph_ready,
+            handoff_block=session.active_handoff_note,
         )
 
         if not active_turns:

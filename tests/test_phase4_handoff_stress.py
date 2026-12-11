@@ -238,3 +238,54 @@ async def test_fastapi_per_message_reasoning_mode_override(tmp_path: Path) -> No
             assert adapter.requests[-1].extra_body == {
                 "chat_template_kwargs": {"reasoning_effort": "high"}
             }
+
+
+async def test_handoff_note_survives_simultaneous_rollover(tmp_path: Path) -> None:
+    ws = tmp_path / "handoff_rollover_ws"
+    ws.mkdir()
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        soft_token_cap=650,
+        rollover_floor_tokens=300,
+        rollover_keep_recent_turns=1,
+    )
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    adapter = _MultiDialectAdapter()
+
+    try:
+        sess = await store.create_session(
+            workspace_root=ws,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="google/gemma-4-26b-a4b-qat",
+            rollover_mode=RolloverMode.AUTO,
+        )
+        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+
+        for idx in range(1, 3):
+            [
+                ev
+                async for ev in loop.run_turn(
+                    session=sess, user_text=f"Turn {idx}: " + ("pad " * 85)
+                )
+            ]
+            sess = await store.get_session(sess.id) or sess
+
+        # Switch model right when rollover threshold triggers on the new turn
+        sess = await store.update_session_settings(
+            sess.id, active_model_id="qwen/qwen4-35b-a3b"
+        )
+        evs = [
+            ev
+            async for ev in loop.run_turn(
+                session=sess, user_text="Continue after model switch " + ("pad " * 85)
+            )
+        ]
+        assert any(e.type == "rollover" and e.data.get("triggered") for e in evs)
+        slot3 = adapter.requests[-1].messages[1]["content"]
+        assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in slot3
+    finally:
+        await store.close()

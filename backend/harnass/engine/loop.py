@@ -370,6 +370,7 @@ class AgentLoop:
                 force=False,
                 protect_turn_index=turn_idx,
                 graph_ready=graph_ready,
+                preserve_handoff_note=model_switched,
             )
             if rollover.triggered:
                 prev_prefix_hash = ""
