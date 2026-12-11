@@ -209,7 +209,7 @@ class SkillRegistry:
                     path=md_file.resolve(),
                     source=src_label,  # type: ignore[arg-type]
                 )
-                loaded[doc.name] = doc
+                loaded[doc.name.strip().lower()] = doc
         return loaded
 
     @classmethod
@@ -268,7 +268,10 @@ class IntentSkillRouter:
     ) -> RoutedSkill | None:
         """Select the highest-priority single skill matching active turn signals."""
         def _pick(name: str, reason: str) -> RoutedSkill | None:
-            doc = skills.get(name)
+            doc = skills.get(name) or skills.get(name.lower())
+            if doc is None:
+                norm = name.lower()
+                doc = next((d for k, d in skills.items() if k.lower() == norm or d.name.lower() == norm), None)
             if doc is None:
                 return None
             return RoutedSkill(
@@ -277,8 +280,9 @@ class IntentSkillRouter:
 
         if forced_skill:
             key = forced_skill.strip().lower()
-            if key in skills:
-                return _pick(key, f"Explicitly requested `/skill {key}`")
+            picked = _pick(key, f"Explicitly requested `/skill {key}`")
+            if picked is not None:
+                return picked
             return None
 
         if chat_only:
@@ -301,6 +305,14 @@ class IntentSkillRouter:
         if web_enabled and _WEB_RE.search(user_text):
             return _pick("web-research", "Web search enabled with online lookup intent")
 
+        lower_text = user_text.lower()
+        prioritized_skills = sorted(
+            skills.values(), key=lambda d: 0 if d.source == "workspace" else 1
+        )
+        for doc in prioritized_skills:
+            if doc.triggers and any(trig.lower() in lower_text for trig in doc.triggers):
+                return _pick(doc.name, f"Matched custom skill trigger for `{doc.name}`")
+
         if _PLAN_RE.search(user_text):
             return _pick("plan-task", "Planning/architecture task detected")
 
@@ -309,10 +321,5 @@ class IntentSkillRouter:
 
         if _EXPLORE_RE.search(user_text):
             return _pick("repo-explore", "Codebase exploration intent detected")
-
-        lower_text = user_text.lower()
-        for doc in skills.values():
-            if doc.triggers and any(trig.lower() in lower_text for trig in doc.triggers):
-                return _pick(doc.name, f"Matched custom skill trigger for `{doc.name}`")
 
         return None

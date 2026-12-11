@@ -115,6 +115,20 @@ def test_intent_skill_router_precedence_and_zero_static_bloat(tmp_path: Path) ->
         user_text="Please prepare changelog now", skills=skills
     ).skill.name == "release-check"  # type: ignore[union-attr]
 
+    # Custom triggers must not be masked by broad edit verbs (`update`, `add`, `create`)
+    assert IntentSkillRouter.route(
+        user_text="Update the changelog before tagging", skills=skills
+    ).skill.name == "release-check"  # type: ignore[union-attr]
+
+    # Mixed-case manually written frontmatter name still resolves via forced_skill
+    mixed_path = layout.skills_dir / "mixed-skill.md"
+    mixed_path.write_text("---\nname: MixedSkill\ndescription: Case test\n---\n1. Run.\n", encoding="utf-8")
+    mixed_skills = SkillRegistry.load_all(layout)
+    routed_mixed = IntentSkillRouter.route(
+        user_text="anything", skills=mixed_skills, forced_skill="mixedskill"
+    )
+    assert routed_mixed is not None and routed_mixed.skill.name == "MixedSkill"
+
 
 async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_path: Path) -> None:
     ws = tmp_path / "repo"
