@@ -279,5 +279,22 @@ async def test_fs_search_glob_grep_and_archive(tmp_path: Path) -> None:
         )
         assert arch_res.ok is True
         assert "chunk_001.md:1:" in arch_res.output
+
+        # Sensitive files and internal harness/graph directories must not leak into grep
+        (ws / ".env").write_text("SECRET_TOKEN=compute_hash_secret\n", encoding="utf-8")
+        (ws / "private.key").write_text("KEY=compute_hash_key\n", encoding="utf-8")
+        (ws / "graphify-out").mkdir(exist_ok=True)
+        (ws / "graphify-out" / "graph.json").write_text('{"n":"compute_hash"}\n', encoding="utf-8")
+        (ws / ".harness" / "WORKLOG.md").write_text("compute_hash internal\n", encoding="utf-8")
+        grep_safe = await fs.fs_search(
+            session,
+            ToolCall(id="s4", name="fs_search", arguments={"mode": "grep", "pattern": "compute_hash"}),
+        )
+        assert grep_safe.ok is True
+        assert "engine.py" in grep_safe.output
+        assert ".env" not in grep_safe.output
+        assert "private.key" not in grep_safe.output
+        assert "graph.json" not in grep_safe.output
+        assert "WORKLOG.md" not in grep_safe.output
     finally:
         await perms.close()

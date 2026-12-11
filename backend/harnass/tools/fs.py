@@ -21,6 +21,7 @@ from typing import Any
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
+from harnass.permissions.policy import is_sensitive_path
 from harnass.storage.db import SessionStore
 from harnass.tools.snapshots import SnapshotManager
 
@@ -619,8 +620,9 @@ class FileSystemTools:
             )
 
         # Grep mode: use rg if available outside archive, else fast Python scanner
+        in_harness_dir = ".harness" in search_root.parts
         if not is_archive_search and shutil.which("rg"):
-            proc = await asyncio.create_subprocess_exec(
+            rg_args = [
                 "rg",
                 "--line-number",
                 "--no-heading",
@@ -628,13 +630,50 @@ class FileSystemTools:
                 "never",
                 "--max-count",
                 "20",
-                pattern,
-                str(search_root),
+                "--glob",
+                "!.env",
+                "--glob",
+                "!.env.*",
+                "--glob",
+                "!*.pem",
+                "--glob",
+                "!*.key",
+                "--glob",
+                "!*.p12",
+                "--glob",
+                "!*.pfx",
+                "--glob",
+                "!**/.ssh/**",
+                "--glob",
+                "!**/.gnupg/**",
+                "--glob",
+                "!**/.aws/**",
+                "--glob",
+                "!**/.kube/**",
+                "--glob",
+                "!**/graphify-out/**",
+            ]
+            if not in_harness_dir:
+                rg_args.extend(["--glob", "!**/.harness/**"])
+            rg_args.extend([pattern, str(search_root)])
+
+            proc = await asyncio.create_subprocess_exec(
+                *rg_args,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             stdout, _ = await proc.communicate()
-            out_lines = stdout.decode("utf-8", errors="replace").splitlines()
+            raw_lines = stdout.decode("utf-8", errors="replace").splitlines()
+            out_lines: list[str] = []
+            for ln in raw_lines:
+                if search_root.is_dir():
+                    fpath_str = ln.split(":", 1)[0]
+                    candidate = Path(fpath_str)
+                    if is_sensitive_path(candidate) or (
+                        not in_harness_dir and ".harness" in candidate.parts
+                    ):
+                        continue
+                out_lines.append(ln)
             truncated = len(out_lines) > max_hits
             body = "\n".join(out_lines[:max_hits]) if out_lines else "(no matches)"
             if truncated:
@@ -654,11 +693,18 @@ class FileSystemTools:
         else:
             for root, dirs, files in os.walk(search_root):
                 if not is_archive_search:
-                    dirs[:] = sorted(d for d in dirs if d not in _IGNORED_DIRS)
+                    dirs[:] = sorted(
+                        d
+                        for d in dirs
+                        if d not in _IGNORED_DIRS and (in_harness_dir or d != ".harness")
+                    )
                 else:
                     dirs.sort()
                 for fname in sorted(files):
-                    targets.append(Path(root) / fname)
+                    fpath = Path(root) / fname
+                    if not is_archive_search and is_sensitive_path(fpath):
+                        continue
+                    targets.append(fpath)
 
         for fpath in targets:
             try:
