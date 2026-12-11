@@ -530,6 +530,7 @@ export function App() {
       setDraftWebEnabled(Boolean(sess.web_enabled));
       setDraftTerminalMode(sess.terminal_mode ?? "advanced");
       setBannerError(null);
+      setPreflight(null);
       setStreamingTurn(null);
       setPermissionPrompt(null);
       setWorklogData(null);
