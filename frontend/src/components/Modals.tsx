@@ -171,6 +171,7 @@ export function SettingsModal({
   const [rulesDraft, setRulesDraft] = useState("");
   const [briefDraft, setBriefDraft] = useState("");
   const [saving, setSaving] = useState(false);
+  const [settingsStatus, setSettingsStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [savingPrompts, setSavingPrompts] = useState(false);
   const [promptsStatus, setPromptsStatus] = useState("");
 
@@ -214,6 +215,10 @@ export function SettingsModal({
     setWsError("");
     setConfirmRemoveWs(null);
   }, [open, workspaceRoot]);
+
+  useEffect(() => {
+    if (!open) setSettingsStatus(null);
+  }, [open]);
 
   const scrollToSection = (sec: SettingsSection) => {
     const map: Record<SettingsSection, HTMLDivElement | null> = {
@@ -600,49 +605,57 @@ export function SettingsModal({
                 </div>
               )}
 
-            {provider === "unsloth" && (
-              <div
-                style={{
-                  display: "flex",
-                  flexDirection: "column",
-                  gap: 6,
-                  padding: "8px 10px",
-                  borderRadius: 6,
-                  background: "var(--surface-2, rgba(255, 255, 255, 0.03))",
-                  border: "1px solid var(--border, #2e2e2e)",
-                  fontSize: 11.5,
-                  color: "var(--text-muted, #aaa)",
-                }}
-              >
-                <div>
-                  URL:{" "}
-                  <code className="mono">{settings?.unsloth_url || "http://127.0.0.1:8888"}</code>{" "}
-                  · Key:{" "}
-                  <code className="mono">{settings?.unsloth_api_key_preview || "not set"}</code>
-                </div>
+            {provider === "unsloth" && (() => {
+              const hasSavedKey =
+                Boolean(settings?.unsloth_api_key_preview) &&
+                settings?.unsloth_api_key_preview !== "none";
+              const needsGuidance = !hasSavedKey || Boolean(modelsError);
+              return (
                 <div
                   style={{
                     display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
+                    flexDirection: "column",
+                    gap: 6,
+                    padding: "8px 10px",
+                    borderRadius: 6,
+                    background: "var(--surface-2, rgba(255, 255, 255, 0.03))",
+                    border: "1px solid var(--border, #2e2e2e)",
+                    fontSize: 11.5,
+                    color: "var(--text-muted, #aaa)",
                   }}
                 >
-                  <span>
-                    Use port 8888 and paste your <code className="mono">sk-unsloth-...</code> key
-                    from Unsloth Studio Settings → API.
-                  </span>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    style={{ flexShrink: 0, fontSize: 11 }}
-                    onClick={() => scrollToSection("engine")}
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: 8,
+                    }}
                   >
-                    Configure Unsloth URL &amp; Key ↓
-                  </button>
+                    <span>
+                      URL:{" "}
+                      <code className="mono">{settings?.unsloth_url || "http://127.0.0.1:8888"}</code>{" "}
+                      · Key:{" "}
+                      <code className="mono">{settings?.unsloth_api_key_preview || "not set"}</code>
+                    </span>
+                    <button
+                      type="button"
+                      className="icon-btn"
+                      style={{ flexShrink: 0, fontSize: 11 }}
+                      onClick={() => scrollToSection("engine")}
+                    >
+                      Configure Unsloth URL &amp; Key ↓
+                    </button>
+                  </div>
+                  {needsGuidance && (
+                    <div>
+                      Use port 8888 and paste your <code className="mono">sk-unsloth-...</code> key
+                      from Unsloth Studio Settings → API.
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {modelsError && (
               <div style={{ fontSize: 12, color: "var(--warn)" }}>
@@ -676,7 +689,7 @@ export function SettingsModal({
                   className="pill mono"
                   title="Estimated Slot 3 prompt tokens added in agent mode (0 in Chat-Only)"
                 >
-                  ~{estPromptTokens} tok
+                  est. {estPromptTokens} tok
                 </span>
               </div>
             </div>
@@ -777,11 +790,16 @@ export function SettingsModal({
                 type="password"
                 className="input-line mono"
                 title="Copy sk-unsloth-... from Unsloth Studio Settings -> API"
-                placeholder="sk-unsloth-... from Unsloth Studio Settings -> API"
-                value={draft.unsloth_api_key || ""}
-                onChange={(e) =>
-                  setDraft({ ...draft, unsloth_api_key: e.target.value })
+                placeholder={
+                  settings?.unsloth_api_key_preview && settings.unsloth_api_key_preview !== "none"
+                    ? "Saved — paste new key to replace"
+                    : "Paste sk-unsloth-... key"
                 }
+                value={draft.unsloth_api_key || ""}
+                onChange={(e) => {
+                  setSettingsStatus(null);
+                  setDraft({ ...draft, unsloth_api_key: e.target.value });
+                }}
               />
             </label>
             <label style={{ fontSize: 12 }}>
@@ -862,13 +880,14 @@ export function SettingsModal({
             </label>
           </div>
 
-          <div style={{ display: "flex", gap: 8, alignItems: "center" }}>
+          <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
             <button
               type="button"
               className="icon-btn primary"
               disabled={saving}
               onClick={() => {
                 setSaving(true);
+                setSettingsStatus(null);
                 const jobs: Promise<void>[] = [onSaveSettings(draft)];
                 if (promptsDirty && onSaveProjectPrompts) {
                   jobs.push(
@@ -878,7 +897,15 @@ export function SettingsModal({
                     }).then(() => setPromptsStatus("Saved for this project.")),
                   );
                 }
-                void Promise.all(jobs).finally(() => setSaving(false));
+                void Promise.all(jobs)
+                  .then(() => setSettingsStatus({ ok: true, text: "Settings saved." }))
+                  .catch((err) =>
+                    setSettingsStatus({
+                      ok: false,
+                      text: err instanceof Error ? err.message : "Failed to save settings.",
+                    }),
+                  )
+                  .finally(() => setSaving(false));
               }}
             >
               {saving ? "Saving..." : "Save Settings"}
@@ -886,6 +913,16 @@ export function SettingsModal({
             <button type="button" className="icon-btn" onClick={onRunPreflight}>
               Run iGPU Preflight
             </button>
+            {settingsStatus && (
+              <span
+                style={{
+                  fontSize: 12,
+                  color: settingsStatus.ok ? "var(--ok)" : "var(--err)",
+                }}
+              >
+                {settingsStatus.text}
+              </span>
+            )}
           </div>
 
           {preflight && (

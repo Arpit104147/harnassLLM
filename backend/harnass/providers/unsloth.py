@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 import os
+from typing import Any
 
 import httpx
 
@@ -86,33 +87,76 @@ class UnslothStudioAdapter(BaseProviderAdapter):
             )
 
         data = resp.json()
+        raw_items = [item for item in data.get("data", []) if isinstance(item, dict) and item.get("id")]
+
+        def _parse_is_loaded(item: dict[str, Any]) -> bool:
+            loaded_val = item.get("loaded")
+            if isinstance(loaded_val, bool):
+                return loaded_val
+            status = item.get("status")
+            if isinstance(status, dict):
+                val = str(status.get("value") or "").strip().lower()
+                if val:
+                    return val == "loaded"
+            elif isinstance(status, str) and status.strip():
+                return status.strip().lower() == "loaded"
+            return True
+
+        # Unsloth emits a runtime alias entry with `context_length` alongside a repo entry with `display_name`
+        loaded_ctx_by_alias: dict[str, tuple[int, int | None]] = {}
+        for item in raw_items:
+            if not _parse_is_loaded(item):
+                continue
+            explicit_ctx = item.get("context_length") or item.get("max_model_len")
+            raw_max = item.get("max_context_length") or item.get("native_context_length")
+            if not isinstance(explicit_ctx, int) and isinstance(raw_max, int) and item.get("max_context_length") and not item.get("native_context_length") and item.get("loaded") is None:
+                explicit_ctx = raw_max
+            if isinstance(explicit_ctx, int) and explicit_ctx > 0:
+                max_val = raw_max if isinstance(raw_max, int) else None
+                for key_raw in (item.get("id"), item.get("display_name")):
+                    if key_raw:
+                        loaded_ctx_by_alias[str(key_raw).strip().lower()] = (explicit_ctx, max_val)
 
         models: list[LoadedModelInfo] = []
-        for item in data.get("data", []):
-            mid = item.get("id", "")
-            if not mid:
-                continue
-            ctx_len = (
-                item.get("context_length")
-                or item.get("max_model_len")
-                or item.get("max_context_length")
-            )
+        for item in raw_items:
+            mid = str(item.get("id", ""))
+            is_loaded = _parse_is_loaded(item)
+            raw_max = item.get("max_context_length") or item.get("native_context_length")
+            max_ctx = raw_max if isinstance(raw_max, int) else None
+            ctx_len = item.get("context_length") or item.get("max_model_len")
+            if not isinstance(ctx_len, int):
+                if is_loaded and max_ctx is not None and item.get("loaded") is None and item.get("native_context_length") is None:
+                    # Fallback for vLLM-style mocks that report loaded cap only in `max_context_length`
+                    ctx_len = max_ctx
+                else:
+                    ctx_len = None
+            if ctx_len is None and is_loaded:
+                for alias_key in (mid, item.get("display_name") or "", mid.split("/")[-1]):
+                    norm_key = str(alias_key).strip().lower()
+                    if norm_key in loaded_ctx_by_alias:
+                        ctx_len, inherited_max = loaded_ctx_by_alias[norm_key]
+                        if max_ctx is None:
+                            max_ctx = inherited_max
+                        break
+
             warning = (
                 f"Loaded context_length={ctx_len:,} exceeds iGPU safe limit "
                 f"({self.warn_ctx_threshold:,}); prefer 16,384–24,576."
                 if isinstance(ctx_len, int) and ctx_len > self.warn_ctx_threshold
                 else None
             )
-            models.append(
-                LoadedModelInfo(
-                    model_id=mid,
-                    provider=ProviderType.UNSLOTH_STUDIO,
-                    context_length=ctx_len if isinstance(ctx_len, int) else None,
-                    dialect=ModelDialectRegistry.detect(mid),
-                    igpu_warning=warning,
-                    is_loaded=True,
-                )
+            info = LoadedModelInfo(
+                model_id=mid,
+                provider=ProviderType.UNSLOTH_STUDIO,
+                context_length=ctx_len if isinstance(ctx_len, int) else None,
+                max_context_length=max_ctx,
+                dialect=ModelDialectRegistry.detect(mid),
+                igpu_warning=warning,
+                is_loaded=is_loaded,
             )
+            models.append(ModelDialectRegistry.enrich_loaded_model(info))
+
+        models.sort(key=lambda m: (not m.is_loaded, m.context_length is None, m.model_id.lower()))
         return models
 
     async def health_check(self) -> bool:

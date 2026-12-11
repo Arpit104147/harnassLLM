@@ -397,6 +397,8 @@ export function App() {
   activeSessionRef.current = activeSession;
   const providerRef = useRef(provider);
   providerRef.current = provider;
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
   const modelsRef = useRef(models);
   modelsRef.current = models;
   const userPickedModelRef = useRef(false);
@@ -2168,10 +2170,16 @@ export function App() {
         }}
         onSaveSettings={async (patch: UpdateSettingsRequest) => {
           if (!client) return;
+          const prevDefaultProvider = settingsRef.current?.default_provider;
           const updated = await client.updateSettings(patch);
           setSettings(updated);
-          const nextProv = patch.default_provider ?? providerRef.current;
-          if (patch.default_provider) {
+          const defaultProviderChanged =
+            Boolean(patch.default_provider) &&
+            patch.default_provider !== prevDefaultProvider;
+          const nextProv = defaultProviderChanged
+            ? (patch.default_provider as ProviderType)
+            : providerRef.current;
+          if (defaultProviderChanged && patch.default_provider) {
             setProvider(patch.default_provider);
           }
           void refreshModels(client, nextProv, { syncSessionPlaceholder: true });

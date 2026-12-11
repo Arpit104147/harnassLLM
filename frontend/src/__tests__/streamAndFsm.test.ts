@@ -208,5 +208,35 @@ describe("modelMeta instance matching", () => {
         "Inkling-2-Mini-GGUF",
       )?.model_id,
     ).toBe("Inkling-2-Mini-GGUF:UD-Q4_K_XL");
+
+    const unslothList: LoadedModelInfo[] = [
+      {
+        model_id: "unsloth/Inkling-2-Mini-GGUF",
+        provider: "unsloth",
+        dialect: "inkling_loop",
+        is_loaded: true,
+        capability_source: "profile",
+        reasoning_ui_mode: "slider",
+        reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+        default_reasoning_level: "low",
+        supports_preserve_thinking: true,
+      },
+      {
+        model_id: "Inkling-2-Mini-GGUF",
+        provider: "unsloth",
+        dialect: "inkling_loop",
+        is_loaded: true,
+        context_length: 150528,
+        capability_source: "profile",
+        reasoning_ui_mode: "slider",
+        reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+        default_reasoning_level: "low",
+        supports_preserve_thinking: true,
+      },
+    ];
+    expect(pickPreferredModel(unslothList)?.model_id).toBe("Inkling-2-Mini-GGUF");
+    expect(findMatchingModel(unslothList, "unsloth/inkling-2-mini")?.model_id).toBe(
+      "Inkling-2-Mini-GGUF",
+    );
   });
 });

@@ -220,6 +220,64 @@ async def test_unsloth_url_v1_normalization_and_401_message(tmp_path: Path) -> N
     assert ("/v1/chat/completions", "Bearer sk-unsloth-valid", "sk-unsloth-valid") in seen_requests
 
 
+async def test_unsloth_loaded_flags_alias_ctx_enrichment_and_oom_diagnosis(tmp_path: Path) -> None:
+    from harnass.providers._streaming import diagnose_provider_error
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if req.url.path == "/v1/models":
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "unsloth/Qwen4-35B-A3B-GGUF",
+                            "loaded": False,
+                            "status": {"value": "unloaded"},
+                        },
+                        {
+                            "id": "unsloth/Inkling-2-Mini-GGUF",
+                            "loaded": True,
+                            "display_name": "Inkling-2-Mini-GGUF",
+                            "status": {"value": "loaded"},
+                        },
+                        {
+                            "id": "Inkling-2-Mini-GGUF",
+                            "loaded": True,
+                            "context_length": 150528,
+                            "max_context_length": 1048576,
+                            "status": {"value": "loaded"},
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    cfg = HarnessConfig(workspace_root=tmp_path, unsloth_api_key="sk-unsloth-valid")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        unsloth = UnslothStudioAdapter(cfg, client=client)
+        models = await unsloth.list_models()
+
+    by_id = {m.model_id: m for m in models}
+    assert models[0].model_id == "Inkling-2-Mini-GGUF"
+    assert by_id["Inkling-2-Mini-GGUF"].is_loaded is True
+    assert by_id["Inkling-2-Mini-GGUF"].context_length == 150528
+    assert by_id["Inkling-2-Mini-GGUF"].max_context_length == 1048576
+    assert by_id["Inkling-2-Mini-GGUF"].reasoning_ui_mode == "slider"
+    assert by_id["Inkling-2-Mini-GGUF"].reasoning_levels == ["off", "low", "medium", "high", "xhigh", "max"]
+    assert by_id["unsloth/Inkling-2-Mini-GGUF"].is_loaded is True
+    assert by_id["unsloth/Inkling-2-Mini-GGUF"].context_length == 150528
+    assert by_id["unsloth/Qwen4-35B-A3B-GGUF"].is_loaded is False
+
+    oom_diag = diagnose_provider_error("vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
+    assert "iGPU/VRAM" in oom_diag and "16k–24k" in oom_diag
+    crash_diag = diagnose_provider_error(
+        "Lost connection to the model server. It may have crashed -- try reloading the model."
+    )
+    assert "parallel slots" in crash_diag
+    auth_diag = diagnose_provider_error('HTTP 401: {"error":{"message":"Not authenticated"}}')
+    assert "sk-unsloth-" in auth_diag
+
+
 class _FakeDaemonAdapter(BaseProviderAdapter):
     async def list_models(self) -> list[LoadedModelInfo]:
         return [
@@ -385,7 +443,7 @@ async def test_stream_raises_on_midstream_sse_error_and_empty_stream(tmp_path: P
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
         lms = LMStudioAdapter(cfg, client=client)
-        with pytest.raises(ProviderError, match="GPU/Vulkan reset inside LM Studio.*ErrorDeviceLost"):
+        with pytest.raises(ProviderError, match="GPU/Vulkan reset inside local inference server.*ErrorDeviceLost"):
             async for _ in lms.stream_chat(
                 ProviderRequest(
                     model_id="unsloth/inkling-2-mini",

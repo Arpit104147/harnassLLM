@@ -729,7 +729,7 @@ def create_app(
         try:
             raw_models = await adapter.list_models()
             enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
-            enriched.sort(key=lambda m: (not m.is_loaded, m.model_id.lower()))
+            enriched.sort(key=lambda m: (not m.is_loaded, m.context_length is None, m.model_id.lower()))
             return enriched
         except ProviderError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
@@ -747,7 +747,7 @@ def create_app(
             await load_fn(body.model_id, context_length=body.context_length)
             raw_models = await adapter.list_models()
             enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
-            enriched.sort(key=lambda m: (not m.is_loaded, m.model_id.lower()))
+            enriched.sort(key=lambda m: (not m.is_loaded, m.context_length is None, m.model_id.lower()))
             return enriched
         except ProviderError as exc:
             raise HTTPException(status_code=502, detail=str(exc)) from exc

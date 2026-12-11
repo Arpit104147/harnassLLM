@@ -13,18 +13,34 @@ from harnass.providers.base import ProviderError, ProviderRequest, ProviderStrea
 
 
 def diagnose_provider_error(raw_msg: str) -> str:
-    """Attach clear remediation hints for common local Vulkan/iGPU/timeout/OOM failures."""
+    """Attach clear remediation hints for common local Vulkan/iGPU/timeout/OOM/auth failures."""
     msg = (raw_msg or "Unknown provider stream error").strip()
     low = msg.lower()
+    if any(
+        k in low
+        for k in (
+            "erroroutofdevicememory",
+            "out_of_device_memory",
+            "allocatememory",
+            "out of memory",
+            "failed to allocate",
+            "lost connection to the model server",
+            "lost connection to llama-server",
+            "may have crashed",
+        )
+    ):
+        return (
+            f"{msg} — Inference engine crashed or ran out of unified iGPU/VRAM memory. "
+            "Lower context_length to 16k–24k, set parallel slots to 1, reduce GPU offload layers or Effort (off/low), and reload the model in Unsloth Studio / LM Studio."
+        )
     if any(k in low for k in ("errordevicelost", "waitforfences", "vk::", "queue::submit")):
         return (
-            f"{msg} — GPU/Vulkan reset inside LM Studio (ErrorDeviceLost). "
-            "Lower context_length to 16k–24k, lower Effort (off/low/medium), or switch GPU offload settings and reload the model in LM Studio."
+            f"{msg} — GPU/Vulkan reset inside local inference server (ErrorDeviceLost). "
+            "Lower context_length to 16k–24k, lower Effort (off/low/medium), or switch GPU offload settings and reload the model."
         )
-    if any(k in low for k in ("out of memory", "failed to allocate", "out_of_device_memory")):
+    if "not authenticated" in low or "http 401" in low or "http 403" in low or "unauthorized" in low:
         return (
-            f"{msg} — Insufficient unified iGPU/VRAM memory. "
-            "Reduce context_length or close other memory-heavy processes before retrying."
+            f"{msg} — Authentication failed. Verify your API key (for Unsloth Studio, copy `sk-unsloth-...` from Settings -> API into harnassLLM Settings -> Unsloth Key) and save."
         )
     if "readtimeout" in low or "read timed out" in low:
         return (

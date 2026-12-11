@@ -91,7 +91,7 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     const errCard = page.getByRole("alert").last();
     await expect(errCard).toBeVisible();
     await expect(errCard).toContainText(/ErrorDeviceLost/i);
-    await expect(errCard).toContainText(/GPU\/Vulkan reset inside LM Studio/i);
+    await expect(errCard).toContainText(/GPU\/Vulkan reset inside local inference server/i);
     await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
     await page.getByRole("button", { name: "Dismiss" }).click();
 

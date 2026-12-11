@@ -82,9 +82,25 @@ export function stripModelInstanceSuffix(modelId: string): string {
   return modelId.trim().replace(/(?::[^/]+|@[^/]+)$/, "");
 }
 
+function normalizeCrossProviderModelKey(modelId: string): string {
+  const withoutSuffix = stripModelInstanceSuffix(modelId.toLowerCase());
+  const baseName = withoutSuffix.split("/").pop() ?? withoutSuffix;
+  return baseName.replace(/-gguf$/, "");
+}
+
+function pickBestCandidate(candidates: LoadedModelInfo[]): LoadedModelInfo | null {
+  if (candidates.length === 0) return null;
+  return (
+    candidates.find((m) => m.is_loaded && m.context_length != null) ??
+    candidates.find((m) => m.is_loaded) ??
+    candidates.find((m) => m.context_length != null) ??
+    candidates[0]
+  );
+}
+
 export function pickPreferredModel(models: LoadedModelInfo[]): LoadedModelInfo | null {
   if (!models || models.length === 0) return null;
-  return models.find((m) => m.is_loaded) ?? models[0];
+  return pickBestCandidate(models);
 }
 
 export function findMatchingModel(
@@ -95,13 +111,13 @@ export function findMatchingModel(
   const trimmed = modelId.trim();
   const exactMatches = models.filter((m) => m.model_id === trimmed);
   if (exactMatches.length > 0) {
-    return exactMatches.find((m) => m.is_loaded) ?? exactMatches[0];
+    return pickBestCandidate(exactMatches);
   }
 
   const low = trimmed.toLowerCase();
   const ciMatches = models.filter((m) => m.model_id.toLowerCase() === low);
   if (ciMatches.length > 0) {
-    return ciMatches.find((m) => m.is_loaded) ?? ciMatches[0];
+    return pickBestCandidate(ciMatches);
   }
 
   const strippedLow = stripModelInstanceSuffix(low);
@@ -109,7 +125,17 @@ export function findMatchingModel(
     (m) => stripModelInstanceSuffix(m.model_id.toLowerCase()) === strippedLow,
   );
   if (baseMatches.length > 0) {
-    return baseMatches.find((m) => m.is_loaded) ?? baseMatches[0];
+    return pickBestCandidate(baseMatches);
+  }
+
+  const canonical = normalizeCrossProviderModelKey(trimmed);
+  if (canonical) {
+    const crossMatches = models.filter(
+      (m) => normalizeCrossProviderModelKey(m.model_id) === canonical,
+    );
+    if (crossMatches.length > 0) {
+      return pickBestCandidate(crossMatches);
+    }
   }
 
   return null;

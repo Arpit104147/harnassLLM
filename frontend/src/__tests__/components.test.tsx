@@ -397,6 +397,56 @@ describe("SettingsModal workspace decider, Provider & Local MoE, and Composer", 
     expect(onLoadModel).toHaveBeenCalledWith("ifm/k2-horizon-mova-36b-a4b");
   });
 
+  it("shows Unsloth Studio guidance and Settings saved confirmation", async () => {
+    const onSaveSettings = vi.fn().mockResolvedValue(undefined);
+    render(
+      <SettingsModal
+        open={true}
+        settings={{
+          default_provider: "unsloth",
+          lmstudio_url: "http://localhost:1234",
+          lmstudio_api_key_preview: "lmst...io",
+          unsloth_url: "http://127.0.0.1:8888",
+          unsloth_api_key_preview: "none",
+          prefer_anthropic_endpoint: false,
+          soft_token_cap: 10000,
+          rollover_floor_tokens: 2800,
+          checkpoint_floor_tokens: 1500,
+          rollover_mode: "auto",
+          rollover_keep_recent_turns: 2,
+          fs_read_line_cap: 180,
+          scratch_line_cap: 100,
+          recall_line_cap: 80,
+          web_line_cap: 100,
+          auto_index_graph: true,
+          terminal_mode: "advanced",
+          saved_workspaces: ["/tmp/proj-one"],
+          settings_path: "/tmp/settings.json",
+        }}
+        workspaceRoot="/tmp/proj-one"
+        provider="unsloth"
+        onChangeProvider={vi.fn()}
+        models={[]}
+        modelsError="Unsloth Studio authentication required (HTTP 401)"
+        activeModelId=""
+        onSelectModel={vi.fn()}
+        onRefreshModels={vi.fn()}
+        rules={[]}
+        preflight={null}
+        onRunPreflight={vi.fn()}
+        onSaveSettings={onSaveSettings}
+        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Connection failed \(Unsloth Studio authentication required/i)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Configure Unsloth URL & Key/i })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Save Settings$/i }));
+    expect(onSaveSettings).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
+  });
+
   it("populates Composer text when externalDraft updates", () => {
     render(
       <Composer
