@@ -68,6 +68,7 @@ export function Composer({
   onOpenPalette,
 }: ComposerProps) {
   const [text, setText] = useState("");
+  const [slashDismissed, setSlashDismissed] = useState(false);
   const [fileSuggestions, setFileSuggestions] = useState<string[]>([]);
   const [atTokenRange, setAtTokenRange] = useState<[number, number] | null>(
     null,
@@ -78,7 +79,7 @@ export function Composer({
   const canSend = canSubmitPrompt(phase) && Boolean(text.trim());
 
   const showSlashMenu =
-    text.startsWith("/") && !text.includes(" ") && !atTokenRange;
+    !slashDismissed && text.startsWith("/") && !text.includes(" ") && !atTokenRange;
   const slashMatches = showSlashMenu
     ? SLASH_COMMANDS.filter((item) =>
         item.cmd.startsWith(text.trim().toLowerCase()),
@@ -102,13 +103,14 @@ export function Composer({
 
   const handleTextChange = (val: string) => {
     setText(val);
+    setSlashDismissed(false);
     const match = !chatOnly ? val.match(/(?:^|\s)@([^\s]*)$/) : null;
     if (match) {
       const start = val.length - match[1].length - 1;
       setAtTokenRange([start, val.length]);
-      void onFetchWorkspaceFiles(match[1]).then((files) =>
-        setFileSuggestions(files.slice(0, 10)),
-      );
+      void onFetchWorkspaceFiles(match[1])
+        .then((files) => setFileSuggestions(files.slice(0, 10)))
+        .catch(() => setFileSuggestions([]));
     } else {
       setAtTokenRange(null);
       if (fileSuggestions.length > 0) setFileSuggestions([]);
@@ -220,10 +222,38 @@ export function Composer({
           disabled={phase === "AWAITING_PERMISSION"}
           onChange={(e) => handleTextChange(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Escape" && activeTurn) {
-              e.preventDefault();
-              onStopStream();
+            if (e.key === "Escape") {
+              if (fileSuggestions.length > 0 || atTokenRange) {
+                e.preventDefault();
+                e.stopPropagation();
+                setFileSuggestions([]);
+                setAtTokenRange(null);
+                return;
+              }
+              if (slashMatches.length > 0) {
+                e.preventDefault();
+                e.stopPropagation();
+                setSlashDismissed(true);
+                return;
+              }
+              if (activeTurn) {
+                e.preventDefault();
+                onStopStream();
+              }
               return;
+            }
+            if (e.key === "Tab") {
+              if (fileSuggestions.length > 0 && atTokenRange) {
+                e.preventDefault();
+                applyFileSuggestion(fileSuggestions[0]);
+                return;
+              }
+              if (slashMatches.length > 0) {
+                e.preventDefault();
+                const first = slashMatches[0];
+                setText(`${first.cmd} `);
+                return;
+              }
             }
             if (e.key === "Enter" && !e.shiftKey) {
               e.preventDefault();

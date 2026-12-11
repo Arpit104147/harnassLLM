@@ -507,7 +507,7 @@ export function App() {
       setActiveSession(sess);
       setWorkspaceRoot(sess.workspace_root);
       window.localStorage.setItem("harnass_workspace", sess.workspace_root);
-      const providerChanged = sess.provider !== provider;
+      const providerChanged = sess.provider !== providerRef.current;
       setProvider(sess.provider);
       const effectiveSessModel =
         sess.active_model_id && sess.active_model_id !== "local-model"
@@ -1707,7 +1707,7 @@ export function App() {
             const liveKv =
               streamingTurn?.statusKvStatus ?? telemetry?.kv_cache_status ?? "Cold";
             const engineCtx =
-              telemetry?.engine_context_length ?? activeModelMeta?.context_length ?? null;
+              activeModelMeta?.context_length ?? telemetry?.engine_context_length ?? null;
 
             return (
               <>
@@ -2045,7 +2045,10 @@ export function App() {
         }
         onRefreshWorklog={() => {
           if (client && activeSession) {
-            void client.getWorklog(activeSession.id).then(setWorklogData);
+            void client
+              .getWorklog(activeSession.id)
+              .then(setWorklogData)
+              .catch((err) => setBannerError(err instanceof Error ? err.message : String(err)));
           }
         }}
         onRefreshGraph={() => {
@@ -2053,7 +2056,8 @@ export function App() {
             void client
               .refreshGraph(activeSession.id)
               .then(() => client.getGraph(activeSession.id))
-              .then(setGraphData);
+              .then(setGraphData)
+              .catch((err) => setBannerError(err instanceof Error ? err.message : String(err)));
           }
         }}
         onRefreshArchives={() => {
@@ -2061,7 +2065,7 @@ export function App() {
             void Promise.all([
               client.getArchives(activeSession.id).then(setArchivesData),
               client.listScratch(activeSession.id).then(setScratchData),
-            ]);
+            ]).catch((err) => setBannerError(err instanceof Error ? err.message : String(err)));
           }
         }}
         onReadArchiveChunk={async (name) => {
@@ -2131,6 +2135,7 @@ export function App() {
         provider={provider}
         onChangeProvider={(p) => {
           userPickedModelRef.current = false;
+          setPreflight(null);
           setProvider(p);
           if (!client) {
             void handleUpdateSessionField({ provider: p });
@@ -2150,6 +2155,7 @@ export function App() {
         activeModelId={activeModelId}
         onSelectModel={(modelId) => {
           userPickedModelRef.current = true;
+          setPreflight(null);
           setActiveModelId(modelId);
           void handleUpdateSessionField({ active_model_id: modelId });
         }}

@@ -283,6 +283,7 @@ export function ContextDrawer({
   const [slicePreview, setSlicePreview] = useState<TextSliceResponse | null>(
     null,
   );
+  const [sliceError, setSliceError] = useState<string>("");
   const [handoffTarget, setHandoffTarget] = useState(
     session?.active_model_id || modelOptions[0] || "",
   );
@@ -290,6 +291,11 @@ export function ContextDrawer({
   useEffect(() => {
     setHandoffTarget(session?.active_model_id || modelOptions[0] || "");
   }, [session?.active_model_id, modelOptions]);
+
+  useEffect(() => {
+    setSlicePreview(null);
+    setSliceError("");
+  }, [session?.id]);
 
   if (!open) return null;
 
@@ -556,7 +562,14 @@ export function ContextDrawer({
                       background: "var(--bg-elevated)",
                     }}
                     onClick={() => {
-                      void onReadArchiveChunk(ch.chunk_name).then(setSlicePreview);
+                      setSliceError("");
+                      void onReadArchiveChunk(ch.chunk_name)
+                        .then(setSlicePreview)
+                        .catch((err) =>
+                          setSliceError(
+                            err instanceof Error ? err.message : "Failed to read archive chunk.",
+                          ),
+                        );
                     }}
                   >
                     <span className="mono">{ch.chunk_name}</span>
@@ -584,13 +597,24 @@ export function ContextDrawer({
                       background: "var(--bg-elevated)",
                     }}
                     onClick={() => {
-                      void onReadScratchFile(sf.name).then(setSlicePreview);
+                      setSliceError("");
+                      void onReadScratchFile(sf.name)
+                        .then(setSlicePreview)
+                        .catch((err) =>
+                          setSliceError(
+                            err instanceof Error ? err.message : "Failed to read scratch log.",
+                          ),
+                        );
                     }}
                   >
                     <span className="mono">{sf.name}</span>
                     <span className="pill">{sf.line_count}L</span>
                   </button>
                 ))
+              )}
+
+              {sliceError && (
+                <div style={{ fontSize: 12, color: "var(--err)" }}>{sliceError}</div>
               )}
 
               {slicePreview && (

@@ -224,6 +224,10 @@ select {
   box-shadow: 0 0 0 2px var(--accent-subtle);
 }
 
+.input-line:focus-visible {
+  outline: none;
+}
+
 select.input-line,
 .select-pill {
   appearance: none;
@@ -1192,6 +1196,8 @@ select.input-line option,
 .reasoning-slider-wrap {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
+  max-width: 100%;
   gap: 8px;
   padding: 3px 8px;
   border: 1px solid var(--border-hairline);
@@ -1239,6 +1245,7 @@ select.input-line option,
 .reasoning-ticks {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 3px;
 }
 
@@ -1353,6 +1360,7 @@ select.input-line option,
 
 .drawer-tabs {
   display: flex;
+  flex-shrink: 0;
   border-bottom: 1px solid var(--border-hairline);
   padding: 6px 8px 0;
   gap: 4px;

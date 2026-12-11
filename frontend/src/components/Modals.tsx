@@ -48,6 +48,9 @@ export function CommandPaletteModal({
   onClose: () => void;
 }) {
   const [query, setQuery] = useState("");
+  useEffect(() => {
+    if (!open) setQuery("");
+  }, [open]);
   if (!open) return null;
 
   const q = query.trim().toLowerCase();
@@ -586,6 +589,12 @@ export function SettingsModal({
               </span>
             </div>
 
+            {selectedModelInfo?.igpu_warning && (
+              <div style={{ fontSize: 12, color: "var(--warn)" }}>
+                {selectedModelInfo.igpu_warning}
+              </div>
+            )}
+
             {selectedModelInfo &&
               !selectedModelInfo.is_loaded &&
               provider === "lmstudio" &&
@@ -618,10 +627,10 @@ export function SettingsModal({
                     gap: 6,
                     padding: "8px 10px",
                     borderRadius: 6,
-                    background: "var(--surface-2, rgba(255, 255, 255, 0.03))",
-                    border: "1px solid var(--border, #2e2e2e)",
+                    background: "var(--bg-elevated)",
+                    border: "1px solid var(--border-hairline)",
                     fontSize: 11.5,
-                    color: "var(--text-muted, #aaa)",
+                    color: "var(--text-secondary)",
                   }}
                 >
                   <div
@@ -1008,10 +1017,17 @@ export function SkillsModal({
   const current = skills.find((s) => s.name === selectedName) ?? skills[0];
   const [content, setContent] = useState(current?.raw_markdown || "");
   const [scope, setScope] = useState<"workspace" | "global">("workspace");
-  const [status, setStatus] = useState("");
+  const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
-    if (current) setContent(current.raw_markdown);
+    if (!open) {
+      setStatus(null);
+      return;
+    }
+    if (current) {
+      setSelectedName(current.name);
+      setContent(current.raw_markdown);
+    }
   }, [selectedName, open, skills.length]);
 
   if (!open) return null;
@@ -1041,7 +1057,7 @@ export function SkillsModal({
                 onClick={() => {
                   setSelectedName(s.name);
                   setContent(s.raw_markdown);
-                  setStatus("");
+                  setStatus(null);
                 }}
               >
                 {s.name}
@@ -1071,15 +1087,28 @@ export function SkillsModal({
                 className="icon-btn primary"
                 onClick={() => {
                   if (!current) return;
-                  void onSaveSkill(current.name, content, scope).then(() =>
-                    setStatus("Saved."),
-                  );
+                  setStatus(null);
+                  void onSaveSkill(current.name, content, scope)
+                    .then(() => setStatus({ ok: true, text: "Saved." }))
+                    .catch((err) =>
+                      setStatus({
+                        ok: false,
+                        text: err instanceof Error ? err.message : "Failed to save skill.",
+                      }),
+                    );
                 }}
               >
                 Save Skill
               </button>
               {status && (
-                <span style={{ fontSize: 12, color: "var(--ok)" }}>{status}</span>
+                <span
+                  style={{
+                    fontSize: 12,
+                    color: status.ok ? "var(--ok)" : "var(--err)",
+                  }}
+                >
+                  {status.text}
+                </span>
               )}
             </div>
             <span className="mono" style={{ fontSize: 11, color: "var(--text-muted)" }}>

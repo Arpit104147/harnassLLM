@@ -559,4 +559,79 @@ describe("Sidebar per-workspace chat isolation and chat deletion", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete workspace proj-empty" }));
     expect(onDeleteWorkspace).toHaveBeenCalledWith("/tmp/proj-empty");
   });
+
+  it("handles Tab/Escape cleanly in Composer menus and surfaces iGPU warnings in Settings", () => {
+    const onStopStream = vi.fn();
+    render(
+      <Composer
+        phase="STREAMING"
+        activeModelId="Inkling-2-Mini-GGUF"
+        activeModelInfo={null}
+        reasoningMode="fast"
+        reasoningLevel="low"
+        preserveThinking={false}
+        webEnabled={false}
+        terminalMode="advanced"
+        skills={[]}
+        onFetchWorkspaceFiles={async () => []}
+        onChangeReasoningLevel={vi.fn()}
+        onTogglePreserveThinking={vi.fn()}
+        onToggleWeb={vi.fn()}
+        onChangeTerminalMode={vi.fn()}
+        onSendMessage={vi.fn()}
+        onSlashAction={vi.fn()}
+        onStopStream={onStopStream}
+        onOpenPalette={vi.fn()}
+      />,
+    );
+
+    const ta = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
+    fireEvent.change(ta, { target: { value: "/ch" } });
+    expect(screen.getByRole("listbox", { name: "Slash commands" })).toBeInTheDocument();
+
+    fireEvent.keyDown(ta, { key: "Tab" });
+    expect(ta.value).toBe("/chat ");
+
+    fireEvent.change(ta, { target: { value: "/ch" } });
+    fireEvent.keyDown(ta, { key: "Escape" });
+    expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
+    expect(onStopStream).not.toHaveBeenCalled();
+
+    render(
+      <SettingsModal
+        open={true}
+        settings={null}
+        workspaceRoot="/tmp/proj-alpha"
+        provider="unsloth"
+        onChangeProvider={vi.fn()}
+        models={[
+          {
+            model_id: "Inkling-2-Mini-GGUF",
+            provider: "unsloth",
+            is_loaded: true,
+            dialect: "inkling_loop",
+            context_length: 150528,
+            igpu_warning: "Loaded context_length=150,528 exceeds iGPU safe limit (32,768); prefer 16,384–24,576.",
+            capability_source: "profile",
+            reasoning_ui_mode: "slider",
+            reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+            default_reasoning_level: "low",
+            supports_preserve_thinking: true,
+          },
+        ]}
+        modelsError={null}
+        activeModelId="Inkling-2-Mini-GGUF"
+        onSelectModel={vi.fn()}
+        onRefreshModels={vi.fn()}
+        rules={[]}
+        preflight={null}
+        onRunPreflight={vi.fn()}
+        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
+        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
+        onClose={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByText(/Loaded context_length=150,528 exceeds iGPU safe limit/i)).toBeInTheDocument();
+  });
 });
