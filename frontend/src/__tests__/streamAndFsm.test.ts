@@ -152,11 +152,12 @@ describe("chatFsmReducer", () => {
 });
 
 describe("modelMeta instance matching", () => {
-  it("matches LM Studio instance suffixes (:2 / @0) and prefers loaded instances", () => {
+  it("matches LM Studio instance suffixes (:2 / @0) and Unsloth quant suffixes (:UD-Q4_K_XL)", () => {
     expect(stripModelInstanceSuffix("unsloth/inkling-2-mini:2")).toBe("unsloth/inkling-2-mini");
     expect(stripModelInstanceSuffix("google/gemma-4-26b-a4b-qat@0")).toBe(
       "google/gemma-4-26b-a4b-qat",
     );
+    expect(stripModelInstanceSuffix("Inkling-2-Mini-GGUF:UD-Q4_K_XL")).toBe("Inkling-2-Mini-GGUF");
 
     const list: LoadedModelInfo[] = [
       {
@@ -188,5 +189,24 @@ describe("modelMeta instance matching", () => {
     expect(findMatchingModel(list, "unsloth/inkling-2-mini@0")?.model_id).toBe(
       "unsloth/inkling-2-mini:2",
     );
+    expect(
+      findMatchingModel(
+        [
+          {
+            model_id: "Inkling-2-Mini-GGUF:UD-Q4_K_XL",
+            provider: "unsloth",
+            dialect: "inkling_loop",
+            is_loaded: true,
+            context_length: 150528,
+            capability_source: "profile",
+            reasoning_ui_mode: "slider",
+            reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
+            default_reasoning_level: "low",
+            supports_preserve_thinking: true,
+          },
+        ],
+        "Inkling-2-Mini-GGUF",
+      )?.model_id,
+    ).toBe("Inkling-2-Mini-GGUF:UD-Q4_K_XL");
   });
 });

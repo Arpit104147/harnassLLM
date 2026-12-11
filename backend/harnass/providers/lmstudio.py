@@ -13,6 +13,7 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo
 from harnass.providers._streaming import (
     build_stream_timeout,
+    normalize_openai_base_url,
     stream_anthropic_messages,
     stream_openai_chat,
 )
@@ -32,7 +33,7 @@ class LMStudioAdapter(BaseProviderAdapter):
         config: HarnessConfig,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.base_url = config.lmstudio_url.rstrip("/")
+        self.base_url = normalize_openai_base_url(config.lmstudio_url)
         self.api_key = config.lmstudio_api_key
         self.warn_ctx_threshold = config.igpu_ctx_warn_threshold
         self._stream_read_timeout_s = config.stream_read_timeout_s

@@ -156,7 +156,7 @@ class EnginePreflightCheck:
                 dialect=dialect,
                 warnings=[f"Provider unreachable: {exc}"],
                 recommendations=[
-                    "Start LM Studio (port 1234) or Unsloth Studio (port 8000) and load a model."
+                    "Start LM Studio (port 1234) or Unsloth Studio (port 8888) and load a model."
                 ],
             )
 

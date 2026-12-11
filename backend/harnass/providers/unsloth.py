@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+import os
 
 import httpx
 
@@ -12,6 +13,7 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo
 from harnass.providers._streaming import (
     build_stream_timeout,
+    normalize_openai_base_url,
     stream_anthropic_messages,
     stream_openai_chat,
 )
@@ -24,15 +26,18 @@ from harnass.providers.base import (
 
 
 class UnslothStudioAdapter(BaseProviderAdapter):
-    """Connects to Unsloth Studio (`localhost:8000`) via OpenAI/Anthropic endpoints."""
+    """Connects to Unsloth Studio (`127.0.0.1:8888`) via OpenAI/Anthropic endpoints."""
 
     def __init__(
         self,
         config: HarnessConfig,
         client: httpx.AsyncClient | None = None,
     ) -> None:
-        self.base_url = config.unsloth_url.rstrip("/")
-        self.api_key = config.unsloth_api_key
+        self.base_url = normalize_openai_base_url(config.unsloth_url)
+        self.api_key = (
+            config.unsloth_api_key
+            or os.environ.get("UNSLOTH_STUDIO_AUTH_TOKEN", "").strip()
+        )
         self.warn_ctx_threshold = config.igpu_ctx_warn_threshold
         self._stream_read_timeout_s = config.stream_read_timeout_s
         self._owns_client = client is None
@@ -55,21 +60,43 @@ class UnslothStudioAdapter(BaseProviderAdapter):
     async def list_models(self) -> list[LoadedModelInfo]:
         """Discover active models from Unsloth Studio `/v1/models`."""
         headers = self._headers()
+        url = f"{self.base_url}/v1/models"
         try:
-            resp = await self._client.get(f"{self.base_url}/v1/models", headers=headers)
-            resp.raise_for_status()
-            data = resp.json()
+            resp = await self._client.get(url, headers=headers)
         except httpx.HTTPError as exc:
             raise ProviderError(
-                f"Failed to query Unsloth Studio models at {self.base_url}: {exc}"
+                f"Failed to reach Unsloth Studio at {url}: {exc}"
             ) from exc
+
+        if resp.status_code >= 400:
+            detail = resp.text[:300]
+            try:
+                err_json = resp.json().get("error")
+                if isinstance(err_json, dict) and err_json.get("message"):
+                    detail = str(err_json["message"])
+            except ValueError:
+                pass
+            if resp.status_code in (401, 403):
+                raise ProviderError(
+                    f"Unsloth Studio authentication required (HTTP {resp.status_code}: {detail}). "
+                    "Copy your `sk-unsloth-...` key from Unsloth Studio (Settings -> API) into harnassLLM Settings -> Unsloth Key, save, and refresh."
+                )
+            raise ProviderError(
+                f"Unsloth Studio returned HTTP {resp.status_code} at {url}: {detail}"
+            )
+
+        data = resp.json()
 
         models: list[LoadedModelInfo] = []
         for item in data.get("data", []):
             mid = item.get("id", "")
             if not mid:
                 continue
-            ctx_len = item.get("context_length") or item.get("max_model_len")
+            ctx_len = (
+                item.get("context_length")
+                or item.get("max_model_len")
+                or item.get("max_context_length")
+            )
             warning = (
                 f"Loaded context_length={ctx_len:,} exceeds iGPU safe limit "
                 f"({self.warn_ctx_threshold:,}); prefer 16,384–24,576."

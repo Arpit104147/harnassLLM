@@ -519,7 +519,7 @@ export function SettingsModal({
                 aria-label="Inference provider"
               >
                 <option value="lmstudio">LM Studio (localhost:1234)</option>
-                <option value="unsloth">Unsloth Studio (localhost:8000)</option>
+                <option value="unsloth">Unsloth Studio (127.0.0.1:8888)</option>
                 <option value="openai_compat">OpenAI-Compatible Local</option>
               </select>
 
@@ -600,9 +600,53 @@ export function SettingsModal({
                 </div>
               )}
 
+            {provider === "unsloth" && (
+              <div
+                style={{
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: 6,
+                  padding: "8px 10px",
+                  borderRadius: 6,
+                  background: "var(--surface-2, rgba(255, 255, 255, 0.03))",
+                  border: "1px solid var(--border, #2e2e2e)",
+                  fontSize: 11.5,
+                  color: "var(--text-muted, #aaa)",
+                }}
+              >
+                <div>
+                  URL:{" "}
+                  <code className="mono">{settings?.unsloth_url || "http://127.0.0.1:8888"}</code>{" "}
+                  · Key:{" "}
+                  <code className="mono">{settings?.unsloth_api_key_preview || "not set"}</code>
+                </div>
+                <div
+                  style={{
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "space-between",
+                    gap: 8,
+                  }}
+                >
+                  <span>
+                    Use port 8888 and paste your <code className="mono">sk-unsloth-...</code> key
+                    from Unsloth Studio Settings → API.
+                  </span>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    style={{ flexShrink: 0, fontSize: 11 }}
+                    onClick={() => scrollToSection("engine")}
+                  >
+                    Configure Unsloth URL &amp; Key ↓
+                  </button>
+                </div>
+              </div>
+            )}
+
             {modelsError && (
               <div style={{ fontSize: 12, color: "var(--warn)" }}>
-                Engine offline: start LM Studio or Unsloth Studio server ({modelsError}).
+                Connection failed ({modelsError}).
               </div>
             )}
           </div>
@@ -732,7 +776,8 @@ export function SettingsModal({
               <input
                 type="password"
                 className="input-line mono"
-                placeholder="Optional sk-unsloth-..."
+                title="Copy sk-unsloth-... from Unsloth Studio Settings -> API"
+                placeholder="sk-unsloth-... from Unsloth Studio Settings -> API"
                 value={draft.unsloth_api_key || ""}
                 onChange={(e) =>
                   setDraft({ ...draft, unsloth_api_key: e.target.value })

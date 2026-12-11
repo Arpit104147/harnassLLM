@@ -79,7 +79,7 @@ export function getDialectMeta(dialect: string | undefined): DialectBadgeInfo {
 }
 
 export function stripModelInstanceSuffix(modelId: string): string {
-  return modelId.trim().replace(/(?::\d+|@[^/]+)$/, "");
+  return modelId.trim().replace(/(?::[^/]+|@[^/]+)$/, "");
 }
 
 export function pickPreferredModel(models: LoadedModelInfo[]): LoadedModelInfo | null {

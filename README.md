@@ -6,7 +6,7 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 
 ## Supported Local Models & Inference Backends
 
-- **Backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://localhost:8000` OpenAI & Anthropic endpoints), and generic OpenAI-compatible local servers.
+- **Backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://127.0.0.1:8888` OpenAI & Anthropic endpoints), and generic OpenAI-compatible local servers.
 - **Native Dialects (`ModelDialectRegistry`):**
   - `google/gemma-4-26b-a4b-qat` (`gemma4`) — asymmetric `<|channel>thought...<channel|>` + `<|tool_call>call:fn{...}` / `<|"|>` / Python kwargs repair
   - `unsloth/inkling-2-mini` / `thinkingmachines/inkling-2-mini` (`inkling_loop`) — reasoning field + OpenAI JSON tool calls

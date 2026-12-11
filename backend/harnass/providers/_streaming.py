@@ -39,6 +39,14 @@ def diagnose_provider_error(raw_msg: str) -> str:
     return msg
 
 
+def normalize_openai_base_url(raw_url: str) -> str:
+    """Normalize provider base URL so pasting `.../v1` never requests `/v1/v1/...`."""
+    cleaned = (raw_url or "").strip().rstrip("/")
+    if cleaned.lower().endswith("/v1"):
+        cleaned = cleaned[:-3].rstrip("/")
+    return cleaned
+
+
 def build_stream_timeout(read_timeout_s: float | None = None) -> httpx.Timeout:
     """Fail fast on dead connects/writes while allowing slow CPU/iGPU prefill reads."""
     return httpx.Timeout(connect=15.0, write=30.0, pool=15.0, read=read_timeout_s)

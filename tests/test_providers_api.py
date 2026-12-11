@@ -145,6 +145,81 @@ async def test_unsloth_adapter_auth_and_models(tmp_path: Path) -> None:
         assert seen_auth[0] == "Bearer sk-unsloth-test123"
 
 
+async def test_unsloth_url_v1_normalization_and_401_message(tmp_path: Path) -> None:
+    import json
+    import pytest
+    from harnass.providers.base import ProviderError, ProviderRequest
+
+    seen_requests: list[tuple[str, str, str]] = []
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        seen_requests.append(
+            (
+                req.url.path,
+                req.headers.get("authorization", ""),
+                req.headers.get("x-api-key", ""),
+            )
+        )
+        if req.url.path == "/v1/models":
+            if req.headers.get("authorization") != "Bearer sk-unsloth-valid":
+                return httpx.Response(
+                    401,
+                    json={
+                        "error": {
+                            "message": "Not authenticated",
+                            "type": "authentication_error",
+                            "param": None,
+                            "code": None,
+                        }
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={"data": [{"id": "Inkling-2-Mini-GGUF:UD-Q4_K_XL", "max_context_length": 150528}]},
+            )
+        if req.url.path == "/v1/chat/completions":
+            payload = (
+                "data: "
+                + json.dumps({"choices": [{"delta": {"content": "hello"}, "finish_reason": "stop"}]})
+                + "\n\ndata: [DONE]\n\n"
+            )
+            return httpx.Response(200, text=payload, headers={"content-type": "text/event-stream"})
+        return httpx.Response(404)
+
+    cfg_no_key = HarnessConfig(workspace_root=tmp_path, unsloth_url="http://127.0.0.1:8888/v1/", unsloth_api_key="")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        unsloth = UnslothStudioAdapter(cfg_no_key, client=client)
+        assert unsloth.base_url == "http://127.0.0.1:8888"
+        with pytest.raises(ProviderError) as exc_info:
+            await unsloth.list_models()
+        assert "sk-unsloth-" in str(exc_info.value)
+        assert "Not authenticated" in str(exc_info.value)
+
+    cfg_with_key = HarnessConfig(
+        workspace_root=tmp_path,
+        unsloth_url="http://127.0.0.1:8888/v1",
+        unsloth_api_key="sk-unsloth-valid",
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        unsloth = UnslothStudioAdapter(cfg_with_key, client=client)
+        models = await unsloth.list_models()
+        assert models[0].model_id == "Inkling-2-Mini-GGUF:UD-Q4_K_XL"
+        assert models[0].context_length == 150528
+        events = []
+        async for ev in unsloth.stream_chat(
+            ProviderRequest(
+                model_id="Inkling-2-Mini-GGUF:UD-Q4_K_XL",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+        ):
+            events.append(ev)
+        assert any(ev.content_delta == "hello" for ev in events)
+
+    assert all(not path.startswith("/v1/v1") for path, _, _ in seen_requests)
+    assert ("/v1/models", "Bearer sk-unsloth-valid", "sk-unsloth-valid") in seen_requests
+    assert ("/v1/chat/completions", "Bearer sk-unsloth-valid", "sk-unsloth-valid") in seen_requests
+
+
 class _FakeDaemonAdapter(BaseProviderAdapter):
     async def list_models(self) -> list[LoadedModelInfo]:
         return [

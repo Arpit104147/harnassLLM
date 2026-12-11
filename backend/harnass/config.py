@@ -53,7 +53,7 @@ class HarnessConfig(BaseModel):
     default_provider: ProviderType = ProviderType.LM_STUDIO
     lmstudio_url: str = "http://localhost:1234"
     lmstudio_api_key: str = "lmstudio"
-    unsloth_url: str = "http://localhost:8000"
+    unsloth_url: str = "http://127.0.0.1:8888"
     unsloth_api_key: str = ""
     prefer_anthropic_endpoint: bool = False
     request_timeout_s: float = 300.0
