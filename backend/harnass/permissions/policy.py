@@ -29,7 +29,7 @@ _SENSITIVE_FILENAMES = frozenset(
 _SENSITIVE_DIR_MARKERS = (".ssh", ".gnupg", ".aws", ".kube")
 _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
 
-_SHELL_METACHAR_RE = re.compile(r"(&&|\|\||[;|><`&\n]|\$\()")
+_SUBSHELL_RE = re.compile(r"(`|\$\()")
 
 _HARMFUL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (
@@ -191,29 +191,43 @@ _DOTENV_TOKEN_RE = re.compile(
 )
 
 
+def _extract_path_candidates(tok: str) -> list[str]:
+    """Return raw token plus embedded path values from `flag=path` or `-fpath` arguments."""
+    candidates = [tok]
+    if "=" in tok:
+        val = tok.split("=", 1)[1]
+        if val:
+            candidates.append(val)
+    if len(tok) > 2 and tok.startswith("-") and not tok.startswith("--"):
+        tail = tok[2:]
+        if tail.startswith(("/", "~")) or ".." in Path(tail).parts:
+            candidates.append(tail)
+    return candidates
+
+
 def _token_looks_sensitive(tok: str) -> bool:
-    """Check if a command argument token references a sensitive path."""
-    lower = tok.lower()
-    if any(
-        marker in lower
-        for marker in (
-            "/.ssh",
-            "~/.ssh",
-            "/.gnupg",
-            "~/.gnupg",
-            "/.aws",
-            "~/.aws",
-            "/etc/shadow",
-            "/etc/sudoers",
-            "id_rsa",
-            "id_ed25519",
-        )
-    ):
-        return True
-    if _DOTENV_TOKEN_RE.search(tok):
-        return True
-    if not tok.startswith("-"):
-        if is_sensitive_path(Path(tok)):
+    """Check if a command argument token (or embedded `flag=path`) references a sensitive path."""
+    for cand in _extract_path_candidates(tok):
+        lower = cand.lower()
+        if any(
+            marker in lower
+            for marker in (
+                "/.ssh",
+                "~/.ssh",
+                "/.gnupg",
+                "~/.gnupg",
+                "/.aws",
+                "~/.aws",
+                "/etc/shadow",
+                "/etc/sudoers",
+                "id_rsa",
+                "id_ed25519",
+            )
+        ):
+            return True
+        if _DOTENV_TOKEN_RE.search(cand):
+            return True
+        if not cand.startswith("-") and is_sensitive_path(Path(cand)):
             return True
     return False
 
@@ -226,16 +240,17 @@ def _is_basic_safe_command(
         return False, "Empty command."
     head = Path(tokens[0]).name
 
-    # Check all non-flag arguments stay inside workspace and aren't sensitive
+    # Check all arguments (including `flag=path` / `-fpath`) stay inside workspace and aren't sensitive
     for tok in tokens[1:]:
         if _token_looks_sensitive(tok):
             return False, f"Sensitive path reference `{tok}` is blocked."
-        if tok.startswith("/") or tok.startswith("~") or ".." in Path(tok).parts:
-            candidate = Path(tok).expanduser()
-            if not candidate.is_absolute():
-                candidate = cwd / candidate
-            if not is_within_workspace(candidate, workspace_root):
-                return False, f"Path `{tok}` escapes workspace `{workspace_root}`."
+        for cand in _extract_path_candidates(tok):
+            if cand.startswith("/") or cand.startswith("~") or ".." in Path(cand).parts:
+                candidate = Path(cand).expanduser()
+                if not candidate.is_absolute():
+                    candidate = cwd / candidate
+                if not is_within_workspace(candidate, workspace_root):
+                    return False, f"Path `{tok}` escapes workspace `{workspace_root}`."
 
     if head in _BASIC_SAFE_HEADS:
         if head == "find" and any(t in _BASIC_FIND_FORBIDDEN for t in tokens[1:]):
@@ -263,21 +278,144 @@ def _is_basic_safe_command(
     return False, f"`{head}` is outside Basic allowlist."
 
 
-def _extract_subcommands(command: str) -> list[list[str]]:
-    """Split chained/piped command segments into argv lists for Advanced checking."""
-    segments = re.split(r"\s*(?:&&|\|\||;|\||\n)\s*", command)
+_INLINE_SCRIPT_BLOCKED_CMDS = frozenset(
+    {
+        "sudo",
+        "su",
+        "pkexec",
+        "doas",
+        "printenv",
+        "mkfs",
+        "wipefs",
+        "fdisk",
+        "parted",
+        "systemctl",
+        "iptables",
+        "ip6tables",
+        "useradd",
+        "usermod",
+        "userdel",
+        "passwd",
+    }
+)
+
+
+def _lex_subcommands(command: str) -> tuple[list[list[str]], bool]:
+    """Lex command cleanly while detecting unquoted chaining/pipes/redirections/newlines."""
+    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|><\n")
+    lex.whitespace = " \t\r"
+    lex.whitespace_split = True
+    split_chars = set(";&|\n")
+    redir_chars = set("><")
+    has_unquoted_meta = bool(_SUBSHELL_RE.search(command))
     parsed: list[list[str]] = []
-    for seg in segments:
-        seg = seg.strip()
-        if not seg:
-            continue
-        try:
-            toks = shlex.split(seg)
-        except ValueError:
-            toks = seg.split()
-        if toks:
-            parsed.append(toks)
+    cur: list[str] = []
+    for tok in lex:
+        if tok and set(tok) <= split_chars:
+            has_unquoted_meta = True
+            if cur:
+                parsed.append(cur)
+                cur = []
+        elif tok and set(tok) <= redir_chars:
+            has_unquoted_meta = True
+        else:
+            cur.append(tok)
+    if cur:
+        parsed.append(cur)
+    return parsed, has_unquoted_meta
+
+
+def _extract_subcommands(command: str) -> list[list[str]]:
+    """Lex chained/piped command segments into argv lists for Advanced checking."""
+    parsed, _ = _lex_subcommands(command)
     return parsed
+
+
+def _unwrap_effective_tokens(tokens: list[str]) -> list[str]:
+    """Peel transparent execution wrappers (`env`, `command`, `timeout`, `xargs`, ...) cleanly."""
+    cur = list(tokens)
+    while cur:
+        head = Path(cur[0]).name
+        rest = cur[1:]
+        if head in ("exec", "nohup", "time", "builtin", "setsid"):
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            if not rest:
+                return cur
+            cur = rest
+            continue
+        if head == "command":
+            if any(t in ("-v", "-V") for t in rest):
+                return cur
+            while rest and rest[0].startswith("-"):
+                rest = rest[1:]
+            if not rest:
+                return cur
+            cur = rest
+            continue
+        if head == "env":
+            idx = 0
+            while idx < len(rest):
+                t = rest[idx]
+                if t in ("-u", "-C", "--unset", "--chdir"):
+                    idx += 2
+                    continue
+                if t.startswith("-") or ("=" in t and not t.startswith("/")):
+                    idx += 1
+                    continue
+                break
+            if idx >= len(rest):
+                return ["env"]
+            cur = rest[idx:]
+            continue
+        if head in ("nice", "stdbuf"):
+            idx = 0
+            while idx < len(rest):
+                t = rest[idx]
+                if t in ("-n", "-i", "-o", "-e", "--adjustment"):
+                    idx += 2
+                    continue
+                if t.startswith("-"):
+                    idx += 1
+                    continue
+                break
+            if idx >= len(rest):
+                return cur
+            cur = rest[idx:]
+            continue
+        if head == "timeout":
+            idx = 0
+            while idx < len(rest):
+                t = rest[idx]
+                if t in ("-s", "-k", "--signal", "--kill-after"):
+                    idx += 2
+                    continue
+                if t.startswith("-"):
+                    idx += 1
+                    continue
+                idx += 1  # skip duration operand
+                break
+            if idx >= len(rest):
+                return cur
+            cur = rest[idx:]
+            continue
+        if head == "xargs":
+            idx = 0
+            while idx < len(rest):
+                t = rest[idx]
+                if t in ("-n", "-P", "-I", "-d", "-L", "-s", "-a", "-E"):
+                    idx += 2
+                    continue
+                if t.startswith("-"):
+                    idx += 1
+                    continue
+                break
+            if idx >= len(rest):
+                return cur
+            cur = rest[idx:]
+            continue
+        break
+    return cur
 
 
 class TerminalPolicyEngine:
@@ -330,15 +468,8 @@ class TerminalPolicyEngine:
 
         # 3. BASIC mode: strict safe allowlist with zero shell chaining/pipes
         if mode == TerminalMode.BASIC:
-            if _SHELL_METACHAR_RE.search(cmd):
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason="[Basic mode] Shell chaining, pipes, redirections, and subshells are blocked.",
-                )
             try:
-                tokens = shlex.split(cmd)
+                basic_subcmds, has_meta = _lex_subcommands(cmd)
             except ValueError as exc:
                 return CommandDecision(
                     allowed=False,
@@ -346,7 +477,14 @@ class TerminalPolicyEngine:
                     risk="sensitive",
                     reason=f"[Basic mode] Unparseable command syntax: {exc}",
                 )
-            ok, reason = _is_basic_safe_command(tokens, cwd, workspace_root)
+            if has_meta or len(basic_subcmds) != 1:
+                return CommandDecision(
+                    allowed=False,
+                    requires_approval=False,
+                    risk="sensitive",
+                    reason="[Basic mode] Shell chaining, pipes, redirections, and subshells are blocked.",
+                )
+            ok, reason = _is_basic_safe_command(basic_subcmds[0], cwd, workspace_root)
             return CommandDecision(
                 allowed=ok,
                 requires_approval=False,
@@ -355,9 +493,19 @@ class TerminalPolicyEngine:
             )
 
         # 4. ADVANCED mode: block sensitive commands/paths & gate mutating workspace commands
-        subcmds = _extract_subcommands(cmd)
-        for toks in subcmds:
-            head = Path(toks[0]).name
+        try:
+            subcmds, has_meta = _lex_subcommands(cmd)
+        except ValueError as exc:
+            return CommandDecision(
+                allowed=False,
+                requires_approval=False,
+                risk="sensitive",
+                reason=f"[Advanced mode] Unparseable command syntax: {exc}",
+            )
+
+        for raw_toks in subcmds:
+            eff_toks = _unwrap_effective_tokens(raw_toks)
+            head = Path(eff_toks[0]).name
             if head in _ADVANCED_BLOCKED_CMDS:
                 return CommandDecision(
                     allowed=False,
@@ -365,21 +513,23 @@ class TerminalPolicyEngine:
                     risk="sensitive",
                     reason=f"[Advanced mode] Sensitive/privileged command `{head}` is blocked.",
                 )
-            if head == "env" and len(toks) == 1:
+            if head == "env" and len(eff_toks) == 1:
                 return CommandDecision(
                     allowed=False,
                     requires_approval=False,
                     risk="sensitive",
                     reason="[Advanced mode] Bare `env` secret dump is blocked.",
                 )
-            if head == "chmod" and any("+s" in t or "4755" in t for t in toks[1:]):
+            if head == "chmod" and any("+s" in t or "4755" in t for t in eff_toks[1:]):
                 return CommandDecision(
                     allowed=False,
                     requires_approval=False,
                     risk="sensitive",
                     reason="[Advanced mode] Setuid `chmod` is blocked.",
                 )
-            for tok in toks[1:]:
+            is_shell = head in ("sh", "bash", "zsh", "dash")
+            is_script = head == "node" or head.startswith(("python", "perl", "ruby", "php"))
+            for tok in eff_toks[1:]:
                 if _token_looks_sensitive(tok):
                     return CommandDecision(
                         allowed=False,
@@ -387,8 +537,7 @@ class TerminalPolicyEngine:
                         risk="sensitive",
                         reason=f"[Advanced mode] Sensitive path `{tok}` cannot be accessed via terminal.",
                     )
-                # Catch privileged commands hidden inside `-c "..."` strings
-                if head in ("sh", "bash", "zsh", "dash") and any(
+                if is_shell and any(
                     re.search(rf"\b{re.escape(b)}\b", tok) for b in _ADVANCED_BLOCKED_CMDS
                 ):
                     return CommandDecision(
@@ -397,26 +546,36 @@ class TerminalPolicyEngine:
                         risk="sensitive",
                         reason="[Advanced mode] Privileged/sensitive command inside shell `-c` is blocked.",
                     )
-                if (tok.startswith("/") or tok.startswith("~")) and not is_within_workspace(
-                    Path(tok), workspace_root
+                if is_script and any(
+                    re.search(rf"\b{re.escape(b)}\b", tok) for b in _INLINE_SCRIPT_BLOCKED_CMDS
                 ):
-                    # Allow common read-only binaries/dev null, block mutating system paths
-                    if tok not in ("/dev/null",) and head in (
-                        "rm",
-                        "mv",
-                        "cp",
-                        "chmod",
-                        "truncate",
-                        "tee",
+                    return CommandDecision(
+                        allowed=False,
+                        requires_approval=False,
+                        risk="sensitive",
+                        reason="[Advanced mode] Privileged/sensitive command inside inline script is blocked.",
+                    )
+                for cand in _extract_path_candidates(tok):
+                    if (cand.startswith("/") or cand.startswith("~")) and not is_within_workspace(
+                        Path(cand), workspace_root
                     ):
-                        return CommandDecision(
-                            allowed=False,
-                            requires_approval=False,
-                            risk="sensitive",
-                            reason=f"[Advanced mode] Mutating outside-workspace path `{tok}` is blocked.",
-                        )
+                        # Allow common read-only binaries/dev null, block mutating system paths
+                        if cand not in ("/dev/null",) and head in (
+                            "rm",
+                            "mv",
+                            "cp",
+                            "chmod",
+                            "truncate",
+                            "tee",
+                        ):
+                            return CommandDecision(
+                                allowed=False,
+                                requires_approval=False,
+                                risk="sensitive",
+                                reason=f"[Advanced mode] Mutating outside-workspace path `{tok}` is blocked.",
+                            )
 
-        if not _SHELL_METACHAR_RE.search(cmd) and len(subcmds) == 1:
+        if not has_meta and len(subcmds) == 1:
             is_safe, safe_reason = _is_basic_safe_command(
                 subcmds[0], cwd, workspace_root
             )

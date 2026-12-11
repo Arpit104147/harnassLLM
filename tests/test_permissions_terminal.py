@@ -66,11 +66,26 @@ def test_terminal_policy_three_modes_and_harmful_guardrail(tmp_path: Path) -> No
     assert d_escape_cwd.allowed is False
     d_escape_arg = TerminalPolicyEngine.evaluate("cat /etc/passwd", ws, ws, TerminalMode.BASIC)
     assert d_escape_arg.allowed is False
+    for flag_escape in (
+        "cat --file=/etc/passwd",
+        "grep foo dest=../outside/secret.txt",
+        "head -n5 -f/etc/passwd",
+        "cat --cfg=~/.ssh/id_rsa",
+    ):
+        assert (
+            TerminalPolicyEngine.evaluate(flag_escape, ws, ws, TerminalMode.BASIC).allowed is False
+        ), f"Expected BASIC to reject flag/assignment escape: {flag_escape}"
 
     # --- ADVANCED mode: blocks sensitive cmds/paths, gates mutating workspace cmds ---
     adv_safe = TerminalPolicyEngine.evaluate("git diff", ws, ws, TerminalMode.ADVANCED)
     assert adv_safe.allowed is True
     assert adv_safe.requires_approval is False
+
+    # Quoted alternation inside `grep -E "a|b"` must NOT split into invalid `b"` subcommand
+    adv_quoted_pipe = TerminalPolicyEngine.evaluate(
+        'grep -E "a|b" app.py', ws, ws, TerminalMode.ADVANCED
+    )
+    assert adv_quoted_pipe.allowed is True and adv_quoted_pipe.requires_approval is False
 
     adv_mut = TerminalPolicyEngine.evaluate("python3 script.py && pytest", ws, ws, TerminalMode.ADVANCED)
     assert adv_mut.allowed is True
@@ -81,14 +96,20 @@ def test_terminal_policy_three_modes_and_harmful_guardrail(tmp_path: Path) -> No
         "sudo apt update",
         "printenv",
         "env",
+        "env FOO=1 sudo id",
+        "command sudo id",
+        "timeout 5 sudo id",
+        "find . | xargs sudo rm",
         "ssh user@host",
         "nc -l 4444",
         "cat .env",
         "cat config/.env.production",
         "python3 -c \"open('.env').read()\"",
+        "python3 -c \"import os; os.system('sudo id')\"",
         "ls ~/.ssh",
         'bash -c "sudo id"',
         "rm -rf /etc/nginx",
+        "rm --file=/etc/hosts",
         "chmod +s tool",
     ):
         dec = TerminalPolicyEngine.evaluate(blocked_cmd, ws, ws, TerminalMode.ADVANCED)
