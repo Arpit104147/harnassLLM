@@ -16,65 +16,52 @@ DEFAULT_SKILL_TEMPLATES: dict[str, str] = {
 name: repo-explore
 description: Explore codebase structure and trace dependencies with minimal tokens.
 ---
-## Procedure
-1. Use `graph_query(mode="overview")` or `mode="god_nodes"` / `neighbors` first if indexed; else `fs_search` (`glob`/`grep`).
-2. Batch independent `fs_read` calls on tight 30-100 line slices; never dump whole files.
-3. Answer concisely, citing only verified `file:line` spans and symbols.
+1. Start with `graph_query` (overview/god_nodes/neighbors) or `fs_search` (`glob`/`grep`).
+2. Batch `fs_read` slices (never whole files); cite verified `file:line`.
 """,
     "plan-task": """---
 name: plan-task
-description: Create concise, accurate, dependency-ordered execution plans for multi-step or architectural tasks.
+description: Create concise, dependency-ordered execution plans.
 ---
-## Procedure
-1. Locate entrypoints and callers (`graph_query`/`fs_search`), then `fs_read` tight slices—never plan from guesses.
-2. Check existing helpers, types, and test patterns so the plan reuses repo code without duplication.
-3. Output a crisp dependency-ordered plan: `file:line` targets, shared helpers, edge cases, and check command per step.
-4. Wait for approval in `/plan` mode; otherwise execute step-by-step, verifying each change.
+1. Locate callers (`graph_query`/`fs_search`) and `fs_read` tight slices—never guess.
+2. Reuse repo helpers; give ordered `file:line` steps, edge cases, and check command.
+3. Wait in `/plan`; otherwise execute and verify each change.
 """,
     "safe-edit": """---
 name: safe-edit
-description: Apply minimal, verified edits using Hashline anchors without corrupting surrounding code.
+description: Apply modular Hashline edits and verify via exec_cmd.
 ---
-## Procedure
-1. Search callers and existing helpers (`graph_query(mode="neighbors")` / `fs_search`) so you reuse patterns instead of duplicating logic.
-2. `fs_read` only the target block (+/-15 lines) to get fresh `line:hash` anchors (`42:a3|`).
-3. Write modular, cleanly typed code matching repo conventions via `fs_edit` anchors; use early returns, handle edge cases, omit stubs/unrelated changes.
-4. Immediately run the tightest check (`exec_cmd`) and inspect its output before replying.
+1. Locate callers/helpers first; `fs_read` target block for fresh `line:hash` anchors.
+2. Apply clean modular `fs_edit` (no duplication/stubs) and verify with `exec_cmd`.
 """,
     "debug-verify": """---
 name: debug-verify
-description: Analyze per-step mistakes, isolate root causes, and verify fixes deterministically.
+description: Diagnose per-step failures and verify root-cause fixes.
 ---
-## Procedure
-1. State `Mistake: <wrong assumption or failed step>` before retrying.
-2. Inspect `.harness/scratch/` tail and +/-25 lines around traceback frames via `fs_read`.
-3. Fix the root cause cleanly—never hide errors or weaken tests/assertions—then re-run exact and adjacent checks (`exec_cmd`).
+1. State `Mistake: <cause>` first.
+2. `fs_read` `.harness/scratch/` tail + +/-25 lines around traceback frames.
+3. Fix root cause cleanly (never weaken assertions); re-run checks via `exec_cmd`.
 """,
     "web-research": """---
 name: web-research
-description: Perform live web lookups using ddgs and clean markdown extraction when Web Search is activated.
+description: Run ddgs searches and bounded URL fetches when Web is ON.
 ---
-## Procedure
-1. Call `web` only when enabled; search `<library version/topic>` first and read snippets before fetching pages.
-2. Fetch at most 1-2 official docs URLs (`start_line` slices); cite exact URLs and avoid guessing unverified details.
+1. Call `web` when enabled; inspect search snippets before fetching 1-2 official URLs (`start_line` slices).
+2. Cite verified URLs; never invent APIs.
 """,
     "chat-recall": """---
 name: chat-recall
-description: Recover exact details from archived conversation chunks on disk using search-then-slice.
+description: Search archived chunks on disk and read tight slices.
 ---
-## Procedure
-1. Check `[COMPRESSED HISTORY MANIFEST]` for matching chunk names/keywords.
-2. Search `.harness/sessions/<id>/archive` via `fs_search(mode="grep")` to locate exact line numbers.
-3. Read only a 40-80 line slice with `fs_read`—never load whole archive chunks.
+1. Match chunk topics in `[COMPRESSED HISTORY MANIFEST]`.
+2. Grep archive dir with `fs_search`, then `fs_read` a 40-60L slice (never whole chunks).
 """,
     "model-handoff": """---
 name: model-handoff
-description: Resume cleanly after another model worked on the task without repeating failed attempts.
+description: Resume cleanly after another model without repeating failures.
 ---
-## Procedure
-1. Read `.harness/HANDOFF.md` and the tail 60 lines of `.harness/sessions/<id>/WORKLOG.md` via `fs_read`.
-2. Reuse verified facts, error notes, and failed attempts rather than repeating them.
-3. Re-read any file with `fs_read` for fresh `line:hash` anchors before calling `fs_edit`.
+1. `fs_read` `.harness/HANDOFF.md` and `WORKLOG.md` tail.
+2. Reuse verified facts/errors; refresh `line:hash` via `fs_read` before `fs_edit`.
 """,
 }
 

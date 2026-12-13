@@ -13,10 +13,9 @@ from harnass.models import ChatMessage, StepRecord
 
 SYSTEM_PROMPT = (
     "Ubuntu coding agent.\n"
-    "- Locate via graph_query/fs_search, read slices (fs_read) before fs_edit; batch reads.\n"
-    "- Reuse repo helpers and style; write modular, clean code—no duplication, stubs, or noise.\n"
-    "- Never guess code/outputs; verify edits via exec_cmd.\n"
-    "- On error, state `Mistake:` first. Be terse; cite verified facts."
+    "- Locate via graph_query/fs_search; fs_read slices before fs_edit.\n"
+    "- Reuse repo helpers; write modular, clean code—no duplication/stubs.\n"
+    "- Verify edits via exec_cmd; on error state `Mistake:` first. Cite verified facts."
 )
 
 CHAT_SYSTEM_PROMPT = (
@@ -33,7 +32,7 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "fs_read",
-            "description": "Read line:hash slice",
+            "description": "Read slice",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -49,20 +48,17 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "fs_edit",
-            "description": "Patch line:hash or target",
+            "description": "Edit file",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "path": {"type": "string"},
                     "edits": {
                         "type": "array",
-                        "description": "{start_anchor,end_anchor,new} or {target,replacement}",
+                        "description": "{start_anchor,end_anchor,new}|{target,replacement}",
                         "items": {"type": "object"},
                     },
-                    "content": {
-                        "type": "string",
-                        "description": "New file body",
-                    },
+                    "content": {"type": "string"},
                 },
                 "required": ["path"],
             },
@@ -72,7 +68,7 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "fs_search",
-            "description": "Search workspace/archive",
+            "description": "Search files/archive",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -88,7 +84,7 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "exec_cmd",
-            "description": "Run command",
+            "description": "Run shell",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -104,7 +100,7 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "graph_query",
-            "description": "Query AST graph",
+            "description": "AST graph",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -132,11 +128,11 @@ _WEB_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "web",
-        "description": "ddgs search or URL fetch",
+        "description": "Web search/URL",
         "parameters": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "Query or http(s) URL"},
+                "target": {"type": "string", "description": "Query or URL"},
                 "start_line": {"type": "integer"},
             },
             "required": ["target"],

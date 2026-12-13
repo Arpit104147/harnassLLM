@@ -161,10 +161,13 @@ def build_archive_manifest(
     *,
     max_recent: int = 5,
 ) -> str:
-    """Build compact Slot 3 `[COMPRESSED HISTORY MANIFEST]` (<300 tokens)."""
+    """Build compact Slot 3 `[COMPRESSED HISTORY MANIFEST]` (<250 tokens)."""
     if not chunks:
         return ""
-    lines = ["[COMPRESSED HISTORY MANIFEST — ARCHIVED ON DISK]"]
+    archive_dir = str(Path(chunks[-1].file_path).parent)
+    lines = [
+        f"[COMPRESSED HISTORY MANIFEST — DIR: `{archive_dir}`]",
+    ]
     if len(chunks) > max_recent:
         older = chunks[:-max_recent]
         lines.append(
@@ -174,20 +177,18 @@ def build_archive_manifest(
 
     for ch in chunks[-max_recent:]:
         meta = ch.metadata or {}
-        parts = [
-            f"- `{ch.chunk_name}` (turns {ch.turn_start}-{ch.turn_end}, {ch.line_count}L): {ch.summary}"
-        ]
+        line = f"- `{ch.chunk_name}` (t{ch.turn_start}-{ch.turn_end}, {ch.line_count}L): {ch.summary}"
+        extras: list[str] = []
         if meta.get("files"):
-            parts.append(f"  Files: {', '.join(meta['files'][:5])}")
+            extras.append(f"files={','.join(meta['files'][:4])}")
         if meta.get("errors"):
-            parts.append(f"  Errors: {meta['errors'][0]}")
-        parts.append(f"  Path: `{ch.file_path}`")
-        lines.extend(parts)
+            extras.append(f"err={meta['errors'][0]}")
+        if extras:
+            line += f" [{' | '.join(extras)}]"
+        lines.append(line)
 
-    archive_dir = str(Path(chunks[-1].file_path).parent)
     lines.append(
-        f"Recall: `fs_search(mode='grep', pattern='<kw>', path='{archive_dir}')` -> "
-        "`fs_read(path=..., start_line=N, end_line=N+60)` (never read whole chunks)."
+        "Recall: `fs_search(mode='grep', pattern='<kw>', path='<DIR>')` -> `fs_read(path='<DIR>/<chunk>', start_line=N)`"
     )
     return "\n".join(lines)
 
