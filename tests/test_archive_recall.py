@@ -94,9 +94,10 @@ async def test_fts5_archive_search_and_80_line_recall_cap(tmp_path: Path) -> Non
         )
         assert read_res.ok is True
         assert "archive recall cap=80L" in read_res.output
-        # Should contain at most 80 Hashlines between start and end
+        # Should contain at most 80 compact line-numbered lines (without :hash overhead)
         hash_lines = [ln for ln in read_res.output.splitlines() if "| " in ln]
         assert len(hash_lines) <= 80
+        assert not any(ln.split("| ", 1)[0].count(":") == 1 for ln in hash_lines)
         assert "26379" in read_res.output
         assert paths.archive_dir.exists()
 

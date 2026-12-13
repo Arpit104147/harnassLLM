@@ -84,6 +84,17 @@ def _is_archive_path(abs_path: Path) -> bool:
     return f"{os.sep}.harness{os.sep}sessions{os.sep}" in s and "archive" in abs_path.parts
 
 
+def _is_readonly_log_path(abs_path: Path) -> bool:
+    """Return True for internal read-only `.harness` archive, scratch, and worklog files."""
+    if ".harness" not in abs_path.parts:
+        return False
+    return (
+        _is_archive_path(abs_path)
+        or "scratch" in abs_path.parts
+        or abs_path.name in ("WORKLOG.md", "HANDOFF.md")
+    )
+
+
 def _display_path(target: Path, ws_root: Path) -> str:
     """Return concise workspace-relative path when inside `ws_root`, else full path."""
     try:
@@ -406,7 +417,15 @@ class FileSystemTools:
         seen = set(range(start, end + 1))
         self._record_file_state(session.id, abs_path, text, seen)
 
-        formatted = [format_hashline(i, lines[i - 1]) for i in range(start, end + 1)]
+        is_readonly_log = is_archive or _is_readonly_log_path(abs_path)
+        formatted = [
+            (
+                f"{i}| {lines[i - 1].rstrip(chr(13) + chr(10))}"
+                if is_readonly_log
+                else format_hashline(i, lines[i - 1])
+            )
+            for i in range(start, end + 1)
+        ]
         tag = f" [archive recall cap={cap}L]" if is_archive else ""
         header = f"# {rel_display} (lines {start}-{end} of {total}){tag}"
         footer = ""
