@@ -32,12 +32,13 @@ class ProviderRequest:
     model_id: str
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] = field(default_factory=list)
-    max_tokens: int = 2048
+    max_tokens: int = 3072
     temperature: float = 0.2
     top_p: float = 0.95
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
     use_anthropic_endpoint: bool = False
+    cache_prompt: bool = True
     extra_body: dict[str, Any] = field(default_factory=dict)
 
 

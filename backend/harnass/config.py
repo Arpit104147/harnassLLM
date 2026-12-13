@@ -64,6 +64,8 @@ class HarnessConfig(BaseModel):
     soft_token_cap: int = 10_000
     rollover_floor_tokens: int = 2_800
     checkpoint_floor_tokens: int = 1_500
+    max_output_tokens: int = 3_072
+    cache_prompt: bool = True
     igpu_ctx_warn_threshold: int = 32_768
     recommended_ctx_min: int = 16_384
     recommended_ctx_max: int = 24_576

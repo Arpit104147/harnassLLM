@@ -603,3 +603,27 @@ async def test_lmstudio_enrichment_v1_fallback_context_and_load_diagnosis(tmp_pa
 
         with pytest.raises(ProviderError, match="iGPU/VRAM memory"):
             await lms.load_model("unsloth/inkling-2-mini", 65536)
+
+
+def test_openai_payload_includes_cache_prompt_and_max_tokens() -> None:
+    from harnass.providers._streaming import build_openai_payload
+
+    payload = build_openai_payload(
+        ProviderRequest(
+            model_id="unsloth/inkling-2-mini",
+            messages=[{"role": "user", "content": "hi"}],
+            max_tokens=3072,
+            cache_prompt=True,
+        )
+    )
+    assert payload["cache_prompt"] is True
+    assert payload["max_tokens"] == 3072
+
+    payload_no_cache = build_openai_payload(
+        ProviderRequest(
+            model_id="unsloth/inkling-2-mini",
+            messages=[{"role": "user", "content": "hi"}],
+            cache_prompt=False,
+        )
+    )
+    assert "cache_prompt" not in payload_no_cache

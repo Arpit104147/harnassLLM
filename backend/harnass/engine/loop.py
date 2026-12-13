@@ -476,13 +476,23 @@ class AgentLoop:
                 reasoning_level=session.reasoning_level or None,
                 preserve_thinking=session.preserve_thinking,
             )
+            eff_max_tokens = self.config.max_output_tokens
+            if (
+                isinstance(engine_context_length, int)
+                and engine_context_length > 512
+            ):
+                headroom = max(512, engine_context_length - assembled.estimated_tokens - 128)
+                eff_max_tokens = min(eff_max_tokens, headroom)
+
             request = ProviderRequest(
                 model_id=session.active_model_id,
                 messages=assembled.messages,
                 tools=assembled.tools,
+                max_tokens=eff_max_tokens,
                 reasoning_mode=session.reasoning_mode,
                 dialect=dialect,
                 use_anthropic_endpoint=self.config.prefer_anthropic_endpoint,
+                cache_prompt=self.config.cache_prompt,
                 extra_body=extra_body,
             )
 

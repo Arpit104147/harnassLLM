@@ -116,6 +116,8 @@ def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
     if request.tools:
         payload["tools"] = request.tools
         payload["tool_choice"] = "auto"
+    if request.cache_prompt:
+        payload["cache_prompt"] = True
     if request.extra_body:
         payload.update(request.extra_body)
     return payload
