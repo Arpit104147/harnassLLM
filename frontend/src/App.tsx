@@ -840,10 +840,10 @@ export function App() {
   useEffect(() => {
     if (!client) return;
     const syncModels = () => {
-      if (isTurnActive(fsm.phase)) return;
+      if (isTurnActive(fsm.phase) || document.visibilityState === "hidden") return;
       void refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
     };
-    const timer = window.setInterval(syncModels, 4000);
+    const timer = window.setInterval(syncModels, 15000);
     const onFocus = () => syncModels();
     const onVisible = () => {
       if (document.visibilityState === "visible") syncModels();
