@@ -298,11 +298,10 @@ class PromptAssembler:
             project_brief=project_brief,
         )
 
+        full_system = f"{system_prompt}\n\n{header}" if header else system_prompt
         outbound: list[dict[str, Any]] = [
-            {"role": "system", "content": system_prompt},
+            {"role": "system", "content": full_system},
         ]
-        if header:
-            outbound.append({"role": "user", "content": header})
 
         # Append active messages deterministically; attach one-turn skill note only
         # to the latest user message if supplied so earlier turns remain byte-identical.

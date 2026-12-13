@@ -200,8 +200,8 @@ async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_pa
         assert telem1[0]["kv_cache_status"] == "Cold"
         # Step 2 MUST stay KV Warm because skill_note stays stable on user message
         assert telem1[1]["kv_cache_status"] == "Warm"
-        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[0].messages[2]["content"]
-        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[1].messages[2]["content"]
+        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[0].messages[1]["content"]
+        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[1].messages[1]["content"]
 
         # Display history stored clean user content without skill checklist clutter
         all_msgs = await store.get_all_messages(sess.id)

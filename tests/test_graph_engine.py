@@ -220,7 +220,7 @@ async def test_graph_query_all_modes_bounded_tokens_and_loop(tmp_path: Path) -> 
             )
         ]
         assert any(e.type == "done" for e in events)
-        assert "| Graph: graph_query" in adapter.requests[0].messages[1]["content"]
+        assert "| Graph: graph_query" in adapter.requests[0].messages[0]["content"]
         # Second step payload (system + header + user + assistant + tool) stays tiny < 1000 tok
         assert estimate_tokens(json.dumps(adapter.requests[1].messages)) < 1000
     finally:

@@ -242,7 +242,7 @@ async def test_kv_warm_across_turns_and_cross_model_handoff(tmp_path: Path) -> N
         t3_events = [ev async for ev in loop.run_turn(session=session, user_text="Continue")]
         t3_tele = [e for e in t3_events if e.type == "telemetry"][-1]
         assert t3_tele.data["kv_cache_status"] == "Re-prefilled"
-        header_msg = adapter.requests[-1].messages[1]["content"]
+        header_msg = adapter.requests[-1].messages[0]["content"]
         assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in header_msg
     finally:
         await store.close()

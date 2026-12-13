@@ -116,8 +116,8 @@ async def test_cross_model_handoff_stays_kv_warm_and_preserves_errors(tmp_path: 
         sess = await store.get_session(sess.id) or sess
         tele_switch = next(e.data for e in ev_switch if e.type == "telemetry")
         assert tele_switch["kv_cache_status"] == "Re-prefilled"
-        assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in adapter.requests[-1].messages[1]["content"]
-        assert "AssertionError" in adapter.requests[-1].messages[1]["content"]
+        assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in adapter.requests[-1].messages[0]["content"]
+        assert "AssertionError" in adapter.requests[-1].messages[0]["content"]
         assert adapter.requests[-1].extra_body == {"chat_template_kwargs": {"enable_thinking": True}}
         assert any(
             e.type == "skill_routed" and e.data["name"] == "model-handoff"
@@ -285,7 +285,7 @@ async def test_handoff_note_survives_simultaneous_rollover(tmp_path: Path) -> No
             )
         ]
         assert any(e.type == "rollover" and e.data.get("triggered") for e in evs)
-        slot3 = adapter.requests[-1].messages[1]["content"]
+        slot3 = adapter.requests[-1].messages[0]["content"]
         assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in slot3
     finally:
         await store.close()

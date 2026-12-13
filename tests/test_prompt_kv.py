@@ -160,7 +160,7 @@ def test_per_project_rules_and_brief_isolated_and_kv_stable(tmp_path: Path) -> N
         project_rules=rules_a,
         project_brief=brief_a,
     )
-    header = p_agent.messages[1]["content"]
+    header = p_agent.messages[0]["content"]
     assert "[PROJECT BRIEF]\nMini ecommerce API; keep diffs small." in header
     assert "[PROJECT RULES — MUST FOLLOW]\nAlways run pytest after edits." in header
 

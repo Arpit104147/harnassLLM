@@ -201,7 +201,7 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
             ) as resp:
                 assert resp.status_code == 200
                 await resp.aread()
-            slot3 = fake_adapter.requests[-1].messages[1]["content"]
+            slot3 = fake_adapter.requests[-1].messages[0]["content"]
             assert "[PROJECT BRIEF]\nPayment service repo; be extra careful." in slot3
             assert "[PROJECT RULES — MUST FOLLOW]\nRun pytest after every edit." in slot3
             refreshed = (await client.get(f"/sessions/{sid}", headers=headers)).json()

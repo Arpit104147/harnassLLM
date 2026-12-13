@@ -85,8 +85,8 @@ async def test_auto_rollover_compresses_above_soft_cap_and_rebuilds_kv_warm(tmp_
         chunk_text = chunk_file.read_text(encoding="utf-8")
         assert "NEVER drop port 8443" in chunk_text
 
-        # Verify manifest appears cleanly in Slot 3 on post-rollover request
-        last_slot3 = adapter.requests[-1].messages[1]["content"]
+        # Verify manifest appears cleanly in merged system header on post-rollover request
+        last_slot3 = adapter.requests[-1].messages[0]["content"]
         assert "[COMPRESSED HISTORY MANIFEST" in last_slot3
         assert chunk_file.name in last_slot3
 
@@ -228,7 +228,7 @@ async def test_fastapi_checkpoint_compress_and_archive_endpoints(tmp_path: Path)
                 "POST", f"/sessions/{sid}/chat", json={"message": "Start subtask 2"}
             ) as resp:
                 await resp.aread()
-            assert "[COMPRESSED HISTORY MANIFEST" in adapter.requests[-1].messages[1]["content"]
+            assert "[COMPRESSED HISTORY MANIFEST" in adapter.requests[-1].messages[0]["content"]
 
             # Full transcript endpoint still returns all 4 user+assistant turns losslessly
             tr = (await client.get(f"/sessions/{sid}/transcript")).json()
