@@ -175,6 +175,10 @@ async def test_read_before_edit_hashline_patch_ast_check_and_snapshots(tmp_path:
         assert res_ok.ok is True
         patched = mod_py.read_text(encoding="utf-8")
         assert "res = a + b" in patched and "return a * b * 1" in patched
+        # Fresh anchors returned directly by fs_edit let chained edits proceed without re-reading
+        assert "Fresh anchors:" in res_ok.output
+        shifted_anchor = f"3:{line_hash('    return res')}"
+        assert f"{shifted_anchor}|" in res_ok.output
 
         # 6. External disk modification invalidates read state
         mod_py.write_text(patched + "# external edit\n", encoding="utf-8")

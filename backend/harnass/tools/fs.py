@@ -167,6 +167,45 @@ class FileSystemTools:
         hi = min(len(lines), center + radius)
         return "\n".join(format_hashline(i, lines[i - 1]) for i in range(lo, hi + 1))
 
+    @staticmethod
+    def _post_edit_anchors(
+        old_lines: list[str],
+        new_lines: list[str],
+        *,
+        max_anchor_lines: int = 10,
+    ) -> str:
+        """Return compact fresh `line:hash|` anchors around edited spans for chained edits."""
+        if not new_lines:
+            return ""
+        if not old_lines:
+            hi = min(len(new_lines), max_anchor_lines)
+            return "\n".join(format_hashline(i, new_lines[i - 1]) for i in range(1, hi + 1))
+
+        spans: list[tuple[int, int]] = []
+        matcher = difflib.SequenceMatcher(None, old_lines, new_lines, autojunk=False)
+        for tag, _i1, _i2, j1, j2 in matcher.get_opcodes():
+            if tag == "equal":
+                continue
+            lo = max(1, j1)
+            hi = min(len(new_lines), max(j1 + 1, j2) + 1)
+            if spans and lo <= spans[-1][1] + 1:
+                spans[-1] = (spans[-1][0], max(spans[-1][1], hi))
+            else:
+                spans.append((lo, hi))
+
+        chosen: list[int] = []
+        for lo, hi in spans:
+            for ln in range(lo, hi + 1):
+                if ln not in chosen:
+                    chosen.append(ln)
+                if len(chosen) >= max_anchor_lines:
+                    break
+            if len(chosen) >= max_anchor_lines:
+                break
+        if not chosen:
+            chosen = list(range(1, min(len(new_lines), 5) + 1))
+        return "\n".join(format_hashline(ln, new_lines[ln - 1]) for ln in chosen)
+
     async def fs_read(
         self, session: SessionInfo, tc: ToolCall
     ) -> ToolExecutionResult:
@@ -508,7 +547,8 @@ class FileSystemTools:
         abs_path.parent.mkdir(parents=True, exist_ok=True)
         abs_path.write_text(new_text, encoding="utf-8", newline="")
 
-        new_line_count = len(new_text.splitlines())
+        new_lines = new_text.splitlines()
+        new_line_count = len(new_lines)
         self._record_file_state(
             session.id,
             abs_path,
@@ -522,14 +562,18 @@ class FileSystemTools:
         compact_diff = diff_preview[:280]
         if len(diff_preview) > 280:
             compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
+        fresh_anchors = self._post_edit_anchors(old_text.splitlines(), new_lines)
+        out_parts = [
+            f"{action_word} `{abs_path}` (+{added} -{removed}, snapshot=step_{snap.step_id}).",
+            compact_diff,
+        ]
+        if fresh_anchors:
+            out_parts.append(f"Fresh anchors:\n{fresh_anchors}")
         return ToolExecutionResult(
             tool_call_id=tc.id,
             tool_name=tc.name,
             ok=True,
-            output=(
-                f"{action_word} `{abs_path}` (+{added} -{removed}, snapshot=step_{snap.step_id}).\n"
-                f"{compact_diff}"
-            ),
+            output="\n".join(out_parts),
             is_mutating=True,
         )
 
