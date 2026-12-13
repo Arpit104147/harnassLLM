@@ -308,6 +308,12 @@ async def test_fs_search_glob_grep_and_archive(tmp_path: Path) -> None:
         assert grep_res.ok is True
         assert "engine.py" in grep_res.output
         assert "ignored.js" not in grep_res.output
+        assert str(ws) not in grep_res.output
+
+        # fs_read and fs_edit report compact workspace-relative headers too
+        rd = await fs.fs_read(session, ToolCall(id="s2b", name="fs_read", arguments={"path": "src/engine.py"}))
+        assert rd.ok is True and rd.output.startswith("# src/engine.py ")
+        assert str(ws) not in rd.output
 
         arch_res = await fs.fs_search(
             session,

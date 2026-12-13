@@ -84,6 +84,15 @@ def _is_archive_path(abs_path: Path) -> bool:
     return f"{os.sep}.harness{os.sep}sessions{os.sep}" in s and "archive" in abs_path.parts
 
 
+def _display_path(target: Path, ws_root: Path) -> str:
+    """Return concise workspace-relative path when inside `ws_root`, else full path."""
+    try:
+        rel = target.resolve().relative_to(ws_root.resolve())
+        return rel.as_posix() or "."
+    except ValueError:
+        return str(target)
+
+
 def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
     """Run <50ms deterministic pre-commit AST/syntax check before writing to disk."""
     suffix = abs_path.suffix.lower()
@@ -328,6 +337,7 @@ class FileSystemTools:
                 error=perm.reason,
             )
 
+        rel_display = _display_path(abs_path, ws_root)
         if not abs_path.exists():
             suggestions = _suggest_similar_paths(ws_root, raw_path)
             hint = f" Closest matches: {', '.join(suggestions)}" if suggestions else ""
@@ -336,7 +346,7 @@ class FileSystemTools:
                 tool_name=tc.name,
                 ok=False,
                 output="",
-                error=f"File not found: `{abs_path}`.{hint}",
+                error=f"File not found: `{rel_display}`.{hint}",
             )
         if abs_path.is_dir():
             return ToolExecutionResult(
@@ -375,7 +385,7 @@ class FileSystemTools:
                 tool_call_id=tc.id,
                 tool_name=tc.name,
                 ok=True,
-                output=f"[File `{abs_path}` is empty (0 lines)]",
+                output=f"[File `{rel_display}` is empty (0 lines)]",
             )
 
         start = int(tc.arguments.get("start_line") or 1)
@@ -398,7 +408,7 @@ class FileSystemTools:
 
         formatted = [format_hashline(i, lines[i - 1]) for i in range(start, end + 1)]
         tag = f" [archive recall cap={cap}L]" if is_archive else ""
-        header = f"# {abs_path} (lines {start}-{end} of {total}){tag}"
+        header = f"# {rel_display} (lines {start}-{end} of {total}){tag}"
         footer = ""
         if end < total:
             footer = f"\n[More lines available: pass start_line={end + 1}]"
@@ -664,7 +674,7 @@ class FileSystemTools:
             compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
         fresh_anchors = self._post_edit_anchors(old_text.splitlines(), new_lines)
         out_parts = [
-            f"{action_word} `{abs_path}` (+{added} -{removed}, snapshot=step_{snap.step_id}).",
+            f"{action_word} `{_display_path(abs_path, ws_root)}` (+{added} -{removed}, snapshot=step_{snap.step_id}).",
             compact_diff,
         ]
         if fresh_anchors:
@@ -823,10 +833,13 @@ class FileSystemTools:
             ]
             if not in_harness_dir:
                 rg_args.extend(["--glob", "!**/.harness/**"])
-            rg_args.extend([pattern, str(search_root)])
+            rg_target = "." if search_root.is_dir() else search_root.name
+            rg_cwd = str(search_root if search_root.is_dir() else search_root.parent)
+            rg_args.extend([pattern, rg_target])
 
             proc = await asyncio.create_subprocess_exec(
                 *rg_args,
+                cwd=rg_cwd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
@@ -834,14 +847,16 @@ class FileSystemTools:
             raw_lines = stdout.decode("utf-8", errors="replace").splitlines()
             out_lines: list[str] = []
             for ln in raw_lines:
+                clean_ln = ln[2:] if ln.startswith("./") else ln
                 if search_root.is_dir():
-                    fpath_str = ln.split(":", 1)[0]
-                    candidate = Path(fpath_str)
+                    fpath_str = clean_ln.split(":", 1)[0]
+                    candidate = search_root / fpath_str
                     if is_sensitive_path(candidate) or (
                         not in_harness_dir and ".harness" in candidate.parts
                     ):
                         continue
-                out_lines.append(ln)
+                # Bound single minified/long lines just like the Python fallback
+                out_lines.append(clean_ln[:220])
             truncated = len(out_lines) > max_hits
             body = "\n".join(out_lines[:max_hits]) if out_lines else "(no matches)"
             if truncated:

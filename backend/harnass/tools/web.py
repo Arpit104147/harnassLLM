@@ -218,7 +218,11 @@ class WebTools:
         if end < total:
             footer_parts.append(f'Next: web(target="{url}", start_line={end + 1})')
         if scratch_path_str:
-            footer_parts.append(f"Full Markdown: {scratch_path_str}")
+            try:
+                disp_scratch = cache_path.resolve().relative_to(self.layout.workspace_root).as_posix()
+            except ValueError:
+                disp_scratch = scratch_path_str
+            footer_parts.append(f"Full Markdown: {disp_scratch}")
         footer = f"\n[{' | '.join(footer_parts)}]" if footer_parts else ""
         return f"{header}\n{slice_text}{footer}", scratch_path_str
 
