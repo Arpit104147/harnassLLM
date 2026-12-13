@@ -9,7 +9,12 @@ from pathlib import Path
 from typing import Any, Literal
 
 from harnass.config import HarnessConfig, RolloverMode
-from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens, estimate_tokens
+from harnass.engine.prompt import (
+    PromptAssembler,
+    estimate_messages_tokens,
+    estimate_tokens,
+    workspace_has_code,
+)
 from harnass.engine.worklog import SecretScrubber
 from harnass.models import (
     ArchiveChunkRecord,
@@ -210,16 +215,21 @@ class ChunkArchiver:
         handoff_block: str = "",
         active_turn_index: int | None = None,
     ) -> int:
+        ws_path = Path(session.workspace_root)
         manifest = build_archive_manifest(chunks)
+        include_graph = not session.chat_only and (
+            graph_ready
+            or (self.config.auto_index_graph and workspace_has_code(ws_path))
+        )
         project_rules, project_brief = (
             WorkspaceLayout(
-                Path(session.workspace_root), self.config.global_config_dir
+                ws_path, self.config.global_config_dir
             ).read_project_prompts()
             if not session.chat_only
             else ("", "")
         )
         assembled = PromptAssembler.assemble(
-            workspace_root=Path(session.workspace_root),
+            workspace_root=ws_path,
             active_messages=[r.message for r in active_turns],
             web_enabled=session.web_enabled,
             chat_only=session.chat_only,
@@ -229,6 +239,7 @@ class ChunkArchiver:
             project_rules=project_rules,
             project_brief=project_brief,
             preserve_thinking=session.preserve_thinking,
+            include_graph=include_graph,
             last_prompt_path=None,
         )
         if session.preserve_thinking and active_turns:
@@ -240,7 +251,7 @@ class ChunkArchiver:
             )
             if trimmed_count:
                 assembled = PromptAssembler.assemble(
-                    workspace_root=Path(session.workspace_root),
+                    workspace_root=ws_path,
                     active_messages=[r.message for r in trimmed],
                     web_enabled=session.web_enabled,
                     chat_only=session.chat_only,
@@ -250,6 +261,7 @@ class ChunkArchiver:
                     project_rules=project_rules,
                     project_brief=project_brief,
                     preserve_thinking=session.preserve_thinking,
+                    include_graph=include_graph,
                     last_prompt_path=None,
                 )
         return assembled.estimated_tokens

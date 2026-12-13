@@ -80,7 +80,7 @@ async def test_fs_read_pagination_binary_and_sensitive_gating(tmp_path: Path) ->
         res1 = await fs.fs_read(session, ToolCall(id="1", name="fs_read", arguments={"path": "notes.txt"}))
         assert res1.ok is True
         assert "(lines 1-5 of 12)" in res1.output
-        assert "More lines available: pass start_line=6" in res1.output
+        assert "Next: start_line=6" in res1.output
 
         # Binary rejection
         bin_file = ws / "data.bin"
@@ -105,7 +105,7 @@ async def test_fs_read_pagination_binary_and_sensitive_gating(tmp_path: Path) ->
             session, ToolCall(id="4", name="fs_read", arguments={"path": "module_big.py"})
         )
         assert trunc_res.ok is True
-        assert "[More lines available: pass start_line=6]" in trunc_res.output
+        assert "[Next: start_line=6]" in trunc_res.output
         assert "def target_handler:L8" in trunc_res.output
 
         typo_res = await fs.fs_read(

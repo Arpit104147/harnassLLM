@@ -26,6 +26,7 @@ from harnass.engine.prompt import (
     PromptAssembler,
     estimate_tokens,
     format_handoff_block,
+    workspace_has_code,
 )
 from harnass.engine.skills import IntentSkillRouter, SkillRegistry
 from harnass.engine.worklog import SecretScrubber, WorklogManager
@@ -261,6 +262,10 @@ class AgentLoop:
             (workspace_root / "graphify-out" / "graph.json").exists()
             and not session.chat_only
         )
+        include_graph = not session.chat_only and (
+            graph_ready
+            or (self.config.auto_index_graph and workspace_has_code(workspace_root))
+        )
         project_rules, project_brief = (
             ws_layout.read_project_prompts() if not session.chat_only else ("", "")
         )
@@ -431,6 +436,7 @@ class AgentLoop:
                 project_brief=project_brief,
                 injected_skill_note=pending_skill_note,
                 preserve_thinking=session.preserve_thinking,
+                include_graph=include_graph,
                 previous_prefix_len=prev_prefix_len,
                 last_prompt_path=paths.last_prompt_path,
             )
@@ -459,6 +465,7 @@ class AgentLoop:
                         project_brief=project_brief,
                         injected_skill_note=pending_skill_note,
                         preserve_thinking=session.preserve_thinking,
+                        include_graph=include_graph,
                         previous_prefix_len=prev_prefix_len,
                         last_prompt_path=paths.last_prompt_path,
                     )
@@ -491,6 +498,7 @@ class AgentLoop:
                         project_brief=project_brief,
                         injected_skill_note=pending_skill_note,
                         preserve_thinking=session.preserve_thinking,
+                        include_graph=include_graph,
                         previous_prefix_len=0,
                         last_prompt_path=paths.last_prompt_path,
                     )

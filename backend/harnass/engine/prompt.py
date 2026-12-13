@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -11,15 +13,118 @@ from typing import Any
 from harnass.models import ChatMessage, StepRecord
 
 
+_IGNORED_SCAN_DIRS = frozenset(
+    {
+        ".git",
+        "node_modules",
+        ".venv",
+        "venv",
+        "__pycache__",
+        ".pytest_cache",
+        "graphify-out",
+        ".harness",
+        "target",
+        "dist",
+        "build",
+        ".mypy_cache",
+        ".ruff_cache",
+    }
+)
+
+_PRIMARY_CODE_EXTENSIONS = frozenset(
+    {
+        ".py",
+        ".pyi",
+        ".ts",
+        ".tsx",
+        ".mts",
+        ".cts",
+        ".js",
+        ".jsx",
+        ".mjs",
+        ".cjs",
+        ".go",
+        ".rs",
+        ".java",
+        ".kt",
+        ".kts",
+        ".c",
+        ".cpp",
+        ".cc",
+        ".cxx",
+        ".h",
+        ".hpp",
+        ".cs",
+        ".rb",
+        ".php",
+        ".swift",
+        ".scala",
+        ".lua",
+        ".zig",
+        ".ex",
+        ".exs",
+        ".jl",
+        ".vue",
+        ".svelte",
+        ".astro",
+        ".dart",
+        ".sh",
+        ".bash",
+        ".sql",
+    }
+)
+
+
+def _blocked_non_code_roots() -> set[Path]:
+    home = Path.home().resolve()
+    candidates = [
+        Path("/"),
+        Path("/tmp"),
+        Path("/var"),
+        Path("/etc"),
+        Path("/usr"),
+        Path("/home"),
+        home,
+        home / "Downloads",
+        home / "Desktop",
+        home / "Documents",
+        home / "Pictures",
+        home / "Music",
+        home / "Videos",
+    ]
+    out: set[Path] = set()
+    for p in candidates:
+        with contextlib.suppress(OSError):
+            out.add(p.resolve())
+    return out
+
+
+def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> bool:
+    """Fast bounded check returning True if workspace contains any primary code file."""
+    with contextlib.suppress(OSError):
+        ws = Path(workspace_root).expanduser().resolve()
+        if not ws.is_dir() or ws in _blocked_non_code_roots():
+            return False
+        seen = 0
+        for _root, dirs, files in os.walk(ws, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d not in _IGNORED_SCAN_DIRS)
+            for fname in files:
+                seen += 1
+                if Path(fname).suffix.lower() in _PRIMARY_CODE_EXTENSIONS:
+                    return True
+                if seen >= max_files:
+                    return False
+    return False
+
+
 SYSTEM_PROMPT = (
     "Ubuntu coding agent.\n"
-    "- Locate via graph_query/fs_search; fs_read slices before fs_edit.\n"
-    "- Reuse repo helpers; write modular, clean code—no duplication/stubs.\n"
-    "- Verify edits via exec_cmd; on error state `Mistake:` first. Cite verified facts."
+    "- Search & fs_read slices before fs_edit; reuse helpers cleanly, no stubs.\n"
+    "- Verify via exec_cmd; on error state `Mistake:` first. Cite verified facts."
 )
 
 CHAT_SYSTEM_PROMPT = (
-    "Clear, concise assistant. Reason carefully, answer directly, never invent unverified facts."
+    "Concise assistant. Reason carefully; answer directly, cite only verified facts."
 )
 
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
@@ -68,7 +173,7 @@ _CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
         "type": "function",
         "function": {
             "name": "fs_search",
-            "description": "Search files/archive",
+            "description": "Search files/logs",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -128,11 +233,11 @@ _WEB_TOOL_SCHEMA: dict[str, Any] = {
     "type": "function",
     "function": {
         "name": "web",
-        "description": "Web search/URL",
+        "description": "Search/fetch URL",
         "parameters": {
             "type": "object",
             "properties": {
-                "target": {"type": "string", "description": "Query or URL"},
+                "target": {"type": "string", "description": "Query/URL"},
                 "start_line": {"type": "integer"},
             },
             "required": ["target"],
@@ -144,11 +249,16 @@ _WEB_TOOL_SCHEMA: dict[str, Any] = {
 def build_tool_schemas(
     web_enabled: bool = False,
     chat_only: bool = False,
+    include_graph: bool = True,
 ) -> list[dict[str, Any]]:
-    """Return 5 core schemas offline, 6 with Web, or 0/1 in lean Chat-only mode."""
+    """Return core schemas (omitting `graph_query` when unavailable), or 0/1 in Chat-only mode."""
     if chat_only:
         return [_WEB_TOOL_SCHEMA] if web_enabled else []
-    schemas = list(_CORE_TOOL_SCHEMAS)
+    schemas = [
+        s
+        for s in _CORE_TOOL_SCHEMAS
+        if include_graph or s["function"]["name"] != "graph_query"
+    ]
     if web_enabled:
         schemas.append(_WEB_TOOL_SCHEMA)
     return schemas
@@ -282,12 +392,18 @@ class PromptAssembler:
         project_brief: str = "",
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
+        include_graph: bool | None = None,
         previous_prefix_len: int = 0,
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
         """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
         system_prompt = CHAT_SYSTEM_PROMPT if chat_only else SYSTEM_PROMPT
-        tools = build_tool_schemas(web_enabled=web_enabled, chat_only=chat_only)
+        eff_include_graph = True if include_graph is None else include_graph
+        tools = build_tool_schemas(
+            web_enabled=web_enabled,
+            chat_only=chat_only,
+            include_graph=eff_include_graph,
+        )
         header = cls.build_session_header(
             workspace_root=workspace_root,
             graph_ready=graph_ready,

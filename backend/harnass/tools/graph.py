@@ -19,93 +19,13 @@ from graphify.detect import CODE_EXTENSIONS
 from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
+from harnass.engine.prompt import (
+    _IGNORED_SCAN_DIRS,
+    _PRIMARY_CODE_EXTENSIONS,
+    _blocked_non_code_roots,
+    workspace_has_code,
+)
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
-
-
-_IGNORED_SCAN_DIRS = frozenset(
-    {
-        ".git",
-        "node_modules",
-        ".venv",
-        "venv",
-        "__pycache__",
-        ".pytest_cache",
-        "graphify-out",
-        ".harness",
-        "target",
-        "dist",
-        "build",
-        ".mypy_cache",
-        ".ruff_cache",
-    }
-)
-
-_PRIMARY_CODE_EXTENSIONS = frozenset(
-    {
-        ".py",
-        ".pyi",
-        ".ts",
-        ".tsx",
-        ".mts",
-        ".cts",
-        ".js",
-        ".jsx",
-        ".mjs",
-        ".cjs",
-        ".go",
-        ".rs",
-        ".java",
-        ".kt",
-        ".kts",
-        ".c",
-        ".cpp",
-        ".cc",
-        ".cxx",
-        ".h",
-        ".hpp",
-        ".cs",
-        ".rb",
-        ".php",
-        ".swift",
-        ".scala",
-        ".lua",
-        ".zig",
-        ".ex",
-        ".exs",
-        ".jl",
-        ".vue",
-        ".svelte",
-        ".astro",
-        ".dart",
-        ".sh",
-        ".bash",
-        ".sql",
-    }
-)
-
-
-def _blocked_non_code_roots() -> set[Path]:
-    home = Path.home().resolve()
-    candidates = [
-        Path("/"),
-        Path("/tmp"),
-        Path("/var"),
-        Path("/etc"),
-        Path("/usr"),
-        Path("/home"),
-        home,
-        home / "Downloads",
-        home / "Desktop",
-        home / "Documents",
-        home / "Pictures",
-        home / "Music",
-        home / "Videos",
-    ]
-    out: set[Path] = set()
-    for p in candidates:
-        with contextlib.suppress(OSError):
-            out.add(p.resolve())
-    return out
 
 
 class WorkspaceGraphCheck(BaseModel):

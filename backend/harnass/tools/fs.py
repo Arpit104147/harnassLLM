@@ -430,7 +430,7 @@ class FileSystemTools:
         header = f"# {rel_display} (lines {start}-{end} of {total}){tag}"
         footer = ""
         if end < total:
-            footer = f"\n[More lines available: pass start_line={end + 1}]"
+            footer = f"\n[Next: start_line={end + 1}]"
             if not is_archive:
                 outline = _remainder_symbol_outline(abs_path, text, lines, after_line=end)
                 if outline:
