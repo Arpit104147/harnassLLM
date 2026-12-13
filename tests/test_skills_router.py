@@ -69,6 +69,10 @@ def test_intent_skill_router_precedence_and_zero_static_bloat(tmp_path: Path) ->
 
     # Casual chat receives ZERO skill injection
     assert IntentSkillRouter.route(user_text="hello, how are you?", skills=skills) is None
+    assert (
+        IntentSkillRouter.route(user_text="Write a short poem about mountains", skills=skills)
+        is None
+    )
 
     # Priority order checks
     assert IntentSkillRouter.route(

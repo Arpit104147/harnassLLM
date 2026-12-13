@@ -161,6 +161,7 @@ async def test_parallel_reads_sequential_writes_and_mistake_hook(tmp_path: Path)
         assert len(adapter.requests) == 2
         tool_msgs = [m for m in adapter.requests[1].messages if m["role"] == "tool"]
         assert any("[Step failed — diagnose the exact mistake before retrying.]" in m["content"] for m in tool_msgs)
+        assert any("Fix the reported line syntax and retry `fs_edit`." in m["content"] for m in tool_msgs)
         tele_events = [e for e in events if e.type == "telemetry"]
         assert tele_events[0].data["kv_cache_status"] == "Cold"
         assert tele_events[1].data["kv_cache_status"] == "Warm"

@@ -60,6 +60,24 @@ def _error_signature(res: ToolExecutionResult) -> str:
     return f"{res.tool_name}:{first}"
 
 
+def _targeted_recovery_hint(res: ToolExecutionResult) -> str:
+    """Return a concise actionable hint alongside mistake reflection (0 extra turns)."""
+    err = res.error or ""
+    if "Stale Hashline anchor mismatch" in err:
+        return " Use the fresh `line:hash` anchors shown above."
+    if "has not been read yet" in err or "changed on disk" in err:
+        return " Call `fs_read` on the target lines before editing."
+    if "syntax check rejected" in err or "SyntaxError" in err:
+        return " Fix the reported line syntax and retry `fs_edit`."
+    if "Target block not found" in err:
+        return " Call `fs_read` around that block to inspect exact lines."
+    if "File not found" in err:
+        return " Use a suggested match or `fs_search(mode='glob')`."
+    if res.scratch_path:
+        return f" Read full failure output via `fs_read(path='{res.scratch_path}')`."
+    return ""
+
+
 def derive_session_title(prompt_text: str, max_len: int = 44) -> str:
     """Build a concise chat title from the user's first message (0 LLM tokens)."""
     cleaned = prompt_text.strip()
@@ -892,8 +910,9 @@ class AgentLoop:
                     if res.output and res.output not in (res.error or ""):
                         tool_payload += f"\n{res.output}"
                 if not res.ok and tc.id not in blocked_calls:
+                    hint = _targeted_recovery_hint(res)
                     tool_payload += (
-                        "\n[Step failed — diagnose the exact mistake before retrying.]"
+                        f"\n[Step failed — diagnose the exact mistake before retrying.]{hint}"
                     )
                     yield StreamEvent(
                         type="mistake_reflection",

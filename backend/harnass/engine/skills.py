@@ -107,6 +107,10 @@ _EDIT_RE = re.compile(
     r"\b(?:edit|modify|update|refactor|patch|implement|fix(?:\s+(?:the|this|a))?|add(?:\s+(?:a|the))?|create(?:\s+(?:a|the))?|write(?:\s+(?:a|the))?|rename|remove|replace|change(?:\s+(?:the|this))?)\b",
     re.IGNORECASE,
 )
+_CODE_CUE_RE = re.compile(
+    r"(?:[/\\._`]|\b(?:file|code|bug|tests?|unit|fn|func|function|class|method|module|script|endpoint|route|api|db|schema|helper|parser|refactor|patch|edit|modify|rename|token|config|repo|diff|build|lint|type|syntax|line)\b)",
+    re.IGNORECASE,
+)
 _EXPLORE_RE = re.compile(
     r"\b(?:explore|codebase|repo(?:sitory)? structure|where is|find(?: all)? callers|who calls|trace|graph|overview|how does|which file|show architecture)\b",
     re.IGNORECASE,
@@ -303,7 +307,7 @@ class IntentSkillRouter:
         if _PLAN_RE.search(user_text):
             return _pick("plan-task", "Planning/architecture task detected")
 
-        if _EDIT_RE.search(user_text):
+        if _EDIT_RE.search(user_text) and _CODE_CUE_RE.search(user_text):
             return _pick("safe-edit", "Code modification/creation intent detected")
 
         if _EXPLORE_RE.search(user_text):
