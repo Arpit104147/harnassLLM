@@ -157,7 +157,7 @@ def _strip_parens(text: str) -> str:
     return text[:-2] if text.endswith("()") else text
 
 
-def _bound_lines(lines: list[str], *, max_lines: int = 85, max_chars: int = 2800) -> str:
+def _bound_lines(lines: list[str], *, max_lines: int = 45, max_chars: int = 1400) -> str:
     clipped = lines[:max_lines]
     body = "\n".join(clipped)
     omitted = len(lines) - len(clipped)
@@ -583,11 +583,14 @@ class GraphManager:
         dst_node = graph.nodes_by_id.get(dst, {})
         src_lbl = src_node.get("label") or src
         dst_lbl = dst_node.get("label") or dst
+        src_loc = _loc_str(src_node)
+        dst_loc = _loc_str(dst_node)
         loc = f"{link.get('source_file', '')}:{link.get('source_location', '')}".strip(":")
-        loc_part = f" [{loc}]" if loc else ""
         if reverse:
-            return f"  <-({rel})- {src_lbl} (`{src}` @ {_loc_str(src_node)}){loc_part}"
-        return f"  --({rel})-> {dst_lbl} (`{dst}` @ {_loc_str(dst_node)}){loc_part}"
+            loc_part = f" [{loc}]" if loc and loc != src_loc else ""
+            return f"  <-({rel})- `{src_lbl}` @ {src_loc}{loc_part}"
+        loc_part = f" [{loc}]" if loc and loc != dst_loc else ""
+        return f"  --({rel})-> `{dst_lbl}` @ {dst_loc}{loc_part}"
 
     def _mode_overview(self, graph: _LoadedGraph) -> str:
         nodes_cnt = len(graph.nodes_by_id)
@@ -673,7 +676,7 @@ class GraphManager:
         for i, g in enumerate(gods, start=1):
             node = graph.nodes_by_id.get(str(g["id"]), {})
             lines.append(
-                f"{i}. `{g['label']}` (`{g['id']}`, deg={g['degree']}) — {_loc_str(node)}"
+                f"{i}. `{g['label']}` (deg={g['degree']}) @ {_loc_str(node)}"
             )
         return _bound_lines(lines)
 
@@ -730,7 +733,7 @@ class GraphManager:
         for nid in sorted(visited, key=lambda x: visited[x])[:20]:
             node = graph.nodes_by_id[nid]
             lines.append(
-                f"- [hop {visited[nid]}] `{node.get('label', nid)}` (`{nid}`) @ {_loc_str(node)}"
+                f"- [h{visited[nid]}] `{node.get('label', nid)}` @ {_loc_str(node)}"
             )
         if collected_edges:
             lines.extend(["", "## Connections", *collected_edges[:30]])
@@ -748,7 +751,7 @@ class GraphManager:
             node = graph.nodes_by_id[nid]
             comm = node.get("community_name") or node.get("community") or "-"
             lines.append(
-                f"## `{node.get('label', nid)}` (`{nid}`) @ {_loc_str(node)} | community={comm}"
+                f"## `{node.get('label', nid)}` @ {_loc_str(node)} | comm={comm}"
             )
             out_links = graph.outbound.get(nid, [])
             in_links = graph.inbound.get(nid, [])

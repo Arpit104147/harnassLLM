@@ -74,11 +74,11 @@ class HarnessConfig(BaseModel):
     auto_rollover_silent: bool = True
 
     # Bounded tool / scratch / recall limits
-    fs_read_line_cap: int = 180
+    fs_read_line_cap: int = 110
     scratch_line_cap: int = 100
     scratch_char_cap: int = 1_500
     recall_line_cap: int = 80
-    web_line_cap: int = 100
+    web_line_cap: int = 75
 
     # Graphify AST pipeline bounds
     auto_index_graph: bool = True

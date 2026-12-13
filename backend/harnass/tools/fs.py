@@ -519,13 +519,16 @@ class FileSystemTools:
         added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
         removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
         action_word = "Created" if snap.created_new else "Edited"
+        compact_diff = diff_preview[:280]
+        if len(diff_preview) > 280:
+            compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
         return ToolExecutionResult(
             tool_call_id=tc.id,
             tool_name=tc.name,
             ok=True,
             output=(
                 f"{action_word} `{abs_path}` (+{added} -{removed}, snapshot=step_{snap.step_id}).\n"
-                f"{diff_preview[:1200]}"
+                f"{compact_diff}"
             ),
             is_mutating=True,
         )
