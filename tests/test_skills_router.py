@@ -213,6 +213,16 @@ async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_pa
         ]
         telem2 = next(e.data for e in ev2 if e.type == "telemetry")
         assert telem2["kv_cache_status"] == "Warm"
+
+        # Turn 3 with same plan-task intent omits duplicate `[SKILL CHECKLIST: plan-task]`
+        sess = await store.get_session(sess.id) or sess
+        ev3 = [
+            ev async for ev in loop.run_turn(session=sess, user_text="Update step 2 plan cleanly", plan_mode=True)
+        ]
+        assert not any(e.type == "skill_routed" for e in ev3)
+        latest_user_payload = adapter.requests[-1].messages[-1]["content"]
+        assert "[SKILL CHECKLIST: plan-task]" not in latest_user_payload
+        assert next(e.data for e in ev3 if e.type == "telemetry")["kv_cache_status"] == "Warm"
     finally:
         await store.close()
 

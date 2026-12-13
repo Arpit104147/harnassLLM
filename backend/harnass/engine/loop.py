@@ -346,15 +346,20 @@ class AgentLoop:
                 forced_skill=forced_skill,
             )
             if routed is not None:
-                persisted_skill_note = routed.injected_block
-                yield StreamEvent(
-                    type="skill_routed",
-                    data={
-                        "name": routed.skill.name,
-                        "reason": routed.reason,
-                        "source": routed.skill.source,
-                    },
+                already_active = not forced_skill and any(
+                    m.role == "user" and routed.injected_block in (m.skill_note or "")
+                    for m in prior_messages
                 )
+                if not already_active:
+                    persisted_skill_note = routed.injected_block
+                    yield StreamEvent(
+                        type="skill_routed",
+                        data={
+                            "name": routed.skill.name,
+                            "reason": routed.reason,
+                            "source": routed.skill.source,
+                        },
+                    )
 
         # Persist user message (with skill_note stored separately from display content)
         turn_idx = await self.store.next_turn_index(session.id)
