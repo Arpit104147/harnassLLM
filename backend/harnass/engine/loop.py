@@ -15,6 +15,7 @@ from harnass.engine.archive import (
     apply_pruned_tool_stubs,
     build_archive_manifest,
     prune_intra_turn_tool_outputs,
+    trim_stale_thinking_turns,
 )
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
@@ -413,8 +414,9 @@ class AgentLoop:
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id)
             )
+            active_turns = await self.store.get_active_turns(session.id)
             active_messages = apply_pruned_tool_stubs(
-                await self.store.get_active_messages(session.id),
+                [r.message for r in active_turns],
                 pruned_tool_stubs,
             )
             assembled = PromptAssembler.assemble(
@@ -432,6 +434,34 @@ class AgentLoop:
                 previous_prefix_len=prev_prefix_len,
                 last_prompt_path=paths.last_prompt_path,
             )
+            if session.preserve_thinking:
+                trimmed_turns, trimmed_thinking_count = trim_stale_thinking_turns(
+                    active_turns,
+                    active_turn_index=turn_idx,
+                    before_tokens=assembled.estimated_tokens,
+                    soft_token_cap=self.config.soft_token_cap,
+                )
+                if trimmed_thinking_count:
+                    active_turns = trimmed_turns
+                    active_messages = apply_pruned_tool_stubs(
+                        [r.message for r in active_turns],
+                        pruned_tool_stubs,
+                    )
+                    assembled = PromptAssembler.assemble(
+                        workspace_root=workspace_root,
+                        active_messages=active_messages,
+                        web_enabled=session.web_enabled,
+                        chat_only=session.chat_only,
+                        graph_ready=graph_ready,
+                        archive_manifest=archive_manifest,
+                        handoff_block=pending_handoff,
+                        project_rules=project_rules,
+                        project_brief=project_brief,
+                        injected_skill_note=pending_skill_note,
+                        preserve_thinking=session.preserve_thinking,
+                        previous_prefix_len=prev_prefix_len,
+                        last_prompt_path=paths.last_prompt_path,
+                    )
             if (
                 session.rollover_mode == RolloverMode.AUTO
                 and loop_idx >= 3

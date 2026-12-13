@@ -337,3 +337,126 @@ async def test_intra_turn_tool_pruning_keeps_hot_tokens_bounded_and_kv_warm(tmp_
         assert any("[Pruned fs_read" in m["content"] for m in final_tool_msgs)
     finally:
         await store.close()
+
+
+async def test_stale_thinking_trimmed_past_80_pct_keeps_active_turn_warm_and_sqlite_lossless(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "think_ws"
+    ws.mkdir()
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        soft_token_cap=1_200,
+        rollover_floor_tokens=700,
+    )
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+
+    class _ThinkingAdapter(BaseProviderAdapter):
+        def __init__(self) -> None:
+            self.requests: list[ProviderRequest] = []
+            self.call_idx = 0
+
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return []
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+            self.requests.append(request)
+            self.call_idx += 1
+            if self.call_idx <= 2:
+                heavy_thought = f"turn_{self.call_idx}_cot " * 95
+                yield ProviderStreamChunk(
+                    thinking_delta=heavy_thought.strip(),
+                    content_delta=f"Finished completed turn {self.call_idx}.",
+                    prompt_tokens=400,
+                )
+            elif self.call_idx == 3:
+                yield ProviderStreamChunk(
+                    thinking_delta="Active turn 3 internal reasoning trace.",
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": "call_t3_1",
+                            "function": {"name": "fs_read", "arguments": '{"path":"a.py"}'},
+                        }
+                    ],
+                    prompt_tokens=450,
+                )
+            else:
+                yield ProviderStreamChunk(
+                    content_delta="Active turn 3 completed cleanly.",
+                    prompt_tokens=470,
+                )
+
+    async def fake_read(tc: ToolCall):
+        from harnass.models import ToolExecutionResult
+
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name="fs_read", ok=True, output="1:aa| x = 1")
+
+    adapter = _ThinkingAdapter()
+    try:
+        sess = await store.create_session(
+            workspace_root=ws,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="unsloth/qwen4-35b-a3b",
+            rollover_mode=RolloverMode.AUTO,
+            preserve_thinking=True,
+        )
+        loop = AgentLoop(
+            config=cfg,
+            layout=layout,
+            store=store,
+            adapter=adapter,
+            tool_handlers={"fs_read": fake_read},
+        )
+
+        # Turn 1 (<80% cap)
+        _ = [ev async for ev in loop.run_turn(session=sess, user_text="Turn 1 task")]
+        sess = await store.get_session(sess.id) or sess
+
+        # Turn 2: Turn 1's reasoning_content is still within 80% cap -> preserved + KV Warm
+        ev2 = [ev async for ev in loop.run_turn(session=sess, user_text="Turn 2 task")]
+        sess = await store.get_session(sess.id) or sess
+        req2_assistants = [m for m in adapter.requests[-1].messages if m["role"] == "assistant"]
+        assert len(req2_assistants) == 1
+        assert "turn_1_cot" in req2_assistants[0].get("reasoning_content", "")
+        assert next(e.data for e in ev2 if e.type == "telemetry")["kv_cache_status"] == "Warm"
+
+        # Turn 3 crosses 80% of soft_token_cap (960): completed turns 1 & 2 lose reasoning_content,
+        # active Turn 3 retains its step-1 reasoning_content on step-2, and step-2 stays KV Warm.
+        ev3 = [ev async for ev in loop.run_turn(session=sess, user_text="Turn 3 task")]
+        assert len(adapter.requests) == 4
+        req3_step1_assistants = [m for m in adapter.requests[2].messages if m["role"] == "assistant"]
+        assert len(req3_step1_assistants) == 2
+        assert all("reasoning_content" not in m for m in req3_step1_assistants)
+
+        req3_step2_assistants = [m for m in adapter.requests[3].messages if m["role"] == "assistant"]
+        assert len(req3_step2_assistants) == 3
+        assert "reasoning_content" not in req3_step2_assistants[0]
+        assert "reasoning_content" not in req3_step2_assistants[1]
+        assert (
+            req3_step2_assistants[2].get("reasoning_content")
+            == "Active turn 3 internal reasoning trace."
+        )
+
+        telem3 = [e.data for e in ev3 if e.type == "telemetry"]
+        assert telem3[1]["kv_cache_status"] == "Warm"
+        assert [e for e in ev3 if e.type == "rollover" and e.data.get("triggered")] == []
+
+        # SQLite keeps every turn's full original thinking losslessly
+        db_thinking = [
+            r.message.thinking
+            for r in await store.get_all_messages(sess.id)
+            if r.message.role == "assistant"
+        ]
+        assert any("turn_1_cot" in t for t in db_thinking)
+        assert any("turn_2_cot" in t for t in db_thinking)
+        assert any("Active turn 3 internal reasoning trace." in t for t in db_thinking)
+    finally:
+        await store.close()

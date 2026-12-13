@@ -208,6 +208,7 @@ class ChunkArchiver:
         *,
         graph_ready: bool,
         handoff_block: str = "",
+        active_turn_index: int | None = None,
     ) -> int:
         manifest = build_archive_manifest(chunks)
         project_rules, project_brief = (
@@ -230,6 +231,27 @@ class ChunkArchiver:
             preserve_thinking=session.preserve_thinking,
             last_prompt_path=None,
         )
+        if session.preserve_thinking and active_turns:
+            trimmed, trimmed_count = trim_stale_thinking_turns(
+                active_turns,
+                active_turn_index=active_turn_index,
+                before_tokens=assembled.estimated_tokens,
+                soft_token_cap=self.config.soft_token_cap,
+            )
+            if trimmed_count:
+                assembled = PromptAssembler.assemble(
+                    workspace_root=Path(session.workspace_root),
+                    active_messages=[r.message for r in trimmed],
+                    web_enabled=session.web_enabled,
+                    chat_only=session.chat_only,
+                    graph_ready=graph_ready,
+                    archive_manifest=manifest,
+                    handoff_block=handoff_block,
+                    project_rules=project_rules,
+                    project_brief=project_brief,
+                    preserve_thinking=session.preserve_thinking,
+                    last_prompt_path=None,
+                )
         return assembled.estimated_tokens
 
     def _write_and_index(
@@ -327,6 +349,7 @@ class ChunkArchiver:
             chunks,
             graph_ready=graph_ready,
             handoff_block=session.active_handoff_note,
+            active_turn_index=protect_turn_index,
         )
 
         if not active_turns:
@@ -421,6 +444,7 @@ class ChunkArchiver:
                 chunks,
                 graph_ready=graph_ready,
                 handoff_block=session.active_handoff_note,
+                active_turn_index=protect_turn_index,
             )
             if est_hot <= floor and to_archive_groups:
                 break
@@ -475,6 +499,7 @@ class ChunkArchiver:
             new_chunks,
             graph_ready=graph_ready,
             handoff_block=session.active_handoff_note if preserve_handoff_note else "",
+            active_turn_index=protect_turn_index,
         )
         manifest = build_archive_manifest(new_chunks)
         return RolloverOutcome(
@@ -574,6 +599,42 @@ class ChunkArchiver:
             chunk=saved,
             manifest=manifest,
         )
+
+
+def trim_stale_thinking_turns(
+    turns: list[StoredMessage],
+    *,
+    active_turn_index: int | None,
+    before_tokens: int,
+    soft_token_cap: int,
+    threshold_ratio: float = 0.80,
+) -> tuple[list[StoredMessage], int]:
+    """Strip thinking traces from older completed turns once hot prompt nears soft cap."""
+    trigger_tokens = int(soft_token_cap * threshold_ratio)
+    if before_tokens <= trigger_tokens or not turns:
+        return turns, 0
+    cutoff_turn = (
+        active_turn_index
+        if active_turn_index is not None
+        else max(r.turn_index for r in turns)
+    )
+    trimmed_count = 0
+    out: list[StoredMessage] = []
+    for row in turns:
+        if (
+            row.turn_index < cutoff_turn
+            and row.message.role == "assistant"
+            and row.message.thinking.strip()
+        ):
+            out.append(
+                row.model_copy(
+                    update={"message": row.message.model_copy(update={"thinking": ""})}
+                )
+            )
+            trimmed_count += 1
+        else:
+            out.append(row)
+    return (out if trimmed_count else turns), trimmed_count
 
 
 def _prune_key(index: int, msg: ChatMessage) -> str:
