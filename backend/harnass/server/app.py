@@ -7,6 +7,7 @@ import json
 import os
 import secrets
 import shutil
+import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -353,6 +354,7 @@ def create_app(
     adapters: dict[ProviderType, BaseProviderAdapter] = dict(override_map)
     active_cancels: dict[str, asyncio.Event] = {}
     session_event_queues: dict[str, asyncio.Queue[StreamEvent | None]] = {}
+    workspace_file_cache: dict[Path, tuple[float, list[str]]] = {}
     pending_approvals: dict[
         str, tuple[str, dict[str, Any], asyncio.Future[PermissionDecision]]
     ] = {}
@@ -645,6 +647,7 @@ def create_app(
     ) -> WorkspacesResponse:
         target = _normalize_workspace_str(workspace_root)
         target_path = Path(target)
+        workspace_file_cache.pop(target_path, None)
         if delete_sessions:
             ws_sessions = await store.list_sessions(workspace_root=target_path)
             for s in ws_sessions:
@@ -696,15 +699,8 @@ def create_app(
         )
         return _project_prompts_response(ws_root)
 
-    @app.get("/workspace/files", response_model=WorkspaceFilesResponse)
-    async def list_workspace_files(
-        workspace_root: str | None = Query(default=None),
-        q: str = Query(default=""),
-    ) -> WorkspaceFilesResponse:
-        ws_root = _resolve_ws(workspace_root)
-        if not ws_root.exists() or not ws_root.is_dir():
-            return WorkspaceFilesResponse(workspace_root=str(ws_root), files=[])
-        ignored = {
+    _WS_FILES_IGNORED = frozenset(
+        {
             ".git",
             "node_modules",
             ".venv",
@@ -716,18 +712,42 @@ def create_app(
             "target",
             "dist",
         }
-        q_low = q.strip().lower()
-        found: list[str] = []
+    )
+
+    def _collect_workspace_files(ws_root: Path) -> list[str]:
+        collected: list[str] = []
         for root, dirs, files in os.walk(ws_root, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d not in ignored)
+            dirs[:] = sorted(d for d in dirs if d not in _WS_FILES_IGNORED)
             for fname in sorted(files):
-                rel = (Path(root) / fname).relative_to(ws_root).as_posix()
-                if not q_low or q_low in rel.lower():
-                    found.append(rel)
-                    if len(found) >= 100:
-                        return WorkspaceFilesResponse(
-                            workspace_root=str(ws_root), files=found
-                        )
+                collected.append((Path(root) / fname).relative_to(ws_root).as_posix())
+                if len(collected) >= 5000:
+                    return collected
+        return collected
+
+    @app.get("/workspace/files", response_model=WorkspaceFilesResponse)
+    async def list_workspace_files(
+        workspace_root: str | None = Query(default=None),
+        q: str = Query(default=""),
+    ) -> WorkspaceFilesResponse:
+        ws_root = _resolve_ws(workspace_root)
+        if not ws_root.exists() or not ws_root.is_dir():
+            workspace_file_cache.pop(ws_root, None)
+            return WorkspaceFilesResponse(workspace_root=str(ws_root), files=[])
+
+        now = time.monotonic()
+        cached = workspace_file_cache.get(ws_root)
+        if cached is not None and (now - cached[0]) < 5.0:
+            all_paths = cached[1]
+        else:
+            all_paths = await asyncio.to_thread(_collect_workspace_files, ws_root)
+            workspace_file_cache[ws_root] = (time.monotonic(), all_paths)
+
+        q_low = q.strip().lower()
+        found = (
+            [rel for rel in all_paths if q_low in rel.lower()][:100]
+            if q_low
+            else all_paths[:100]
+        )
         return WorkspaceFilesResponse(workspace_root=str(ws_root), files=found)
 
     @app.get("/models", response_model=list[LoadedModelInfo])

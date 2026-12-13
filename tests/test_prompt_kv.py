@@ -38,8 +38,21 @@ def test_minimal_offline_preprompt_budget(tmp_path: Path) -> None:
     assert len(json.dumps(offline_tools, separators=(",", ":"))) <= 1450
     assert assembled.estimated_tokens <= 500
     assert last_prompt.exists()
-    dumped = json.loads(last_prompt.read_text(encoding="utf-8"))
+    raw_dumped = last_prompt.read_text(encoding="utf-8")
+    assert "\n" not in raw_dumped  # Compact single-line serialization avoids disk bloat
+    dumped = json.loads(raw_dumped)
     assert dumped["static_prefix_hash"] == assembled.static_prefix_hash
+
+    # Re-assembling the identical payload skips redundant disk rewrites
+    mtime_ns_1 = last_prompt.stat().st_mtime_ns
+    PromptAssembler.assemble(
+        workspace_root=tmp_path,
+        active_messages=[],
+        web_enabled=False,
+        graph_ready=False,
+        last_prompt_path=last_prompt,
+    )
+    assert last_prompt.stat().st_mtime_ns == mtime_ns_1
 
 
 def test_kv_prefix_stays_byte_identical_across_turns(tmp_path: Path) -> None:

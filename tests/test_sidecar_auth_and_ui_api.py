@@ -90,11 +90,15 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
             assert updated["web_line_cap"] == 90
             assert Path(updated["settings_path"]).exists()
 
-            # 4. @file autocomplete workspace scanner
+            # 4. @file autocomplete workspace scanner (and 5s TTL cache reuses scan cleanly)
             files_resp = (
                 await client.get("/workspace/files", headers=headers, params={"q": "main"})
             ).json()
             assert files_resp["files"] == ["src/main.py"]
+            doc_resp = (
+                await client.get("/workspace/files", headers=headers, params={"q": "readme"})
+            ).json()
+            assert doc_resp["files"] == ["README.md"]
 
             # 5. Direct drawer PTY exec + scratch list/read
             sess = (

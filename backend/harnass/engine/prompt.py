@@ -194,6 +194,9 @@ def format_handoff_block(steps: list[StepRecord], previous_model: str) -> str:
     return "\n".join(lines)
 
 
+_LAST_PROMPT_HASH_CACHE: dict[Path, str] = {}
+
+
 @dataclass(frozen=True)
 class AssembledPrompt:
     """Complete outbound message/tool payload plus KV-prefix hash tracking."""
@@ -363,22 +366,28 @@ class PromptAssembler:
         est_tokens = estimate_messages_tokens(outbound, tools)
 
         if last_prompt_path is not None:
-            last_prompt_path.parent.mkdir(parents=True, exist_ok=True)
-            last_prompt_path.write_text(
-                json.dumps(
-                    {
-                        "static_prefix_hash": static_hash,
-                        "kv_hit_check_hash": kv_check_hash,
-                        "full_payload_hash": full_hash,
-                        "estimated_tokens": est_tokens,
-                        "tools": tools,
-                        "messages": outbound,
-                    },
-                    indent=2,
-                    ensure_ascii=False,
-                ),
-                encoding="utf-8",
-            )
+            resolved_lp = last_prompt_path.resolve()
+            if (
+                _LAST_PROMPT_HASH_CACHE.get(resolved_lp) != full_hash
+                or not last_prompt_path.exists()
+            ):
+                last_prompt_path.parent.mkdir(parents=True, exist_ok=True)
+                last_prompt_path.write_text(
+                    json.dumps(
+                        {
+                            "static_prefix_hash": static_hash,
+                            "kv_hit_check_hash": kv_check_hash,
+                            "full_payload_hash": full_hash,
+                            "estimated_tokens": est_tokens,
+                            "tools": tools,
+                            "messages": outbound,
+                        },
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    ),
+                    encoding="utf-8",
+                )
+                _LAST_PROMPT_HASH_CACHE[resolved_lp] = full_hash
 
         return AssembledPrompt(
             messages=outbound,
