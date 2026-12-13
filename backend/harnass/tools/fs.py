@@ -119,6 +119,102 @@ def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
     return None
 
 
+_SYMBOL_DEF_RE = re.compile(
+    r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?"
+    r"(?:def|class|function|interface|type|enum|fn|func|struct|impl)\s+([A-Za-z_][A-Za-z0-9_]*)"
+)
+_MD_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
+
+
+def _remainder_symbol_outline(
+    abs_path: Path,
+    text: str,
+    lines: list[str],
+    *,
+    after_line: int,
+    limit: int = 15,
+) -> str:
+    """Extract compact symbol/heading landmarks after `after_line` to save pagination."""
+    suffix = abs_path.suffix.lower()
+    entries: list[str] = []
+
+    if suffix == ".py":
+        try:
+            tree = ast.parse(text)
+            for node in tree.body:
+                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                    if node.lineno > after_line:
+                        kind = "class " if isinstance(node, ast.ClassDef) else "def "
+                        entries.append(f"{kind}{node.name}:L{node.lineno}")
+                    if isinstance(node, ast.ClassDef):
+                        for child in node.body:
+                            if (
+                                isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
+                                and child.lineno > after_line
+                            ):
+                                entries.append(f"{node.name}.{child.name}:L{child.lineno}")
+                                if len(entries) >= limit:
+                                    break
+                if len(entries) >= limit:
+                    break
+            if entries:
+                return ", ".join(entries[:limit])
+        except SyntaxError:
+            pass
+
+    for ln_no, raw_ln in enumerate(lines[after_line:], start=after_line + 1):
+        if suffix in (".md", ".markdown"):
+            hm = _MD_HEADING_RE.match(raw_ln)
+            if hm:
+                entries.append(f"{hm.group(2)[:36]}:L{ln_no}")
+        else:
+            sm = _SYMBOL_DEF_RE.match(raw_ln)
+            if sm:
+                entries.append(f"{sm.group(1)}:L{ln_no}")
+        if len(entries) >= limit:
+            break
+    return ", ".join(entries)
+
+
+def _suggest_similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> list[str]:
+    """Return top closest non-sensitive workspace file paths for typos/missing paths."""
+    if not ws_root.exists() or not ws_root.is_dir():
+        return []
+    q_clean = raw_path.strip().strip("./").lower()
+    q_name = Path(raw_path).name.lower()
+    if not q_name:
+        return []
+
+    scored: list[tuple[float, str]] = []
+    scanned = 0
+    for root, dirs, files in os.walk(ws_root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in _IGNORED_DIRS and d != ".harness")
+        for fname in sorted(files):
+            fpath = Path(root) / fname
+            if is_sensitive_path(fpath):
+                continue
+            scanned += 1
+            if scanned > 3000:
+                break
+            rel = fpath.relative_to(ws_root).as_posix()
+            f_low = fname.lower()
+            r_low = rel.lower()
+            if f_low == q_name:
+                score = 2.0
+            else:
+                name_ratio = difflib.SequenceMatcher(None, q_name, f_low).ratio()
+                rel_ratio = difflib.SequenceMatcher(None, q_clean, r_low).ratio()
+                bonus = 0.25 if (q_name in f_low or q_clean in r_low) else 0.0
+                score = max(name_ratio, rel_ratio) + bonus
+            if score >= 0.48:
+                scored.append((score, rel))
+        if scanned > 3000:
+            break
+
+    scored.sort(key=lambda item: (-item[0], item[1]))
+    return [rel for _, rel in scored[:limit]]
+
+
 class FileSystemTools:
     """Implements bounded `fs_read`, Hashline+AST `fs_edit`, and `fs_search`."""
 
@@ -233,12 +329,14 @@ class FileSystemTools:
             )
 
         if not abs_path.exists():
+            suggestions = _suggest_similar_paths(ws_root, raw_path)
+            hint = f" Closest matches: {', '.join(suggestions)}" if suggestions else ""
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
                 ok=False,
                 output="",
-                error=f"File not found: `{abs_path}`.",
+                error=f"File not found: `{abs_path}`.{hint}",
             )
         if abs_path.is_dir():
             return ToolExecutionResult(
@@ -301,11 +399,13 @@ class FileSystemTools:
         formatted = [format_hashline(i, lines[i - 1]) for i in range(start, end + 1)]
         tag = f" [archive recall cap={cap}L]" if is_archive else ""
         header = f"# {abs_path} (lines {start}-{end} of {total}){tag}"
-        footer = (
-            f"\n[More lines available: pass start_line={end + 1}]"
-            if end < total
-            else ""
-        )
+        footer = ""
+        if end < total:
+            footer = f"\n[More lines available: pass start_line={end + 1}]"
+            if not is_archive:
+                outline = _remainder_symbol_outline(abs_path, text, lines, after_line=end)
+                if outline:
+                    footer += f"\n[Remainder symbols: {outline}]"
         return ToolExecutionResult(
             tool_call_id=tc.id,
             tool_name=tc.name,

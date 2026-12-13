@@ -94,6 +94,26 @@ async def test_fs_read_pagination_binary_and_sensitive_gating(tmp_path: Path) ->
         env_file.write_text("SECRET=top\n", encoding="utf-8")
         res_env = await fs.fs_read(session, ToolCall(id="3", name="fs_read", arguments={"path": ".env"}))
         assert res_env.ok is False
+
+        # Truncated Python read appends remainder symbol outline & missing path suggests non-sensitive matches
+        big_py = ws / "module_big.py"
+        big_py.write_text(
+            "\n".join([f"x_{i} = {i}" for i in range(1, 7)] + ["", "def target_handler():", "    return True"]),
+            encoding="utf-8",
+        )
+        trunc_res = await fs.fs_read(
+            session, ToolCall(id="4", name="fs_read", arguments={"path": "module_big.py"})
+        )
+        assert trunc_res.ok is True
+        assert "[More lines available: pass start_line=6]" in trunc_res.output
+        assert "def target_handler:L8" in trunc_res.output
+
+        typo_res = await fs.fs_read(
+            session, ToolCall(id="5", name="fs_read", arguments={"path": "module_bgi.py"})
+        )
+        assert typo_res.ok is False
+        assert "module_big.py" in (typo_res.error or "")
+        assert ".env" not in (typo_res.error or "")
     finally:
         await perms.close()
 
