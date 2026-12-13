@@ -9,8 +9,13 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
-from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.archive import ChunkArchiver, build_archive_manifest
+from harnass.config import HarnessConfig, ProviderType, RolloverMode
+from harnass.engine.archive import (
+    ChunkArchiver,
+    apply_pruned_tool_stubs,
+    build_archive_manifest,
+    prune_intra_turn_tool_outputs,
+)
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import (
@@ -349,6 +354,7 @@ class AgentLoop:
         prev_prefix_len = session.last_prefix_len
         pending_skill_note = ""
         pending_handoff = handoff_block
+        pruned_tool_stubs: dict[str, str] = {}
 
         for loop_idx in range(1, self.config.max_steps_per_turn + 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -384,7 +390,10 @@ class AgentLoop:
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id)
             )
-            active_messages = await self.store.get_active_messages(session.id)
+            active_messages = apply_pruned_tool_stubs(
+                await self.store.get_active_messages(session.id),
+                pruned_tool_stubs,
+            )
             assembled = PromptAssembler.assemble(
                 workspace_root=workspace_root,
                 active_messages=active_messages,
@@ -400,6 +409,50 @@ class AgentLoop:
                 previous_prefix_len=prev_prefix_len,
                 last_prompt_path=paths.last_prompt_path,
             )
+            if (
+                session.rollover_mode == RolloverMode.AUTO
+                and loop_idx >= 3
+                and assembled.estimated_tokens > self.config.soft_token_cap
+            ):
+                pruned_msgs, prune_outcome = prune_intra_turn_tool_outputs(
+                    messages=active_messages,
+                    pruned_stubs=pruned_tool_stubs,
+                    scratch_dir=ws_layout.scratch_dir,
+                    turn_index=turn_idx,
+                    before_tokens=assembled.estimated_tokens,
+                    soft_token_cap=self.config.soft_token_cap,
+                    target_floor_tokens=self.config.rollover_floor_tokens,
+                )
+                if prune_outcome is not None:
+                    prev_prefix_hash = ""
+                    prev_prefix_len = 0
+                    assembled = PromptAssembler.assemble(
+                        workspace_root=workspace_root,
+                        active_messages=pruned_msgs,
+                        web_enabled=session.web_enabled,
+                        chat_only=session.chat_only,
+                        graph_ready=graph_ready,
+                        archive_manifest=archive_manifest,
+                        handoff_block=pending_handoff,
+                        project_rules=project_rules,
+                        project_brief=project_brief,
+                        injected_skill_note=pending_skill_note,
+                        preserve_thinking=session.preserve_thinking,
+                        previous_prefix_len=0,
+                        last_prompt_path=paths.last_prompt_path,
+                    )
+                    prune_outcome.after_tokens = assembled.estimated_tokens
+                    TranscriptLogger.append_marker(
+                        paths.transcript_path,
+                        "intra_turn_prune",
+                        {
+                            "turn_index": turn_idx,
+                            "pruned_outputs": prune_outcome.archived_messages,
+                            "before_tokens": prune_outcome.before_tokens,
+                            "after_tokens": prune_outcome.after_tokens,
+                        },
+                    )
+                    yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
             # Only inject turn-specific notes on step 1 of this turn
             pending_skill_note = ""
 

@@ -9,9 +9,15 @@ from pathlib import Path
 from typing import Any, Literal
 
 from harnass.config import HarnessConfig, RolloverMode
-from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens
+from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens, estimate_tokens
 from harnass.engine.worklog import SecretScrubber
-from harnass.models import ArchiveChunkRecord, RolloverOutcome, SessionInfo, StoredMessage
+from harnass.models import (
+    ArchiveChunkRecord,
+    ChatMessage,
+    RolloverOutcome,
+    SessionInfo,
+    StoredMessage,
+)
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 
@@ -567,3 +573,114 @@ class ChunkArchiver:
             chunk=saved,
             manifest=manifest,
         )
+
+
+def _prune_key(index: int, msg: ChatMessage) -> str:
+    return msg.tool_call_id or f"idx_{index}"
+
+
+def apply_pruned_tool_stubs(
+    messages: list[ChatMessage],
+    pruned_stubs: dict[str, str],
+) -> list[ChatMessage]:
+    """Return message list with previously pruned tool results swapped for compact stubs."""
+    if not pruned_stubs:
+        return messages
+    out: list[ChatMessage] = []
+    for idx, msg in enumerate(messages):
+        if msg.role == "tool":
+            key = _prune_key(idx, msg)
+            stub = pruned_stubs.get(key)
+            if stub is not None:
+                out.append(msg.model_copy(update={"content": stub}))
+                continue
+        out.append(msg)
+    return out
+
+
+def prune_intra_turn_tool_outputs(
+    *,
+    messages: list[ChatMessage],
+    pruned_stubs: dict[str, str],
+    scratch_dir: Path,
+    turn_index: int,
+    before_tokens: int,
+    soft_token_cap: int,
+    target_floor_tokens: int,
+    keep_recent_tools: int = 2,
+) -> tuple[list[ChatMessage], RolloverOutcome | None]:
+    """Offload older oversized tool results within an active multi-step turn to scratch."""
+    if before_tokens <= soft_token_cap:
+        return messages, None
+
+    tool_indices = [i for i, m in enumerate(messages) if m.role == "tool"]
+    if len(tool_indices) <= keep_recent_tools:
+        return messages, None
+
+    protect_from = tool_indices[-keep_recent_tools]
+    candidates: list[int] = []
+    for i in tool_indices:
+        if i >= protect_from:
+            break
+        key = _prune_key(i, messages[i])
+        if key not in pruned_stubs and len(messages[i].content or "") > 350:
+            candidates.append(i)
+
+    if not candidates:
+        return messages, None
+
+    scratch_path = scratch_dir / f"turn_{turn_index:03d}_tool_cache.md"
+    scratch_path.parent.mkdir(parents=True, exist_ok=True)
+    existing_lines = (
+        len(scratch_path.read_text(encoding="utf-8").splitlines())
+        if scratch_path.exists()
+        else 0
+    )
+    cursor_line = existing_lines + 1
+    appended_blocks: list[str] = []
+    est_tokens = before_tokens
+    pruned_count = 0
+
+    for i in candidates:
+        msg = messages[i]
+        raw_body = SecretScrubber.scrub(msg.content or "")
+        raw_lines = raw_body.splitlines() or [""]
+        header = f"## {msg.name or 'tool'} ({_prune_key(i, msg)})"
+        block_lines = [header, *raw_lines, ""]
+        content_start = cursor_line + 1
+        content_end = content_start + len(raw_lines) - 1
+        cursor_line += len(block_lines)
+        appended_blocks.append("\n".join(block_lines))
+
+        stub = (
+            f"[Pruned {msg.name or 'tool'} ({len(raw_body):,} chars, {len(raw_lines)}L) "
+            f"-> {scratch_path} lines {content_start}-{content_end}; call fs_read if needed]"
+        )
+        key = _prune_key(i, msg)
+        pruned_stubs[key] = stub
+        pruned_count += 1
+        saved_tok = max(0, estimate_tokens(msg.content) - estimate_tokens(stub))
+        est_tokens = max(0, est_tokens - saved_tok)
+        if est_tokens <= target_floor_tokens:
+            break
+
+    if not pruned_count:
+        return messages, None
+
+    with scratch_path.open("a", encoding="utf-8") as fh:
+        fh.write("\n".join(appended_blocks))
+
+    updated_msgs = apply_pruned_tool_stubs(messages, pruned_stubs)
+    outcome = RolloverOutcome(
+        triggered=True,
+        kind="rollover",
+        reason=(
+            f"Pruned {pruned_count} earlier tool output(s) in current turn to `{scratch_path.name}`."
+        ),
+        archived_messages=pruned_count,
+        turn_start=turn_index,
+        turn_end=turn_index,
+        before_tokens=before_tokens,
+        after_tokens=est_tokens,
+    )
+    return updated_msgs, outcome

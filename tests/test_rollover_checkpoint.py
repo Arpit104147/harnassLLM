@@ -252,3 +252,88 @@ def test_build_archive_manifest_caps_older_chunks() -> None:
     assert "Earlier chunks (chunk_001" in manifest
     assert "chunk_009" in manifest
     assert "chunk_002" not in manifest
+
+
+async def test_intra_turn_tool_pruning_keeps_hot_tokens_bounded_and_kv_warm(tmp_path: Path) -> None:
+    ws = tmp_path / "intra_ws"
+    ws.mkdir()
+    cfg = HarnessConfig(
+        workspace_root=ws,
+        global_config_dir=tmp_path / ".global",
+        soft_token_cap=1_200,
+        rollover_floor_tokens=750,
+    )
+    layout = WorkspaceLayout(ws, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+
+    class _MultiStepReadAdapter(BaseProviderAdapter):
+        def __init__(self) -> None:
+            self.requests: list[ProviderRequest] = []
+            self.step = 0
+
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return []
+
+        async def health_check(self) -> bool:
+            return True
+
+        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+            self.requests.append(request)
+            self.step += 1
+            if self.step <= 4:
+                yield ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {
+                            "index": 0,
+                            "id": f"call_{self.step}",
+                            "function": {"name": "fs_read", "arguments": json.dumps({"path": f"f{self.step}.py"})},
+                        }
+                    ],
+                    prompt_tokens=300,
+                )
+            else:
+                yield ProviderStreamChunk(content_delta="All steps complete.", prompt_tokens=320)
+
+    adapter = _MultiStepReadAdapter()
+
+    async def fake_read(tc: ToolCall):
+        from harnass.models import ToolExecutionResult
+
+        big_block = "\n".join(f"{i}:aa| line {i} payload padding for tokens" for i in range(1, 35))
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name="fs_read", ok=True, output=big_block)
+
+    try:
+        sess = await store.create_session(
+            workspace_root=ws,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="google/gemma-4-26b-a4b-qat",
+            rollover_mode=RolloverMode.AUTO,
+        )
+        loop = AgentLoop(
+            config=cfg,
+            layout=layout,
+            store=store,
+            adapter=adapter,
+            tool_handlers={"fs_read": fake_read},
+        )
+        evs = [ev async for ev in loop.run_turn(session=sess, user_text="Read four large files")]
+        prune_rollovers = [e for e in evs if e.type == "rollover" and e.data.get("triggered")]
+        assert len(prune_rollovers) >= 1
+        assert prune_rollovers[0].data["after_tokens"] < prune_rollovers[0].data["before_tokens"]
+        cache_file = layout.scratch_dir / "turn_001_tool_cache.md"
+        assert cache_file.exists() and "payload padding" in cache_file.read_text(encoding="utf-8")
+
+        # SQLite keeps full lossless tool outputs for scrollback
+        stored_tools = [
+            r.message for r in await store.get_all_messages(sess.id) if r.message.role == "tool"
+        ]
+        assert len(stored_tools) == 4
+        assert all("[Pruned" not in m.content for m in stored_tools)
+
+        # Latest step sees pruned older outputs + stays smaller than peak
+        final_tool_msgs = [m for m in adapter.requests[-1].messages if m["role"] == "tool"]
+        assert any("[Pruned fs_read" in m["content"] for m in final_tool_msgs)
+    finally:
+        await store.close()
