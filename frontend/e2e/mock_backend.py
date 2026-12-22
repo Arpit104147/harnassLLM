@@ -10,9 +10,14 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import tempfile
 
 import uvicorn
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.fakes import llama_server  # noqa: E402
+from tests.fakes.models import chat_model, write_model  # noqa: E402
 
 # Keep sandbox / E2E config cleanly isolated inside /tmp
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="harnass_e2e_"))
@@ -31,6 +36,17 @@ for _name in ("app", "other"):  # one file per test, because tests run side by s
 _WS_TWO = _TMP_ROOT / "workspace_two"
 _WS_TWO.mkdir(parents=True, exist_ok=True)
 (_WS_TWO / "README.md").write_text("# Secondary E2E Workspace\n", encoding="utf-8")
+
+# Models for the built-in engine. The files are nearly empty, but look their size
+_MODELS = _TMP_ROOT / "models"
+_THINKING = "{{ messages[-1].content }}{% if enable_thinking is defined and not enable_thinking %}.{% endif %}"
+for _publisher, _repo, _quant, _gigabytes, _facts in (
+    ("demo", "Tiny-Talker-3B", "Q4_K_M", 2.1, {"tokenizer.chat_template": _THINKING}),
+    ("demo", "Big-Builder-35B-A3B", "UD-Q4_K_XL", 21.7, {"llama.expert_count": 64, "llama.expert_used_count": 8}),
+    ("demo", "Word-Finder", "F16", 0.3, {"general.architecture": "nomic-bert"}),
+):
+    _file = write_model(_MODELS / _publisher / f"{_repo}-GGUF" / f"{_repo}-{_quant}.gguf", chat_model(**_facts))
+    os.truncate(_file, int(_gigabytes * 1e9))  # takes no space on the disk
 
 _GLOBAL_CFG = _TMP_ROOT / ".global"
 _GLOBAL_CFG.mkdir(parents=True, exist_ok=True)
@@ -275,6 +291,9 @@ def main() -> None:
         workspace_root=_WS,
         global_config_dir=_GLOBAL_CFG,
         auto_index_graph=True,
+        model_folders=[str(_MODELS)],
+        custom_engines=[llama_server.__file__],
+        default_engine=llama_server.__file__,
     )
     app = create_app(
         cfg,

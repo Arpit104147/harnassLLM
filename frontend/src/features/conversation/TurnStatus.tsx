@@ -18,13 +18,44 @@ function runningLabel(turn: LiveTurn): string {
   return running ? describeTool(running) : "Working";
 }
 
-/** What is happening right now, with a bar while the model reads the prompt. */
+/** A bar with what it stands for. Without a share, it moves to show that work goes on. */
+function Progress({ label, share, note }: { label: string; share: number | null; note: string }) {
+  const percent = share === null ? null : Math.round(share * 100);
+  return (
+    <div className="turn-status" role="status" aria-label="Model processing status">
+      <div className="turn-status-line">
+        <span className="turn-status-label">{label}</span>
+        <span className="grow" />
+        <span className="muted">
+          {[percent !== null && `${percent}%`, note].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      <div
+        className={`progress-track ${percent === null ? "unknown" : ""}`}
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent ?? undefined}
+      >
+        <div className="progress-fill" style={percent === null ? undefined : { width: `${percent}%` }} />
+      </div>
+    </div>
+  );
+}
+
+/** What is happening right now, with a bar while a model loads or reads the prompt. */
 export function TurnStatus({ turn }: { turn: LiveTurn }) {
   const now = useNow(true);
   const waited = Math.max(0, (now - turn.stageStartedAt) / 1000);
   const total = Math.max(0, (now - turn.startedAt) / 1000);
   if (turn.stage === "approval") return null;
+  const waiting = waited >= 3 ? formatSeconds(waited) : "";
 
+  if (turn.stage === "loading" && turn.loading) {
+    const { model, fraction } = turn.loading;
+    return <Progress label={`Loading ${model}`} share={fraction || null} note={waiting} />;
+  }
   if (turn.stage === "preparing" || turn.stage === "reading") {
     const { progress, expectedSeconds } = turn;
     // Exact when the engine reports it; otherwise guessed from the last reading speed
@@ -38,29 +69,12 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
       : expectedSeconds
         ? expectedSeconds - waited
         : null;
-    const percent = fraction === null ? null : Math.round(fraction * 100);
     return (
-      <div className="turn-status" role="status" aria-label="Model processing status">
-        <div className="turn-status-line">
-          <span>{turn.step > 1 ? "Reading the results" : "Reading your message"}</span>
-          <span className="grow" />
-          <span className="muted">
-            {percent !== null && `${percent}%`}
-            {left !== null && left >= 1 && ` · about ${formatSeconds(left)} left`}
-            {percent === null && waited >= 3 && formatSeconds(waited)}
-          </span>
-        </div>
-        <div
-          className={`progress-track ${percent === null ? "unknown" : ""}`}
-          role="progressbar"
-          aria-label="Reading progress"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent ?? undefined}
-        >
-          <div className="progress-fill" style={percent === null ? undefined : { width: `${percent}%` }} />
-        </div>
-      </div>
+      <Progress
+        label={turn.step > 1 ? "Reading the results" : "Reading your message"}
+        share={fraction}
+        note={left !== null && left >= 1 ? `about ${formatSeconds(left)} left` : fraction === null ? waiting : ""}
+      />
     );
   }
 

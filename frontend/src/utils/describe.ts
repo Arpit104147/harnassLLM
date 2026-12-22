@@ -65,6 +65,20 @@ export function formatSeconds(seconds: number): string {
   return `${Math.floor(total / 60)} min${rest ? ` ${rest} s` : ""}`;
 }
 
+/** Exact time for statistics: "0.42 s", "12.3 s", "2 min 5 s". */
+export function formatDuration(ms: number): string {
+  const seconds = ms / 1000;
+  if (seconds >= 60) return formatSeconds(seconds);
+  return `${seconds.toFixed(seconds < 1 ? 2 : 1)} s`;
+}
+
+/** Tokens per second, or null when too little was measured. */
+export function formatSpeed(tokens: number, ms: number | null | undefined): string | null {
+  if (!ms || ms < 1 || tokens < 1) return null;
+  const speed = (tokens / ms) * 1000;
+  return speed >= 100 ? Math.round(speed).toLocaleString() : speed.toFixed(1);
+}
+
 export interface DiffRow {
   kind: "add" | "del" | "same" | "gap";
   line: number | null;
@@ -112,7 +126,11 @@ export function modelName(id: string): string {
     .split(/[-_\s]+/)
     .filter((w) => w && !NAME_NOISE_RE.test(w))
     .map((w) =>
-      /^\d+(?:\.\d+)?b$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1),
+      /^\d+(?:\.\d+)?b$/i.test(w)
+        ? w.toUpperCase()
+        : /^v\d/.test(w)
+          ? w
+          : w.charAt(0).toUpperCase() + w.slice(1),
     );
   return words.join(" ") || id;
 }

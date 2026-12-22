@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import { RefreshCw, Search } from "lucide-react";
+import type { EngineOverview, LibraryItem } from "../../api/client";
+import type { Harness } from "../../state/useHarness";
+import { EnginePage } from "./EnginePage";
+import { FoldersPage } from "./FoldersPage";
+import { LibraryTable } from "./LibraryTable";
+import { LoadSettingsPage } from "./LoadSettingsPage";
+import { ModelPanel } from "./ModelPanel";
+import { formatBytes } from "./parts";
+import { useLibrary, useModelDraft } from "./useModels";
+
+export type ModelsPage = "all" | LibraryItem["kind"] | "engine" | "folders";
+
+const TITLES: Partial<Record<ModelsPage, string>> = {
+  all: "Library",
+  chat: "Language models",
+  embedding: "Text embedding",
+  decision: "Decision models",
+  drafter: "Helpers that guess ahead",
+};
+
+/** Models on disk, their settings, and the engine that runs them. */
+export function ModelsScreen({
+  h,
+  page,
+  overview,
+  onEngineChanged,
+  onUse,
+}: {
+  h: Harness;
+  page: ModelsPage;
+  overview: EngineOverview | null;
+  /** Ask for the state of the engine right away */
+  onEngineChanged: () => void;
+  onUse: (modelId: string) => void;
+}) {
+  const { library, engines, error, refresh } = useLibrary(h.client);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [allSettings, setAllSettings] = useState(false);
+  const [filter, setFilter] = useState("");
+
+  const models = library?.models ?? [];
+  const status = overview?.status ?? null;
+  const selected = models.find((m) => m.id === selectedId) ?? null;
+  const draftState = useModelDraft(h.client, selected, () => void refresh());
+  const { draft } = draftState;
+  const downloading = overview?.download.running ?? false;
+  const tuningDone = overview?.tuning.best ?? null;
+
+  useEffect(() => {
+    setAllSettings(false);
+    setFilter("");
+  }, [page]);
+  // A finished download is an engine the list does not have yet
+  useEffect(() => {
+    if (!downloading) void refresh();
+  }, [downloading, refresh]);
+  // The fastest settings were saved by the server
+  const { reload } = draftState;
+  useEffect(() => {
+    if (tuningDone !== null) reload();
+  }, [tuningDone, reload]);
+
+  const act = (work: Promise<unknown> | undefined) => {
+    void work?.catch((err) => h.setBanner(err instanceof Error ? err.message : String(err))).finally(() => {
+      onEngineChanged();
+      void h.refreshModels();
+    });
+  };
+  const load = async () => {
+    if (!selected || !h.client) return;
+    if (draft?.changed) await draft.save();
+    await h.client.loadIntoEngine(selected.id);
+  };
+  const engineChoices = (engines?.engines ?? [])
+    .filter((e) => !e.problem)
+    .map((e): [string, string] => [e.path, `${e.name}${e.gpu ? "" : ", processor only"}`]);
+
+  if (page === "engine") {
+    return (
+      <EnginePage
+        engines={engines}
+        chosen={h.settings?.default_engine ?? ""}
+        custom={h.settings?.custom_engines ?? []}
+        download={overview?.download ?? null}
+        onChoose={(path) => act(h.saveSettings({ default_engine: path }).then(() => refresh()))}
+        onChangeCustom={(paths) => h.saveSettings({ custom_engines: paths }).then(() => refresh())}
+        onDownload={() => act(h.client?.downloadEngine())}
+      />
+    );
+  }
+  if (page === "folders") {
+    return (
+      <FoldersPage
+        folders={library?.folders ?? []}
+        count={models.length}
+        onChange={(folders) => h.saveSettings({ model_folders: folders }).then(() => refresh())}
+        onRefresh={() => refresh(true)}
+      />
+    );
+  }
+  if (allSettings && draft && h.client) {
+    const { client } = h;
+    return (
+      <LoadSettingsPage
+        draft={draft}
+        engines={engineChoices}
+        helpers={models
+          .filter((m) => m.id !== draft.model.id && (m.kind === "drafter" || m.kind === "chat") && !m.problem)
+          .map((m) => [m.id, m.name])}
+        loaded={status?.model_id === draft.model.id && status.state === "ready"}
+        onBack={() => setAllSettings(false)}
+        onLoad={() => act(load())}
+        onReadArguments={(text) => client.readArguments(draft.model.id, text)}
+        onReadTemplate={() => client.chatTemplate(draft.model.id)}
+      />
+    );
+  }
+
+  const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
+  const shown = models.filter(
+    (m) =>
+      (page === "all" || m.kind === page) &&
+      words.every((w) => `${m.name} ${m.id} ${m.architecture} ${m.quantization}`.toLowerCase().includes(w)),
+  );
+  const size = shown.reduce((sum, m) => sum + m.size_bytes, 0);
+  return (
+    <>
+      <header className="topbar">
+        <h1>{TITLES[page]}</h1>
+        <span className="muted">
+          {library && `${shown.length === 1 ? "1 model" : `${shown.length} models`} · ${formatBytes(size)}`}
+        </span>
+        <span className="grow" />
+        <label className="search-box">
+          <Search size={14} />
+          <input
+            type="search"
+            placeholder="Filter models"
+            aria-label="Filter models"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </label>
+        <button
+          type="button"
+          className="ghost-btn"
+          aria-label="Look for new models"
+          title="Look for new models"
+          onClick={() => void refresh(true)}
+        >
+          <RefreshCw size={15} />
+        </button>
+      </header>
+      {error && (
+        <div className="banner" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+      <div className={`models-layout ${selected ? "with-panel" : ""}`}>
+        {library && shown.length === 0 ? (
+          <p className="models-empty">
+            {models.length === 0
+              ? "No models found. Add the folder with your GGUF files under Model folders."
+              : filter
+                ? "No model matches."
+                : "You have no models of this kind."}
+          </p>
+        ) : (
+          <LibraryTable models={shown} selectedId={selectedId} status={status} onSelect={setSelectedId} />
+        )}
+        {selected && (
+          <ModelPanel
+            key={selected.id}
+            model={selected}
+            draft={draft}
+            status={status}
+            tuning={overview?.tuning ?? null}
+            engines={engineChoices}
+            onAllSettings={() => setAllSettings(true)}
+            onTune={() => act(h.client?.startTuning(selected.id))}
+            onStopTuning={() => act(h.client?.stopTuning())}
+            onLoad={() => act(load())}
+            onUnload={() => act(h.client?.unloadEngine())}
+            onUse={() => onUse(selected.id)}
+            onClose={() => setSelectedId(null)}
+          />
+        )}
+      </div>
+    </>
+  );
+}

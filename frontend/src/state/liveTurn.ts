@@ -2,13 +2,21 @@ import type { PermissionPrompt, SseEvent } from "../api/client";
 import {
   type AssistantEntry,
   type TimelineEntry,
+  addTiming,
   appendText,
   appendToolCall,
   removeTrailingText,
   setToolResult,
 } from "./timeline";
 
-export type TurnStage = "preparing" | "reading" | "thinking" | "writing" | "working" | "approval";
+export type TurnStage =
+  | "preparing"
+  | "loading"
+  | "reading"
+  | "thinking"
+  | "writing"
+  | "working"
+  | "approval";
 
 /** An answer in progress. Kept per chat, so it carries on while another chat is open. */
 export interface LiveTurn {
@@ -20,6 +28,8 @@ export interface LiveTurn {
   startedAt: number;
   /** When the current stage began, to show how long it takes */
   stageStartedAt: number;
+  /** The model that has to be loaded before it can answer */
+  loading?: { model: string; fraction: number | null };
   /** Reading the prompt: exact progress from the engine, or an estimate of the whole wait */
   progress?: { fraction: number; secondsLeft: number | null };
   expectedSeconds?: number;
@@ -58,9 +68,11 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         expectedSeconds: ev.data.expected_seconds ?? undefined,
       };
     }
+    case "model_loading":
+      return { ...enter(turn, "loading", now), loading: ev.data };
     case "prompt_progress":
       return {
-        ...turn,
+        ...enter(turn, "reading", now),
         progress: { fraction: ev.data.fraction, secondsLeft: ev.data.seconds_left },
       };
     case "thinking_delta":
@@ -101,10 +113,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
     case "telemetry":
       return {
         ...turn,
-        answer: {
-          ...answer,
-          stats: { tokens: ev.data.completion_tokens, perSecond: ev.data.gen_tok_s ?? null },
-        },
+        answer: { ...answer, timing: addTiming(answer.timing, ev.data.timing) },
       };
     case "skill_routed":
       return note(turn, `Skill: ${ev.data.name}`);

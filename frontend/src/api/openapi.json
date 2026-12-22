@@ -1815,6 +1815,511 @@
           }
         }
       }
+    },
+    "/engine": {
+      "get": {
+        "summary": "Engine Overview",
+        "description": "Return the state of the engine. Cheap enough to ask every second.",
+        "operationId": "engine_overview_engine_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineOverview"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/load": {
+      "post": {
+        "summary": "Load",
+        "description": "Start loading a model with its saved settings. Progress is in the engine's state.",
+        "operationId": "load_engine_load_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/unload": {
+      "post": {
+        "summary": "Unload",
+        "description": "Free the memory of the loaded model.",
+        "operationId": "unload_engine_unload_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/tune": {
+      "post": {
+        "summary": "Tune",
+        "description": "Look for the fastest settings. Progress is in the engine's state.",
+        "operationId": "tune_engine_tune_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TuningStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop Tuning",
+        "description": "Stop looking for the fastest settings.",
+        "operationId": "stop_tuning_engine_tune_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TuningStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/engines": {
+      "get": {
+        "summary": "Engines",
+        "description": "List the copies of llama.cpp on this computer.",
+        "operationId": "engines_engine_engines_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EnginesResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/download": {
+      "post": {
+        "summary": "Download",
+        "description": "Download the newest official build. Progress is in the engine's state.",
+        "operationId": "download_engine_download_post",
+        "parameters": [
+          {
+            "name": "gpu",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Gpu"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EngineDownloadStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library": {
+      "get": {
+        "summary": "Library",
+        "description": "List the models on disk.",
+        "operationId": "library_library_get",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/settings": {
+      "get": {
+        "summary": "Read Settings",
+        "description": "Return how a model is loaded and how it answers.",
+        "operationId": "read_settings_library_settings_get",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Save Settings",
+        "description": "Remember how a model is loaded and how it answers.",
+        "operationId": "save_settings_library_settings_put",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/preview": {
+      "post": {
+        "summary": "Preview Settings",
+        "description": "Show what settings would do, without saving them.",
+        "operationId": "preview_settings_library_preview_post",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelSettingsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/estimate": {
+      "post": {
+        "summary": "Estimate",
+        "description": "Ask the engine how much memory a model needs with these settings.",
+        "operationId": "estimate_library_estimate_post",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LoadSettings"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryEstimate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/library/template": {
+      "get": {
+        "summary": "Template",
+        "description": "Return the chat template that is stored in the model file.",
+        "operationId": "template_library_template_get",
+        "parameters": [
+          {
+            "name": "model_id",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Model Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TemplateResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/arguments": {
+      "post": {
+        "summary": "Paste Arguments",
+        "description": "Read arguments copied from a command line.",
+        "operationId": "paste_arguments_engine_arguments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PasteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ArgumentOverride"
+                  },
+                  "type": "array",
+                  "title": "Response Paste Arguments Engine Arguments Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1829,6 +2334,138 @@
         ],
         "title": "ActionKind",
         "description": "Capability categories gated by PermissionManager."
+      },
+      "AnswerSettings": {
+        "properties": {
+          "temperature": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 5.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Temperature"
+          },
+          "top_p": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top P"
+          },
+          "top_k": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top K"
+          },
+          "min_p": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Min P"
+          },
+          "repeat_penalty": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 3.0,
+                "minimum": 0.5
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repeat Penalty"
+          }
+        },
+        "type": "object",
+        "title": "AnswerSettings",
+        "description": "How a model picks its words. `None` leaves it to the model."
+      },
+      "AnswerTiming": {
+        "properties": {
+          "read_tokens": {
+            "type": "integer",
+            "title": "Read Tokens",
+            "default": 0
+          },
+          "read_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Read Ms"
+          },
+          "first_token_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First Token Ms"
+          },
+          "written_tokens": {
+            "type": "integer",
+            "title": "Written Tokens",
+            "default": 0
+          },
+          "write_ms": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Write Ms"
+          },
+          "guessed_tokens": {
+            "type": "integer",
+            "title": "Guessed Tokens",
+            "default": 0
+          },
+          "estimated": {
+            "type": "boolean",
+            "title": "Estimated",
+            "default": true
+          }
+        },
+        "type": "object",
+        "title": "AnswerTiming",
+        "description": "How much a model read and wrote for one reply, and how long it took."
       },
       "ApprovalScope": {
         "type": "string",
@@ -1940,6 +2577,32 @@
         ],
         "title": "ArchivesResponse",
         "description": "Archived rollover chunks and compact Slot 3 manifest."
+      },
+      "ArgumentOverride": {
+        "properties": {
+          "flag": {
+            "type": "string",
+            "pattern": "^--?[A-Za-z][A-Za-z0-9-]*$",
+            "title": "Flag"
+          },
+          "value": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Value",
+            "default": ""
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "flag"
+        ],
+        "title": "ArgumentOverride",
+        "description": "A llama.cpp argument that was added, changed or switched off by hand."
       },
       "Attachment": {
         "properties": {
@@ -2068,6 +2731,16 @@
             },
             "type": "array",
             "title": "Attachments"
+          },
+          "timing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnswerTiming"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "created_at": {
             "type": "string",
@@ -2312,6 +2985,193 @@
         "title": "DeleteSessionResponse",
         "description": "Confirmation payload after deleting a chat session."
       },
+      "EngineDownloadStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "EngineDownloadStatus",
+        "description": "Progress of downloading an official engine."
+      },
+      "EngineInfo": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "gpu": {
+            "type": "boolean",
+            "title": "Gpu"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "source",
+          "version",
+          "gpu",
+          "problem"
+        ],
+        "title": "EngineInfo",
+        "description": "One copy of llama.cpp on this computer."
+      },
+      "EngineOverview": {
+        "properties": {
+          "status": {
+            "$ref": "#/components/schemas/EngineStatus"
+          },
+          "system": {
+            "$ref": "#/components/schemas/SystemUse"
+          },
+          "download": {
+            "$ref": "#/components/schemas/EngineDownloadStatus"
+          },
+          "tuning": {
+            "$ref": "#/components/schemas/TuningStatus"
+          }
+        },
+        "type": "object",
+        "required": [
+          "status",
+          "system",
+          "download",
+          "tuning"
+        ],
+        "title": "EngineOverview",
+        "description": "What the engine is doing and how busy the computer is."
+      },
+      "EngineStatus": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "empty",
+              "loading",
+              "ready",
+              "sleeping",
+              "failed"
+            ],
+            "title": "State",
+            "default": "empty"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          },
+          "model_name": {
+            "type": "string",
+            "title": "Model Name",
+            "default": ""
+          },
+          "progress": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Progress"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "engine": {
+            "type": "string",
+            "title": "Engine",
+            "default": ""
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          },
+          "ignored": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ignored",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "EngineStatus",
+        "description": "What the built-in engine is doing."
+      },
+      "EnginesResponse": {
+        "properties": {
+          "engines": {
+            "items": {
+              "$ref": "#/components/schemas/EngineInfo"
+            },
+            "type": "array",
+            "title": "Engines"
+          },
+          "active": {
+            "type": "string",
+            "title": "Active"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engines",
+          "active"
+        ],
+        "title": "EnginesResponse",
+        "description": "All engines, and the one used unless a model has its own."
+      },
       "GraphBuildResult": {
         "properties": {
           "ok": {
@@ -2439,6 +3299,162 @@
         "title": "HealthResponse",
         "description": "Daemon liveness and auth status."
       },
+      "LibraryItem": {
+        "properties": {
+          "kind": {
+            "$ref": "#/components/schemas/ModelKind",
+            "default": "chat"
+          },
+          "architecture": {
+            "type": "string",
+            "title": "Architecture",
+            "default": ""
+          },
+          "parameters": {
+            "type": "string",
+            "title": "Parameters",
+            "default": ""
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "layers": {
+            "type": "integer",
+            "title": "Layers",
+            "default": 0
+          },
+          "experts": {
+            "type": "integer",
+            "title": "Experts",
+            "default": 0
+          },
+          "experts_used": {
+            "type": "integer",
+            "title": "Experts Used",
+            "default": 0
+          },
+          "tools": {
+            "type": "boolean",
+            "title": "Tools",
+            "default": false
+          },
+          "thinking": {
+            "$ref": "#/components/schemas/ThinkingControl"
+          },
+          "mtp": {
+            "type": "boolean",
+            "title": "Mtp",
+            "default": false
+          },
+          "tokenizer_id": {
+            "type": "string",
+            "title": "Tokenizer Id",
+            "default": ""
+          },
+          "suggested": {
+            "$ref": "#/components/schemas/AnswerSettings"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "quantization": {
+            "type": "string",
+            "title": "Quantization"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes"
+          },
+          "modified_at": {
+            "type": "string",
+            "title": "Modified At"
+          },
+          "vision_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vision Path"
+          },
+          "changed": {
+            "type": "boolean",
+            "title": "Changed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "key",
+          "name",
+          "publisher",
+          "quantization",
+          "path",
+          "size_bytes",
+          "modified_at"
+        ],
+        "title": "LibraryItem",
+        "description": "A model on disk, with whether its load settings were changed."
+      },
+      "LibraryResponse": {
+        "properties": {
+          "folders": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Folders"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/LibraryItem"
+            },
+            "type": "array",
+            "title": "Models"
+          }
+        },
+        "type": "object",
+        "required": [
+          "folders",
+          "models"
+        ],
+        "title": "LibraryResponse",
+        "description": "All models in the chosen folders."
+      },
       "LoadModelRequest": {
         "properties": {
           "provider": {
@@ -2468,6 +3484,371 @@
         ],
         "title": "LoadModelRequest",
         "description": "Payload to load an on-disk model into LM Studio with safe iGPU context."
+      },
+      "LoadRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id"
+        ],
+        "title": "LoadRequest",
+        "description": "Which model to load."
+      },
+      "LoadSettings": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine",
+            "default": ""
+          },
+          "api_name": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Api Name",
+            "default": ""
+          },
+          "unload_after_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10080.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unload After Minutes",
+            "default": 30
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10000000.0,
+                "minimum": 256.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "gpu_layers": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "all"
+                ]
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "title": "Gpu Layers",
+            "default": "auto"
+          },
+          "cpu_threads": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Threads"
+          },
+          "batch_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Batch Size"
+          },
+          "ubatch_size": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 65536.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ubatch Size"
+          },
+          "parallel": {
+            "type": "integer",
+            "maximum": 64.0,
+            "minimum": 1.0,
+            "title": "Parallel",
+            "default": 1
+          },
+          "unified_cache": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unified Cache"
+          },
+          "context_checkpoints": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1024.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Checkpoints"
+          },
+          "thinking_budget": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking Budget"
+          },
+          "thinking_budget_message": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Thinking Budget Message",
+            "default": ""
+          },
+          "rope_base": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rope Base"
+          },
+          "rope_scale": {
+            "anyOf": [
+              {
+                "type": "number",
+                "exclusiveMinimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rope Scale"
+          },
+          "cache_on_gpu": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache On Gpu"
+          },
+          "load_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "none",
+              "mmap",
+              "mlock",
+              "mmap+mlock",
+              "dio"
+            ],
+            "title": "Load Mode",
+            "default": "auto"
+          },
+          "lazy_mode": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "on",
+              "off"
+            ],
+            "title": "Lazy Mode",
+            "default": "auto"
+          },
+          "seed": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seed"
+          },
+          "experts_used": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Experts Used"
+          },
+          "cpu_expert_layers": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cpu Expert Layers"
+          },
+          "expert_cache_mib": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expert Cache Mib"
+          },
+          "speculation": {
+            "type": "string",
+            "enum": [
+              "engram",
+              "auto",
+              "mtp",
+              "dspark",
+              "dflash",
+              "ngram",
+              "mtp+ngram",
+              "draft",
+              "off"
+            ],
+            "title": "Speculation",
+            "default": "engram"
+          },
+          "draft_model": {
+            "type": "string",
+            "title": "Draft Model",
+            "default": ""
+          },
+          "chat_template": {
+            "type": "string",
+            "maxLength": 400000,
+            "title": "Chat Template",
+            "default": ""
+          },
+          "flash_attention": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "on",
+              "off"
+            ],
+            "title": "Flash Attention",
+            "default": "auto"
+          },
+          "cache_type_k": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "f32",
+                  "f16",
+                  "bf16",
+                  "f8_e4m3",
+                  "q8_0",
+                  "q4_0",
+                  "q4_1",
+                  "iq4_nl",
+                  "q5_0",
+                  "q5_1"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Type K"
+          },
+          "cache_type_v": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "f32",
+                  "f16",
+                  "bf16",
+                  "f8_e4m3",
+                  "q8_0",
+                  "q4_0",
+                  "q4_1",
+                  "iq4_nl",
+                  "q5_0",
+                  "q5_1"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cache Type V"
+          },
+          "use_vision": {
+            "type": "boolean",
+            "title": "Use Vision",
+            "default": true
+          },
+          "arguments": {
+            "items": {
+              "$ref": "#/components/schemas/ArgumentOverride"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Arguments"
+          }
+        },
+        "type": "object",
+        "title": "LoadSettings",
+        "description": "Settings for loading one model. `None` leaves the choice to the engine."
       },
       "LoadedModelInfo": {
         "properties": {
@@ -2576,6 +3957,17 @@
               }
             ],
             "title": "Supports Vision"
+          },
+          "display_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Display Name"
           }
         },
         "type": "object",
@@ -2585,6 +3977,45 @@
         ],
         "title": "LoadedModelInfo",
         "description": "Discovered model instance from LM Studio or Unsloth Studio."
+      },
+      "MemoryEstimate": {
+        "properties": {
+          "gpu": {
+            "type": "integer",
+            "title": "Gpu"
+          },
+          "computer": {
+            "type": "integer",
+            "title": "Computer"
+          },
+          "vision": {
+            "type": "integer",
+            "title": "Vision"
+          },
+          "total": {
+            "type": "integer",
+            "title": "Total"
+          },
+          "available": {
+            "type": "integer",
+            "title": "Available"
+          },
+          "fits": {
+            "type": "boolean",
+            "title": "Fits"
+          }
+        },
+        "type": "object",
+        "required": [
+          "gpu",
+          "computer",
+          "vision",
+          "total",
+          "available",
+          "fits"
+        ],
+        "title": "MemoryEstimate",
+        "description": "How much memory a model will need, in bytes, as worked out by the engine."
       },
       "ModelDialect": {
         "type": "string",
@@ -2598,6 +4029,97 @@
         ],
         "title": "ModelDialect",
         "description": "Supported local MoE model output/template dialects."
+      },
+      "ModelKind": {
+        "type": "string",
+        "enum": [
+          "chat",
+          "embedding",
+          "decision",
+          "drafter"
+        ],
+        "title": "ModelKind",
+        "description": "What a model is for."
+      },
+      "ModelSettings": {
+        "properties": {
+          "load": {
+            "$ref": "#/components/schemas/LoadSettings"
+          },
+          "answer": {
+            "$ref": "#/components/schemas/AnswerSettings"
+          }
+        },
+        "type": "object",
+        "title": "ModelSettings",
+        "description": "Everything the user chose for one model."
+      },
+      "ModelSettingsResponse": {
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/ModelSettings"
+          },
+          "standard": {
+            "$ref": "#/components/schemas/ModelSettings"
+          },
+          "arguments": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedArgument"
+            },
+            "type": "array",
+            "title": "Arguments"
+          },
+          "unknown": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Unknown"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "settings",
+          "standard"
+        ],
+        "title": "ModelSettingsResponse",
+        "description": "The settings of a model and what they mean for the engine."
+      },
+      "PasteRequest": {
+        "properties": {
+          "model_id": {
+            "type": "string",
+            "title": "Model Id"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "model_id",
+          "text"
+        ],
+        "title": "PasteRequest",
+        "description": "Arguments copied from a command line."
       },
       "PermissionResolveRequest": {
         "properties": {
@@ -2622,6 +4144,30 @@
         ],
         "title": "PermissionResolveRequest",
         "description": "User resolution for a pending permission request."
+      },
+      "PlannedArgument": {
+        "properties": {
+          "flag": {
+            "type": "string",
+            "title": "Flag"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "by_hand": {
+            "type": "boolean",
+            "title": "By Hand"
+          }
+        },
+        "type": "object",
+        "required": [
+          "flag",
+          "value",
+          "by_hand"
+        ],
+        "title": "PlannedArgument",
+        "description": "An argument the engine will be started with."
       },
       "PreflightReport": {
         "properties": {
@@ -2737,7 +4283,8 @@
         "enum": [
           "lmstudio",
           "unsloth",
-          "openai_compat"
+          "openai_compat",
+          "llamacpp"
         ],
         "title": "ProviderType",
         "description": "Supported local inference backends."
@@ -2892,6 +4439,39 @@
             "type": "string",
             "title": "Unsloth Api Key Preview"
           },
+          "custom_url": {
+            "type": "string",
+            "title": "Custom Url"
+          },
+          "custom_api_key_preview": {
+            "type": "string",
+            "title": "Custom Api Key Preview"
+          },
+          "model_folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Folders"
+          },
+          "default_engine": {
+            "type": "string",
+            "title": "Default Engine"
+          },
+          "custom_engines": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Custom Engines"
+          },
           "prefer_anthropic_endpoint": {
             "type": "boolean",
             "title": "Prefer Anthropic Endpoint"
@@ -2966,6 +4546,11 @@
           "lmstudio_api_key_preview",
           "unsloth_url",
           "unsloth_api_key_preview",
+          "custom_url",
+          "custom_api_key_preview",
+          "model_folders",
+          "default_engine",
+          "custom_engines",
           "prefer_anthropic_endpoint",
           "soft_token_cap",
           "rollover_floor_tokens",
@@ -3256,6 +4841,52 @@
         "title": "SnapshotEntry",
         "description": "Metadata describing a reversible file edit snapshot."
       },
+      "SpeedTrial": {
+        "properties": {
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "settings": {
+            "additionalProperties": true,
+            "type": "object",
+            "title": "Settings"
+          },
+          "read_speed": {
+            "type": "number",
+            "title": "Read Speed",
+            "default": 0
+          },
+          "write_speed": {
+            "type": "number",
+            "title": "Write Speed",
+            "default": 0
+          },
+          "seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "label",
+          "settings"
+        ],
+        "title": "SpeedTrial",
+        "description": "One way to run the model, and how fast it was."
+      },
       "StoredMessage": {
         "properties": {
           "id": {
@@ -3320,6 +4951,54 @@
         ],
         "title": "StoredPermissionRule",
         "description": "Persisted `always` permission rule stored in SQLite."
+      },
+      "SystemUse": {
+        "properties": {
+          "memory_total": {
+            "type": "integer",
+            "title": "Memory Total"
+          },
+          "memory_used": {
+            "type": "integer",
+            "title": "Memory Used"
+          },
+          "cpu_percent": {
+            "type": "number",
+            "title": "Cpu Percent"
+          },
+          "engine_memory": {
+            "type": "integer",
+            "title": "Engine Memory",
+            "default": 0
+          },
+          "engine_cpu_percent": {
+            "type": "number",
+            "title": "Engine Cpu Percent",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "memory_total",
+          "memory_used",
+          "cpu_percent"
+        ],
+        "title": "SystemUse",
+        "description": "Memory in bytes and processor use in percent."
+      },
+      "TemplateResponse": {
+        "properties": {
+          "template": {
+            "type": "string",
+            "title": "Template"
+          }
+        },
+        "type": "object",
+        "required": [
+          "template"
+        ],
+        "title": "TemplateResponse",
+        "description": "The chat template a model file comes with."
       },
       "TerminalExecRequest": {
         "properties": {
@@ -3452,6 +5131,31 @@
         "title": "TextSliceResponse",
         "description": "Bounded line slice read from a scratch or archive file."
       },
+      "ThinkingControl": {
+        "properties": {
+          "levels": {
+            "additionalProperties": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "type": "object",
+            "title": "Levels"
+          },
+          "default": {
+            "type": "string",
+            "title": "Default",
+            "default": ""
+          },
+          "can_keep": {
+            "type": "boolean",
+            "title": "Can Keep",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ThinkingControl",
+        "description": "The thinking levels a chat template knows and what to send for each."
+      },
       "ToolCall": {
         "properties": {
           "id": {
@@ -3533,6 +5237,51 @@
         ],
         "title": "TranscriptResponse",
         "description": "Full lossless session transcript metadata and messages."
+      },
+      "TuningStatus": {
+        "properties": {
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          },
+          "current": {
+            "type": "integer",
+            "title": "Current",
+            "default": 0
+          },
+          "trials": {
+            "items": {
+              "$ref": "#/components/schemas/SpeedTrial"
+            },
+            "type": "array",
+            "title": "Trials"
+          },
+          "best": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Best"
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "TuningStatus",
+        "description": "Progress of the search for the fastest settings."
       },
       "UpdateProjectPromptsRequest": {
         "properties": {
@@ -3927,6 +5676,67 @@
               }
             ],
             "title": "Chat Instructions"
+          },
+          "custom_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Url"
+          },
+          "custom_api_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Api Key"
+          },
+          "model_folders": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Folders"
+          },
+          "default_engine": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default Engine"
+          },
+          "custom_engines": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Custom Engines"
           }
         },
         "type": "object",

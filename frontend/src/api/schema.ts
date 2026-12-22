@@ -618,6 +618,254 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engine": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Engine Overview
+         * @description Return the state of the engine. Cheap enough to ask every second.
+         */
+        get: operations["engine_overview_engine_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/load": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Load
+         * @description Start loading a model with its saved settings. Progress is in the engine's state.
+         */
+        post: operations["load_engine_load_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/unload": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Unload
+         * @description Free the memory of the loaded model.
+         */
+        post: operations["unload_engine_unload_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/tune": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tune
+         * @description Look for the fastest settings. Progress is in the engine's state.
+         */
+        post: operations["tune_engine_tune_post"];
+        /**
+         * Stop Tuning
+         * @description Stop looking for the fastest settings.
+         */
+        delete: operations["stop_tuning_engine_tune_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/engines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Engines
+         * @description List the copies of llama.cpp on this computer.
+         */
+        get: operations["engines_engine_engines_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download
+         * @description Download the newest official build. Progress is in the engine's state.
+         */
+        post: operations["download_engine_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Library
+         * @description List the models on disk.
+         */
+        get: operations["library_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Settings
+         * @description Return how a model is loaded and how it answers.
+         */
+        get: operations["read_settings_library_settings_get"];
+        /**
+         * Save Settings
+         * @description Remember how a model is loaded and how it answers.
+         */
+        put: operations["save_settings_library_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Preview Settings
+         * @description Show what settings would do, without saving them.
+         */
+        post: operations["preview_settings_library_preview_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/estimate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Estimate
+         * @description Ask the engine how much memory a model needs with these settings.
+         */
+        post: operations["estimate_library_estimate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/library/template": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Template
+         * @description Return the chat template that is stored in the model file.
+         */
+        get: operations["template_library_template_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/arguments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Paste Arguments
+         * @description Read arguments copied from a command line.
+         */
+        post: operations["paste_arguments_engine_arguments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -628,6 +876,54 @@ export interface components {
          * @enum {string}
          */
         ActionKind: "fs_read" | "fs_edit" | "cmd_exec" | "network";
+        /**
+         * AnswerSettings
+         * @description How a model picks its words. `None` leaves it to the model.
+         */
+        AnswerSettings: {
+            /** Temperature */
+            temperature?: number | null;
+            /** Top P */
+            top_p?: number | null;
+            /** Top K */
+            top_k?: number | null;
+            /** Min P */
+            min_p?: number | null;
+            /** Repeat Penalty */
+            repeat_penalty?: number | null;
+        };
+        /**
+         * AnswerTiming
+         * @description How much a model read and wrote for one reply, and how long it took.
+         */
+        AnswerTiming: {
+            /**
+             * Read Tokens
+             * @default 0
+             */
+            read_tokens: number;
+            /** Read Ms */
+            read_ms?: number | null;
+            /** First Token Ms */
+            first_token_ms?: number | null;
+            /**
+             * Written Tokens
+             * @default 0
+             */
+            written_tokens: number;
+            /** Write Ms */
+            write_ms?: number | null;
+            /**
+             * Guessed Tokens
+             * @default 0
+             */
+            guessed_tokens: number;
+            /**
+             * Estimated
+             * @default true
+             */
+            estimated: boolean;
+        };
         /**
          * ApprovalScope
          * @description User authorization persistence scopes.
@@ -679,6 +975,24 @@ export interface components {
             chunks: components["schemas"]["ArchiveChunkRecord"][];
             /** Manifest */
             manifest: string;
+        };
+        /**
+         * ArgumentOverride
+         * @description A llama.cpp argument that was added, changed or switched off by hand.
+         */
+        ArgumentOverride: {
+            /** Flag */
+            flag: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
         };
         /**
          * Attachment
@@ -738,6 +1052,7 @@ export interface components {
             skill_note: string;
             /** Attachments */
             attachments?: components["schemas"]["Attachment"][];
+            timing?: components["schemas"]["AnswerTiming"] | null;
             /** Created At */
             created_at?: string;
         };
@@ -852,6 +1167,116 @@ export interface components {
             workspace_root: string;
         };
         /**
+         * EngineDownloadStatus
+         * @description Progress of downloading an official engine.
+         */
+        EngineDownloadStatus: {
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /**
+         * EngineInfo
+         * @description One copy of llama.cpp on this computer.
+         */
+        EngineInfo: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Version */
+            version: string;
+            /** Gpu */
+            gpu: boolean;
+            /** Problem */
+            problem: string;
+        };
+        /**
+         * EngineOverview
+         * @description What the engine is doing and how busy the computer is.
+         */
+        EngineOverview: {
+            status: components["schemas"]["EngineStatus"];
+            system: components["schemas"]["SystemUse"];
+            download: components["schemas"]["EngineDownloadStatus"];
+            tuning: components["schemas"]["TuningStatus"];
+        };
+        /**
+         * EngineStatus
+         * @description What the built-in engine is doing.
+         */
+        EngineStatus: {
+            /**
+             * State
+             * @default empty
+             * @enum {string}
+             */
+            state: "empty" | "loading" | "ready" | "sleeping" | "failed";
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Model Name
+             * @default
+             */
+            model_name: string;
+            /** Progress */
+            progress?: number | null;
+            /** Context Length */
+            context_length?: number | null;
+            /**
+             * Engine
+             * @default
+             */
+            engine: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Ignored
+             * @default []
+             */
+            ignored: string[];
+        };
+        /**
+         * EnginesResponse
+         * @description All engines, and the one used unless a model has its own.
+         */
+        EnginesResponse: {
+            /** Engines */
+            engines: components["schemas"]["EngineInfo"][];
+            /** Active */
+            active: string;
+        };
+        /**
          * GraphBuildResult
          * @description Structured result from building or updating `graphify-out/graph.json`.
          */
@@ -922,6 +1347,96 @@ export interface components {
             auth_required: boolean;
         };
         /**
+         * LibraryItem
+         * @description A model on disk, with whether its load settings were changed.
+         */
+        LibraryItem: {
+            /** @default chat */
+            kind: components["schemas"]["ModelKind"];
+            /**
+             * Architecture
+             * @default
+             */
+            architecture: string;
+            /**
+             * Parameters
+             * @default
+             */
+            parameters: string;
+            /** Context Length */
+            context_length?: number | null;
+            /**
+             * Layers
+             * @default 0
+             */
+            layers: number;
+            /**
+             * Experts
+             * @default 0
+             */
+            experts: number;
+            /**
+             * Experts Used
+             * @default 0
+             */
+            experts_used: number;
+            /**
+             * Tools
+             * @default false
+             */
+            tools: boolean;
+            thinking?: components["schemas"]["ThinkingControl"];
+            /**
+             * Mtp
+             * @default false
+             */
+            mtp: boolean;
+            /**
+             * Tokenizer Id
+             * @default
+             */
+            tokenizer_id: string;
+            suggested?: components["schemas"]["AnswerSettings"];
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /** Id */
+            id: string;
+            /** Key */
+            key: string;
+            /** Name */
+            name: string;
+            /** Publisher */
+            publisher: string;
+            /** Quantization */
+            quantization: string;
+            /** Path */
+            path: string;
+            /** Size Bytes */
+            size_bytes: number;
+            /** Modified At */
+            modified_at: string;
+            /** Vision Path */
+            vision_path?: string | null;
+            /**
+             * Changed
+             * @default false
+             */
+            changed: boolean;
+        };
+        /**
+         * LibraryResponse
+         * @description All models in the chosen folders.
+         */
+        LibraryResponse: {
+            /** Folders */
+            folders: string[];
+            /** Models */
+            models: components["schemas"]["LibraryItem"][];
+        };
+        /**
          * LoadModelRequest
          * @description Payload to load an on-disk model into LM Studio with safe iGPU context.
          */
@@ -935,6 +1450,123 @@ export interface components {
              * @default 24576
              */
             context_length: number | null;
+        };
+        /**
+         * LoadRequest
+         * @description Which model to load.
+         */
+        LoadRequest: {
+            /** Model Id */
+            model_id: string;
+        };
+        /**
+         * LoadSettings
+         * @description Settings for loading one model. `None` leaves the choice to the engine.
+         */
+        LoadSettings: {
+            /**
+             * Engine
+             * @default
+             */
+            engine: string;
+            /**
+             * Api Name
+             * @default
+             */
+            api_name: string;
+            /**
+             * Unload After Minutes
+             * @default 30
+             */
+            unload_after_minutes: number | null;
+            /** Context Length */
+            context_length?: number | null;
+            /**
+             * Gpu Layers
+             * @default auto
+             */
+            gpu_layers: ("auto" | "all") | number;
+            /** Cpu Threads */
+            cpu_threads?: number | null;
+            /** Batch Size */
+            batch_size?: number | null;
+            /** Ubatch Size */
+            ubatch_size?: number | null;
+            /**
+             * Parallel
+             * @default 1
+             */
+            parallel: number;
+            /** Unified Cache */
+            unified_cache?: boolean | null;
+            /** Context Checkpoints */
+            context_checkpoints?: number | null;
+            /** Thinking Budget */
+            thinking_budget?: number | null;
+            /**
+             * Thinking Budget Message
+             * @default
+             */
+            thinking_budget_message: string;
+            /** Rope Base */
+            rope_base?: number | null;
+            /** Rope Scale */
+            rope_scale?: number | null;
+            /** Cache On Gpu */
+            cache_on_gpu?: boolean | null;
+            /**
+             * Load Mode
+             * @default auto
+             * @enum {string}
+             */
+            load_mode: "auto" | "none" | "mmap" | "mlock" | "mmap+mlock" | "dio";
+            /**
+             * Lazy Mode
+             * @default auto
+             * @enum {string}
+             */
+            lazy_mode: "auto" | "on" | "off";
+            /** Seed */
+            seed?: number | null;
+            /** Experts Used */
+            experts_used?: number | null;
+            /** Cpu Expert Layers */
+            cpu_expert_layers?: number | null;
+            /** Expert Cache Mib */
+            expert_cache_mib?: number | null;
+            /**
+             * Speculation
+             * @default engram
+             * @enum {string}
+             */
+            speculation: "engram" | "auto" | "mtp" | "dspark" | "dflash" | "ngram" | "mtp+ngram" | "draft" | "off";
+            /**
+             * Draft Model
+             * @default
+             */
+            draft_model: string;
+            /**
+             * Chat Template
+             * @default
+             */
+            chat_template: string;
+            /**
+             * Flash Attention
+             * @default auto
+             * @enum {string}
+             */
+            flash_attention: "auto" | "on" | "off";
+            /** Cache Type K */
+            cache_type_k?: ("f32" | "f16" | "bf16" | "f8_e4m3" | "q8_0" | "q4_0" | "q4_1" | "iq4_nl" | "q5_0" | "q5_1") | null;
+            /** Cache Type V */
+            cache_type_v?: ("f32" | "f16" | "bf16" | "f8_e4m3" | "q8_0" | "q4_0" | "q4_1" | "iq4_nl" | "q5_0" | "q5_1") | null;
+            /**
+             * Use Vision
+             * @default true
+             */
+            use_vision: boolean;
+            /** Arguments */
+            arguments?: components["schemas"]["ArgumentOverride"][];
         };
         /**
          * LoadedModelInfo
@@ -985,6 +1617,26 @@ export interface components {
             supports_preserve_thinking: boolean;
             /** Supports Vision */
             supports_vision?: boolean | null;
+            /** Display Name */
+            display_name?: string | null;
+        };
+        /**
+         * MemoryEstimate
+         * @description How much memory a model will need, in bytes, as worked out by the engine.
+         */
+        MemoryEstimate: {
+            /** Gpu */
+            gpu: number;
+            /** Computer */
+            computer: number;
+            /** Vision */
+            vision: number;
+            /** Total */
+            total: number;
+            /** Available */
+            available: number;
+            /** Fits */
+            fits: boolean;
         };
         /**
          * ModelDialect
@@ -993,6 +1645,49 @@ export interface components {
          */
         ModelDialect: "inkling_loop" | "qwen_moe" | "qwen4_hybrid" | "k2_horizon" | "gemma4" | "generic_openai";
         /**
+         * ModelKind
+         * @description What a model is for.
+         * @enum {string}
+         */
+        ModelKind: "chat" | "embedding" | "decision" | "drafter";
+        /**
+         * ModelSettings
+         * @description Everything the user chose for one model.
+         */
+        ModelSettings: {
+            load?: components["schemas"]["LoadSettings"];
+            answer?: components["schemas"]["AnswerSettings"];
+        };
+        /**
+         * ModelSettingsResponse
+         * @description The settings of a model and what they mean for the engine.
+         */
+        ModelSettingsResponse: {
+            settings: components["schemas"]["ModelSettings"];
+            standard: components["schemas"]["ModelSettings"];
+            /** Arguments */
+            arguments?: components["schemas"]["PlannedArgument"][];
+            /** Unknown */
+            unknown?: string[];
+            /** Context Length */
+            context_length?: number | null;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+        };
+        /**
+         * PasteRequest
+         * @description Arguments copied from a command line.
+         */
+        PasteRequest: {
+            /** Model Id */
+            model_id: string;
+            /** Text */
+            text: string;
+        };
+        /**
          * PermissionResolveRequest
          * @description User resolution for a pending permission request.
          */
@@ -1000,6 +1695,18 @@ export interface components {
             scope: components["schemas"]["ApprovalScope"];
             /** Note */
             note?: string | null;
+        };
+        /**
+         * PlannedArgument
+         * @description An argument the engine will be started with.
+         */
+        PlannedArgument: {
+            /** Flag */
+            flag: string;
+            /** Value */
+            value: string;
+            /** By Hand */
+            by_hand: boolean;
         };
         /**
          * PreflightReport
@@ -1052,7 +1759,7 @@ export interface components {
          * @description Supported local inference backends.
          * @enum {string}
          */
-        ProviderType: "lmstudio" | "unsloth" | "openai_compat";
+        ProviderType: "lmstudio" | "unsloth" | "openai_compat" | "llamacpp";
         /**
          * ReasoningMode
          * @description User-selectable reasoning effort per message.
@@ -1139,6 +1846,16 @@ export interface components {
             unsloth_url: string;
             /** Unsloth Api Key Preview */
             unsloth_api_key_preview: string;
+            /** Custom Url */
+            custom_url: string;
+            /** Custom Api Key Preview */
+            custom_api_key_preview: string;
+            /** Model Folders */
+            model_folders: string[] | null;
+            /** Default Engine */
+            default_engine: string;
+            /** Custom Engines */
+            custom_engines: string[];
             /** Prefer Anthropic Endpoint */
             prefer_anthropic_endpoint: boolean;
             /** Soft Token Cap */
@@ -1324,6 +2041,35 @@ export interface components {
             created_at?: string;
         };
         /**
+         * SpeedTrial
+         * @description One way to run the model, and how fast it was.
+         */
+        SpeedTrial: {
+            /** Label */
+            label: string;
+            /** Settings */
+            settings: {
+                [key: string]: unknown;
+            };
+            /**
+             * Read Speed
+             * @default 0
+             */
+            read_speed: number;
+            /**
+             * Write Speed
+             * @default 0
+             */
+            write_speed: number;
+            /** Seconds */
+            seconds?: number | null;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+        };
+        /**
          * StoredMessage
          * @description Database-backed message row retaining turn index and archive flag.
          */
@@ -1355,6 +2101,36 @@ export interface components {
             pattern: string;
             /** Created At */
             created_at?: string;
+        };
+        /**
+         * SystemUse
+         * @description Memory in bytes and processor use in percent.
+         */
+        SystemUse: {
+            /** Memory Total */
+            memory_total: number;
+            /** Memory Used */
+            memory_used: number;
+            /** Cpu Percent */
+            cpu_percent: number;
+            /**
+             * Engine Memory
+             * @default 0
+             */
+            engine_memory: number;
+            /**
+             * Engine Cpu Percent
+             * @default 0
+             */
+            engine_cpu_percent: number;
+        };
+        /**
+         * TemplateResponse
+         * @description The chat template a model file comes with.
+         */
+        TemplateResponse: {
+            /** Template */
+            template: string;
         };
         /**
          * TerminalExecRequest
@@ -1412,6 +2188,28 @@ export interface components {
             content: string;
         };
         /**
+         * ThinkingControl
+         * @description The thinking levels a chat template knows and what to send for each.
+         */
+        ThinkingControl: {
+            /** Levels */
+            levels?: {
+                [key: string]: {
+                    [key: string]: unknown;
+                };
+            };
+            /**
+             * Default
+             * @default
+             */
+            default: string;
+            /**
+             * Can Keep
+             * @default false
+             */
+            can_keep: boolean;
+        };
+        /**
          * ToolCall
          * @description Normalized tool invocation extracted from model output.
          */
@@ -1452,6 +2250,36 @@ export interface components {
             messages: components["schemas"]["StoredMessage"][];
             /** Jsonl Count */
             jsonl_count: number;
+        };
+        /**
+         * TuningStatus
+         * @description Progress of the search for the fastest settings.
+         */
+        TuningStatus: {
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Current
+             * @default 0
+             */
+            current: number;
+            /** Trials */
+            trials?: components["schemas"]["SpeedTrial"][];
+            /** Best */
+            best?: number | null;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
         };
         /**
          * UpdateProjectPromptsRequest
@@ -1529,6 +2357,16 @@ export interface components {
             saved_workspaces?: string[] | null;
             /** Chat Instructions */
             chat_instructions?: string | null;
+            /** Custom Url */
+            custom_url?: string | null;
+            /** Custom Api Key */
+            custom_api_key?: string | null;
+            /** Model Folders */
+            model_folders?: string[] | null;
+            /** Default Engine */
+            default_engine?: string | null;
+            /** Custom Engines */
+            custom_engines?: string[] | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2908,6 +3746,414 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSearchHit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    engine_overview_engine_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineOverview"];
+                };
+            };
+        };
+    };
+    load_engine_load_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unload_engine_unload_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineStatus"];
+                };
+            };
+        };
+    };
+    tune_engine_tune_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TuningStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_tuning_engine_tune_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TuningStatus"];
+                };
+            };
+        };
+    };
+    engines_engine_engines_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EnginesResponse"];
+                };
+            };
+        };
+    };
+    download_engine_download_post: {
+        parameters: {
+            query?: {
+                gpu?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EngineDownloadStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    library_library_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_settings_library_settings_get: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_settings_library_settings_put: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_settings_library_preview_post: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    estimate_library_estimate_post: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LoadSettings"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryEstimate"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    template_library_template_get: {
+        parameters: {
+            query: {
+                model_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TemplateResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    paste_arguments_engine_arguments_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArgumentOverride"][];
                 };
             };
             /** @description Validation Error */

@@ -8,6 +8,9 @@ import { ModelMenu } from "./features/composer/ModelMenu";
 import { Conversation, type ConversationActions } from "./features/conversation/Conversation";
 import { Welcome } from "./features/conversation/Welcome";
 import { DetailsPanel } from "./features/details/DetailsPanel";
+import { ModelsNav } from "./features/models/ModelsNav";
+import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
+import { useEngineOverview } from "./features/models/useModels";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { EngineCard } from "./features/sidebar/EngineCard";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
@@ -54,6 +57,9 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
 
+  const [modelsPage, setModelsPage] = useState<ModelsPage | null>(null);
+  const [overview, askEngine] = useEngineOverview(h.client);
+
   const { mode, live, activeSession, timeline } = h;
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSettings = (section: SettingsSection) => setDialog({ kind: "settings", section });
@@ -64,6 +70,7 @@ export function App() {
   /** On a small window the sidebar covers the chat, so it closes after a choice. */
   const thenShowChat = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
     run(...args);
+    setModelsPage(null);
     if (isNarrow()) setSidebarOpen(false);
   };
 
@@ -118,6 +125,12 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [dialog, live, h.stop]);
 
+  // The menu marks the loaded model, so it follows the built-in engine
+  const engineState = `${overview?.status.model_id} ${overview?.status.state}`;
+  useEffect(() => {
+    if (h.provider === "llamacpp") void h.refreshModels();
+  }, [engineState, h.provider, h.refreshModels]);
+
   const conversationActions: ConversationActions = useMemo(
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
@@ -154,6 +167,8 @@ export function App() {
         ]
       : []),
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
+    { id: "models", label: "Models on this computer", run: () => setModelsPage("all") },
+    { id: "engine", label: "Choose or download an engine", run: () => setModelsPage("engine") },
     { id: "export", label: "Save this conversation as Markdown", hint: "/export", run: exportChat },
     { id: "skills", label: "Skills", run: () => setDialog({ kind: "skills" }) },
     { id: "settings", label: "Settings", run: () => openSettings("general") },
@@ -174,17 +189,30 @@ export function App() {
   if (!h.connected) return <main className="boot" aria-busy="true" aria-label="Starting" />;
 
   return (
-    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel ? "with-details" : ""}`}>
+    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !modelsPage ? "with-details" : ""}`}>
       {sidebarOpen && (
         <Sidebar
           mode={mode}
-          onChangeMode={h.changeMode}
+          screen={modelsPage ? "models" : mode}
+          onChangeScreen={(screen) => {
+            setModelsPage(screen === "models" ? (modelsPage ?? "all") : null);
+            if (screen !== "models") h.changeMode(screen);
+          }}
+          modelsNav={<ModelsNav page={modelsPage ?? "all"} onOpen={setModelsPage} />}
           sessions={h.sessions}
           activeSessionId={activeSession?.id ?? null}
           liveStatus={h.liveStatus}
           projects={h.projects}
           project={h.project}
-          engineCard={<EngineCard h={h} onSetUp={() => openSettings("servers")} />}
+          engineCard={
+            <EngineCard
+              h={h}
+              overview={overview}
+              showBuiltIn={modelsPage !== null}
+              onSetUp={() => openSettings("servers")}
+              onEngineChanged={askEngine}
+            />
+          }
           theme={theme}
           onSearch={h.searchChats}
           onOpen={thenShowChat((s) => void h.openSession(s))}
@@ -199,131 +227,148 @@ export function App() {
         />
       )}
 
-      <main className="main">
-        <header className="topbar">
-          {!sidebarOpen && (
-            <button
-              type="button"
-              className="ghost-btn"
-              aria-label="Show the sidebar"
-              title="Show the sidebar"
-              onClick={() => setSidebarOpen(true)}
-            >
-              <PanelLeft size={16} />
-            </button>
-          )}
-          <h1 title={title}>{title}</h1>
-          {mode === "code" && (
-            <span className="chip static" title={h.project}>
-              <Folder size={13} />
-              {workspaceDisplayName(h.project)}
-            </span>
-          )}
-          <span className="grow" />
-          {mode === "code" && changedFiles > 0 && (
-            <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
-              <FilePen size={15} />
-              {changedFiles === 1 ? "1 changed file" : `${changedFiles} changed files`}
-            </button>
-          )}
-          {use.used > 0 && (
-            <button
-              type="button"
-              className="btn plain"
-              title={`${use.used.toLocaleString()} of ${use.limit.toLocaleString()} tokens`}
-              onClick={() => setPanel("context")}
-            >
-              <Gauge size={15} />
-              {use.percent}% of context
-            </button>
-          )}
-          {timeline.length > 0 && (
-            <button
-              type="button"
-              className="ghost-btn"
-              aria-label="Save this conversation"
-              title="Save this conversation as Markdown"
-              onClick={exportChat}
-            >
-              <Download size={16} />
-            </button>
-          )}
-          <button
-            type="button"
-            className="ghost-btn"
-            aria-label="Details"
-            aria-pressed={panel !== null}
-            title={panel ? "Hide details" : "Show details"}
-            onClick={() => setPanel((open) => (open ? null : "context"))}
-          >
-            <PanelRight size={16} />
-          </button>
-        </header>
-
-        {h.banner && (
-          <div className="banner" role="alert">
-            <span>{h.banner}</span>
-            <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
-              <X size={15} />
-            </button>
-          </div>
-        )}
-
-        <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation">
-          <Conversation
-            timeline={timeline}
-            live={live}
-            project={h.project}
-            canRewrite={mode === "chat"}
-            actions={conversationActions}
-            empty={
-              <Welcome
-                mode={mode}
-                project={h.project}
-                noModels={h.modelsError !== null}
-                onIdea={(text) => setDraft({ id: Date.now(), text })}
-                onOpenProject={() => void openProject()}
-                onSetUp={() => openSettings("servers")}
-              />
-            }
-          />
-        </ErrorBoundary>
-
-        <Composer
-          mode={mode}
-          busy={live !== null}
-          placeholder={
-            mode === "code"
-              ? "Describe a task, or type / for commands and @ for files"
-              : `Message ${h.activeModelId ? modelName(h.activeModelId) : "your model"}`
-          }
-          modelMenu={
-            <ModelMenu
-              models={h.models}
-              activeId={h.model?.model_id ?? h.activeModelId}
-              offline={h.modelsError !== null}
-              effort={h.effort}
-              keepThinking={h.model?.supports_preserve_thinking ? h.keepThinking : null}
-              onSelectModel={h.selectModel}
-              onSelectEffort={(level) => void h.setEffort(level)}
-              onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
-              onManageModels={() => openSettings("servers")}
+      {modelsPage ? (
+        <main className="main">
+          <ErrorBoundary key={modelsPage} title="The Models screen">
+            <ModelsScreen
+              h={h}
+              page={modelsPage}
+              overview={overview}
+              onEngineChanged={askEngine}
+              onUse={(id) => {
+                setModelsPage(null);
+                void h.useBuiltIn(id);
+              }}
             />
-          }
-          webEnabled={h.web}
-          terminalMode={h.terminalMode}
-          canSeeImages={h.model?.supports_vision ?? null}
-          draft={draft}
-          onFindFiles={h.findFiles}
-          onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
-          onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
-          onSend={(text, opts) => void h.send(text, opts)}
-          onStop={() => void h.stop()}
-          onSlash={runCommand}
-        />
-      </main>
+          </ErrorBoundary>
+        </main>
+      ) : (
+          <main className="main">
+            <header className="topbar">
+              {!sidebarOpen && (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  aria-label="Show the sidebar"
+                  title="Show the sidebar"
+                  onClick={() => setSidebarOpen(true)}
+                >
+                  <PanelLeft size={16} />
+                </button>
+              )}
+              <h1 title={title}>{title}</h1>
+              {mode === "code" && (
+                <span className="chip static" title={h.project}>
+                  <Folder size={13} />
+                  {workspaceDisplayName(h.project)}
+                </span>
+              )}
+              <span className="grow" />
+              {mode === "code" && changedFiles > 0 && (
+                <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
+                  <FilePen size={15} />
+                  {changedFiles === 1 ? "1 changed file" : `${changedFiles} changed files`}
+                </button>
+              )}
+              {use.used > 0 && (
+                <button
+                  type="button"
+                  className="btn plain"
+                  title={`${use.used.toLocaleString()} of ${use.limit.toLocaleString()} tokens`}
+                  onClick={() => setPanel("context")}
+                >
+                  <Gauge size={15} />
+                  {use.percent}% of context
+                </button>
+              )}
+              {timeline.length > 0 && (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  aria-label="Save this conversation"
+                  title="Save this conversation as Markdown"
+                  onClick={exportChat}
+                >
+                  <Download size={16} />
+                </button>
+              )}
+              <button
+                type="button"
+                className="ghost-btn"
+                aria-label="Details"
+                aria-pressed={panel !== null}
+                title={panel ? "Hide details" : "Show details"}
+                onClick={() => setPanel((open) => (open ? null : "context"))}
+              >
+                <PanelRight size={16} />
+              </button>
+            </header>
 
-      {panel && (
+            {h.banner && (
+              <div className="banner" role="alert">
+                <span>{h.banner}</span>
+                <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
+                  <X size={15} />
+                </button>
+              </div>
+            )}
+
+            <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation">
+              <Conversation
+                timeline={timeline}
+                live={live}
+                project={h.project}
+                canRewrite={mode === "chat"}
+                actions={conversationActions}
+                empty={
+                  <Welcome
+                    mode={mode}
+                    project={h.project}
+                    noModels={h.modelsError !== null}
+                    onIdea={(text) => setDraft({ id: Date.now(), text })}
+                    onOpenProject={() => void openProject()}
+                    onSetUp={() => openSettings("servers")}
+                  />
+                }
+              />
+            </ErrorBoundary>
+
+            <Composer
+              mode={mode}
+              busy={live !== null}
+              placeholder={
+                mode === "code"
+                  ? "Describe a task, or type / for commands and @ for files"
+                  : `Message ${h.model?.display_name ?? (h.activeModelId ? modelName(h.activeModelId) : "your model")}`
+              }
+              modelMenu={
+                <ModelMenu
+                  models={h.models}
+                  activeId={h.model?.model_id ?? h.activeModelId}
+                  offline={h.modelsError !== null}
+                  effort={h.effort}
+                  keepThinking={h.model?.supports_preserve_thinking ? h.keepThinking : null}
+                  onSelectModel={h.selectModel}
+                  onSelectEffort={(level) => void h.setEffort(level)}
+                  onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
+                  onManageModels={() => setModelsPage("all")}
+                />
+              }
+              webEnabled={h.web}
+              terminalMode={h.terminalMode}
+              canSeeImages={h.model?.supports_vision ?? null}
+              draft={draft}
+              onFindFiles={h.findFiles}
+              onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
+              onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
+              onSend={(text, opts) => void h.send(text, opts)}
+              onStop={() => void h.stop()}
+              onSlash={runCommand}
+            />
+          </main>
+      )}
+
+      {panel && !modelsPage && (
         <DetailsPanel h={h} tab={panel} onSelectTab={setPanel} onClose={() => setPanel(null)} />
       )}
 

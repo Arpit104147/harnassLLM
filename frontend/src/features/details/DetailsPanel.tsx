@@ -4,6 +4,7 @@ import type { RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
+import { formatDuration, formatSpeed } from "../../utils/describe";
 import { contextUse } from "../../utils/models";
 import { Markdown } from "../conversation/Markdown";
 import { ProjectMap } from "./ProjectMap";
@@ -37,8 +38,11 @@ function ContextTab({ h }: { h: Harness }) {
   const { telemetry: t, activeSession: session } = h;
   const use = contextUse(t);
   const busy = h.live !== null;
-  const speed = (value: number | null | undefined) =>
-    value ? `${value.toFixed(1)} tokens per second` : "Not measured yet";
+  const timing = t?.timing;
+  const speed = (tokens?: number, ms?: number | null) => {
+    const value = formatSpeed(tokens ?? 0, ms);
+    return value ? `${value} tokens per second` : "Not measured yet";
+  };
   return (
     <>
       <div>
@@ -62,10 +66,10 @@ function ContextTab({ h }: { h: Harness }) {
             ? `${t.engine_context_length.toLocaleString()} tokens`
             : "Not reported"}
         </Fact>
-        <Fact label="Reading">{speed(t?.prefill_tok_s)}</Fact>
-        <Fact label="Writing">{speed(t?.gen_tok_s)}</Fact>
+        <Fact label="Reading">{speed(timing?.read_tokens, timing?.read_ms)}</Fact>
+        <Fact label="Writing">{speed(timing?.written_tokens, timing?.write_ms)}</Fact>
         <Fact label="First word after">
-          {t?.ttft_ms ? `${(t.ttft_ms / 1000).toFixed(1)} s` : "Not measured yet"}
+          {timing?.first_token_ms != null ? formatDuration(timing.first_token_ms) : "Not measured yet"}
         </Fact>
         <Fact label="Earlier messages">{CACHE_WORDS[t?.kv_cache_status ?? "Cold"]}</Fact>
       </dl>

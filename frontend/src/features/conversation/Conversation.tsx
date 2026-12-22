@@ -10,6 +10,7 @@ import {
   answerText,
 } from "../../state/timeline";
 import { AttachmentList } from "../composer/AttachmentList";
+import { AnswerStats } from "./AnswerStats";
 import { CopyButton, Markdown } from "./Markdown";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
@@ -156,7 +157,7 @@ const Answer = memo(function Answer({
           )}
         </div>
       )}
-      {!live && (text || onRetry) && (
+      {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
           {text && <CopyButton text={text} label="Copy answer" />}
           {onRetry && (
@@ -170,12 +171,7 @@ const Answer = memo(function Answer({
               <RefreshCw size={14} />
             </button>
           )}
-          {entry.stats && entry.stats.tokens > 0 && (
-            <span className="muted answer-stats">
-              {entry.stats.tokens.toLocaleString()} tokens
-              {entry.stats.perSecond ? ` · ${entry.stats.perSecond.toFixed(1)} per second` : ""}
-            </span>
-          )}
+          {entry.timing && entry.timing.written_tokens > 0 && <AnswerStats timing={entry.timing} />}
         </div>
       )}
     </div>

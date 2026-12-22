@@ -4,6 +4,7 @@ import type { LoadedModelInfo, PermissionPrompt, SessionInfo } from "../api/clie
 import { Composer } from "../features/composer/Composer";
 import { ModelMenu, shortlist } from "../features/composer/ModelMenu";
 import { fitInside } from "../features/composer/prepareFile";
+import { AnswerStats } from "../features/conversation/AnswerStats";
 import { Conversation } from "../features/conversation/Conversation";
 import { PermissionCard } from "../features/conversation/PermissionCard";
 import { TurnStatus } from "../features/conversation/TurnStatus";
@@ -172,6 +173,46 @@ describe("message box", () => {
   });
 });
 
+describe("speed under an answer", () => {
+  const timing = {
+    read_tokens: 1830,
+    read_ms: 8600,
+    first_token_ms: 8700,
+    written_tokens: 184,
+    write_ms: 29700,
+    guessed_tokens: 0,
+    estimated: false,
+  };
+
+  it("shows speed, length, first token, prompt and total time", () => {
+    render(<AnswerStats timing={timing} />);
+    const facts = [...screen.getByLabelText("Speed of this answer").children].map((c) => c.textContent);
+    expect(facts).toEqual([
+      "6.2 tok/s",
+      "184 tokens",
+      "8.7 s to first token",
+      "prompt 1,830 tokens at 213 tok/s",
+      "38.4 s total",
+    ]);
+  });
+
+  it("tells how much App Engram helped", () => {
+    render(<AnswerStats timing={{ ...timing, guessed_tokens: 92 }} />);
+    expect(screen.getByText("6.2 tok/s")).toHaveAttribute("title", expect.stringContaining("92 of 184 tokens"));
+  });
+
+  it("marks a reading speed the app worked out itself, and leaves out what is unknown", () => {
+    const { rerender } = render(<AnswerStats timing={{ ...timing, estimated: true }} />);
+    expect(screen.getByText("prompt 1,830 tokens at ~213 tok/s")).toBeInTheDocument();
+    rerender(
+      <AnswerStats
+        timing={{ ...timing, read_ms: null, first_token_ms: null, write_ms: null }}
+      />,
+    );
+    expect(screen.getByLabelText("Speed of this answer")).toHaveTextContent(/^184 tokens$/);
+  });
+});
+
 describe("approvals", () => {
   const prompt: PermissionPrompt = {
     request_id: "r",
@@ -238,6 +279,15 @@ describe("progress while the model reads", () => {
     const stageStartedAt = performance.now() - 5000;
     render(<TurnStatus turn={turn({ stageStartedAt, expectedSeconds: 20 })} />);
     expect(screen.getByRole("status")).toHaveTextContent("25% · about 15 s left");
+  });
+
+  it("shows a model being loaded first", () => {
+    const loading = (fraction: number | null) =>
+      turn({ stage: "loading", loading: { model: "Qwen AgentWorld 35B", fraction } });
+    const { rerender } = render(<TurnStatus turn={loading(null)} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Loading Qwen AgentWorld 35B$/);
+    rerender(<TurnStatus turn={loading(0.45)} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Loading Qwen AgentWorld 35B45%");
   });
 
   it("shows a moving bar when nothing is known yet", () => {
@@ -353,7 +403,9 @@ describe("sidebar", () => {
   const setup = (over: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
     const props = {
       mode: "code" as const,
-      onChangeMode: vi.fn(),
+      screen: "code" as const,
+      onChangeScreen: vi.fn(),
+      modelsNav: null,
       sessions: [
         session("1", "Fix login"),
         session("2", "Dark mode", { workspace_root: "/w/site" }),
@@ -392,7 +444,7 @@ describe("sidebar", () => {
   });
 
   it("groups chats by day and also finds words inside them", async () => {
-    setup({ mode: "chat" });
+    setup({ mode: "chat", screen: "chat" });
     expect(within(screen.getByRole("region", { name: "Today" })).getByText("Trip ideas")).toBeInTheDocument();
     expect(screen.queryByText("Fix login")).toBeNull();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "eggs" } });
@@ -419,6 +471,8 @@ describe("settings", () => {
         lmstudio_url: "http://localhost:1234",
         unsloth_url: "http://127.0.0.1:8888",
         unsloth_api_key_preview: "sk-…9f",
+        custom_url: "http://127.0.0.1:8080",
+        custom_api_key_preview: "none",
         soft_token_cap: 10000,
         rollover_floor_tokens: 2800,
         max_output_tokens: 3072,

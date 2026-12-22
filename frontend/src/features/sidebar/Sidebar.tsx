@@ -1,6 +1,7 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
+  Boxes,
   ChevronDown,
   ChevronRight,
   Code2,
@@ -21,14 +22,20 @@ import { dayGroup } from "../../utils/describe";
 import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "../../utils/workspace";
 import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
 
-const MODES: [AppMode, string, typeof Code2][] = [
+export type Screen = AppMode | "models";
+
+const SCREENS: [Screen, string, typeof Code2][] = [
   ["chat", "Chat", MessageCircle],
   ["code", "Code", Code2],
+  ["models", "Models", Boxes],
 ];
 
 export interface SidebarProps {
   mode: AppMode;
-  onChangeMode: (mode: AppMode) => void;
+  screen: Screen;
+  onChangeScreen: (screen: Screen) => void;
+  /** Takes the place of the conversations on the Models screen */
+  modelsNav: ReactNode;
   sessions: SessionInfo[];
   activeSessionId: string | null;
   liveStatus: Record<string, LiveStatus>;
@@ -225,54 +232,60 @@ export function Sidebar(props: SidebarProps) {
         </button>
       </div>
       <div className="mode-switch" role="tablist" aria-label="Mode">
-        {MODES.map(([value, label, Icon]) => (
+        {SCREENS.map(([value, label, Icon]) => (
           <button
             key={value}
             type="button"
             role="tab"
-            aria-selected={mode === value}
-            onClick={() => props.onChangeMode(value)}
+            aria-selected={props.screen === value}
+            onClick={() => props.onChangeScreen(value)}
           >
             <Icon size={15} />
             {label}
           </button>
         ))}
       </div>
-      <button type="button" className="btn new-button" onClick={() => props.onNew()}>
-        <Plus size={15} />
-        {mode === "chat" ? "New chat" : "New session"}
-      </button>
-      <label className="search-box">
-        <Search size={14} />
-        <input
-          type="search"
-          placeholder={mode === "chat" ? "Search chats" : "Search sessions"}
-          aria-label={mode === "chat" ? "Search chats" : "Search sessions"}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {query && (
-          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
-            <X size={13} />
+      {props.screen === "models" ? (
+        props.modelsNav
+      ) : (
+        <>
+          <button type="button" className="btn new-button" onClick={() => props.onNew()}>
+            <Plus size={15} />
+            {mode === "chat" ? "New chat" : "New session"}
           </button>
-        )}
-      </label>
-      <nav className="session-list" aria-label={mode === "chat" ? "Chats" : "Projects"}>
-        {mode === "chat" ? (
-          <ChatList chats={mine} query={trimmed} hits={hits} row={row} />
-        ) : (
-          <ProjectList
-            projects={props.projects}
-            project={props.project}
-            sessions={mine}
-            query={trimmed}
-            row={row}
-            onNew={(path) => props.onNew(path)}
-            onOpenProject={props.onOpenProject}
-            onDeleteProject={props.onDeleteProject}
-          />
-        )}
-      </nav>
+          <label className="search-box">
+            <Search size={14} />
+            <input
+              type="search"
+              placeholder={mode === "chat" ? "Search chats" : "Search sessions"}
+              aria-label={mode === "chat" ? "Search chats" : "Search sessions"}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            {query && (
+              <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+                <X size={13} />
+              </button>
+            )}
+          </label>
+          <nav className="session-list" aria-label={mode === "chat" ? "Chats" : "Projects"}>
+            {mode === "chat" ? (
+              <ChatList chats={mine} query={trimmed} hits={hits} row={row} />
+            ) : (
+              <ProjectList
+                projects={props.projects}
+                project={props.project}
+                sessions={mine}
+                query={trimmed}
+                row={row}
+                onNew={(path) => props.onNew(path)}
+                onOpenProject={props.onOpenProject}
+                onDeleteProject={props.onDeleteProject}
+              />
+            )}
+          </nav>
+        </>
+      )}
       {props.engineCard}
       <div className="sidebar-foot">
         <button type="button" className="btn plain" onClick={props.onOpenSkills}>

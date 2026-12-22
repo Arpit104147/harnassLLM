@@ -24,9 +24,10 @@ const SECTIONS: [SettingsSection, string][] = [
 ];
 
 const PROVIDERS: [ProviderType, string][] = [
+  ["llamacpp", "Built-in engine (llama.cpp)"],
   ["lmstudio", "LM Studio"],
   ["unsloth", "Unsloth Studio"],
-  ["openai_compat", "Other local server"],
+  ["openai_compat", "Your own server"],
 ];
 
 const ACTION_WORDS: Record<string, string> = {
@@ -44,6 +45,8 @@ function editable(s: RuntimeSettingsResponse) {
     lmstudio_url: s.lmstudio_url,
     unsloth_url: s.unsloth_url,
     unsloth_api_key: "",
+    custom_url: s.custom_url,
+    custom_api_key: "",
     soft_token_cap: s.soft_token_cap,
     rollover_floor_tokens: s.rollover_floor_tokens,
     max_output_tokens: s.max_output_tokens,
@@ -94,7 +97,7 @@ export function SettingsDialog({
     try {
       if (promptsChanged) await h.savePrompts(prompts);
       if (settingsChanged) await h.saveSettings(changed);
-      const next = { ...draft, unsloth_api_key: "" };
+      const next = { ...draft, unsloth_api_key: "", custom_api_key: "" };
       setSaved(next);
       setDraft(next);
       setStatus({ ok: true, text: "Saved" });
@@ -115,6 +118,7 @@ export function SettingsDialog({
     />
   );
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
+  const hasCustomKey = !["", "none"].includes(h.settings?.custom_api_key_preview ?? "");
 
   const pages: Record<SettingsSection, ReactNode> = {
     general: (
@@ -198,6 +202,30 @@ export function SettingsDialog({
             placeholder={hasKey ? "Paste a new key to replace it" : "sk-unsloth-…"}
             value={draft.unsloth_api_key}
             onChange={(e) => set({ unsloth_api_key: e.target.value })}
+          />
+        </Field>
+        <Field
+          label="Your own server"
+          hint="Any address that speaks OpenAI's language: your own llama-server, vLLM, Ollama and others."
+        >
+          <input
+            type="url"
+            className="input-line mono"
+            value={draft.custom_url}
+            onChange={(e) => set({ custom_url: e.target.value })}
+          />
+        </Field>
+        <Field
+          label="Key for your own server"
+          hint={hasCustomKey ? `Saved key: ${h.settings?.custom_api_key_preview}` : "Leave empty if it needs none."}
+        >
+          <input
+            type="password"
+            autoComplete="off"
+            className="input-line mono"
+            placeholder={hasCustomKey ? "Paste a new key to replace it" : ""}
+            value={draft.custom_api_key}
+            onChange={(e) => set({ custom_api_key: e.target.value })}
           />
         </Field>
         <div className="field">

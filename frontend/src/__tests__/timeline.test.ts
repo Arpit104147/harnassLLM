@@ -63,6 +63,33 @@ describe("saved messages", () => {
   });
 });
 
+it("adds up the times of all steps, and keeps the first step's first token", () => {
+  const timing = (read: number, wrote: number) => ({
+    read_tokens: read,
+    read_ms: read * 10,
+    first_token_ms: read * 11,
+    written_tokens: wrote,
+    write_ms: wrote * 100,
+    guessed_tokens: 2,
+    estimated: false,
+  });
+  const [, answer] = buildTimeline([
+    row(1, { content: "go" }),
+    row(2, { role: "assistant", tool_calls: [read("a", "x.py")], timing: timing(100, 5) } as never),
+    row(3, { role: "tool", tool_call_id: "a", content: "ok" }),
+    row(4, { role: "assistant", content: "done", timing: timing(20, 10) } as never),
+  ]) as AssistantEntry[];
+  expect(answer.timing).toEqual({
+    read_tokens: 120,
+    read_ms: 1200,
+    first_token_ms: 1100,
+    written_tokens: 15,
+    write_ms: 1500,
+    guessed_tokens: 4,
+    estimated: false,
+  });
+});
+
 describe("answers in progress", () => {
   const start: LiveTurn = {
     controller: new AbortController(),
@@ -104,6 +131,16 @@ describe("answers in progress", () => {
       { kind: "tools", items: [{ result: { ok: true } }] },
       { kind: "text", text: "Done." },
     ]);
+  });
+
+  it("loads the model first, then starts to read", () => {
+    const loading = play([{ type: "model_loading", data: { model: "Tiny", fraction: 0.5 } }]);
+    expect([loading.stage, loading.loading?.fraction]).toEqual(["loading", 0.5]);
+    const reading = play([
+      { type: "model_loading", data: { model: "Tiny", fraction: 1 } },
+      { type: "prompt_progress", data: { fraction: 0.2, seconds_left: 4 } },
+    ]);
+    expect([reading.stage, reading.progress?.secondsLeft]).toEqual(["reading", 4]);
   });
 
   it("moves text that was really thinking out of the answer", () => {

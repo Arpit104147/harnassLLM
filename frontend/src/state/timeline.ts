@@ -1,4 +1,5 @@
 import type {
+  AnswerTiming,
   Attachment,
   LoadedModelInfo,
   SessionInfo,
@@ -37,7 +38,8 @@ export interface AssistantEntry {
   notices: string[];
   error?: string;
   cutOff?: boolean;
-  stats?: { tokens: number; perSecond: number | null };
+  /** Reading and writing, summed up over all steps of the answer */
+  timing?: AnswerTiming;
   archived?: boolean;
 }
 
@@ -95,6 +97,25 @@ export function removeTrailingText(parts: TurnPart[], text: string): TurnPart[] 
       ? ""
       : last.text;
   return rest.trim() ? [...parts.slice(0, -1), { ...last, text: rest }] : parts.slice(0, -1);
+}
+
+/** Add the timing of one more step. The first token of the answer is the first step's. */
+export function addTiming(
+  before: AnswerTiming | undefined,
+  step: AnswerTiming | null | undefined,
+): AnswerTiming | undefined {
+  if (!before || !step) return before ?? step ?? undefined;
+  const sum = (a?: number | null, b?: number | null) =>
+    a == null && b == null ? null : (a ?? 0) + (b ?? 0);
+  return {
+    read_tokens: before.read_tokens + step.read_tokens,
+    read_ms: sum(before.read_ms, step.read_ms),
+    first_token_ms: before.first_token_ms,
+    written_tokens: before.written_tokens + step.written_tokens,
+    write_ms: sum(before.write_ms, step.write_ms),
+    guessed_tokens: before.guessed_tokens + step.guessed_tokens,
+    estimated: before.estimated || step.estimated,
+  };
 }
 
 export function answerText(entry: AssistantEntry): string {
@@ -185,6 +206,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       answer.notices.push("Stopped");
       if (text.trim() === "[Aborted by user]") text = "";
     }
+    answer.timing = addTiming(answer.timing, msg.timing);
     answer.cutOff = msg.name === "cut_off";
     answer.parts = appendText(answer.parts, "thinking", msg.thinking ?? "");
     answer.parts = appendText(answer.parts, "text", text);
@@ -209,9 +231,6 @@ export function restingTelemetry(
     provider: sess.provider,
     active_model_id: sess.active_model_id,
     dialect: model?.dialect ?? "generic_openai",
-    ttft_ms: null,
-    prefill_tok_s: null,
-    gen_tok_s: null,
     prompt_tokens: sess.last_prompt_tokens || 0,
     completion_tokens: 0,
     hot_tokens_estimate: sess.last_prompt_tokens || 0,

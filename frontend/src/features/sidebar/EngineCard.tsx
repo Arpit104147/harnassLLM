@@ -1,48 +1,134 @@
+import { CircleStop } from "lucide-react";
+import type { EngineOverview } from "../../api/client";
 import type { Harness } from "../../state/useHarness";
 import { modelName } from "../../utils/describe";
 import { formatContext } from "../../utils/models";
 
-/** The model in use and whether it is ready, at the bottom of the sidebar. */
-export function EngineCard({ h, onSetUp }: { h: Harness; onSetUp: () => void }) {
+interface CardState {
+  dot: "running" | "approval" | "off";
+  title: string;
+  text: string;
+  /** Longer explanation, shown while pointing at the text */
+  detail?: string;
+  action?: { label: string; run: () => void; quiet?: boolean };
+}
+
+/** The built-in engine: what it does right now, with the button that fits. */
+function builtIn(h: Harness, overview: EngineOverview, run: (work: Promise<unknown> | undefined) => void): CardState {
+  const { status } = overview;
+  const unload = { label: "Unload", quiet: true, run: () => run(h.client?.unloadEngine()) };
+  const title = status.model_name || "";
+  switch (status.state) {
+    case "loading":
+      return {
+        dot: "approval",
+        title,
+        text: status.progress ? `Loading ${Math.round(status.progress * 100)}%` : "Loading",
+        action: { ...unload, label: "Cancel" },
+      };
+    case "ready":
+      return {
+        dot: "running",
+        title,
+        text: status.context_length ? `Loaded · ${formatContext(status.context_length)} context` : "Loaded",
+        action: unload,
+      };
+    case "sleeping":
+      return { dot: "off", title, text: "Asleep until the next message", action: unload };
+    case "failed":
+      return { dot: "off", title, text: status.error ?? "", detail: status.error };
+    default:
+      return { dot: "off", title: h.model?.display_name ?? "No model loaded", text: "Loads with your first message" };
+  }
+}
+
+/** Another program runs the models, so the app only knows what it reports. */
+function external(h: Harness, onSetUp: () => void): CardState {
   const { model, activeModelId, loadingModelId } = h;
   if (h.modelsError || (!model && h.models.length === 0)) {
-    return (
-      <div className="engine-card">
-        <span className="live-dot off" />
-        <div className="engine-text">
-          <strong>No model server</strong>
-          <span className="muted">Start LM Studio, or choose another</span>
-        </div>
-        <button type="button" className="btn" onClick={onSetUp}>
-          Set up
-        </button>
-      </div>
-    );
+    return {
+      dot: "off",
+      title: "No model server",
+      text: "Start it, or choose another",
+      detail: h.modelsError ?? undefined,
+      action: { label: "Set up", run: onSetUp },
+    };
   }
   const loading = loadingModelId !== null;
   const facts = [
     model?.context_length && `${formatContext(model.context_length)} context`,
     model?.approx_ram_gb && `${model.approx_ram_gb} GB`,
   ].filter(Boolean);
+  return {
+    dot: loading ? "approval" : model?.is_loaded ? "running" : "off",
+    title: model?.display_name ?? (modelName(activeModelId) || "Choose a model"),
+    text: loading
+      ? "Loading, this can take a minute"
+      : model?.is_loaded
+        ? facts.join(" · ") || "Loaded"
+        : "Not loaded",
+    action:
+      model && !model.is_loaded && !loading && h.provider === "lmstudio"
+        ? { label: "Load", run: () => void h.loadModel(model.model_id) }
+        : undefined,
+  };
+}
+
+/** The model in use and how busy the computer is, at the bottom of the sidebar. */
+export function EngineCard({
+  h,
+  overview,
+  showBuiltIn,
+  onSetUp,
+  onEngineChanged,
+}: {
+  h: Harness;
+  overview: EngineOverview | null;
+  /** The Models screen is about the built-in engine, whatever the chat uses */
+  showBuiltIn: boolean;
+  onSetUp: () => void;
+  onEngineChanged: () => void;
+}) {
+  const run = (work: Promise<unknown> | undefined) =>
+    void work?.catch((err) => h.setBanner(String(err?.message ?? err))).finally(onEngineChanged);
+  const card =
+    overview && (showBuiltIn || h.provider === "llamacpp") ? builtIn(h, overview, run) : external(h, onSetUp);
+  const system = overview?.system;
   return (
-    <div className="engine-card">
-      <span className={`live-dot ${loading ? "approval" : model?.is_loaded ? "running" : "off"}`} />
-      <div className="engine-text">
-        <strong title={activeModelId}>{modelName(activeModelId) || "Choose a model"}</strong>
-        <span className="muted">
-          {loading ? "Loading, this can take a minute" : model?.is_loaded ? facts.join(" · ") || "Loaded" : "Not loaded"}
-        </span>
+    <>
+      <div className="engine-card">
+        <span className={`live-dot ${card.dot}`} />
+        <div className="engine-text">
+          <strong title={card.title}>{card.title}</strong>
+          <span className="muted" title={card.detail}>
+            {card.text}
+          </span>
+        </div>
+        {card.action &&
+          (card.action.quiet && card.action.label === "Unload" ? (
+            <button
+              type="button"
+              className="ghost-btn"
+              aria-label="Unload the model"
+              title="Unload the model and free its memory"
+              onClick={card.action.run}
+            >
+              <CircleStop size={16} />
+            </button>
+          ) : (
+            <button type="button" className="btn small" onClick={card.action.run}>
+              {card.action.label}
+            </button>
+          ))}
       </div>
-      {model && !model.is_loaded && h.provider === "lmstudio" && (
-        <button
-          type="button"
-          className="btn"
-          disabled={loading}
-          onClick={() => void h.loadModel(model.model_id)}
-        >
-          Load
-        </button>
+      {system && system.memory_total > 0 && (
+        <div className="system-use" title="Memory and processor of the whole computer">
+          <span>
+            RAM {(system.memory_used / 1e9).toFixed(1)} of {(system.memory_total / 1e9).toFixed(0)} GB
+          </span>
+          <span>CPU {Math.round(system.cpu_percent)}%</span>
+        </div>
       )}
-    </div>
+    </>
   );
 }

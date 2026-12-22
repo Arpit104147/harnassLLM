@@ -137,7 +137,12 @@ export function ModelMenu({
     onSelectModel(id);
     close();
   };
-  const label = activeId ? modelName(activeId) : offline ? "No model server" : "Choose a model";
+  const active = models.find((m) => m.model_id === activeId);
+  const label = activeId
+    ? (active?.display_name ?? modelName(activeId))
+    : offline
+      ? "No model server"
+      : "Choose a model";
 
   return (
     <div className="model-menu" ref={rootRef} onKeyDown={onKeyDown}>
@@ -164,7 +169,7 @@ export function ModelMenu({
               hint={<span className="menu-hint">{idx + 1}</span>}
               onChoose={() => choose(m.model_id)}
             >
-              {modelName(m.model_id)}
+              {m.display_name ?? modelName(m.model_id)}
               {m.is_loaded && <span className="live-dot" role="img" aria-label="Loaded" title="Loaded" />}
             </Choice>
           ))}
@@ -263,7 +268,7 @@ export function ModelMenu({
                   checked={m.model_id === activeId}
                   onChoose={() => choose(m.model_id)}
                 >
-                  {modelName(m.model_id)}
+                  {m.display_name ?? modelName(m.model_id)}
                 </Choice>
               ))}
             </div>

@@ -119,6 +119,7 @@ export function useHarness() {
   const loading = useRef<Promise<void> | null>(null);
   const modelPicked = useRef(false);
   const lastOpen = useRef<Record<AppMode, string | null>>({ chat: null, code: null });
+  const newConversationRef = useRef<() => void>(() => {});
 
   /** Current values for actions, so they can stay the same function between renders */
   const now = useRef({
@@ -236,6 +237,18 @@ export function useHarness() {
     [refreshModels, updateSession],
   );
 
+  /** Start a new chat with a model of the built-in engine. */
+  const useBuiltIn = useCallback(
+    async (id: string) => {
+      newConversationRef.current();
+      setMode("chat");
+      save("mode", "chat");
+      await changeProvider("llamacpp");
+      selectModel(id);
+    },
+    [changeProvider, selectModel],
+  );
+
   const loadModel = useCallback(
     async (id: string) => {
       const { client: api, provider: source } = now.current;
@@ -292,6 +305,8 @@ export function useHarness() {
     },
     [clearView],
   );
+
+  newConversationRef.current = newConversation;
 
   const openSession = useCallback(
     async (session: SessionInfo) => {
@@ -901,7 +916,8 @@ export function useHarness() {
     telemetry, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, deleteSession, openProject, deleteProject,
     send, stop, resend, resolvePermission, undoEdit, archive,
-    updateSession, selectModel, setEffort, changeProvider, loadModel,
+    updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
+    useBuiltIn,
     refreshInspector, runInTerminal, saveSettings, savePrompts, saveSkill, revokeRule,
     searchChats, findFiles, loadAttachment,
   };

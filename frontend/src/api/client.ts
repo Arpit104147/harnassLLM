@@ -2,10 +2,27 @@ import type { components } from "./schema";
 
 export type Schema = components["schemas"];
 export type SessionInfo = Schema["SessionInfo"];
+export type AnswerTiming = Schema["AnswerTiming"];
 export type Attachment = Schema["Attachment"];
 export type ChatSearchHit = Schema["ChatSearchHit"];
 export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type PreflightReport = Schema["PreflightReport"];
+/** The server sends every field, though its description marks those with a standard as optional. */
+type Complete<T> = T extends (infer U)[]
+  ? Complete<U>[]
+  : T extends object
+    ? { [K in keyof T]-?: Complete<T[K]> }
+    : T;
+export type LibraryItem = Complete<Schema["LibraryItem"]>;
+export type LibraryResponse = Complete<Schema["LibraryResponse"]>;
+export type LoadSettings = Complete<Schema["LoadSettings"]>;
+export type ModelSettings = Complete<Schema["ModelSettings"]>;
+export type ModelSettingsResponse = Complete<Schema["ModelSettingsResponse"]>;
+export type ArgumentOverride = Complete<Schema["ArgumentOverride"]>;
+export type EngineOverview = Complete<Schema["EngineOverview"]>;
+export type EngineStatus = Complete<Schema["EngineStatus"]>;
+export type EnginesResponse = Schema["EnginesResponse"];
+export type MemoryEstimate = Schema["MemoryEstimate"];
 export type RolloverOutcome = Schema["RolloverOutcome"];
 export type SnapshotEntry = Schema["SnapshotEntry"];
 export type SkillDocument = Schema["SkillDocument"];
@@ -44,9 +61,8 @@ export interface TelemetryEventData {
   provider: ProviderType;
   active_model_id: string;
   dialect: string;
-  ttft_ms: number | null;
-  prefill_tok_s: number | null;
-  gen_tok_s: number | null;
+  /** Missing until the chat was answered since it was opened */
+  timing?: AnswerTiming;
   prompt_tokens: number;
   completion_tokens: number;
   thinking_tokens?: number;
@@ -152,6 +168,7 @@ export type SseEvent =
         user_message_id?: number;
       };
     }
+  | { type: "model_loading"; data: { model: string; fraction: number | null } }
   | { type: "prompt_progress"; data: { fraction: number; seconds_left: number | null } }
   | { type: "thinking_delta"; data: { delta: string } }
   | { type: "content_delta"; data: { delta: string } }
@@ -278,6 +295,75 @@ export class HarnassClient {
 
   async searchChats(query: string): Promise<ChatSearchHit[]> {
     return this.req<ChatSearchHit[]>(`/search?${new URLSearchParams({ q: query })}`);
+  }
+
+  // ---------------------------------------------------------------- built-in engine
+
+  engineOverview() {
+    return this.req<EngineOverview>("/engine");
+  }
+
+  loadIntoEngine(modelId: string) {
+    return this.send<EngineStatus>("POST", "/engine/load", { model_id: modelId });
+  }
+
+  unloadEngine() {
+    return this.req<EngineStatus>("/engine/unload", { method: "POST" });
+  }
+
+  /** Look for the fastest settings of a model. Progress is in the engine overview */
+  startTuning(modelId: string) {
+    return this.send<unknown>("POST", "/engine/tune", { model_id: modelId });
+  }
+
+  stopTuning() {
+    return this.req<unknown>("/engine/tune", { method: "DELETE" });
+  }
+
+  listEngines() {
+    return this.req<EnginesResponse>("/engine/engines");
+  }
+
+  downloadEngine() {
+    return this.req<EngineOverview["download"]>("/engine/download", { method: "POST" });
+  }
+
+  library(refresh = false) {
+    return this.req<LibraryResponse>(`/library${refresh ? "?refresh=true" : ""}`);
+  }
+
+  private forModel(path: string, modelId: string): string {
+    return `${path}?${new URLSearchParams({ model_id: modelId })}`;
+  }
+
+  modelSettings(modelId: string) {
+    return this.req<ModelSettingsResponse>(this.forModel("/library/settings", modelId));
+  }
+
+  saveModelSettings(modelId: string, body: ModelSettings) {
+    return this.send<ModelSettingsResponse>("PUT", this.forModel("/library/settings", modelId), body);
+  }
+
+  /** What settings would do, without saving them */
+  previewModelSettings(modelId: string, body: ModelSettings) {
+    return this.send<ModelSettingsResponse>("POST", this.forModel("/library/preview", modelId), body);
+  }
+
+  estimateMemory(modelId: string, body: LoadSettings) {
+    return this.send<MemoryEstimate>("POST", this.forModel("/library/estimate", modelId), body);
+  }
+
+  async chatTemplate(modelId: string): Promise<string> {
+    const found = await this.req<Schema["TemplateResponse"]>(this.forModel("/library/template", modelId));
+    return found.template;
+  }
+
+  readArguments(modelId: string, text: string) {
+    return this.send<ArgumentOverride[]>("POST", "/engine/arguments", { model_id: modelId, text });
+  }
+
+  private send<T>(method: string, path: string, body: unknown): Promise<T> {
+    return this.req<T>(path, { method, body: JSON.stringify(body) });
   }
 
   health() {

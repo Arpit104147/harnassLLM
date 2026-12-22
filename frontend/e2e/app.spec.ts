@@ -57,7 +57,7 @@ test("chat shows reading progress, and a question can be edited and retried", as
   await expect(page.getByRole("combobox", { name: "Permissions" })).toHaveCount(0);
 
   await ask(page, "read this slowly please");
-  await expect(page.getByRole("progressbar", { name: "Reading progress" })).toHaveAttribute(
+  await expect(page.getByRole("progressbar", { name: "Reading your message" })).toHaveAttribute(
     "aria-valuenow",
     /^[1-9]\d$/,
   );
@@ -71,7 +71,10 @@ test("chat shows reading progress, and a question can be edited and retried", as
   await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
   await chat.getByRole("button", { name: "Try again" }).click();
   await expect(chat.getByRole("button", { name: "Try again" })).toBeVisible();
+  const speed = chat.getByLabel("Speed of this answer");
+  await expect(speed).toContainText(/tok\/s28 tokens.*to first token.*total/);
   await page.reload();
+  await expect(speed).toContainText(/tok\/s28 tokens.*to first token.*total/);
   await expect(chat.getByRole("heading", { name: "Summary" })).toHaveCount(1);
   await expect(chat.getByText("hello edited question", { exact: true })).toHaveCount(1);
   await expect(chat.getByText("read this slowly please")).toHaveCount(0);
@@ -215,6 +218,42 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+test("a model can be set up, loaded, used in a chat and unloaded", async ({ page }) => {
+  const { box, chat, modelButton } = parts(page);
+  const card = page.locator(".engine-card");
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Text embedding" }).click();
+  await expect(page.getByRole("button", { name: "Word Finder" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tiny Talker 3B" })).toHaveCount(0);
+  await page.getByRole("button", { name: "All models" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B" }).click();
+  await expect(page.getByText("Memory needed")).toBeVisible();
+
+  await page.getByRole("button", { name: /^All \d+ settings/ }).click();
+  await page.getByRole("spinbutton", { name: /^Context length/ }).fill("8192");
+  await page.getByRole("spinbutton", { name: /^Context length/ }).press("Enter");
+  const settings = page.getByRole("region", { name: "llama.cpp arguments" });
+  await expect(settings.getByText("8192")).toBeVisible();
+  await page.getByRole("button", { name: "Load model" }).click();
+  await expect(card).toContainText("Loaded · 8k context");
+  await page.getByRole("button", { name: "Back to the library" }).click();
+  await expect(page.getByRole("img", { name: "Has its own settings" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Use in new chat" }).click();
+  await expect(modelButton).toHaveAccessibleName(/Tiny Talker 3B, Thinking: Off/);
+  await box.fill("hello engine");
+  await box.press("Enter");
+  await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toBeVisible();
+  await expect(chat.getByLabel("Speed of this answer")).toContainText("10.0 tok/s");
+
+  await page.getByRole("button", { name: "Unload the model" }).click();
+  await expect(card).toContainText("Loads with your first message");
+  await box.fill("and once more");
+  await box.press("Enter"); // loads again by itself
+  await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
 });
 
 test("the app notices when a model server starts", async ({ page }) => {
