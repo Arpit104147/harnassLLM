@@ -93,7 +93,7 @@ _ADDS = (
     r"(?:add|allow|attach|detect|disable|enable|expose|extend|handle|hide|implement|include|limit|let|prevent"
     r"|remember|save|store|support|track|validate)"
 )
-_MAKES = r"(?:build|calculate|create|display|draft|export|format|generate|make|play|scaffold|send|show|sort|write)"
+_MAKES = r"(?:build|calculate|create|display|draft|export|format|generate|make|play|scaffold|send|show(?! me\b)|sort|write)"
 _ADDS_RE = re.compile(rf"\b{_ASK} {_ADDS}(?:ing)?\b|^{_ADDS}\b")
 _MAKES_RE = re.compile(
     rf"\b{_ASK} {_MAKES}(?:ing)?\b|\bi (?:need|want) (?:a|an|some) (?:new|quick|simple|small|custom)?\b"
@@ -514,8 +514,9 @@ def rank_skills(
             name: (score + max(part[name][0] - part[NO_SKILL][0] for part in parts), added)
             for name, (score, added) in scores.items()
         }
-    if leave_out is None and stems and (name := learned.whole.get(tuple(stems))):
-        scores[name] = (scores[name][0] + _KNOWN_MESSAGE, scores[name][1])
+    known_as = learned.whole.get(tuple(stems)) if leave_out is None and stems else None
+    if known_as:
+        scores[known_as] = (scores[known_as][0] + _KNOWN_MESSAGE, scores[known_as][1])
     typed = {_stem(w): w for w in reversed(message.words) if w not in _GLUE}
 
     matches = []
@@ -535,6 +536,8 @@ def rank_skills(
             score, added = scores[skill.name]
             helped = sorted((p for p, v in added.items() if v > 0 and p in typed), key=lambda p: -added[p])
             match = Match(skill, score, [typed[p] for p in helped[:3]])
+            if skill.name == known_as and not helped:
+                match.reasons.append("a message like this")
         _add_signals(match, message, now.chat_only)
         if not usable:
             none = max(none, match.score - _NOT_HERE)

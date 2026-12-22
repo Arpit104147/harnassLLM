@@ -153,6 +153,14 @@ list all files that contain the word legacy
 were is the config
 were do we set the colors
 were can i find the routes
+Can you tell me which settings decide how often the sync runs?
+What happens in the code when a user has no address, is that handled anywhere?
+I inherited the shop from a freelancer, which parts belong to the theme and which to the plugin?
+Where does the number in the top right corner come from?
+Can you explain the rules that decide who sees the button?
+this file is generated and very long, where is the part about taxes?
+find the method for the login in this big file
+the bundle has 20000 lines, show me where the price is set
 
 [plan-task]
 words: plan, plan first, make a plan, step by step plan, before you start, before coding, how should we
@@ -254,6 +262,11 @@ How would you design the tables and endpoints for a booking calendar? No code ye
 I want to add multiplayer later. What should I prepare now so it won't be painful?
 pehle plan batao fir code karna
 isko kaise banaye pehle steps batao
+Do we even need a server for this, or is a local file enough? What would you choose?
+I have to finish the prototype by Monday. What can I leave out, and in which order should I work?
+Would you split the game logic from the drawing first, or build the levels first?
+Is it worth switching to microservices with a team of three? Give me your opinion before we decide.
+How would you design the permissions so that we can sell the app to companies later?
 
 [build-feature]
 words: add, implement, build a, create a, create an, new feature, feature, endpoint, support for
@@ -430,6 +443,34 @@ make the retry count configurable
 the output folder should be configurable
 make the limit configurable
 the timeout should be a setting
+Can you show me how to add a second language to the emails we send? The texts should come from a file.
+How do I make the window remember its size and position the next time it opens?
+I'm trying to let people drag the cards into another column, can you help me with that?
+I need the bot to ignore messages from other bots, how do I do that?
+Could you write the function that turns the list of players into teams of equal strength?
+We want guests to be able to cancel a booking up to one day before, please implement that.
+How can I play a short sound when the timer reaches zero?
+I need to store the last search terms and show them under the search field.
+Can you help me write a method that calculates the shipping price from the weight and the country?
+Let's give each user a personal link they can share, and count how often it was opened.
+I want to send the customer a text message as soon as his car is ready.
+How do I prevent people from voting twice in the same poll?
+Can you create an endpoint that takes a photo and returns the text that is on it?
+The teacher should see at one glance who has not handed in the homework, can you build that view?
+I need a way to pause the download and continue it later.
+Could we warn the user when he closes the tab with unsaved changes?
+How would I add a retry button that only appears when the upload did not work?
+Please generate a printable receipt after each sale, with date, items and total.
+I'd like the enemies to get faster with every level, how do I add that?
+Can you make the plugin read its options from the settings of the editor?
+We need roles: admins can edit everything, members only their own posts.
+Can the app work out the shortest route between the stops and draw it?
+I have a form with ten fields and want to save it as a draft every few seconds.
+How do I pass the chosen date from the first screen to the second one?
+please extend the scheduler so that lessons can also take place every second week
+Add a small api for the kiosk, it only needs to read today's menu.
+I need an extra step in the checkout where people can leave a tip.
+Can you help me put the players into a waiting room until everybody is ready?
 
 [new-project]
 words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
@@ -632,6 +673,14 @@ Please use the openai api to write a short title for each ticket.
 The customer wants single sign on with microsoft accounts. Can you wire that up?
 i want to use chart.js for the statistics page, how do i include it and pass my data
 Can the app read events from google calendar and write new ones back?
+Which package would you take for reading excel files in go, and how do I use it?
+Can you log the errors to sentry so that we see them before the customers do?
+I want to pay out the drivers through the bank's api, can you connect that?
+How do I get the weather for the next three days into the dashboard?
+We bought a license for a chart component, please use it for the sales page.
+Can the door sensor send its state to our server over bluetooth?
+How do I use their webhook to find out that a parcel was delivered?
+Is there something ready for drag and drop, or do we have to write it ourselves? Please add it.
 
 [interface]
 words: ui, ux, css, styling, layout, responsive, mobile, small screens, dark mode, looks bad, look nicer
@@ -767,6 +816,14 @@ Just a small thing: the icons should be a bit bigger and have more space between
 button ka color change karo
 ye page mobile pe theek nahi dikh raha
 design thoda accha kar do
+On the tablet the two columns are squeezed together, can we put them below each other?
+Could the current step be highlighted, so that people know where they are?
+The chart needs a legend and readable labels, right now nobody understands it.
+I'd like the menu to slide in from the left instead of just appearing.
+Can you make the table easier to scan, maybe with lighter lines and more space?
+Our logo looks blurry on new screens, what do we need to change?
+The keyboard covers the input field on the phone, how do I keep it visible?
+Buttons and links look the same at the moment, please make them different.
 
 [safe-edit]
 words: refactor, rename, clean up, cleanup, dead code, unused, duplicated, duplicate code, move the
@@ -1221,6 +1278,30 @@ bhai ye bug theek karo
 is bug ko fix kar do yaar
 segfault with large inputs
 it segfaults as soon as the file is bigger than 2 gb
+The service answers with 502 as soon as I send more than one file, what could that be?
+I get "cannot convert undefined or null to object" when the settings are empty. Can you find the place?
+My program stops with an unhandled exception when the usb cable is pulled out.
+The tile map throws an index error at the right edge of the world, can you help me fix it?
+Why do I get "access denied" for my own bucket? The key is correct.
+The scheduler says that the job cannot be pickled. What does it want from me?
+When two filters are active the page dies with a type error.
+I'm stuck, the camera view stays black and the log says permission not granted.
+The import breaks off after 200 rows with a unicode decode error.
+Swift tells me that it unexpectedly found nil, but I set the value before.
+My service worker fails to register and I see a red line in the console.
+The robot stops in the middle of the program and the display shows error 12.
+Can you help me understand why the token is rejected? It says signature invalid.
+As soon as I press start, the emulator closes with a native crash.
+I'm getting duplicate key errors when I run the import a second time.
+The socket gets disconnected with "ping timeout" when the laptop wakes up.
+My lambda runs into the time limit and I only see "task timed out".
+Java complains about a concurrent modification while I delete items in the loop.
+The page of a single product shows a server error, all other pages are fine.
+I can't save the drawing, it tells me the file is used by another process.
+There is an endless redirect between the login and the start page, please help.
+The parser gives up at the second line and says unexpected token.
+Our queue is stuck since the last message has a broken format, how do I get past it?
+The mail is not sent, the log shows that the connection was refused.
 
 [wrong-result]
 words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
@@ -1362,6 +1443,26 @@ data save nahi ho raha
 the search shows all entries instead of only mine
 the list displays old items instead of the new ones
 the filter has no effect, all rows are still there
+The ball bounces off before it touches the wall, how can I correct that?
+My calendar shows the event on Thursday although it is saved for Friday.
+The totals per employee are right, but the sum of the whole department is too low.
+I press the button once and the lamp toggles three times.
+Our recommendations always show the same five films, no matter who is logged in.
+The subtitles come two seconds too late after I cut the intro.
+The temperature is shown as 850 instead of 8.5 degrees.
+Names with an umlaut appear with strange characters in the export.
+The highscore list puts 9 above 100, I think it sorts them as text.
+The map marker is somewhere in the ocean, are latitude and longitude mixed up?
+I delete an entry and it is back as soon as I open the page again.
+Why does the invoice show 0 percent tax for customers from France?
+The computer player makes moves that make no sense, something in the evaluation must be off.
+It counts the header line as a customer, so there is always one too many.
+The camera follows the player but it is always a bit too far to the left.
+Only the first page of the results ends up in the file, the rest is lost.
+The search also finds articles that were deleted long ago.
+The average is wrong when somebody has no grades yet.
+My classifier says 98 percent but on my own photos it is almost always wrong.
+The countdown jumps from 10 to 8 now and never shows 9.
 
 [still-broken]
 words: still not, still broken, still wrong, still the same, still fails, same error, same problem
@@ -1836,6 +1937,20 @@ cmake can't find opencv even though it is installed, what do i have to set
 I upgraded my laptop and now the project doesn't build, it says the java version is wrong.
 npm install nahi ho raha
 project run nahi ho raha setup me problem hai
+After cloning the repo the first build stops with "sdk not found".
+The type checker says that a string or null cannot be assigned to a string, so nothing compiles.
+I can't install the dependencies, it says that my python is too old.
+Can you find out why the workflow stops at the upload step? It worked on my machine.
+The linker cannot find the sqlite library on the build server.
+Our pipeline runs out of disk space while it builds the image.
+The compiler wants a semicolon where I already have one, what is going on?
+Rust says the trait is not implemented for my struct, how do I get this to compile?
+I set up a new laptop and the project does not start, some environment thing is missing.
+The android build complains about duplicate classes from two libraries.
+Kotlin does not let me use this class, unresolved reference.
+The storybook does not start any more, it cannot find a module of its own.
+The extension is not loaded, the manifest has the wrong version for this browser.
+When I run the installer it says that a dll is missing.
 
 [faster]
 words: slow, faster, speed up, performance, optimize, optimise, takes forever, takes too long
@@ -1945,6 +2060,16 @@ the images are huge and the site loads slowly on mobile, can we shrink them
 CPU is at 100 percent all the time although nothing happens, can you find the reason?
 ye bahut slow hai isko fast karo
 page load hone me bahut time lag raha hai
+Opening a chat with many pictures takes ages on older phones, can we do something about it?
+The nightly report blocks the database for half an hour, how can we make it lighter?
+My evaluation looks at far too many positions, how do I cut down the search?
+The browser tab needs more than 2 gb after an hour, something is never released.
+Typing in the search field feels sluggish because every letter starts a request.
+Can we load the list bit by bit instead of all 10000 entries at once?
+The first request after a break takes 12 seconds, all others are quick.
+How do I get this nested loop to finish in a reasonable time? It is quadratic now.
+Our build takes 25 minutes, where can we save time?
+The simulation gets slower the longer it runs, what could pile up there?
 
 [merge-conflict]
 words: merge conflict, merge conflicts, conflicts, conflict, after rebase, both modified
@@ -2555,6 +2680,18 @@ write a docker compose file with a database
 docker compose for the app and mysql please
 make a dockerfile
 create a dockerfile for the backend
+Which machine size do I need for the app, and how do I get it running there?
+I'd like every pull request to get its own preview address, can you set that up?
+The pods should only start when the database is reachable, how do I write that?
+Can you help me move the bot from my laptop to a small server that is always on?
+How do I renew the certificate automatically before it expires?
+Please write the terraform file for a bucket and a user that may only read it.
+We need a rolling update so nobody notices when we publish a new version.
+How do I limit the memory of the container to 512 mb?
+I want to host my portfolio for free, which steps do I need?
+The release to the test phones takes me an hour by hand, can we automate it?
+Can you write the systemd unit so that the sync starts after a reboot?
+Our customers use an older windows, how do I pack the program for them?
 
 [database]
 words: sql, query for, write a query, select all, migration that, create a migration, database migration
@@ -2662,6 +2799,18 @@ users table me phone ka column add karo
 get me the number of new users per week
 add a column for the birthday to the customers
 add a status column to orders
+How should I store the opening times so that I can ask who is open right now?
+I need all members who came at least three times last month, together with their trainer.
+Every product can have several suppliers, how do I model that?
+Can you write the migration that moves the street and city into an extra table?
+What is a good way to save the history of a price without losing the old ones?
+I want to see the five teachers with the most lessons, can you help me with the select?
+Please add an index so that searching by phone number does not read the whole table.
+How do I make sure that a seat can only be booked once, on the level of the database?
+The query should also list rooms without any booking, at the moment they are missing.
+I need sample data for the shop tables, about 50 customers and 200 orders.
+Can you turn the two queries into one? They read the same table.
+We store json in a text column, how do I filter by a value inside of it?
 
 [script-and-data]
 words: regex, regular expression, bash script, shell script, python script, script that, one liner
@@ -2778,6 +2927,20 @@ go through the access log and list the ten most frequent addresses
 which user appears most often in this log?
 look into the log and tell me how many requests failed
 read the server log and find the slowest requests
+Can you write something that checks all links on my page and lists the dead ones?
+I get the measurements as a text file with semicolons, how do I bring them into a table?
+How do I pull all dates out of these contracts and put them into a list?
+Every night the numbers of the tills should be collected and written into one sheet.
+I need to remove the duplicates from a contact list where names are spelled differently.
+Can you read the prices from these pages and save them with the date?
+The addresses are all in one cell, how can I split them into street, number and city?
+Write me a script that renames the scans to the invoice number that is in the text.
+What pattern do I need to find phone numbers with and without the country code?
+I have 40 log files and want to know at what time of the day most errors happen.
+Can you compare the old and the new export and show me only the rows that changed?
+I want to convert all my notes from word to markdown, there are about 300 of them.
+How do I read a 5 gb json file piece by piece?
+Please make a small chart from the csv, one line per city.
 
 [undo-change]
 words: undo, revert, roll back, rollback, take it back, take that back, go back to, how it was before
@@ -3556,3 +3719,15 @@ what is a docker image
 what is a race condition
 what does deprecated mean
 what is the difference between git merge and rebase
+What is a queue good for in general?
+When would I use a struct and when a class in swift?
+How do you write a lambda in kotlin again?
+Which editor do you like best?
+Got it, I'll try that after lunch.
+The demo went well, everybody was happy.
+Ah okay, then I misunderstood the documentation.
+What exactly is the difference between a port and a socket?
+I wrote this all night, I need sleep now.
+How do async functions work in rust, compared to javascript?
+Nice, that was quicker than I thought.
+What do you call it when a function calls itself?
