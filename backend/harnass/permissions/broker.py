@@ -219,22 +219,42 @@ class PermissionManager:
             )
         return decision
 
+    async def _preapproved_read(
+        self, session_id: str, workspace_root: Path, resolved: Path
+    ) -> PermissionDecision | None:
+        """Return an allow decision when reading `resolved` needs no prompt, else None."""
+        if (
+            self.auto_allow_workspace_reads
+            and not is_sensitive_path(resolved)
+            and is_within_workspace(resolved, workspace_root)
+        ):
+            return PermissionDecision(allowed=True, reason="Workspace read auto-allowed.")
+        if await self._is_granted(
+            session_id, workspace_root, ActionKind.FS_READ, str(resolved)
+        ):
+            return PermissionDecision(allowed=True, reason="Matched saved read rule.")
+        return None
+
+    async def can_read_without_prompt(
+        self, session_id: str, workspace_root: Path, target_path: Path
+    ) -> bool:
+        """True when `authorize_read` would allow this path without asking the user.
+
+        Tools other than `fs_read` check this before quoting file content in a message.
+        """
+        resolved = target_path.expanduser().resolve()
+        return await self._preapproved_read(session_id, workspace_root, resolved) is not None
+
     async def authorize_read(
         self, session_id: str, workspace_root: Path, target_path: Path
     ) -> PermissionDecision:
         """Authorize file/folder read; always prompt on sensitive or outside-workspace paths."""
         resolved = target_path.expanduser().resolve()
+        preapproved = await self._preapproved_read(session_id, workspace_root, resolved)
+        if preapproved is not None:
+            return preapproved
+
         sensitive = is_sensitive_path(resolved)
-        inside_ws = is_within_workspace(resolved, workspace_root)
-
-        if not sensitive and inside_ws and self.auto_allow_workspace_reads:
-            return PermissionDecision(allowed=True, reason="Workspace read auto-allowed.")
-
-        if await self._is_granted(
-            session_id, workspace_root, ActionKind.FS_READ, str(resolved)
-        ):
-            return PermissionDecision(allowed=True, reason="Matched saved read rule.")
-
         risk = "sensitive" if sensitive else "outside_workspace"
         summary = (
             f"Sensitive file read: {resolved}"

@@ -15,7 +15,6 @@ from harnass.engine.prompt import (
     estimate_tokens,
     workspace_has_code,
 )
-from harnass.engine.worklog import SecretScrubber
 from harnass.models import (
     ArchiveChunkRecord,
     ChatMessage,
@@ -23,6 +22,7 @@ from harnass.models import (
     SessionInfo,
     StoredMessage,
 )
+from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 

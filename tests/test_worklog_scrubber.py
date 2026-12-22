@@ -1,11 +1,15 @@
 """Tests for secret scrubbing, disk WORKLOG.md / HANDOFF.md, and iGPU preflight."""
 
+import time
 from pathlib import Path
 
+import pytest
+
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.worklog import EnginePreflightCheck, SecretScrubber, WorklogManager
+from harnass.engine.worklog import EnginePreflightCheck, WorklogManager
 from harnass.models import LoadedModelInfo, ModelDialect, StepRecord
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.scrubber import SecretScrubber
 
 
 def test_secret_scrubber_redacts_keys_and_tokens() -> None:
@@ -23,6 +27,62 @@ def test_secret_scrubber_redacts_keys_and_tokens() -> None:
     assert "AKIAIOSFODNN7EXAMPLE" not in scrubbed
     assert "SECRET_BODY" not in scrubbed
     assert "[REDACTED" in scrubbed
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "token = get_token(form)",
+        "if token == expected:",
+        "password = form.password",
+        "self.api_key = api_key",
+        "const token = await login();",
+        'SECRET = os.environ["SECRET"]',
+        "client = Client(user=user, password=password)",
+        "    token=self.token,",
+        "TOKEN=$(cat /run/token)",
+        "API_KEY=${API_KEY:-}",
+        'TOKEN = "access_token"',
+        'password = "Enter your password"',
+        "max_token = 4096",
+        "token = None",
+        "const isSecret = (x) => secret => x",
+    ],
+)
+def test_scrubber_leaves_ordinary_code_alone(code: str) -> None:
+    assert SecretScrubber.scrub(code) == code
+
+
+@pytest.mark.parametrize(
+    ("raw", "scrubbed"),
+    [
+        ("DB_PASSWORD=postgres", "DB_PASSWORD=[REDACTED]"),
+        ("export AUTH_TOKEN=abc", "export AUTH_TOKEN=[REDACTED]"),
+        ('SECRET_KEY = "x7!k2-9dq"', 'SECRET_KEY = "[REDACTED]"'),
+        ("AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG", "AWS_SECRET_ACCESS_KEY=[REDACTED]"),
+        ("api_key = 'a8f5f167f44f4964'", "api_key = '[REDACTED]'"),
+        ("GET /v1?token=abc123def&page=2", "GET /v1?token=[REDACTED]&page=2"),
+        ("password = Zk39fmQ2xLw81pTd", "password = [REDACTED]"),
+    ],
+)
+def test_scrubber_redacts_literal_secrets_and_keeps_quotes(raw: str, scrubbed: str) -> None:
+    assert SecretScrubber.scrub(raw) == scrubbed
+    assert SecretScrubber.scrub(scrubbed) == scrubbed
+
+
+def test_scrubber_redacts_a_private_key_that_was_cut_off() -> None:
+    body = "\n".join(f"{i}:a1| {'QUJD' * 16}" for i in range(2, 9))
+    text = f"1:49| -----BEGIN OPENSSH PRIVATE KEY-----\n{body}\n[Next: start_line=9]"
+    scrubbed = SecretScrubber.scrub(text)
+    assert "QUJD" not in scrubbed
+    assert scrubbed.endswith("[Next: start_line=9]")
+
+
+def test_scrubber_stays_fast_on_long_names_and_lines() -> None:
+    awkward = "token = " + "a_" * 5000 + "1\n-----BEGIN PRIVATE KEY-----\n" + "x." * 100_000
+    started = time.perf_counter()
+    SecretScrubber.scrub(awkward)
+    assert time.perf_counter() - started < 2.0
 
 
 def test_worklog_and_handoff_append_scrubbed_steps(tmp_path: Path) -> None:

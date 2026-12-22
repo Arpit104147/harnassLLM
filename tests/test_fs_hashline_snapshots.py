@@ -280,6 +280,152 @@ async def test_read_before_edit_hashline_patch_ast_check_and_snapshots(tmp_path:
         await perms.close()
 
 
+async def _call(fs: FileSystemTools, session: SessionInfo, tool: str, **arguments):
+    return await getattr(fs, tool)(session, ToolCall(id="t", name=tool, arguments=arguments))
+
+
+async def test_fs_edit_does_not_quote_files_the_user_has_not_approved(tmp_path: Path) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path, auto_approve_edits=False)
+    ws = Path(session.workspace_root)
+    asked: list[str] = []
+    approve = False
+
+    async def _record(req) -> PermissionDecision:
+        asked.append(req.action.value)
+        return PermissionDecision(allowed=approve, scope=ApprovalScope.ONCE, reason="answered")
+
+    perms.approval_callback = _record
+    outside = tmp_path / "outside.txt"
+    outside.write_text("TOPSECRET outside\n", encoding="utf-8")
+    env = ws / ".env"
+    env.write_text("".join(f"LINE_{i}: TOPSECRET\n" for i in range(1, 41)), encoding="utf-8")
+    try:
+        for path in (".env", str(outside)):
+            res = await _call(fs, session, "fs_edit", path=path, content="x")
+            assert res.ok is False
+            assert "TOPSECRET" not in (res.error or "")
+            assert "call `fs_read` first" in (res.error or "")
+        assert asked == []
+
+        # One approved read covers what it showed, not the rest of the file
+        approve = True
+        read = await _call(fs, session, "fs_read", path=".env", start_line=1, end_line=2)
+        assert read.ok is True
+        anchor = f"1:{line_hash('LINE_1: TOPSECRET')}"
+        for bad in ("30:aa", "1:00"):
+            res = await _call(
+                fs, session, "fs_edit", path=".env", edits=[{"start_anchor": bad, "new": "x"}]
+            )
+            assert res.ok is False
+            assert "TOPSECRET" not in (res.error or "")
+        assert asked == ["fs_read"]
+        res = await _call(
+            fs, session, "fs_edit", path=".env", edits=[{"start_anchor": anchor, "new": "LINE_1: y"}]
+        )
+        assert res.ok is True
+        assert asked == ["fs_read", "fs_edit"]
+    finally:
+        await perms.close()
+
+
+@pytest.mark.parametrize(
+    ("before", "line", "new", "after"),
+    [
+        (b"# caf\xe9 \xa3\nx = 1\n", 2, "x = 2", b"# caf\xe9 \xa3\nx = 2\n"),
+        (b"\xef\xbb\xbfx = 1\ny = 1\n", 2, "y = 2", b"\xef\xbb\xbfx = 1\ny = 2\n"),
+        (b"a = 1\n\x0c\nb = 1\n", 3, "b = 2", b"a = 1\n\x0c\nb = 2\n"),
+        (b"a = 1\r\nb = 1\nc = 1\r\n", 2, "b = 2", b"a = 1\r\nb = 2\nc = 1\r\n"),
+        (b"a = 1\nb = 1", 2, "b = 2\nc = 3", b"a = 1\nb = 2\nc = 3"),
+    ],
+    ids=["latin-1", "utf-8 bom", "form feed", "mixed line endings", "no final newline"],
+)
+@pytest.mark.parametrize("style", ["anchor", "target"])
+async def test_fs_edit_changes_only_the_edited_lines(
+    tmp_path: Path, before: bytes, line: int, new: str, after: bytes, style: str
+) -> None:
+    fs, perms, snaps, session = await _make_fs(tmp_path, line_cap=100)
+    target = Path(session.workspace_root) / "legacy.py"
+    target.write_bytes(before)
+    old_line = f"{new.split(' ')[0]} = 1"
+    try:
+        read = await _call(fs, session, "fs_read", path="legacy.py")
+        assert f"{line}:{line_hash(old_line)}| {old_line}" in read.output
+        assert "\ufffd" not in read.output
+        edit = (
+            {"start_anchor": f"{line}:{line_hash(old_line)}", "new": new}
+            if style == "anchor"
+            else {"target": old_line, "replacement": new}
+        )
+        res = await fs.fs_edit(
+            session,
+            ToolCall(id="e", name="fs_edit", arguments={"path": "legacy.py", "edits": [edit]}),
+            step_id=1,
+        )
+        assert res.ok is True, res.error
+        assert target.read_bytes() == after
+        snaps.restore_snapshot(session.id, 1)
+        assert target.read_bytes() == before
+    finally:
+        await perms.close()
+
+
+async def test_fs_edit_target_can_span_remove_and_append_lines(tmp_path: Path) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path, line_cap=100)
+    target = Path(session.workspace_root) / "notes.txt"
+    cases = [
+        ("a\nb\nc\n", "a\nb", "A", "A\nc\n"),
+        ("a\nb\nc\n", "b\n", "", "a\nc\n"),
+        ("a\nb\nc\n", "c", "", "a\nb\n"),
+        ("a\nb\nc\n", "b", "b1\nb2", "a\nb1\nb2\nc\n"),
+        ("a\nbXc\nd\n", "X", "\n", "a\nb\nc\nd\n"),
+        ("a  \nb\n", "a\nb", "z", "z\n"),
+        ("", "", "first", "first\n"),
+    ]
+    try:
+        for before, old, new, after in cases:
+            target.write_text(before, encoding="utf-8")
+            assert (await _call(fs, session, "fs_read", path="notes.txt")).ok
+            res = await _call(
+                fs, session, "fs_edit", path="notes.txt", edits=[{"target": old, "replacement": new}]
+            )
+            assert res.ok is True, (before, old, res.error)
+            assert target.read_text(encoding="utf-8") == after
+    finally:
+        await perms.close()
+
+
+async def test_fs_edit_refuses_text_it_cannot_save_and_hidden_secrets(tmp_path: Path) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path, line_cap=100)
+    ws = Path(session.workspace_root)
+    try:
+        legacy = ws / "legacy.txt"
+        legacy.write_bytes(b"caf\xe9\n")
+        assert (await _call(fs, session, "fs_read", path="legacy.txt")).ok
+        res = await _call(
+            fs, session, "fs_edit", path="legacy.txt", edits=[{"target": "caf", "replacement": "→"}]
+        )
+        assert res.ok is False and "saved as cp1252" in (res.error or "")
+        assert legacy.read_bytes() == b"caf\xe9\n"
+
+        # The model saw `[REDACTED]` for this value; writing it back would destroy the real one
+        conf = ws / "conf.py"
+        original = 'API_KEY = "a8f5f167f44f4964"\nDEBUG = True\n'
+        conf.write_text(original, encoding="utf-8")
+        assert (await _call(fs, session, "fs_read", path="conf.py")).ok
+        res = await _call(
+            fs, session, "fs_edit", path="conf.py", content='API_KEY = "[REDACTED]"\nDEBUG = False\n'
+        )
+        assert res.ok is False and "[REDACTED]" in (res.error or "")
+        assert conf.read_text(encoding="utf-8") == original
+        res = await _call(
+            fs, session, "fs_edit", path="conf.py", edits=[{"target": "True", "replacement": "False"}]
+        )
+        assert res.ok is True
+        assert conf.read_text(encoding="utf-8") == original.replace("True", "False")
+    finally:
+        await perms.close()
+
+
 async def test_fs_search_glob_grep_and_archive(tmp_path: Path) -> None:
     fs, perms, _, session = await _make_fs(tmp_path, auto_approve_edits=True)
     ws = Path(session.workspace_root)

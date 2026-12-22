@@ -16,9 +16,9 @@ from urllib.parse import urljoin, urlparse
 import httpx
 
 from harnass.config import HarnessConfig
-from harnass.engine.worklog import SecretScrubber
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
+from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
 
 

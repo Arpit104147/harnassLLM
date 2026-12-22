@@ -7,8 +7,8 @@ import re
 from pathlib import Path
 from typing import Any
 
-from harnass.engine.worklog import SecretScrubber
 from harnass.models import ChatMessage, utc_now_iso
+from harnass.scrubber import SecretScrubber
 
 
 _FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")

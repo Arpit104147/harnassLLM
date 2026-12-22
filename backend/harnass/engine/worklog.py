@@ -1,49 +1,14 @@
-"""Secret redaction, per-step disk worklog (WORKLOG.md / HANDOFF.md), and iGPU preflight."""
+"""Per-step disk worklog (WORKLOG.md / HANDOFF.md), and iGPU preflight."""
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo, PreflightReport, StepRecord
 from harnass.providers.base import BaseProviderAdapter, ProviderError
-
-
-_SECRET_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(
-            r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
-            re.DOTALL,
-        ),
-        "[REDACTED_PRIVATE_KEY]",
-    ),
-    (re.compile(r"\bsk-(?:unsloth|proj|live|test|ant|or)?-?[A-Za-z0-9_\-]{12,}\b"), "[REDACTED_API_KEY]"),
-    (re.compile(r"\b(?:ghp|gho|ghu|ghs|github_pat)_[A-Za-z0-9_]{12,}\b"), "[REDACTED_GITHUB_TOKEN]"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "[REDACTED_AWS_KEY]"),
-    (re.compile(r"(?i)(Bearer\s+)[A-Za-z0-9._\-+/=]{12,}"), r"\1[REDACTED_TOKEN]"),
-    (
-        re.compile(
-            r"(?im)\b([A-Z0-9_]*(?:API_KEY|SECRET|PASSWORD|TOKEN|PRIVATE_KEY)\s*=\s*)([^\s'\"`]+|'[^']*'|\"[^\"]*\")"
-        ),
-        r"\1[REDACTED]",
-    ),
-)
-
-
-class SecretScrubber:
-    """Deterministic zero-token regex scrubber protecting logs and prompts."""
-
-    @staticmethod
-    def scrub(text: str | None) -> str:
-        """Replace recognized secrets/credentials in text with safe placeholders."""
-        if not text:
-            return ""
-        cleaned = text
-        for pattern, repl in _SECRET_PATTERNS:
-            cleaned = pattern.sub(repl, cleaned)
-        return cleaned
+from harnass.scrubber import SecretScrubber
 
 
 class WorklogManager:

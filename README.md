@@ -142,6 +142,7 @@ npm --prefix frontend run test:e2e
 │   ├── cli.py              # CLI commands (models, preflight, chat, serve, eval)
 │   ├── config.py           # Runtime settings, iGPU caps, ~/.config/local-harness persistence
 │   ├── models.py           # Pydantic domain models & SSE event schemas
+│   ├── scrubber.py         # Secret redaction shared by prompts, logs, and tools
 │   ├── engine/             # PromptAssembler, AgentLoop, StreamSegmenter, ChunkArchiver, Skills, Worklog
 │   ├── permissions/        # PermissionManager SQLite store + 3-mode terminal policy validator
 │   ├── providers/          # LM Studio & Unsloth Studio OpenAI/Anthropic SSE adapters

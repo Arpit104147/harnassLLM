@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import asyncio
+import codecs
 import difflib
 import fnmatch
 import hashlib
@@ -22,6 +23,7 @@ from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.policy import is_sensitive_path
+from harnass.scrubber import REDACTION_MARKER_RE, SecretScrubber
 from harnass.storage.db import SessionStore
 from harnass.tools.snapshots import SnapshotManager
 
@@ -41,6 +43,75 @@ _IGNORED_DIRS = frozenset(
     }
 )
 _ANCHOR_RE = re.compile(r"^\s*(\d+)\s*:\s*([0-9a-fA-F]{2})(?:\|.*)?$")
+_LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+
+
+def decode_text(raw: bytes) -> tuple[str, str]:
+    """Decode file bytes losslessly: `text.encode(encoding)` gives back exactly `raw`."""
+    utf8 = "utf-8-sig" if raw.startswith(codecs.BOM_UTF8) else "utf-8"
+    for encoding in (utf8, "cp1252"):
+        try:
+            return raw.decode(encoding), encoding
+        except UnicodeDecodeError:
+            continue
+    return raw.decode("latin-1"), "latin-1"  # maps every byte, so it cannot fail
+
+
+def split_lines(text: str, *, keepends: bool = False) -> list[str]:
+    """Split on real line endings only.
+
+    `str.splitlines()` also splits on form feeds, U+0085 and U+2028. That shifts line
+    numbers away from what editors show and drops those characters when lines are rejoined.
+    """
+    lines = _LINE_RE.findall(text)
+    return lines if keepends else [ln.rstrip("\r\n") for ln in lines]
+
+
+def _line_ending(raw_line: str) -> str:
+    return raw_line[len(raw_line.rstrip("\r\n")) :]
+
+
+def _dominant_line_ending(text: str) -> str:
+    crlf = text.count("\r\n")
+    return "\r\n" if crlf and crlf * 2 >= text.count("\n") else "\n"
+
+
+def _with_line_endings(new_lines: list[str], replaced: list[str], default: str) -> list[str]:
+    """Give replacement lines the endings of the raw lines they replace.
+
+    The last one keeps the old last ending, so a file without a final newline stays that way.
+    `replaced` is empty only when text is added to an empty file.
+    """
+    ending = (_line_ending(replaced[0]) if replaced else "") or default
+    out = [ln + ending for ln in new_lines]
+    if out and replaced:
+        out[-1] = new_lines[-1] + _line_ending(replaced[-1])
+    return out
+
+
+def _writes_redaction_marker(old_text: str, new_text: str) -> bool:
+    """True when an edit would save the scrubber's marker over a secret it was hiding."""
+
+    def count(text: str) -> int:
+        return len(REDACTION_MARKER_RE.findall(text))
+
+    before = count(old_text)
+    return count(new_text) > before and count(SecretScrubber.scrub(old_text)) > before
+
+
+def _unified_diff(old_text: str, new_text: str, name: str, *, is_new: bool) -> list[str]:
+    """Diff for the approval prompt, one entry per line."""
+    diff = difflib.unified_diff(
+        split_lines(old_text, keepends=True),
+        split_lines(new_text, keepends=True),
+        fromfile="/dev/null" if is_new else f"a/{name}",
+        tofile=f"b/{name}",
+    )
+    # Without this, a last line that has no newline runs into the next diff line
+    return [
+        ln if ln.endswith(("\n", "\r")) else f"{ln}\n\\ No newline at end of file\n"
+        for ln in diff
+    ]
 
 
 def line_hash(line_text: str) -> str:
@@ -265,7 +336,7 @@ class FileSystemTools:
         self, session_id: str, abs_path: Path, raw_text: str, lines_seen: set[int]
     ) -> None:
         sha = hashlib.sha256(raw_text.encode("utf-8")).hexdigest()
-        lines = raw_text.splitlines()
+        lines = split_lines(raw_text)
         hashes = {i + 1: line_hash(ln) for i, ln in enumerate(lines)}
         sess_map = self._read_state.setdefault(session_id, {})
         prev = sess_map.get(abs_path)
@@ -387,8 +458,8 @@ class FileSystemTools:
                 error=f"`{abs_path}` appears to be a binary file.",
             )
 
-        text = raw_bytes.decode("utf-8", errors="replace")
-        lines = text.splitlines()
+        text, _ = decode_text(raw_bytes)
+        lines = split_lines(text)
         total = len(lines)
         if total == 0:
             self._record_file_state(session.id, abs_path, text, set())
@@ -444,44 +515,63 @@ class FileSystemTools:
 
     def _apply_single_edit(
         self,
-        lines: list[str],
+        raw_lines: list[str],
         edit_spec: dict[str, Any],
         read_rec: ReadRecord,
+        *,
+        default_eol: str,
+        may_quote: bool,
     ) -> tuple[list[str], str | None]:
-        """Validate one Hashline or exact-match edit and return `(new_lines, error)`."""
+        """Apply one Hashline or exact-match edit and return `(new_raw_lines, error)`.
+
+        `raw_lines` keep their line endings, so lines the edit does not touch are written
+        back byte for byte. `may_quote` is False when the user has not approved reading
+        this file; errors then leave its content out.
+        """
+        lines = [ln.rstrip("\r\n") for ln in raw_lines]
+
         # 1. Hashline anchor edit (`start_anchor`/`end_anchor` or `anchor`)
         start_anc = edit_spec.get("start_anchor") or edit_spec.get("anchor")
         if start_anc is not None:
             end_anc = edit_spec.get("end_anchor") or start_anc
-            new_body = str(edit_spec.get("new", ""))
             try:
                 s_ln, s_hash = parse_anchor(str(start_anc))
                 e_ln, e_hash = parse_anchor(str(end_anc))
             except ValueError as exc:
-                return lines, str(exc)
+                return raw_lines, str(exc)
 
             if s_ln < 1 or e_ln > len(lines) or s_ln > e_ln:
-                return lines, (
+                return raw_lines, (
                     f"Anchor range {s_ln}..{e_ln} out of bounds (file has {len(lines)} lines)."
                 )
             if s_ln not in read_rec.read_lines or e_ln not in read_rec.read_lines:
-                snippet = self._hashline_window(lines, s_ln)
-                return lines, (
-                    f"Lines {s_ln}..{e_ln} were not read yet. Fresh lines:\n{snippet}"
+                advice = (
+                    f"Fresh lines:\n{self._hashline_window(lines, s_ln)}"
+                    if may_quote
+                    else "Read them with `fs_read` first."
                 )
+                return raw_lines, f"Lines {s_ln}..{e_ln} were not read yet. {advice}"
 
             actual_s = line_hash(lines[s_ln - 1])
             actual_e = line_hash(lines[e_ln - 1])
             if actual_s != s_hash or actual_e != e_hash:
-                snippet = self._hashline_window(lines, s_ln)
-                return lines, (
+                advice = (
+                    f"Re-read anchors:\n{self._hashline_window(lines, s_ln)}"
+                    if may_quote
+                    else "Call `fs_read` again for fresh anchors."
+                )
+                return raw_lines, (
                     f"Stale Hashline anchor mismatch (expected {s_ln}:{s_hash}..{e_ln}:{e_hash}, "
-                    f"got {s_ln}:{actual_s}..{e_ln}:{actual_e}). Re-read anchors:\n{snippet}"
+                    f"got {s_ln}:{actual_s}..{e_ln}:{actual_e}). {advice}"
                 )
 
-            replacement_lines = new_body.splitlines() if new_body != "" else []
-            updated = lines[: s_ln - 1] + replacement_lines + lines[e_ln:]
-            return updated, None
+            replaced = raw_lines[s_ln - 1 : e_ln]
+            new_lines = split_lines(str(edit_spec.get("new", "")))
+            return [
+                *raw_lines[: s_ln - 1],
+                *_with_line_endings(new_lines, replaced, default_eol),
+                *raw_lines[e_ln:],
+            ], None
 
         # 2. Exact `target` -> `replacement` fallback
         target = edit_spec.get("target")
@@ -490,27 +580,47 @@ class FileSystemTools:
             joined = "\n".join(lines)
             t_str = str(target).replace("\r\n", "\n")
             count = joined.count(t_str)
-            if count == 1:
-                return joined.replace(t_str, replacement, 1).splitlines(), None
             if count > 1:
-                return lines, (
+                return raw_lines, (
                     f"Ambiguous `target` matched {count} times; include more context or use Hashline anchors."
                 )
+            if count == 1:
+                pos = joined.index(t_str)
+                first = joined.count("\n", 0, pos)
+                last = first + t_str.count("\n")
+                before = "\n".join(lines[:first] + [""])
+                old_block = "\n".join(lines[first : last + 1])
+                at = pos - len(before)
+                new_block = old_block[:at] + replacement + old_block[at + len(t_str) :]
+                new_lines = new_block.split("\n")
+                if last == len(lines) - 1 and new_lines[-1] == "":
+                    new_lines.pop()  # the text removed was the end of the file
+                return [
+                    *raw_lines[:first],
+                    *_with_line_endings(new_lines, raw_lines[first : last + 1], default_eol),
+                    *raw_lines[last + 1 :],
+                ], None
             # Whitespace-trimmed line fallback
             t_lines = [ln.rstrip() for ln in t_str.splitlines()]
             if t_lines:
-                matches: list[int] = []
-                for idx in range(0, len(lines) - len(t_lines) + 1):
-                    window = [ln.rstrip() for ln in lines[idx : idx + len(t_lines)]]
-                    if window == t_lines:
-                        matches.append(idx)
+                size = len(t_lines)
+                matches = [
+                    idx
+                    for idx in range(0, len(lines) - size + 1)
+                    if [ln.rstrip() for ln in lines[idx : idx + size]] == t_lines
+                ]
                 if len(matches) == 1:
                     pos = matches[0]
-                    rep_lines = replacement.splitlines() if replacement != "" else []
-                    return lines[:pos] + rep_lines + lines[pos + len(t_lines) :], None
-            return lines, "Target block not found in file; re-read target lines via `fs_read`."
+                    return [
+                        *raw_lines[:pos],
+                        *_with_line_endings(
+                            split_lines(replacement), raw_lines[pos : pos + size], default_eol
+                        ),
+                        *raw_lines[pos + size :],
+                    ], None
+            return raw_lines, "Target block not found in file; re-read target lines via `fs_read`."
 
-        return lines, "Each edit item requires `start_anchor` (Hashline) or `target`/`replacement`."
+        return raw_lines, "Each edit item requires `start_anchor` (Hashline) or `target`/`replacement`."
 
     async def fs_edit(
         self, session: SessionInfo, tc: ToolCall, step_id: int | None = None
@@ -532,6 +642,7 @@ class FileSystemTools:
         edits = tc.arguments.get("edits")
         full_content = tc.arguments.get("content")
         exists = abs_path.exists()
+        encoding = "utf-8"
 
         # Case A: Brand-new file creation via `content` (no prior fs_read needed)
         if not exists:
@@ -558,13 +669,21 @@ class FileSystemTools:
                     error=f"Refusing to edit binary file `{abs_path}`.",
                     is_mutating=True,
                 )
-            old_text = raw_bytes.decode("utf-8", errors="replace")
+            old_text, encoding = decode_text(raw_bytes)
+            default_eol = _dominant_line_ending(old_text)
             disk_sha = hashlib.sha256(old_text.encode("utf-8")).hexdigest()
             read_rec = self._read_state.get(session.id, {}).get(abs_path)
+            # The errors below quote the file, which must not get around fs_read's approval
+            may_quote = await self.permissions.can_read_without_prompt(
+                session.id, ws_root, abs_path
+            )
 
             if read_rec is None or read_rec.file_sha256 != disk_sha:
-                lines = old_text.splitlines()
-                preview = self._hashline_window(lines, 1, radius=15) if lines else ""
+                if may_quote:
+                    preview = self._hashline_window(split_lines(old_text), 1, radius=15)
+                    advice = f"Fresh Hashlines:\n{preview}"
+                else:
+                    advice = "It is protected: call `fs_read` first so the user can approve it."
                 why = (
                     "File changed on disk since last read"
                     if read_rec is not None
@@ -575,14 +694,16 @@ class FileSystemTools:
                     tool_name=tc.name,
                     ok=False,
                     output="",
-                    error=f"{why} (`{abs_path}`). Fresh Hashlines:\n{preview}",
+                    error=f"{why} (`{abs_path}`). {advice}",
                     is_mutating=True,
                 )
 
             if full_content is not None and not edits:
                 new_text = str(full_content)
+                if default_eol == "\r\n" and "\r" not in new_text:
+                    new_text = new_text.replace("\n", "\r\n")
             elif isinstance(edits, list) and edits:
-                lines = old_text.splitlines()
+                raw_lines = split_lines(old_text, keepends=True)
                 # Sort Hashline edits descending by start line so earlier line edits don't shift later ones
                 def _sort_key(item: dict[str, Any]) -> int:
                     anc = item.get("start_anchor") or item.get("anchor")
@@ -608,7 +729,9 @@ class FileSystemTools:
                         is_mutating=True,
                     )
                 for ed in ordered_edits:
-                    lines, err = self._apply_single_edit(lines, ed, read_rec)
+                    raw_lines, err = self._apply_single_edit(
+                        raw_lines, ed, read_rec, default_eol=default_eol, may_quote=may_quote
+                    )
                     if err is not None:
                         return ToolExecutionResult(
                             tool_call_id=tc.id,
@@ -618,9 +741,7 @@ class FileSystemTools:
                             error=err,
                             is_mutating=True,
                         )
-                eol = "\r\n" if "\r\n" in old_text else "\n"
-                trailing_nl = eol if old_text.endswith(("\n", "\r")) or not old_text else ""
-                new_text = eol.join(lines) + trailing_nl
+                new_text = "".join(raw_lines)
             else:
                 return ToolExecutionResult(
                     tool_call_id=tc.id,
@@ -630,6 +751,35 @@ class FileSystemTools:
                     error="Provide `edits` list or `content` string.",
                     is_mutating=True,
                 )
+
+        if exists and _writes_redaction_marker(old_text, new_text):
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=(
+                    "`[REDACTED]` hides a real value in this file, and this edit would replace "
+                    "that value with the marker. Leave those lines out of the edit."
+                ),
+                is_mutating=True,
+            )
+
+        try:
+            new_bytes = new_text.encode(encoding)
+        except UnicodeEncodeError as exc:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=(
+                    f"`{abs_path}` is saved as {encoding}, which cannot store "
+                    f"{exc.object[exc.start]!r}. Use plain characters, or ask the user to "
+                    "convert the file to UTF-8 first."
+                ),
+                is_mutating=True,
+            )
 
         # Instant <50ms AST / syntax check before requesting approval or writing
         syntax_err = _validate_syntax(abs_path, new_text)
@@ -643,14 +793,7 @@ class FileSystemTools:
                 is_mutating=True,
             )
 
-        diff_lines = list(
-            difflib.unified_diff(
-                old_text.splitlines(keepends=True),
-                new_text.splitlines(keepends=True),
-                fromfile=f"a/{abs_path.name}" if exists else "/dev/null",
-                tofile=f"b/{abs_path.name}",
-            )
-        )
+        diff_lines = _unified_diff(old_text, new_text, abs_path.name, is_new=not exists)
         diff_preview = "".join(diff_lines) or "(no content change)"
 
         perm = await self.permissions.authorize_edit(
@@ -674,9 +817,9 @@ class FileSystemTools:
 
         snap = self.snapshots.save_before_write(session.id, snap_step, abs_path)
         abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_text(new_text, encoding="utf-8", newline="")
+        abs_path.write_bytes(new_bytes)
 
-        new_lines = new_text.splitlines()
+        new_lines = split_lines(new_text)
         new_line_count = len(new_lines)
         self._record_file_state(
             session.id,
@@ -691,7 +834,7 @@ class FileSystemTools:
         compact_diff = diff_preview[:280]
         if len(diff_preview) > 280:
             compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
-        fresh_anchors = self._post_edit_anchors(old_text.splitlines(), new_lines)
+        fresh_anchors = self._post_edit_anchors(split_lines(old_text), new_lines)
         out_parts = [
             f"{action_word} `{_display_path(abs_path, ws_root)}` (+{added} -{removed}, snapshot=step_{snap.step_id}).",
             compact_diff,
@@ -915,9 +1058,7 @@ class FileSystemTools:
                 raw = fpath.read_bytes()
                 if _is_binary_bytes(raw):
                     continue
-                for idx, line in enumerate(
-                    raw.decode("utf-8", errors="replace").splitlines(), start=1
-                ):
+                for idx, line in enumerate(split_lines(decode_text(raw)[0]), start=1):
                     if regex.search(line):
                         rel = (
                             str(fpath.relative_to(search_root))

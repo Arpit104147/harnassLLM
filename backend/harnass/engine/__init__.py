@@ -17,7 +17,8 @@ from harnass.engine.skills import (
     SkillDocument,
     SkillRegistry,
 )
-from harnass.engine.worklog import EnginePreflightCheck, SecretScrubber, WorklogManager
+from harnass.engine.worklog import EnginePreflightCheck, WorklogManager
+from harnass.scrubber import SecretScrubber
 
 __all__ = [
     "AgentLoop",
