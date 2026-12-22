@@ -20,6 +20,7 @@ graphify-out/
 node_modules/
 frontend/dist/
 frontend/src-tauri/target/
+frontend/src-tauri/gen/
 playwright-report/
 test-results/
 frontend/playwright-report/
