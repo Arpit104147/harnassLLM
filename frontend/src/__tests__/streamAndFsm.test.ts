@@ -74,6 +74,51 @@ describe("streamBlocks utilities", () => {
     expect(blocks[3].content).toBe("def hi():");
   });
 
+  it.each([
+    ["c# label", "```c#\nint x = 1;\n```", "c#", "int x = 1;"],
+    ["label with attributes", '```python title="app.py"\nx = 1\n```', "python", "x = 1"],
+    ["space before the label", "``` python\nx = 1\n```", "python", "x = 1"],
+    ["file path label", "```src/app.py\nx = 1\n```", "src/app.py", "x = 1"],
+    ["four backticks around three", "````md\n```js\n1\n```\n````", "md", "```js\n1\n```"],
+    ["fence indented under a list", "1. Run:\n   ```sh\n   ls\n     -a\n   ```", "sh", "ls\n  -a"],
+    ["fence on a list marker line", "- ```sh\n  ls\n  ```", "sh", "ls"],
+    ["indented backticks inside the code", "```py\n    ```\n    x\n```", "py", "    ```\n    x"],
+  ])("parses a code block with %s and the text after it", (_name, md, lang, content) => {
+    const blocks = parseMarkdownBlocks(`${md}\n\nAfter.`);
+    const code = blocks.find((b) => b.kind === "code");
+    expect(code).toMatchObject({ lang, content });
+    expect(blocks[blocks.length - 1]).toMatchObject({ kind: "paragraph", content: "After." });
+  });
+
+  it("keeps a one-line triple-backtick snippet as text", () => {
+    expect(parseMarkdownBlocks("Run:\n```pip install x```\nDone.")).toMatchObject([
+      { kind: "paragraph", content: "Run:\n```pip install x```\nDone." },
+    ]);
+  });
+
+  it("waits for heading text while a heading is still streaming", () => {
+    expect(parseMarkdownBlocks("Intro\n\n## ").map((b) => b.kind)).toEqual(["paragraph"]);
+    expect(parseMarkdownBlocks("Intro\n\n## Next").map((b) => b.kind)).toEqual([
+      "paragraph",
+      "heading",
+    ]);
+  });
+
+  it("always finishes, whatever order the lines come in", () => {
+    const parts = [
+      "", "  ", "text", "#", "# ", "## T", "#### deep", "#tag", "```", "```c#", "``` py x",
+      "```a```", "````md", "~~~", "  ```", "- item", "- ", "- ```sh", "-", "1. one", "`", "> q",
+    ];
+    for (const a of parts) {
+      for (const b of parts) {
+        for (const c of parts) {
+          const text = [a, b, c].join("\n");
+          expect(parseMarkdownBlocks(text).length).toBeLessThanOrEqual(3);
+        }
+      }
+    }
+  });
+
   it("classifies unified diff lines deterministically", () => {
     const lines = classifyDiffLines(
       "--- a/main.py\n+++ b/main.py\n@@ -1,2 +1,2 @@\n-old\n+new\n ctx",

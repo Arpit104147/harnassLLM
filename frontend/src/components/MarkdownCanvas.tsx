@@ -3,7 +3,7 @@ import { parseMarkdownBlocks, type MarkdownBlock } from "../utils/streamBlocks";
 
 function renderInline(text: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
-  const tokenRe = /(\*\*[^*]+\*\*|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
+  const tokenRe = /(\*\*[^*]+\*\*|```[^`]+```|``[^`]+``|`[^`]+`|\[[^\]]+\]\(https?:\/\/[^)]+\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   let keyIdx = 0;
@@ -16,7 +16,7 @@ function renderInline(text: string): React.ReactNode[] {
     if (raw.startsWith("**") && raw.endsWith("**")) {
       parts.push(<strong key={keyIdx++}>{raw.slice(2, -2)}</strong>);
     } else if (raw.startsWith("`") && raw.endsWith("`")) {
-      parts.push(<code key={keyIdx++}>{raw.slice(1, -1)}</code>);
+      parts.push(<code key={keyIdx++}>{raw.replace(/^`+|`+$/g, "")}</code>);
     } else if (raw.startsWith("[")) {
       const m = raw.match(/^\[([^\]]+)\]\((https?:\/\/[^)]+)\)$/);
       if (m) {
