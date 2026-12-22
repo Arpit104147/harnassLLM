@@ -1621,6 +1621,200 @@
           }
         }
       }
+    },
+    "/sessions/{session_id}/attachments": {
+      "post": {
+        "summary": "Add Attachment",
+        "description": "Store a file for the next message. The request body is the file itself.",
+        "operationId": "add_attachment_sessions__session_id__attachments_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Attachment"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/attachments/{attachment_id}": {
+      "get": {
+        "summary": "Read Attachment",
+        "description": "Return an attached file, for example to show a picture in the chat.",
+        "operationId": "read_attachment_sessions__session_id__attachments__attachment_id__get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "attachment_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Attachment Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/rewind": {
+      "post": {
+        "summary": "Rewind",
+        "description": "Go back to a user message, so it can be sent again or changed.",
+        "operationId": "rewind_sessions__session_id__rewind_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RewindRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RewindResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/search": {
+      "get": {
+        "summary": "Search Chats",
+        "description": "Find chats by what was written in them.",
+        "operationId": "search_chats_search_get",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 2,
+              "maxLength": 200,
+              "title": "Q"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/ChatSearchHit"
+                  },
+                  "title": "Response Search Chats Search Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1747,6 +1941,49 @@
         "title": "ArchivesResponse",
         "description": "Archived rollover chunks and compact Slot 3 manifest."
       },
+      "Attachment": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "image",
+              "text"
+            ],
+            "title": "Kind"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "mime",
+          "size",
+          "path"
+        ],
+        "title": "Attachment",
+        "description": "A file added to a message. The file itself is kept in the chat's own folder."
+      },
       "ChatMessage": {
         "properties": {
           "role": {
@@ -1825,6 +2062,13 @@
             "title": "Skill Note",
             "default": ""
           },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array",
+            "title": "Attachments"
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -1836,6 +2080,25 @@
         ],
         "title": "ChatMessage",
         "description": "Single message stored in session history."
+      },
+      "ChatSearchHit": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "snippet": {
+            "type": "string",
+            "title": "Snippet"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "snippet"
+        ],
+        "title": "ChatSearchHit",
+        "description": "A chat whose messages contain the search text."
       },
       "ChatTurnRequest": {
         "properties": {
@@ -1869,6 +2132,14 @@
               }
             ],
             "title": "Skill"
+          },
+          "attachments": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Attachments"
           },
           "reasoning_mode": {
             "anyOf": [
@@ -2294,6 +2565,17 @@
             "type": "boolean",
             "title": "Supports Preserve Thinking",
             "default": true
+          },
+          "supports_vision": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Vision"
           }
         },
         "type": "object",
@@ -2469,6 +2751,34 @@
         "title": "ReasoningMode",
         "description": "User-selectable reasoning effort per message."
       },
+      "RewindRequest": {
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "title": "Message Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id"
+        ],
+        "title": "RewindRequest",
+        "description": "The user message to go back to; it and everything after it is removed."
+      },
+      "RewindResponse": {
+        "properties": {
+          "removed": {
+            "type": "integer",
+            "title": "Removed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "removed"
+        ],
+        "title": "RewindResponse",
+        "description": "How many messages were removed."
+      },
       "RolloverMode": {
         "type": "string",
         "enum": [
@@ -2638,6 +2948,11 @@
             },
             "type": "array",
             "title": "Saved Workspaces"
+          },
+          "chat_instructions": {
+            "type": "string",
+            "title": "Chat Instructions",
+            "default": ""
           },
           "settings_path": {
             "type": "string",
@@ -3600,6 +3915,18 @@
               }
             ],
             "title": "Saved Workspaces"
+          },
+          "chat_instructions": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 8000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Instructions"
           }
         },
         "type": "object",

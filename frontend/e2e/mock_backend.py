@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 
@@ -20,10 +21,11 @@ atexit.register(lambda: shutil.rmtree(_TMP_ROOT, ignore_errors=True))
 _WS = _TMP_ROOT / "workspace"
 _WS.mkdir(parents=True, exist_ok=True)
 (_WS / "src").mkdir(parents=True, exist_ok=True)
-(_WS / "src" / "app.py").write_text(
-    "VERSION = 1\n\n\ndef greet(name: str) -> str:\n    return f'hello {name}'\n",
-    encoding="utf-8",
-)
+for _name in ("app", "other"):  # one file per test, because tests run side by side
+    (_WS / "src" / f"{_name}.py").write_text(
+        "VERSION = 1\n\n\ndef greet(name: str) -> str:\n    return f'hello {name}'\n",
+        encoding="utf-8",
+    )
 (_WS / "README.md").write_text("# harnassLLM E2E Workspace\n", encoding="utf-8")
 
 _WS_TWO = _TMP_ROOT / "workspace_two"
@@ -39,12 +41,28 @@ from harnass.models import LoadedModelInfo, ModelDialect  # noqa: E402
 from harnass.providers.base import (  # noqa: E402
     BaseProviderAdapter,
     ProviderError,
+    PromptProgress,
     ProviderRequest,
     ProviderStreamChunk,
 )
 from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
 from harnass.server import create_app  # noqa: E402
 from harnass.tools import line_hash  # noqa: E402
+
+
+def _question(messages: list[dict]) -> tuple[str, int]:
+    """Return the text of the latest user message and how many pictures it has."""
+    content = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
+    if isinstance(content, str):
+        return content, 0
+    texts = [part["text"] for part in content if part["type"] == "text"]
+    return "\n".join(texts), len(content) - len(texts)
+
+
+def _edit_target(text: str) -> str:
+    """Return "app" for "edit app", or an empty string when no edit is asked for."""
+    match = re.match(r"edit (app|other)\b", text.lower())
+    return match[1] if match else ""
 
 
 class _E2EMockAdapter(BaseProviderAdapter):
@@ -59,6 +77,8 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 max_context_length=131072,
                 dialect=ModelDialect.GEMMA4,
                 is_loaded=True,
+                approx_ram_gb=14.4,
+                supports_vision=True,
             ),
             LoadedModelInfo(
                 model_id="unsloth/inkling-2-mini",
@@ -67,6 +87,23 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 max_context_length=131072,
                 dialect=ModelDialect.INKLING_LOOP,
                 is_loaded=True,
+                supports_vision=False,
+                capability_source="api",
+                reasoning_levels=["minimal", "low", "medium", "high", "xhigh", "max"],
+                default_reasoning_level="high",
+            ),
+            *(
+                LoadedModelInfo(
+                    model_id=model_id,
+                    provider=ProviderType.LM_STUDIO,
+                    max_context_length=131072,
+                    is_loaded=False,
+                )
+                for model_id in (
+                    "unsloth/qwen-agentworld-35b-a3b",
+                    "huggingfaceswarms/smolswarm-9b",
+                    "netprojects/nemotron-labs-cascade-3-30b-a3b",
+                )
             ),
         ]
 
@@ -84,12 +121,14 @@ class _E2EMockAdapter(BaseProviderAdapter):
         # Handle tool-followup turns inside a single agent loop
         if role == "tool":
             tool_name = str(last_msg.get("name", ""))
+            asked, _ = _question(request.messages)
+            path = f"src/{_edit_target(asked)}.py"
             content = str(last_msg.get("content", ""))
 
             if tool_name == "fs_read":
                 anchor = f"1:{line_hash('VERSION = 1')}"
                 yield ProviderStreamChunk(
-                    thinking_delta="Applying Hashline edit to src/app.py...",
+                    thinking_delta=f"Applying Hashline edit to {path}...",
                 )
                 await asyncio.sleep(0.02)
                 yield ProviderStreamChunk(
@@ -101,7 +140,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
                                 "name": "fs_edit",
                                 "arguments": json.dumps(
                                     {
-                                        "path": "src/app.py",
+                                        "path": path,
                                         "edits": [
                                             {
                                                 "start_anchor": anchor,
@@ -130,19 +169,30 @@ class _E2EMockAdapter(BaseProviderAdapter):
                     )
                 else:
                     yield ProviderStreamChunk(
-                        content_delta="Updated `src/app.py` cleanly.\n\n```python\nVERSION = 2\n```",
+                        content_delta=f"Updated `{path}` cleanly.\n\n```python\nVERSION = 2\n```",
                         prompt_tokens=260,
                         completion_tokens=20,
                         finish_reason="stop",
                     )
                 return
 
-        # Find latest user prompt
-        user_text = ""
-        for msg in reversed(request.messages):
-            if msg.get("role") == "user":
-                user_text = str(msg.get("content", ""))
-                break
+        user_text, pictures = _question(request.messages)
+        if pictures:
+            yield ProviderStreamChunk(
+                content_delta=f"I can see {pictures} picture.", finish_reason="stop"
+            )
+            return
+
+        if "read this slowly" in user_text.lower():
+            for step in range(1, 9):
+                if cancel_event is not None and cancel_event.is_set():
+                    return
+                yield ProviderStreamChunk(
+                    prompt_progress=PromptProgress(fraction=step / 8, seconds_left=8.0 - step)
+                )
+                await asyncio.sleep(0.35)
+            yield ProviderStreamChunk(content_delta="All read.", finish_reason="stop")
+            return
 
         if "device lost test" in user_text.lower():
             raise ProviderError(
@@ -178,8 +228,8 @@ class _E2EMockAdapter(BaseProviderAdapter):
             )
             return
 
-        if "edit app" in user_text.lower():
-            yield ProviderStreamChunk(thinking_delta="Reading src/app.py before editing...")
+        if target := _edit_target(user_text):
+            yield ProviderStreamChunk(thinking_delta="Reading the file before editing...")
             await asyncio.sleep(0.02)
             yield ProviderStreamChunk(
                 tool_call_deltas=[
@@ -188,7 +238,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
                         "id": "call_read_1",
                         "function": {
                             "name": "fs_read",
-                            "arguments": json.dumps({"path": "src/app.py"}),
+                            "arguments": json.dumps({"path": f"src/{target}.py"}),
                         },
                     }
                 ],
@@ -234,7 +284,8 @@ def main() -> None:
         },
         auth_token="e2e-secret-token",
     )
-    uvicorn.run(app, host="127.0.0.1", port=18765, log_level="warning")
+    port = int(os.environ.get("HARNASS_E2E_PORT", "18765"))
+    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 
 
 if __name__ == "__main__":

@@ -6,8 +6,9 @@ export default defineConfig({
   expect: {
     timeout: 10_000,
   },
-  fullyParallel: false,
-  workers: 1,
+  // Every test makes its own chats, so they can share one backend
+  fullyParallel: true,
+  workers: 3,
   use: {
     baseURL: "http://127.0.0.1:15173",
     trace: "retain-on-failure",

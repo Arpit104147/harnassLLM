@@ -1,0 +1,154 @@
+import { describe, expect, it } from "vitest";
+import type { SseEvent, StoredMessage } from "../api/client";
+import { type LiveTurn, applyTurnEvent } from "../state/liveTurn";
+import { type AssistantEntry, answerText, buildTimeline } from "../state/timeline";
+import {
+  dayGroup,
+  describeTools,
+  effortName,
+  formatSeconds,
+  modelName,
+  readDiff,
+} from "../utils/describe";
+
+function row(id: number, message: Partial<StoredMessage["message"]>, archived = false) {
+  return {
+    id,
+    session_id: "s",
+    turn_index: 1,
+    is_archived: archived,
+    message: { role: "user", content: "", ...message },
+  } as StoredMessage;
+}
+
+const read = (id: string, path: string) => ({ id, name: "fs_read", arguments: { path } });
+
+describe("saved messages", () => {
+  it("joins the steps of one turn into one answer, in order", () => {
+    const entries = buildTimeline([
+      row(1, { content: "go" }),
+      row(2, { role: "assistant", thinking: "hm", tool_calls: [read("a", "x.py")] } as never),
+      row(3, { role: "tool", tool_call_id: "a", name: "fs_read", content: "data" }),
+      row(4, { role: "assistant", content: "Found it.", tool_calls: [read("b", "y.py")] } as never),
+      row(5, { role: "tool", tool_call_id: "b", name: "fs_read", content: "ERROR: gone" }),
+      row(6, { role: "assistant", content: "Done." }),
+      row(7, { content: "thanks" }),
+    ]);
+    expect(entries.map((e) => e.kind)).toEqual(["user", "assistant", "user"]);
+    const answer = entries[1] as AssistantEntry;
+    expect(answer.parts.map((p) => p.kind)).toEqual(["thinking", "tools", "text", "tools", "text"]);
+    const steps = answer.parts.flatMap((p) => (p.kind === "tools" ? p.items : []));
+    expect(steps[0].result).toMatchObject({ ok: true, output: "data" });
+    expect(steps[1].result).toMatchObject({ ok: false, error: "gone" });
+    expect(answerText(answer)).toBe("Found it.\n\nDone.");
+    expect(entries[2]).toMatchObject({ messageId: 7 });
+  });
+
+  it("shows stopped, failed and cut-off answers, and where the archive ends", () => {
+    const entries = buildTimeline([
+      row(1, { content: "a" }, true),
+      row(2, { content: "b" }),
+      row(3, { role: "assistant", name: "stream_aborted", content: "[Aborted by user]" }),
+      row(4, { content: "c" }),
+      row(5, { role: "assistant", name: "stream_error", content: "Half\n\n[Stream error: lost]" }),
+      row(6, { content: "d" }),
+      row(7, { role: "assistant", name: "cut_off", content: "First" }),
+    ]);
+    expect(entries.map((e) => e.kind)).toEqual([
+      "user", "divider", "user", "assistant", "user", "assistant", "user", "assistant",
+    ]);
+    expect(entries[3]).toMatchObject({ notices: ["Stopped"], parts: [] });
+    expect(entries[5]).toMatchObject({ error: "lost", parts: [{ kind: "text", text: "Half" }] });
+    expect(entries[7]).toMatchObject({ cutOff: true });
+  });
+});
+
+describe("answers in progress", () => {
+  const start: LiveTurn = {
+    controller: new AbortController(),
+    timeline: [{ kind: "user", id: "u", text: "go", attachments: [] }],
+    answer: { kind: "assistant", id: "a", parts: [], notices: [] },
+    stage: "preparing",
+    startedAt: 0,
+    stageStartedAt: 0,
+    step: 1,
+    permissionPrompt: null,
+  };
+  const play = (events: SseEvent[]) =>
+    events.reduce((turn, ev, idx) => applyTurnEvent(turn, ev, (idx + 1) * 1000), start);
+
+  it("follows reading, thinking, writing and tools", () => {
+    const reading = play([
+      { type: "status", data: { stage: "prefill", label: "", step: 1, user_message_id: 9, expected_seconds: 12 } },
+      { type: "prompt_progress", data: { fraction: 0.62, seconds_left: 9 } },
+    ]);
+    expect(reading).toMatchObject({
+      stage: "reading",
+      expectedSeconds: 12,
+      progress: { fraction: 0.62, secondsLeft: 9 },
+    });
+    expect(reading.timeline[0]).toMatchObject({ messageId: 9 });
+
+    const done = play([
+      { type: "thinking_delta", data: { delta: "\nlet me " } },
+      { type: "thinking_delta", data: { delta: "see" } },
+      { type: "content_delta", data: { delta: "I will read it." } },
+      { type: "tool_call", data: read("a", "x.py") },
+      { type: "tool_result", data: { tool_call_id: "a", tool_name: "fs_read", ok: true, output: "d" } },
+      { type: "content_delta", data: { delta: "Done." } },
+    ]);
+    expect(done.stage).toBe("writing");
+    expect(done.answer.parts).toMatchObject([
+      { kind: "thinking", text: "let me see", seconds: 2 },
+      { kind: "text", text: "I will read it." },
+      { kind: "tools", items: [{ result: { ok: true } }] },
+      { kind: "text", text: "Done." },
+    ]);
+  });
+
+  it("moves text that was really thinking out of the answer", () => {
+    const turn = play([
+      { type: "content_delta", data: { delta: "The user " } },
+      { type: "content_delta", data: { delta: "wants hi." } },
+      { type: "content_recalled", data: { text: "The user wants hi." } },
+      { type: "thinking_delta", data: { delta: "The user wants hi." } },
+      { type: "content_delta", data: { delta: "Hi!" } },
+    ]);
+    expect(turn.answer.parts).toMatchObject([
+      { kind: "thinking", text: "The user wants hi." },
+      { kind: "text", text: "Hi!" },
+    ]);
+  });
+});
+
+describe("wording", () => {
+  it("sums up steps", () => {
+    const items = [read("1", "a"), read("2", "b"), read("3", "a")].map((call) => ({ call }));
+    const run = { call: { id: "4", name: "exec_cmd", arguments: { command: "ls" } } };
+    expect(describeTools([...items, run])).toBe("Read 2 files, ran 1 command");
+  });
+
+  it("numbers diff lines and hides the headers", () => {
+    const diff = "--- a/x\n+++ b/x\n@@ -41,3 +41,3 @@\n same\n-old\n+new\n+more\n\\ No newline at end of file\n";
+    const { added, removed, rows } = readDiff(diff);
+    expect([added, removed]).toEqual([2, 1]);
+    expect(rows.map((r) => [r.kind, r.line, r.text])).toEqual([
+      ["same", 41, "same"],
+      ["del", 42, "old"],
+      ["add", 42, "new"],
+      ["add", 43, "more"],
+    ]);
+  });
+
+  it("names models, effort, times and days", () => {
+    expect(modelName("google/gemma-4-26b-a4b-qat")).toBe("Gemma 4 26B");
+    expect(modelName("qwen-agentworld-35b-a3b:2")).toBe("Qwen Agentworld 35B");
+    expect(modelName("inkling-2-mini")).toBe("Inkling 2 Mini");
+    expect(effortName("xhigh")).toBe("Extra");
+    expect(formatSeconds(80.4)).toBe("1 min 20 s");
+    const now = new Date(2026, 11, 23, 9);
+    expect(dayGroup(new Date(2026, 11, 23, 1).toISOString(), now)).toBe("Today");
+    expect(dayGroup(new Date(2026, 11, 22, 23).toISOString(), now)).toBe("Yesterday");
+    expect(dayGroup(new Date(2026, 11, 18).toISOString(), now)).toBe("This week");
+  });
+});

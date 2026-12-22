@@ -538,6 +538,86 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/attachments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Attachment
+         * @description Store a file for the next message. The request body is the file itself.
+         */
+        post: operations["add_attachment_sessions__session_id__attachments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read Attachment
+         * @description Return an attached file, for example to show a picture in the chat.
+         */
+        get: operations["read_attachment_sessions__session_id__attachments__attachment_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/rewind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rewind
+         * @description Go back to a user message, so it can be sent again or changed.
+         */
+        post: operations["rewind_sessions__session_id__rewind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Chats
+         * @description Find chats by what was written in them.
+         */
+        get: operations["search_chats_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -601,6 +681,27 @@ export interface components {
             manifest: string;
         };
         /**
+         * Attachment
+         * @description A file added to a message. The file itself is kept in the chat's own folder.
+         */
+        Attachment: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "image" | "text";
+            /** Mime */
+            mime: string;
+            /** Size */
+            size: number;
+            /** Path */
+            path: string;
+        };
+        /**
          * ChatMessage
          * @description Single message stored in session history.
          */
@@ -635,8 +736,20 @@ export interface components {
              * @default
              */
             skill_note: string;
+            /** Attachments */
+            attachments?: components["schemas"]["Attachment"][];
             /** Created At */
             created_at?: string;
+        };
+        /**
+         * ChatSearchHit
+         * @description A chat whose messages contain the search text.
+         */
+        ChatSearchHit: {
+            /** Session Id */
+            session_id: string;
+            /** Snippet */
+            snippet: string;
         };
         /**
          * ChatTurnRequest
@@ -654,6 +767,8 @@ export interface components {
             plan_mode: boolean;
             /** Skill */
             skill?: string | null;
+            /** Attachments */
+            attachments?: string[];
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
             /** Reasoning Level */
             reasoning_level?: string | null;
@@ -868,6 +983,8 @@ export interface components {
              * @default true
              */
             supports_preserve_thinking: boolean;
+            /** Supports Vision */
+            supports_vision?: boolean | null;
         };
         /**
          * ModelDialect
@@ -942,6 +1059,22 @@ export interface components {
          * @enum {string}
          */
         ReasoningMode: "fast" | "think";
+        /**
+         * RewindRequest
+         * @description The user message to go back to; it and everything after it is removed.
+         */
+        RewindRequest: {
+            /** Message Id */
+            message_id: number;
+        };
+        /**
+         * RewindResponse
+         * @description How many messages were removed.
+         */
+        RewindResponse: {
+            /** Removed */
+            removed: number;
+        };
         /**
          * RolloverMode
          * @description Controls 10k-token automatic archival rollover behavior.
@@ -1032,6 +1165,11 @@ export interface components {
             terminal_mode: components["schemas"]["TerminalMode"];
             /** Saved Workspaces */
             saved_workspaces?: string[];
+            /**
+             * Chat Instructions
+             * @default
+             */
+            chat_instructions: string;
             /** Settings Path */
             settings_path: string;
         };
@@ -1389,6 +1527,8 @@ export interface components {
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
             /** Saved Workspaces */
             saved_workspaces?: string[] | null;
+            /** Chat Instructions */
+            chat_instructions?: string | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -2637,6 +2777,137 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_attachment_sessions__session_id__attachments_post: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Attachment"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_attachment_sessions__session_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rewind_sessions__session_id__rewind_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RewindRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RewindResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_chats_search_get: {
+        parameters: {
+            query: {
+                q: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSearchHit"][];
                 };
             };
             /** @description Validation Error */

@@ -1,0 +1,280 @@
+import { memo, useEffect, useRef, useState } from "react";
+import { AlertTriangle, Pencil, RefreshCw } from "lucide-react";
+import type { ApprovalScope, Attachment } from "../../api/client";
+import type { LiveTurn } from "../../state/liveTurn";
+import {
+  type AssistantEntry,
+  type TimelineEntry,
+  type TurnPart,
+  type UserEntry,
+  answerText,
+} from "../../state/timeline";
+import { AttachmentList } from "../composer/AttachmentList";
+import { CopyButton, Markdown } from "./Markdown";
+import { PermissionCard } from "./PermissionCard";
+import { TurnStatus } from "./TurnStatus";
+import { WorkBlock, type WorkPart } from "./WorkBlock";
+
+export interface ConversationActions {
+  undoEdit: (stepId: number) => void;
+  /** Send an earlier message again, changed or as it was */
+  resend: (entry: UserEntry, text: string) => void;
+  continueAnswer: () => void;
+  resolvePermission: (scope: ApprovalScope, note?: string) => void;
+  loadAttachment: (item: Attachment) => Promise<Blob>;
+}
+
+type Block = { kind: "text"; text: string } | { kind: "work"; parts: WorkPart[] };
+
+function toBlocks(parts: TurnPart[]): Block[] {
+  const blocks: Block[] = [];
+  for (const part of parts) {
+    const last = blocks[blocks.length - 1];
+    if (part.kind === "text") blocks.push({ kind: "text", text: part.text });
+    else if (last?.kind === "work") last.parts.push(part);
+    else blocks.push({ kind: "work", parts: [part] });
+  }
+  return blocks;
+}
+
+function UserMessage({
+  entry,
+  canEdit,
+  actions,
+}: {
+  entry: UserEntry;
+  canEdit: boolean;
+  actions: ConversationActions;
+}) {
+  const [draft, setDraft] = useState<string | null>(null);
+  if (draft !== null) {
+    const send = () => {
+      if (!draft.trim()) return;
+      setDraft(null);
+      actions.resend(entry, draft.trim());
+    };
+    return (
+      <form
+        className="user-edit"
+        onSubmit={(e) => {
+          e.preventDefault();
+          send();
+        }}
+      >
+        <textarea
+          autoFocus
+          aria-label="Edit message"
+          rows={Math.min(8, draft.split("\n").length + 1)}
+          value={draft}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape") {
+              e.stopPropagation();
+              setDraft(null);
+            } else if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              send();
+            }
+          }}
+        />
+        <div className="user-edit-actions">
+          <button type="button" className="btn plain" onClick={() => setDraft(null)}>
+            Cancel
+          </button>
+          <button type="submit" className="btn primary">
+            Send
+          </button>
+        </div>
+      </form>
+    );
+  }
+  return (
+    <div className="user-message">
+      <div className="user-bubble">
+        <AttachmentList items={entry.attachments} load={actions.loadAttachment} />
+        {entry.text}
+      </div>
+      <div className="message-actions">
+        {canEdit && (
+          <button
+            type="button"
+            className="ghost-btn"
+            aria-label="Edit message"
+            title="Edit and send again"
+            onClick={() => setDraft(entry.text)}
+          >
+            <Pencil size={14} />
+          </button>
+        )}
+        <CopyButton text={entry.text} label="Copy message" />
+      </div>
+    </div>
+  );
+}
+
+const Answer = memo(function Answer({
+  entry,
+  live,
+  onRetry,
+  onContinue,
+  actions,
+}: {
+  entry: AssistantEntry;
+  live?: boolean;
+  onRetry?: () => void;
+  onContinue?: () => void;
+  actions: ConversationActions;
+}) {
+  const text = answerText(entry);
+  return (
+    <div className="answer">
+      {entry.notices.map((note, idx) => (
+        <div key={idx} className="notice">
+          {note}
+        </div>
+      ))}
+      {toBlocks(entry.parts).map((block, idx) =>
+        block.kind === "text" ? (
+          <Markdown key={idx} text={block.text} />
+        ) : (
+          <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
+        ),
+      )}
+      {entry.error && (
+        <div className="stream-error-card" role="alert">
+          <AlertTriangle size={15} className="stream-error-icon" />
+          <div className="stream-error-text">{entry.error}</div>
+        </div>
+      )}
+      {entry.cutOff && (
+        <div className="cut-off-row">
+          <span>This answer reached the length limit.</span>
+          {onContinue && (
+            <button type="button" className="btn" onClick={onContinue}>
+              Continue
+            </button>
+          )}
+        </div>
+      )}
+      {!live && (text || onRetry) && (
+        <div className="message-actions">
+          {text && <CopyButton text={text} label="Copy answer" />}
+          {onRetry && (
+            <button
+              type="button"
+              className="ghost-btn"
+              aria-label="Try again"
+              title="Try again"
+              onClick={onRetry}
+            >
+              <RefreshCw size={14} />
+            </button>
+          )}
+          {entry.stats && entry.stats.tokens > 0 && (
+            <span className="muted answer-stats">
+              {entry.stats.tokens.toLocaleString()} tokens
+              {entry.stats.perSecond ? ` · ${entry.stats.perSecond.toFixed(1)} per second` : ""}
+            </span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+});
+
+/** The messages of one chat, the answer in progress, and any question it waits on. */
+export function Conversation({
+  timeline,
+  live,
+  project,
+  canRewrite,
+  actions,
+  empty,
+}: {
+  timeline: TimelineEntry[];
+  live: LiveTurn | null;
+  project: string;
+  /** Chats can retry and edit; code sessions cannot, because files were already changed */
+  canRewrite: boolean;
+  actions: ConversationActions;
+  empty: React.ReactNode;
+}) {
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const atBottom = useRef(true);
+  const lastEntry = timeline[timeline.length - 1];
+  const lastId = lastEntry?.id;
+
+  // Follow the answer unless the reader scrolled up; a new question always scrolls down
+  useEffect(() => {
+    if (lastEntry?.kind === "user") atBottom.current = true;
+  }, [lastId]);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [timeline, live]);
+
+  return (
+    <div
+      ref={scrollRef}
+      className="chat-scroll"
+      onScroll={(e) => {
+        const el = e.currentTarget;
+        atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+      }}
+    >
+      <div className="chat-column">
+        {timeline.length === 0 && !live && empty}
+        {timeline.map((entry, idx) => {
+          if (entry.kind === "divider") {
+            return (
+              <div key={entry.id} className="divider">
+                {entry.text}
+              </div>
+            );
+          }
+          const editable = canRewrite && !live && !entry.archived;
+          if (entry.kind === "user") {
+            return (
+              <UserMessage
+                key={entry.id}
+                entry={entry}
+                canEdit={editable && entry.messageId !== undefined}
+                actions={actions}
+              />
+            );
+          }
+          const isLast = idx === timeline.length - 1 && !live;
+          const question = timeline[idx - 1];
+          const retry =
+            isLast && editable && question?.kind === "user" && question.messageId !== undefined
+              ? () => actions.resend(question, question.text)
+              : undefined;
+          return (
+            <Answer
+              key={entry.id}
+              entry={entry}
+              onRetry={retry}
+              onContinue={isLast ? actions.continueAnswer : undefined}
+              actions={actions}
+            />
+          );
+        })}
+        {live && (
+          <>
+            <Answer entry={live.answer} live actions={actions} />
+            {live.permissionPrompt && (
+              <PermissionCard
+                key={live.permissionPrompt.request_id}
+                prompt={live.permissionPrompt}
+                project={project}
+                onResolve={actions.resolvePermission}
+              />
+            )}
+            <TurnStatus turn={live} />
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+

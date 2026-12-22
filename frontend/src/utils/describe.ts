@@ -1,0 +1,146 @@
+import type { ToolItem } from "../state/timeline";
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+/** The file, command or search a tool call is about. */
+export function toolTarget(item: ToolItem): string {
+  const args = item.call.arguments ?? {};
+  return text(args.path) || text(args.command) || text(args.pattern) || text(args.target);
+}
+
+const ROW_VERBS: Record<string, string> = {
+  fs_read: "Read",
+  fs_edit: "Edit",
+  fs_search: "Search",
+  exec_cmd: "Run",
+  graph_query: "Look at the project map",
+  web: "Web",
+};
+
+/** One line for a single step, such as "Read src/app.py". */
+export function describeTool(item: ToolItem): string {
+  const verb = ROW_VERBS[item.call.name] ?? item.call.name;
+  return `${verb} ${toolTarget(item)}`.trim();
+}
+
+const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
+const things = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
+
+/** One line for several steps, such as "Read 3 files, searched twice, ran 1 command". */
+export function describeTools(items: ToolItem[]): string {
+  const byName = new Map<string, ToolItem[]>();
+  for (const item of items) {
+    byName.set(item.call.name, [...(byName.get(item.call.name) ?? []), item]);
+  }
+  const files = (list: ToolItem[]) => new Set(list.map(toolTarget)).size;
+  const parts = [...byName].map(([name, list]) => {
+    switch (name) {
+      case "fs_read":
+        return `read ${things(files(list), "file")}`;
+      case "fs_edit":
+        return `edited ${things(files(list), "file")}`;
+      case "fs_search":
+        return `searched ${times(list.length)}`;
+      case "exec_cmd":
+        return `ran ${things(list.length, "command")}`;
+      case "web":
+        return `used the web ${times(list.length)}`;
+      case "graph_query":
+        return "looked at the project map";
+      default:
+        return `used ${name}`;
+    }
+  });
+  const line = parts.join(", ");
+  return line.charAt(0).toUpperCase() + line.slice(1);
+}
+
+/** Short time for people: "8 s", "1 min 20 s". */
+export function formatSeconds(seconds: number): string {
+  const total = Math.max(0, Math.round(seconds));
+  if (total < 60) return `${total} s`;
+  const rest = total % 60;
+  return `${Math.floor(total / 60)} min${rest ? ` ${rest} s` : ""}`;
+}
+
+export interface DiffRow {
+  kind: "add" | "del" | "same" | "gap";
+  line: number | null;
+  text: string;
+}
+
+/** Read a unified diff into rows with line numbers, without the file headers. */
+export function readDiff(diff: string): { added: number; removed: number; rows: DiffRow[] } {
+  const rows: DiffRow[] = [];
+  let oldLine = 0;
+  let newLine = 0;
+  let inHunk = false;
+  const lines = diff.replace(/\n$/, "").split("\n");
+  for (const raw of lines) {
+    const hunk = raw.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
+    if (hunk) {
+      if (inHunk) rows.push({ kind: "gap", line: null, text: "" });
+      inHunk = true;
+      oldLine = Number(hunk[1]);
+      newLine = Number(hunk[2]);
+    } else if (!inHunk || raw.startsWith("\\")) {
+      continue; // "--- a/x", "+++ b/x" and "\ No newline at end of file"
+    } else if (raw.startsWith("+")) {
+      rows.push({ kind: "add", line: Math.max(1, newLine++), text: raw.slice(1) });
+    } else if (raw.startsWith("-")) {
+      rows.push({ kind: "del", line: Math.max(1, oldLine++), text: raw.slice(1) });
+    } else {
+      rows.push({ kind: "same", line: newLine++, text: raw.slice(1) });
+      oldLine += 1;
+    }
+  }
+  return {
+    added: rows.filter((r) => r.kind === "add").length,
+    removed: rows.filter((r) => r.kind === "del").length,
+    rows,
+  };
+}
+
+const NAME_NOISE_RE = /^(?:a\d+(?:\.\d+)?b|it|qat|gguf|instruct|\d+(?:\.\d+)?bit|q\d\w*)$/i;
+
+/** Readable model name: "google/gemma-4-26b-a4b-qat" becomes "Gemma 4 26B". */
+export function modelName(id: string): string {
+  const words = (id.split("/").pop() ?? id)
+    .replace(/:\d+$/, "")
+    .split(/[-_\s]+/)
+    .filter((w) => w && !NAME_NOISE_RE.test(w))
+    .map((w) =>
+      /^\d+(?:\.\d+)?b$/i.test(w) ? w.toUpperCase() : w.charAt(0).toUpperCase() + w.slice(1),
+    );
+  return words.join(" ") || id;
+}
+
+const EFFORT_NAMES: Record<string, string> = {
+  off: "Off",
+  none: "Off",
+  on: "On",
+  minimal: "Minimal",
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  xhigh: "Extra",
+  max: "Max",
+};
+
+export function effortName(level: string): string {
+  return EFFORT_NAMES[level] ?? level.charAt(0).toUpperCase() + level.slice(1);
+}
+
+/** Group chats the way people look for them: today, yesterday, this week, older. */
+export function dayGroup(iso: string, now: Date): string {
+  const then = new Date(iso);
+  const start = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((start(now) - start(then)) / 86_400_000);
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return "This week";
+  if (days < 31) return "This month";
+  return then.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}

@@ -1,8 +1,9 @@
 import type { components } from "./schema";
-import type { PermissionPrompt } from "../state/chatFsm";
 
 export type Schema = components["schemas"];
 export type SessionInfo = Schema["SessionInfo"];
+export type Attachment = Schema["Attachment"];
+export type ChatSearchHit = Schema["ChatSearchHit"];
 export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type PreflightReport = Schema["PreflightReport"];
 export type RolloverOutcome = Schema["RolloverOutcome"];
@@ -19,6 +20,7 @@ export type TextSliceResponse = Schema["TextSliceResponse"];
 export type TerminalExecResponse = Schema["TerminalExecResponse"];
 export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
 export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
+export type UpdateSessionRequest = Schema["UpdateSessionRequest"];
 export type ProjectPromptsResponse = Schema["ProjectPromptsResponse"];
 export type UpdateProjectPromptsRequest = Schema["UpdateProjectPromptsRequest"];
 export type WorkspacesResponse = Schema["WorkspacesResponse"];
@@ -28,6 +30,15 @@ export type TerminalMode = Schema["TerminalMode"];
 export type ReasoningMode = Schema["ReasoningMode"];
 export type RolloverMode = Schema["RolloverMode"];
 export type ApprovalScope = Schema["ApprovalScope"];
+
+export interface PermissionPrompt {
+  request_id: string;
+  action: "fs_read" | "fs_edit" | "cmd_exec" | "network";
+  target: string;
+  summary: string;
+  diff_preview?: string | null;
+  risk_level: string;
+}
 
 export interface TelemetryEventData {
   provider: ProviderType;
@@ -137,8 +148,11 @@ export type SseEvent =
         kv_status?: string;
         model_id?: string;
         title?: string;
+        expected_seconds?: number | null;
+        user_message_id?: number;
       };
     }
+  | { type: "prompt_progress"; data: { fraction: number; seconds_left: number | null } }
   | { type: "thinking_delta"; data: { delta: string } }
   | { type: "content_delta"; data: { delta: string } }
   | { type: "content_recalled"; data: { text: string } }
@@ -192,6 +206,20 @@ export function parseSseBuffer(
   return { events, rest };
 }
 
+/** Pick the sentence meant for people out of an error response. */
+function readableError(status: number, body: string): string {
+  try {
+    const detail = JSON.parse(body)?.detail;
+    if (typeof detail === "string") return detail;
+    if (Array.isArray(detail)) {
+      return detail.map((d) => `${d.loc?.at(-1) ?? "Value"}: ${d.msg}`).join(". ");
+    }
+  } catch {
+    // Not JSON: show the text itself
+  }
+  return body.slice(0, 300) || `The backend answered with error ${status}.`;
+}
+
 export class HarnassClient {
   constructor(private conn: BackendConnection) {}
 
@@ -217,16 +245,39 @@ export class HarnassClient {
     });
     if (!resp.ok) {
       const txt = await resp.text();
-      let detail = txt;
-      try {
-        const parsed = JSON.parse(txt);
-        if (parsed?.detail) detail = String(parsed.detail);
-      } catch {
-        // Keep raw body text
-      }
-      throw new Error(`${resp.status} ${resp.statusText}: ${detail}`);
+      throw new Error(readableError(resp.status, txt));
     }
     return (await resp.json()) as T;
+  }
+
+  /** Store a file for the next message of a chat. */
+  async addAttachment(sessionId: string, file: File): Promise<Attachment> {
+    const query = new URLSearchParams({ name: file.name });
+    return this.req<Attachment>(`/sessions/${sessionId}/attachments?${query}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  }
+
+  async readAttachment(sessionId: string, id: string): Promise<Blob> {
+    const resp = await fetch(`${this.baseUrl}/sessions/${sessionId}/attachments/${id}`, {
+      headers: this.headers(),
+    });
+    if (!resp.ok) throw new Error(readableError(resp.status, await resp.text()));
+    return resp.blob();
+  }
+
+  /** Remove a user message and everything after it. */
+  async rewind(sessionId: string, messageId: number): Promise<void> {
+    await this.req(`/sessions/${sessionId}/rewind`, {
+      method: "POST",
+      body: JSON.stringify({ message_id: messageId }),
+    });
+  }
+
+  async searchChats(query: string): Promise<ChatSearchHit[]> {
+    return this.req<ChatSearchHit[]>(`/search?${new URLSearchParams({ q: query })}`);
   }
 
   health() {
@@ -482,8 +533,7 @@ export class HarnassClient {
       signal,
     });
     if (!resp.ok || !resp.body) {
-      const txt = await resp.text();
-      throw new Error(`Chat failed (${resp.status}): ${txt}`);
+      throw new Error(readableError(resp.status, await resp.text()));
     }
 
     const reader = resp.body.getReader();

@@ -1,317 +1,306 @@
-import { expect, test } from "@playwright/test";
+import { type Page, expect, test as base } from "@playwright/test";
 
-test.describe("harnassLLM Desktop App E2E Gate", () => {
-  test("streaming chat, Esc abort, interactive diff approval, snapshot restore, drawers, modals, and zero errors", async ({
-    page,
-  }) => {
-    const consoleErrors: string[] = [];
-    const pageErrors: string[] = [];
+const PIXEL = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+  "base64",
+);
 
-    page.on("console", (msg) => {
-      if (msg.type() === "error") {
-        consoleErrors.push(msg.text());
-      }
-    });
-    page.on("pageerror", (err) => {
-      pageErrors.push(err.message);
-    });
+/** A script error in the page fails the test, even if everything looks fine. */
+const test = base.extend<{ noScriptErrors: void }>({
+  noScriptErrors: [
+    async ({ page }, use) => {
+      const errors: string[] = [];
+      page.on("pageerror", (err) => errors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error" && !msg.text().startsWith("Failed to load resource")) {
+          errors.push(msg.text());
+        }
+      });
+      await use();
+      expect(errors).toEqual([]);
+    },
+    { auto: true },
+  ],
+});
 
-    // 0. If app opens before LM Studio loads a model, topbar indicator auto-updates once loaded
-    let returnEmptyModels = true;
-    await page.route("**/models*", async (route) => {
-      if (returnEmptyModels) {
-        await route.fulfill({ status: 200, contentType: "application/json", body: "[]" });
-        return;
-      }
-      await route.continue();
-    });
+function parts(page: Page) {
+  return {
+    box: page.getByRole("textbox", { name: "Message", exact: true }),
+    chat: page.locator(".chat-scroll"),
+    row: (title: string) => page.locator(".session-open", { hasText: title }),
+    modelButton: page.getByRole("button", { name: /^Model:/ }),
+    details: page.getByRole("complementary", { name: "Details" }),
+  };
+}
 
-    await page.goto("/");
+async function start(page: Page, mode: "Chat" | "Code") {
+  await page.goto("/");
+  await page.getByRole("tab", { name: mode }).click();
+  // Tests share one server, so another one may have changed the current project
+  const button = mode === "Chat" ? "New chat" : "New session in workspace";
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await expect(parts(page).modelButton).toHaveAccessibleName(/Gemma 4 26B/);
+}
 
-    // 1. Topbar shows unloaded state initially, then auto-updates to Loaded when LM Studio serves models
-    const composer = page.getByPlaceholder(/Message local model/i);
-    await expect(composer).toBeVisible();
-    await expect(page.locator(".topbar").getByText(/No Model · Load/i)).toBeVisible();
+/** Ask in a new conversation. */
+async function ask(page: Page, text: string) {
+  const { box, chat } = parts(page);
+  await page.getByRole("button", { name: /^New (chat|session)$/ }).click();
+  await box.fill(text);
+  await box.press("Enter");
+  await expect(chat.getByText(text, { exact: true })).toBeVisible();
+}
 
-    returnEmptyModels = false;
-    await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await expect(page.locator(".topbar").getByText(/gemma-4-26b-a4b-qat · Loaded/i)).toBeVisible();
-    await expect(page.locator(".topbar").getByText(/Engine:\s*16k/i)).toBeVisible();
-    await page.unroute("**/models*");
-    await expect(
-      page.getByRole("button", { name: "Select workspace workspace", exact: true }),
-    ).toBeVisible();
-    await page.getByRole("button", { name: /Thinking: OFF/i }).click();
-    await expect(page.getByRole("button", { name: /Thinking: ON/i })).toBeVisible();
-    await page.getByRole("button", { name: /Preserve: OFF/i }).click();
-    await expect(page.getByRole("button", { name: /Preserve: ON/i })).toBeVisible();
-    await page.getByRole("button", { name: /Thinking: ON/i }).click();
-    await page.getByRole("button", { name: /Preserve: ON/i }).click();
-    await page.getByRole("button", { name: /Chat-Only: OFF/i }).click();
-    await expect(page.locator(".topbar").getByText("Chat-Only")).toBeVisible();
-    await page.getByRole("button", { name: /Chat-Only: ON/i }).click();
-    await expect(page.locator(".topbar").getByText("Chat-Only")).not.toBeVisible();
-    await page.getByRole("button", { name: /Web: OFF/i }).click();
-    await expect(page.getByRole("button", { name: /Web: ON/i })).toBeVisible();
-    await page.getByRole("button", { name: /Web: ON/i }).click();
-    await page.getByRole("combobox", { name: /Terminal isolation mode/i }).selectOption("bypass");
-    await expect(page.getByRole("combobox", { name: /Terminal isolation mode/i })).toHaveValue("bypass");
-    await page.getByRole("combobox", { name: /Terminal isolation mode/i }).selectOption("advanced");
+test("chat shows reading progress, and a question can be edited and retried", async ({ page }) => {
+  const { box, chat, row } = parts(page);
+  await start(page, "Chat");
+  await expect(page.getByRole("combobox", { name: "Permissions" })).toHaveCount(0);
 
-    await page.getByRole("button", { name: /Explore this repo architecture/i }).click();
-    await expect(composer).toHaveValue("Explore this repo architecture");
+  await ask(page, "read this slowly please");
+  await expect(page.getByRole("progressbar", { name: "Reading progress" })).toHaveAttribute(
+    "aria-valuenow",
+    /^[1-9]\d$/,
+  );
+  await expect(page.getByRole("status")).toContainText(/\d+% · about \d+ s left/);
+  await expect(chat.getByText("All read.")).toBeVisible();
+  await expect(page.getByRole("status")).toHaveCount(0);
 
-    await composer.fill("@app");
-    await expect(page.getByRole("button", { name: /@src\/app\.py/i })).toBeVisible();
-    await page.getByRole("button", { name: /@src\/app\.py/i }).click();
-    await expect(composer).toHaveValue(/@src\/app\.py/);
+  await chat.getByRole("button", { name: "Edit message" }).click();
+  await chat.getByRole("textbox", { name: "Edit message" }).fill("hello edited question");
+  await chat.getByRole("button", { name: "Send" }).click();
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+  await chat.getByRole("button", { name: "Try again" }).click();
+  await expect(chat.getByRole("button", { name: "Try again" })).toBeVisible();
+  await page.reload();
+  await expect(chat.getByRole("heading", { name: "Summary" })).toHaveCount(1);
+  await expect(chat.getByText("hello edited question", { exact: true })).toHaveCount(1);
+  await expect(chat.getByText("read this slowly please")).toHaveCount(0);
 
-    // 2. Normal streaming chat with ThoughtAccordion + MarkdownCanvas + Telemetry update
-    await composer.fill("hello workspace");
-    await composer.press("Enter");
-    await expect(page.getByText("Summary")).toBeVisible();
-    await expect(page.getByText(/print\('harnassLLM'\)/)).toBeVisible();
-    await expect(page.getByText(/Thought for/i)).toBeVisible();
-    await expect(page.getByText(/\d+\s+think tok/i).first()).toBeVisible();
+  // Search looks inside the messages too
+  await page.getByRole("searchbox").fill("edited quest");
+  await expect(row("hello edited question").first()).toBeVisible();
+  await page.getByRole("searchbox").fill("nobody wrote this");
+  await expect(page.getByText("Nothing found.")).toBeVisible();
+  await page.getByRole("button", { name: "Clear search" }).click();
+  await expect(box).toBeVisible();
+});
 
-    // 3. Esc abort mid-stream shows live processing status then restores IDLE/ABORTED composer cleanly
-    await composer.fill("slow stream test");
-    await composer.press("Enter");
-    await expect(page.getByRole("button", { name: /^Stop$/ })).toBeVisible();
-    await expect(page.getByRole("status", { name: "Model processing status" })).toBeVisible();
-    await expect(page.getByText(/chunk0/)).toBeVisible();
-    await page.keyboard.press("Escape");
-    await expect(page.getByText(/Aborted by user/i)).toBeVisible();
-    await expect(page.getByRole("status", { name: "Model processing status" })).not.toBeVisible();
-    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
+test("chat takes files, and the menu offers what each model can do", async ({ page }) => {
+  const { box, chat, modelButton } = parts(page);
+  await start(page, "Chat");
 
-    // 3b. Engine mid-stream error displays inline error card cleanly & restores Send state
-    await composer.fill("vulkan device lost test");
-    await composer.press("Enter");
-    const errCard = page.getByRole("alert").last();
-    await expect(errCard).toBeVisible();
-    await expect(errCard).toContainText(/ErrorDeviceLost/i);
-    await expect(errCard).toContainText(/GPU\/Vulkan reset inside local inference server/i);
-    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
-    await page.getByRole("button", { name: "Dismiss" }).click();
+  await page.getByLabel("Add files").setInputFiles([
+    { name: "cat.png", mimeType: "image/png", buffer: PIXEL },
+    { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("buy milk") },
+  ]);
+  await box.fill("what is in the picture");
+  await box.press("Enter");
+  await expect(chat.getByText("I can see 1 picture.")).toBeVisible();
+  await expect(chat.getByRole("img", { name: "cat.png" })).toBeVisible();
+  await page.reload();
+  await expect(chat.getByRole("img", { name: "cat.png" })).toBeVisible();
+  await expect(chat.getByText("notes.txt")).toBeVisible();
 
-    // 4. Interactive Permission Gate + Diff Preview + Allow Once + Snapshot Restore
-    await composer.fill("edit app");
-    await composer.press("Enter");
-    const permDialog = page.getByRole("dialog", { name: "Permission Required" });
-    await expect(permDialog).toBeVisible();
-    await expect(permDialog.getByText("+VERSION = 2")).toBeVisible();
-    await expect(permDialog.getByText("-VERSION = 1")).toBeVisible();
-    await permDialog.getByRole("button", { name: "Allow Once" }).click();
+  // Gemma only knows on and off; Inkling has named levels and cannot see pictures
+  await modelButton.click();
+  await page.getByRole("menuitem", { name: /Thinking/ }).click();
+  await page.getByRole("menuitemradio", { name: "On", exact: true }).click();
+  await expect(modelButton).toHaveText("Gemma 4 26BThinking");
+  await modelButton.click();
+  await page.getByRole("menuitemradio", { name: /Inkling 2 Mini/ }).click();
+  await expect(chat.getByText("Model changed to Inkling 2 Mini")).toBeVisible();
+  await modelButton.click();
+  await page.getByRole("menuitem", { name: /Effort/ }).click();
+  await page.getByRole("menuitemradio", { name: "Max" }).click();
+  await page.reload();
+  await expect(modelButton).toHaveText("Inkling 2 MiniMax");
+  await page.getByLabel("Add files").setInputFiles({ name: "dog.png", mimeType: "image/png", buffer: PIXEL });
+  await expect(page.getByText("This model cannot see pictures.")).toBeVisible();
+});
 
-    await expect(page.getByText(/Updated/i)).toBeVisible();
-    const restoreBtn = page.getByRole("button", { name: /Restore Snapshot/i }).first();
-    await expect(restoreBtn).toBeVisible();
-    await restoreBtn.click();
-    await expect(page.getByText(/Restored snapshot step_/i)).toBeVisible();
+test("code asks before an edit, can undo it, and every panel opens", async ({ page }) => {
+  const { box, chat, details } = parts(page);
+  await start(page, "Code");
+  await page.getByRole("button", { name: "Explain this project" }).click();
+  await expect(box).toHaveValue("Explain how this project is organised");
+  await box.fill("@app");
+  await page.getByRole("button", { name: "@src/app.py" }).click();
+  await expect(box).toHaveValue("@src/app.py ");
 
-    // 5. Switch model via Settings Provider & Local MoE card -> emits KV warm handoff & slider up to max
-    await page.locator(".topbar").getByText(/gemma-4-26b-a4b-qat · Loaded/i).click();
-    const settingsFromModel = page.getByRole("dialog", { name: "Settings" });
-    await expect(settingsFromModel).toBeVisible();
-    await expect(settingsFromModel.getByText("● Loaded")).toBeVisible();
-    await settingsFromModel.getByLabel("Active model selector").selectOption("unsloth/inkling-2-mini");
-    await page.keyboard.press("Escape");
-    await expect(
-      page.getByText(/Model switched: .*unsloth\/inkling-2-mini/i),
-    ).toBeVisible();
-    await expect(page.getByRole("slider", { name: /Reasoning level slider/i })).toBeVisible();
-    await page.getByRole("button", { name: "Set reasoning level max" }).click();
-    await expect(page.locator(".topbar").getByText(/Effort: max/i)).toBeVisible();
+  await box.fill("edit app");
+  await box.press("Enter");
+  const approval = page.getByRole("dialog", { name: "Permission Required" });
+  await expect(approval.getByText("Edit src/app.py?")).toBeVisible();
+  await expect(approval.getByText("VERSION = 2")).toBeVisible();
+  await approval.getByRole("button", { name: "Allow once" }).click();
+  await expect(chat.getByText(/^Updated/)).toBeVisible();
+  await expect(chat.getByText("Read 1 file, edited 1 file")).toBeVisible();
 
-    // 6. Topbar Checkpoint + 5-tab Inspector Drawer (Tokens, Worklog, Graph, Archives, Terminal)
-    await page.getByRole("button", { name: /Checkpoint/i }).first().click();
-    await expect(page.getByText(/Checkpoint archived/i)).toBeVisible();
+  await page.getByRole("button", { name: "1 changed file" }).click();
+  await details.getByRole("button", { name: "Undo" }).click();
+  await expect(chat.getByText("Put back app.py as it was before the edit")).toBeVisible();
 
-    await page.getByRole("button", { name: "Toggle Inspector" }).click();
-    await expect(page.getByLabel("Context and Telemetry Drawer")).toBeVisible();
+  await box.fill("/checkpoint done with the edit");
+  await box.press("Enter");
+  await expect(chat.getByText(/^Older messages archived/)).toBeVisible();
+  await details.getByRole("tab", { name: "Archive" }).click();
+  await details.getByRole("button", { name: /lines$/ }).first().click();
+  await expect(details.getByText(/edit app/).first()).toBeVisible();
 
-    // Tokens tab
-    await expect(page.getByText(/Hot Estimate:/i)).toBeVisible();
+  await details.getByRole("tab", { name: "Context" }).click();
+  await expect(details.getByText("Context used")).toBeVisible();
+  await details.getByRole("tab", { name: "Notes" }).click();
+  await expect(details.getByText("What was done")).toBeVisible();
+  await details.getByRole("tab", { name: "Terminal" }).click();
+  await details.getByRole("textbox", { name: "Command" }).fill("ls");
+  await details.getByRole("button", { name: "Run" }).click();
+  await expect(details.getByText("README.md")).toBeVisible();
 
-    // Worklog tab
-    await page.getByRole("tab", { name: "Worklog" }).click();
-    await expect(page.getByText("HANDOFF.md", { exact: true })).toBeVisible();
-    await expect(page.getByText("WORKLOG.md", { exact: true })).toBeVisible();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("textbox", { name: "Find a command" }).fill("project map");
+  await page.keyboard.press("Enter");
+  await details.getByRole("button", { name: "Rebuild" }).click();
+  await expect(details.getByText(/\d+ parts of the code found/)).toBeVisible();
+});
 
-    // Graph tab
-    const drawer = page.getByLabel("Context and Telemetry Drawer");
-    await page.getByRole("tab", { name: "Graph" }).click();
-    await drawer.getByRole("button", { name: /Refresh AST/i }).click();
-    await expect(drawer.getByText(/\d+\s+nodes/i)).toBeVisible();
+test("an engine failure is explained in the chat", async ({ page }) => {
+  const { chat } = parts(page);
+  await start(page, "Chat");
+  await ask(page, "vulkan device lost test");
+  await expect(chat.getByRole("alert")).toContainText(/ErrorDeviceLost/);
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await page.reload();
+  await expect(chat.getByRole("alert")).toContainText(/ErrorDeviceLost/);
+});
 
-    // Archives tab
-    await page.getByRole("tab", { name: "Archives" }).click();
-    await expect(drawer.getByText("Archived Chunks (FTS5)")).toBeVisible();
-    const chunkBtn = drawer.getByRole("button", { name: /task_001_/i }).first();
-    await expect(chunkBtn).toBeVisible();
-    await chunkBtn.click();
-    await expect(drawer.getByText(/hello workspace/i)).toBeVisible();
+test("projects keep their own sessions, rules and settings", async ({ page }) => {
+  const { chat } = parts(page);
+  await start(page, "Code");
+  const first = (await page.locator(".topbar .chip").getAttribute("title")) ?? "";
+  const settings = page.getByRole("dialog", { name: "Settings" });
 
-    // Terminal tab (PTY drawer command execution)
-    await page.getByRole("tab", { name: "Terminal" }).click();
-    const termInput = drawer.getByPlaceholder(/Run workspace cmd/i);
-    await expect(termInput).toBeVisible();
-    await termInput.fill("ls");
-    await drawer.getByRole("button", { name: /^Run$/ }).click();
-    await expect(drawer.getByRole("button", { name: /^Run$/ })).toBeEnabled();
+  await page.getByRole("button", { name: "Open a project" }).click();
+  await page.getByLabel("Folder").fill("/does/not/exist");
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByText(/Workspace directory not found/)).toBeVisible();
+  await page.getByLabel("Folder").fill(`${first}_two`);
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "What should we do in workspace_two?" })).toBeVisible();
 
-    // 7. Ctrl+K Command Palette
-    await page.keyboard.press("Control+k");
-    await expect(page.getByRole("dialog", { name: "Command Palette" })).toBeVisible();
-    await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await settings.getByRole("tab", { name: "This project" }).click();
+  await settings.getByLabel("Rules the model must follow").fill("Always run the tests.");
+  await settings.getByRole("button", { name: "Save" }).click();
+  await expect(settings.getByText("Saved", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
 
-    // 8. Multi-chat creation, workspace location decider, strict per-workspace chat isolation & chat deletion
-    const chatRowsInWs1 = await page
-      .getByRole("region", { name: "Workspace workspace" })
-      .locator(".session-row-wrap")
-      .count();
-    await page.getByRole("button", { name: "New Chat", exact: true }).click();
-    await expect(
-      page.getByRole("region", { name: "Workspace workspace" }).locator(".session-row-wrap"),
-    ).toHaveCount(chatRowsInWs1 + 1);
-    await page.getByRole("button", { name: /^Delete chat New Session/i }).first().click();
-    await page.getByRole("button", { name: /^Confirm delete chat New Session/i }).first().click();
-    await expect(
-      page.getByRole("region", { name: "Workspace workspace" }).locator(".session-row-wrap"),
-    ).toHaveCount(chatRowsInWs1);
+  await ask(page, "hello from the second project");
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+  const second = page.getByRole("region", { name: "Project workspace_two" });
+  await expect(second.getByRole("button", { name: "hello from the second project", exact: true })).toBeVisible();
 
-    // 9. Skills Modal & Settings Modal (Workspace Location Decider, Prompts, iGPU preflight)
-    await page.getByRole("button", { name: /^Skills$/i }).click();
-    await expect(
-      page.getByRole("dialog", { name: "Markdown Skills Editor" }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await settings.getByRole("tab", { name: "This project" }).click();
+  await expect(settings.getByLabel("Rules the model must follow")).toHaveValue("");
+  await page.keyboard.press("Escape");
 
-    await page.getByRole("button", { name: /^Settings$/i }).click();
-    const settingsDlg = page.getByRole("dialog", { name: "Settings" });
-    await expect(settingsDlg).toBeVisible();
-    const ws1Path = await settingsDlg.getByLabel("Workspace path").inputValue();
-    await settingsDlg
-      .getByLabel("Agent Project Rules Prompt")
-      .fill("Always run tests before finishing.");
-    await settingsDlg
-      .getByLabel("Agent Project Brief")
-      .fill("E2E test workspace for harnassLLM.");
-    await settingsDlg.getByRole("button", { name: /Save Project Prompts/i }).click();
-    await expect(settingsDlg.getByText(/Saved for this project\./i)).toBeVisible();
-    await settingsDlg.getByRole("button", { name: /Run iGPU Preflight/i }).click();
-    await expect(settingsDlg.getByText(/Loaded ctx:/i)).toBeVisible();
+  await page.getByRole("button", { name: "Delete project workspace_two from this list" }).click();
+  await page.getByRole("button", { name: "Confirm delete project workspace_two from this list" }).click();
+  await expect(second).toHaveCount(0);
 
-    // Switch to workspace_two via Workspace Location Decider in Settings & verify strict chat isolation
-    const ws2Path = `${ws1Path}_two`;
-    await settingsDlg.getByLabel("Workspace path").fill(ws2Path);
-    await settingsDlg.getByRole("button", { name: /Apply workspace path/i }).click();
-    await expect(
-      settingsDlg.getByRole("button", { name: "Remove workspace workspace_two" }),
-    ).toBeVisible();
-    await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Skills" }).click();
+  await expect(page.getByRole("textbox", { name: "Skill text" })).toHaveValue(/\w+/);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.reload();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
 
-    const ws2Region = page.getByRole("region", { name: "Workspace workspace_two" });
-    await expect(ws2Region).toBeVisible();
-    await expect(ws2Region.getByText("No chats yet")).toBeVisible();
-    await expect(page.getByText("Ready for local 26B–36B MoE coding")).toBeVisible();
+test("the app notices when a model server starts", async ({ page }) => {
+  await page.route("**/models?*", (route) =>
+    route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"No server"}' }),
+  );
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await page.getByRole("button", { name: "New chat" }).click();
+  await expect(page.getByRole("heading", { name: "First, start a model" })).toBeVisible();
+  await page.unroute("**/models?*");
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(parts(page).modelButton).toHaveAccessibleName(/Gemma 4 26B/);
+  await expect(page.locator(".engine-card")).toContainText("16k context");
+});
 
-    // Create a chat inside workspace_two, then delete the whole workspace_two from Sidebar
-    await page.getByRole("button", { name: "New chat in workspace_two" }).click();
-    await expect(ws2Region.locator(".session-row-wrap")).toHaveCount(1);
-    await page.getByRole("button", { name: "Delete workspace workspace_two" }).click();
-    await page.getByRole("button", { name: "Confirm delete workspace workspace_two" }).click();
-    await expect(ws2Region).not.toBeVisible();
+test("each answer stays in its own chat, survives Stop, and never freezes the app", async ({ page }) => {
+  const { chat, row } = parts(page);
+  await start(page, "Chat");
 
-    // Verify primary workspace chats restored cleanly when switching away from deleted workspace
-    await expect(page.getByText("hello workspace", { exact: true }).first()).toBeVisible();
+  // A label like "c#" used to freeze the tab, and again on every start after that
+  await ask(page, "csharp please");
+  await expect(chat.getByText("int x = 1;")).toBeVisible();
+  await expect(chat.getByRole("heading", { name: "Next steps" })).toBeVisible();
+  await page.reload();
+  await expect(chat.getByText("int x = 1;")).toBeVisible();
 
-    // Reopen Settings to verify per-project rules & brief stayed isolated per workspace
-    await page.getByRole("button", { name: /^Settings$/i }).click();
-    await expect(settingsDlg.getByLabel("Agent Project Rules Prompt")).toHaveValue(
-      "Always run tests before finishing.",
-    );
-    await expect(settingsDlg.getByLabel("Agent Project Brief")).toHaveValue(
-      "E2E test workspace for harnassLLM.",
-    );
-    await page.keyboard.press("Escape");
+  // An answer that hit the length limit says so and can be continued
+  await ask(page, "long answer please");
+  await expect(chat.getByText("This answer reached the length limit.")).toBeVisible();
+  await page.reload();
+  await chat.getByRole("button", { name: "Continue" }).click();
+  await expect(chat.getByText("Continue exactly where you stopped.")).toBeVisible();
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
 
-    expect(consoleErrors, `Unexpected console.error: ${consoleErrors.join(" | ")}`).toEqual([]);
-    expect(pageErrors, `Unexpected uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
-  });
+  // An answer keeps running in the background without leaking into the open chat
+  await ask(page, "slow stream background");
+  await expect(chat.getByText(/chunk2/)).toBeVisible();
+  await row("csharp please").click();
+  await expect(chat.getByText("int x = 1;")).toBeVisible();
+  await expect(page.getByRole("img", { name: "Answering" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
 
-  test("each answer stays in its own chat, survives Stop, and never freezes the app", async ({
-    page,
-  }) => {
-    const composer = page.getByPlaceholder(/Message local model/i);
-    const chat = page.locator(".chat-scroll");
-    const row = (title: string) => page.locator(".session-row-main", { hasText: title });
-    const ask = async (text: string) => {
-      await page.getByRole("button", { name: "New Chat", exact: true }).click();
-      await expect(page.locator(".session-row-wrap.active")).toContainText("New Session");
-      await composer.fill(text);
-      await composer.press("Enter");
-      await expect(chat.getByText(text, { exact: true })).toBeVisible();
-    };
+  // Coming back shows the question once and the answer still growing
+  await row("slow stream background").click();
+  await expect(chat.getByText("slow stream background", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
+  await row("csharp please").click();
+  await expect(page.getByRole("img", { name: "Answering" })).toHaveCount(0);
+  await expect(page.locator(".session-row.active")).toContainText("csharp please");
+  await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
+  await row("slow stream background").click();
+  await expect(chat.getByText(/chunk29/)).toBeVisible();
 
-    await page.goto("/");
-    await expect(page.locator(".topbar").getByText(/Loaded/i)).toBeVisible();
+  // Stop keeps what was already written, also after a restart
+  await ask(page, "slow stream stopped");
+  await expect(chat.getByText(/chunk2/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(chat.getByText("Stopped", { exact: true })).toBeVisible();
+  await page.reload();
+  await expect(chat.getByText("slow stream stopped", { exact: true })).toBeVisible();
+  await expect(chat.getByText(/chunk2/)).toBeVisible();
+  await expect(chat.getByText("Stopped", { exact: true })).toBeVisible();
+});
 
-    // A label like "c#" used to freeze the tab, and again on every start after that
-    await ask("csharp please");
-    await expect(chat.getByText("int x = 1;")).toBeVisible();
-    await expect(chat.getByRole("heading", { name: "Next steps" })).toBeVisible();
-    await page.reload();
-    await expect(chat.getByText("int x = 1;")).toBeVisible();
+test("an approval waits in its own session, and switching modes keeps your place", async ({ page }) => {
+  const { chat, row } = parts(page);
+  const approval = page.getByRole("dialog", { name: "Permission Required" });
+  await start(page, "Code");
+  await ask(page, "edit other in the background");
+  await expect(approval).toBeVisible();
 
-    // An answer that hit the length limit says so and can be continued
-    await ask("long answer please");
-    await expect(chat.getByText("This answer reached the length limit.")).toBeVisible();
-    await page.reload();
-    await chat.getByRole("button", { name: "Continue" }).click();
-    await expect(chat.getByText("Continue exactly where you stopped.")).toBeVisible();
-    await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+  await page.getByRole("tab", { name: "Chat" }).click();
+  await expect(approval).toHaveCount(0);
+  await ask(page, "hello while it waits");
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
 
-    // An answer keeps running in the background without leaking into the open chat
-    await ask("slow stream background");
-    await expect(chat.getByText(/chunk2/)).toBeVisible();
-    await row("csharp please").click();
-    await expect(chat.getByText("int x = 1;")).toBeVisible();
-    await expect(page.getByRole("img", { name: "Answering" })).toBeVisible();
-    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
-    await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
-
-    // Coming back shows the question once and the answer still growing
-    await row("slow stream background").click();
-    await expect(chat.getByText("slow stream background", { exact: true })).toHaveCount(1);
-    await expect(page.getByRole("button", { name: /^Stop$/ })).toBeVisible();
-    await row("csharp please").click();
-    await expect(page.getByRole("img", { name: "Answering" })).toHaveCount(0);
-    await expect(page.locator(".session-row-wrap.active")).toContainText("csharp please");
-    await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
-    await row("slow stream background").click();
-    await expect(chat.getByText(/chunk29/)).toBeVisible();
-
-    // An approval waits in its own chat and is flagged in the sidebar
-    await ask("edit app in the background");
-    const approval = page.getByRole("dialog", { name: "Permission Required" });
-    await expect(approval).toBeVisible();
-    await row("csharp please").click();
-    await expect(approval).toHaveCount(0);
-    await expect(page.getByRole("img", { name: "Waiting for your approval" })).toBeVisible();
-    await row("edit app in the background").click();
-    await approval.getByRole("button", { name: "Deny" }).click();
-    await expect(chat.getByText(/Edit cancelled as requested/)).toBeVisible();
-
-    // Stop keeps what was already written, also after a restart
-    await ask("slow stream stopped");
-    await expect(chat.getByText(/chunk2/)).toBeVisible();
-    await page.getByRole("button", { name: /^Stop$/ }).click();
-    await expect(chat.getByText("Aborted by user")).toBeVisible();
-    await page.reload();
-    await expect(chat.getByText("slow stream stopped", { exact: true })).toBeVisible();
-    await expect(chat.getByText(/chunk2/)).toBeVisible();
-    await expect(chat.getByText("Aborted by user")).toBeVisible();
-  });
+  await page.getByRole("tab", { name: "Code" }).click();
+  await expect(approval).toBeVisible();
+  await page.getByRole("button", { name: "New session", exact: true }).click();
+  await expect(approval).toHaveCount(0);
+  await expect(page.getByRole("img", { name: "Waiting for your approval" })).toBeVisible();
+  await row("edit other in the background").click();
+  await approval.getByRole("button", { name: "Deny…" }).click();
+  await approval.getByPlaceholder(/instead/).fill("leave it");
+  await approval.getByRole("button", { name: "Deny" }).click();
+  await expect(chat.getByText(/Edit cancelled as requested/)).toBeVisible();
 });

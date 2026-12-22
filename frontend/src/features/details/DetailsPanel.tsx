@@ -1,0 +1,317 @@
+import { type ReactNode, useEffect, useState } from "react";
+import { FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
+import type { RolloverMode, TextSliceResponse } from "../../api/client";
+import { ErrorBoundary } from "../../components/ErrorBoundary";
+import { Field } from "../../components/Field";
+import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
+import { contextUse } from "../../utils/models";
+import { Markdown } from "../conversation/Markdown";
+import { ProjectMap } from "./ProjectMap";
+import { Terminal } from "./Terminal";
+
+const TABS: [InspectorTab, string, AppMode[]][] = [
+  ["context", "Context", ["chat", "code"]],
+  ["changes", "Changes", ["code"]],
+  ["archive", "Archive", ["chat", "code"]],
+  ["notes", "Notes", ["code"]],
+  ["map", "Map", ["code"]],
+  ["terminal", "Terminal", ["code"]],
+];
+
+const CACHE_WORDS = {
+  Warm: "Reused the earlier reading",
+  "Re-prefilled": "Read again from the start",
+  Cold: "Not read yet",
+} as const;
+
+function Fact({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="fact">
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+function ContextTab({ h }: { h: Harness }) {
+  const { telemetry: t, activeSession: session } = h;
+  const use = contextUse(t);
+  const busy = h.live !== null;
+  const speed = (value: number | null | undefined) =>
+    value ? `${value.toFixed(1)} tokens per second` : "Not measured yet";
+  return (
+    <>
+      <div>
+        <div className="field-row">
+          <strong>Context used</strong>
+          <span className="grow" />
+          <span className="muted">
+            {use.used.toLocaleString()} of {use.limit.toLocaleString()} tokens
+          </span>
+        </div>
+        <div className="progress-track" role="img" aria-label={`${use.percent}% used`}>
+          <div className="progress-fill" style={{ width: `${use.percent}%` }} />
+        </div>
+        <p className="hint">
+          Everything the model reads again for each answer. A smaller context answers faster.
+        </p>
+      </div>
+      <dl className="facts">
+        <Fact label="Model can hold">
+          {t?.engine_context_length
+            ? `${t.engine_context_length.toLocaleString()} tokens`
+            : "Not reported"}
+        </Fact>
+        <Fact label="Reading">{speed(t?.prefill_tok_s)}</Fact>
+        <Fact label="Writing">{speed(t?.gen_tok_s)}</Fact>
+        <Fact label="First word after">
+          {t?.ttft_ms ? `${(t.ttft_ms / 1000).toFixed(1)} s` : "Not measured yet"}
+        </Fact>
+        <Fact label="Earlier messages">{CACHE_WORDS[t?.kv_cache_status ?? "Cold"]}</Fact>
+      </dl>
+      <Field label="When a chat gets long">
+        <select
+          className="input-line"
+          value={session?.rollover_mode ?? h.settings?.rollover_mode ?? "auto"}
+          disabled={!session}
+          onChange={(e) => void h.updateSession({ rollover_mode: e.target.value as RolloverMode })}
+        >
+          <option value="auto">Archive older messages by itself</option>
+          <option value="ask">Remind me first</option>
+          <option value="off">Do nothing</option>
+        </select>
+      </Field>
+      <div className="field-row wrap">
+        <button
+          type="button"
+          className="btn"
+          disabled={!session || busy}
+          title="Keeps the latest messages"
+          onClick={() => void h.archive("compress")}
+        >
+          Archive older messages
+        </button>
+        {h.mode === "code" && (
+          <button
+            type="button"
+            className="btn"
+            disabled={!session || busy}
+            title="Archives everything so far, so the next task starts light"
+            onClick={() => void h.archive("checkpoint")}
+          >
+            Finish this task
+          </button>
+        )}
+      </div>
+      <p className="hint">Archived messages stay searchable. The model can look them up when needed.</p>
+    </>
+  );
+}
+
+function ChangesTab({ h }: { h: Harness }) {
+  if (h.snapshots.length === 0) {
+    return <p className="hint">Files the model edits in this session appear here, with an Undo button.</p>;
+  }
+  const project = h.activeSession?.workspace_root ?? "";
+  return (
+    <ul className="plain-list">
+      {[...h.snapshots]
+        .sort((a, b) => b.step_id - a.step_id)
+        .map((snap) => (
+          <li key={snap.step_id} className="list-row">
+            <FilePen size={14} />
+            <span className="list-row-text" title={snap.target_path}>
+              {snap.target_path.replace(`${project}/`, "")}
+            </span>
+            {snap.created_new && <span className="tag">new</span>}
+            <button
+              type="button"
+              className="ghost-btn"
+              title="Put this file back to how it was before the edit"
+              onClick={() => void h.undoEdit(snap.step_id)}
+            >
+              <RotateCcw size={13} />
+              Undo
+            </button>
+          </li>
+        ))}
+    </ul>
+  );
+}
+
+function ArchiveTab({ h }: { h: Harness }) {
+  const [open, setOpen] = useState<TextSliceResponse | null>(null);
+  const [error, setError] = useState("");
+  const sessionId = h.activeSession?.id;
+  useEffect(() => {
+    setOpen(null);
+    setError("");
+  }, [sessionId]);
+
+  const show = (read: Promise<TextSliceResponse> | undefined) => {
+    setError("");
+    read?.then(setOpen).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+  };
+  const chunks = h.archives?.chunks ?? [];
+  const files = h.scratch?.files ?? [];
+  if (open) {
+    return (
+      <>
+        <button type="button" className="btn plain" onClick={() => setOpen(null)}>
+          Back
+        </button>
+        <pre className="text-box">{open.content}</pre>
+      </>
+    );
+  }
+  return (
+    <>
+      {error && <p className="error-text">{error}</p>}
+      <h3 className="list-label">Older messages</h3>
+      {chunks.length === 0 && <p className="hint">Nothing archived yet.</p>}
+      <ul className="plain-list">
+        {chunks.map((chunk) => (
+          <li key={chunk.chunk_name}>
+            <button
+              type="button"
+              className="list-row"
+              onClick={() => sessionId && show(h.client?.readArchiveSlice(sessionId, chunk.chunk_name))}
+            >
+              <span className="list-row-text">{chunk.summary || chunk.chunk_name}</span>
+              <span className="muted">{chunk.line_count} lines</span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      {files.length > 0 && (
+        <>
+          <h3 className="list-label">Long tool results</h3>
+          <ul className="plain-list">
+            {files.map((file) => (
+              <li key={file.name}>
+                <button
+                  type="button"
+                  className="list-row"
+                  onClick={() => sessionId && show(h.client?.readScratchSlice(sessionId, file.name))}
+                >
+                  <span className="list-row-text">{file.name}</span>
+                  <span className="muted">{file.line_count} lines</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </>
+  );
+}
+
+function NotesTab({ h }: { h: Harness }) {
+  return (
+    <>
+      <p className="hint">
+        The app keeps these notes by itself, so another model can take over without reading everything.
+      </p>
+      <h3 className="list-label">For the next model</h3>
+      <div className="text-box">
+        {h.worklog?.handoff.trim() ? <Markdown text={h.worklog.handoff} /> : "Nothing yet."}
+      </div>
+      <h3 className="list-label">What was done</h3>
+      <div className="text-box">
+        {h.worklog?.worklog.trim() ? <Markdown text={h.worklog.worklog} /> : "Nothing yet."}
+      </div>
+    </>
+  );
+}
+
+function MapTab({ h }: { h: Harness }) {
+  const [busy, setBusy] = useState(false);
+  const nodes = h.graph?.build.nodes_count ?? 0;
+  return (
+    <>
+      <div className="field-row">
+        <span className="muted">
+          {nodes > 0 ? `${nodes.toLocaleString()} parts of the code found` : (h.graph?.build.message ?? "No map yet.")}
+        </span>
+        <span className="grow" />
+        <button
+          type="button"
+          className="btn"
+          disabled={busy || !h.activeSession}
+          onClick={() => {
+            setBusy(true);
+            void h.refreshInspector("map", true).finally(() => setBusy(false));
+          }}
+        >
+          <RefreshCw size={13} />
+          {busy ? "Building" : "Rebuild"}
+        </button>
+      </div>
+      {h.graph?.overview && (
+        <>
+          <ProjectMap overview={h.graph.overview} />
+          <div className="text-box">
+            <Markdown text={h.graph.overview} />
+          </div>
+        </>
+      )}
+    </>
+  );
+}
+
+/** Extra facts and tools for the open conversation. */
+export function DetailsPanel({
+  h,
+  tab,
+  onSelectTab,
+  onClose,
+}: {
+  h: Harness;
+  tab: InspectorTab;
+  onSelectTab: (tab: InspectorTab) => void;
+  onClose: () => void;
+}) {
+  const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode));
+  const shown = tabs.some(([id]) => id === tab) ? tab : "context";
+  const sessionId = h.activeSession?.id;
+  const { refreshInspector } = h;
+  useEffect(() => {
+    if (sessionId) void refreshInspector(shown);
+  }, [shown, sessionId, refreshInspector]);
+
+  const body = {
+    context: <ContextTab h={h} />,
+    changes: <ChangesTab h={h} />,
+    archive: <ArchiveTab h={h} />,
+    notes: <NotesTab h={h} />,
+    map: <MapTab h={h} />,
+    terminal: <Terminal key={sessionId ?? "new"} output={h.terminal} onRun={h.runInTerminal} />,
+  }[shown];
+
+  return (
+    <aside className="details" aria-label="Details">
+      <div className="details-head" role="tablist" aria-label="Details">
+        {tabs.map(([id, label]) => (
+          <button
+            key={id}
+            type="button"
+            role="tab"
+            aria-selected={shown === id}
+            onClick={() => onSelectTab(id)}
+          >
+            {label}
+          </button>
+        ))}
+        <span className="grow" />
+        <button type="button" className="ghost-btn" aria-label="Close details" onClick={onClose}>
+          <X size={15} />
+        </button>
+      </div>
+      <div className="details-body" role="tabpanel">
+        <ErrorBoundary key={shown} title="This panel">
+          {body}
+        </ErrorBoundary>
+      </div>
+    </aside>
+  );
+}

@@ -1,0 +1,298 @@
+import { type ReactNode, useEffect, useMemo, useState } from "react";
+import {
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
+  Code2,
+  Folder,
+  FolderPlus,
+  MessageCircle,
+  Moon,
+  PanelLeft,
+  Plus,
+  Search,
+  Settings,
+  Sun,
+  X,
+} from "lucide-react";
+import type { ChatSearchHit, SessionInfo } from "../../api/client";
+import type { AppMode } from "../../state/useHarness";
+import { dayGroup } from "../../utils/describe";
+import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "../../utils/workspace";
+import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
+
+const MODES: [AppMode, string, typeof Code2][] = [
+  ["chat", "Chat", MessageCircle],
+  ["code", "Code", Code2],
+];
+
+export interface SidebarProps {
+  mode: AppMode;
+  onChangeMode: (mode: AppMode) => void;
+  sessions: SessionInfo[];
+  activeSessionId: string | null;
+  liveStatus: Record<string, LiveStatus>;
+  projects: string[];
+  project: string;
+  engineCard: ReactNode;
+  theme: "light" | "dark";
+  onSearch: (query: string) => Promise<ChatSearchHit[]>;
+  onOpen: (session: SessionInfo) => void;
+  onNew: (project?: string) => void;
+  onDelete: (id: string) => Promise<void> | void;
+  onOpenProject: () => void;
+  onDeleteProject: (path: string) => Promise<void> | void;
+  onOpenSkills: () => void;
+  onOpenSettings: () => void;
+  onToggleTheme: () => void;
+  onHide: () => void;
+}
+
+/** Chats by day, newest first. A search also looks inside the messages. */
+function ChatList({
+  chats,
+  query,
+  hits,
+  row,
+}: {
+  chats: SessionInfo[];
+  query: string;
+  hits: ChatSearchHit[];
+  row: (session: SessionInfo, snippet?: string) => ReactNode;
+}) {
+  if (query) {
+    const snippets = new Map(hits.map((h) => [h.session_id, h.snippet]));
+    const found = chats.filter(
+      (c) => snippets.has(c.id) || c.title.toLowerCase().includes(query.toLowerCase()),
+    );
+    return found.length > 0 ? (
+      <>{found.map((c) => row(c, snippets.get(c.id)))}</>
+    ) : (
+      <p className="list-empty">Nothing found.</p>
+    );
+  }
+  const now = new Date();
+  const groups = new Map<string, SessionInfo[]>();
+  for (const chat of chats) {
+    const day = dayGroup(chat.updated_at ?? chat.created_at ?? "", now);
+    groups.set(day, [...(groups.get(day) ?? []), chat]);
+  }
+  if (groups.size === 0) return <p className="list-empty">Your chats will appear here.</p>;
+  return (
+    <>
+      {[...groups].map(([day, list]) => (
+        <section key={day} aria-label={day}>
+          <h2 className="list-label">{day}</h2>
+          {list.map((c) => row(c))}
+        </section>
+      ))}
+    </>
+  );
+}
+
+/** Code sessions under the project they belong to. */
+function ProjectList({
+  projects,
+  project,
+  sessions,
+  query,
+  row,
+  onNew,
+  onOpenProject,
+  onDeleteProject,
+}: {
+  projects: string[];
+  project: string;
+  sessions: SessionInfo[];
+  query: string;
+  row: (session: SessionInfo) => ReactNode;
+  onNew: (project: string) => void;
+  onOpenProject: () => void;
+  onDeleteProject: (path: string) => Promise<void> | void;
+}) {
+  const [closed, setClosed] = useState<Record<string, boolean>>({});
+  const q = query.toLowerCase();
+  const all = useMemo(() => {
+    const paths = [project, ...projects, ...sessions.map((s) => s.workspace_root)]
+      .map((p) => normalizeWorkspacePath(p))
+      .filter((p) => p && p !== ".");
+    return [...new Set(paths)];
+  }, [projects, project, sessions]);
+
+  return (
+    <>
+      {all.map((path) => {
+        const name = workspaceDisplayName(path);
+        const mine = sessions.filter((s) => sameWorkspace(s.workspace_root, path));
+        const shown = q && !name.toLowerCase().includes(q)
+          ? mine.filter((s) => s.title.toLowerCase().includes(q))
+          : mine;
+        if (q && shown.length === 0 && !name.toLowerCase().includes(q)) return null;
+        const open = q ? true : !closed[path];
+        return (
+          <section key={path} aria-label={`Project ${name}`}>
+            <div className="project-row">
+              <button
+                type="button"
+                className="project-open"
+                aria-expanded={open}
+                title={path}
+                onClick={() => setClosed((prev) => ({ ...prev, [path]: !prev[path] }))}
+              >
+                {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <Folder size={13} />
+                <span>{name}</span>
+              </button>
+              <button
+                type="button"
+                className="row-action"
+                aria-label={`New session in ${name}`}
+                title={`New session in ${name}`}
+                onClick={() => onNew(path)}
+              >
+                <Plus size={14} />
+              </button>
+              {all.length > 1 && (
+                <DeleteButton
+                  what={`project ${name} from this list`}
+                  onDelete={() => onDeleteProject(path)}
+                />
+              )}
+            </div>
+            {open && shown.map((s) => row(s))}
+          </section>
+        );
+      })}
+      <button type="button" className="list-link" onClick={onOpenProject}>
+        <FolderPlus size={14} />
+        Open a project
+      </button>
+    </>
+  );
+}
+
+export function Sidebar(props: SidebarProps) {
+  const { mode, sessions, onSearch } = props;
+  const [query, setQuery] = useState("");
+  const [hits, setHits] = useState<ChatSearchHit[]>([]);
+  const trimmed = query.trim();
+
+  useEffect(() => setQuery(""), [mode]);
+  useEffect(() => {
+    if (mode !== "chat" || trimmed.length < 2) {
+      setHits([]);
+      return;
+    }
+    let current = true;
+    const timer = window.setTimeout(() => {
+      void onSearch(trimmed)
+        .then((found) => current && setHits(found))
+        .catch(() => {});
+    }, 200);
+    return () => {
+      current = false;
+      window.clearTimeout(timer);
+    };
+  }, [mode, trimmed, onSearch]);
+
+  const row = (session: SessionInfo, snippet?: string) => (
+    <SessionRow
+      key={session.id}
+      session={session}
+      active={session.id === props.activeSessionId}
+      status={props.liveStatus[session.id]}
+      snippet={snippet}
+      onSelect={() => props.onOpen(session)}
+      onDelete={() => props.onDelete(session.id)}
+    />
+  );
+  const mine = sessions.filter((s) => Boolean(s.chat_only) === (mode === "chat"));
+
+  return (
+    <aside className="sidebar" aria-label="Sidebar">
+      <div className="brand">
+        <span className="brand-dot" />
+        harnassLLM
+        <span className="grow" />
+        <button
+          type="button"
+          className="ghost-btn"
+          aria-label="Hide the sidebar"
+          title="Hide the sidebar"
+          onClick={props.onHide}
+        >
+          <PanelLeft size={16} />
+        </button>
+      </div>
+      <div className="mode-switch" role="tablist" aria-label="Mode">
+        {MODES.map(([value, label, Icon]) => (
+          <button
+            key={value}
+            type="button"
+            role="tab"
+            aria-selected={mode === value}
+            onClick={() => props.onChangeMode(value)}
+          >
+            <Icon size={15} />
+            {label}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="btn new-button" onClick={() => props.onNew()}>
+        <Plus size={15} />
+        {mode === "chat" ? "New chat" : "New session"}
+      </button>
+      <label className="search-box">
+        <Search size={14} />
+        <input
+          type="search"
+          placeholder={mode === "chat" ? "Search chats" : "Search sessions"}
+          aria-label={mode === "chat" ? "Search chats" : "Search sessions"}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        {query && (
+          <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+            <X size={13} />
+          </button>
+        )}
+      </label>
+      <nav className="session-list" aria-label={mode === "chat" ? "Chats" : "Projects"}>
+        {mode === "chat" ? (
+          <ChatList chats={mine} query={trimmed} hits={hits} row={row} />
+        ) : (
+          <ProjectList
+            projects={props.projects}
+            project={props.project}
+            sessions={mine}
+            query={trimmed}
+            row={row}
+            onNew={(path) => props.onNew(path)}
+            onOpenProject={props.onOpenProject}
+            onDeleteProject={props.onDeleteProject}
+          />
+        )}
+      </nav>
+      {props.engineCard}
+      <div className="sidebar-foot">
+        <button type="button" className="btn plain" onClick={props.onOpenSkills}>
+          <BookOpen size={15} />
+          Skills
+        </button>
+        <button type="button" className="btn plain" onClick={props.onOpenSettings}>
+          <Settings size={15} />
+          Settings
+        </button>
+        <button
+          type="button"
+          className="btn plain"
+          aria-label={`Switch to ${props.theme === "light" ? "dark" : "light"} theme`}
+          title={`Switch to ${props.theme === "light" ? "dark" : "light"} theme`}
+          onClick={props.onToggleTheme}
+        >
+          {props.theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
+        </button>
+      </div>
+    </aside>
+  );
+}

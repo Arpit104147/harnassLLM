@@ -1,638 +1,477 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer } from "../components/Composer";
-import { MarkdownCanvas } from "../components/MarkdownCanvas";
-import { SettingsModal } from "../components/Modals";
-import { Sidebar } from "../components/Sidebar";
-import { PermissionBar, ThoughtAccordion, ToolEventRow, TurnActivityBar } from "../components/ToolEventRow";
+import type { LoadedModelInfo, PermissionPrompt, SessionInfo } from "../api/client";
+import { Composer } from "../features/composer/Composer";
+import { ModelMenu, shortlist } from "../features/composer/ModelMenu";
+import { fitInside } from "../features/composer/prepareFile";
+import { Conversation } from "../features/conversation/Conversation";
+import { PermissionCard } from "../features/conversation/PermissionCard";
+import { TurnStatus } from "../features/conversation/TurnStatus";
+import { SettingsDialog } from "../features/settings/SettingsDialog";
+import { Sidebar } from "../features/sidebar/Sidebar";
+import type { LiveTurn } from "../state/liveTurn";
+import type { TimelineEntry } from "../state/timeline";
+import type { Harness } from "../state/useHarness";
 
-describe("MarkdownCanvas & ThoughtAccordion", () => {
-  it("renders markdown headings, paragraphs, inline code, and fenced code blocks", () => {
-    render(
-      <MarkdownCanvas
-        content={"## Heading\n\nUse `fs_read` safely.\n\n```ts\nconst ok = true;\n```"}
-      />,
-    );
-    expect(screen.getByText("Heading")).toBeInTheDocument();
-    expect(screen.getByText("fs_read")).toBeInTheDocument();
-    expect(screen.getByText("const ok = true;")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Copy" })).toBeInTheDocument();
+const model = (id: string, is_loaded = false) => ({ model_id: id, is_loaded }) as LoadedModelInfo;
+
+describe("model menu", () => {
+  const models = ["a/one", "a/two", "a/three", "a/four", "a/five"].map((id) => model(id));
+  const setup = (over: Partial<Parameters<typeof ModelMenu>[0]> = {}) => {
+    const props = {
+      models: [...models, model("a/ready", true)],
+      activeId: "a/five",
+      offline: false,
+      effort: { levels: ["low", "high", "max"], current: "high", standard: "low" },
+      keepThinking: false,
+      onSelectModel: vi.fn(),
+      onSelectEffort: vi.fn(),
+      onToggleKeepThinking: vi.fn(),
+      onManageModels: vi.fn(),
+      ...over,
+    };
+    render(<ModelMenu {...props} />);
+    return props;
+  };
+  const open = () => fireEvent.click(screen.getByRole("button", { name: /^Model:/ }));
+
+  it("lists loaded models first and always the current one", () => {
+    expect(shortlist([...models, model("a/ready", true)], "a/five").map((m) => m.model_id)).toEqual([
+      "a/ready", "a/one", "a/two", "a/five",
+    ]);
   });
 
-  it("toggles collapsed reasoning trace and displays live vs exact think tokens", () => {
-    const { rerender } = render(
-      <ThoughtAccordion thinking="Inspecting AST neighbors first" durationSec={3} />,
-    );
-    expect(screen.queryByText("Inspecting AST neighbors first")).not.toBeInTheDocument();
-    expect(screen.getByText(/~\d+\s+think tok/i)).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Thought for 3s/i }));
-    expect(screen.getByText("Inspecting AST neighbors first")).toBeInTheDocument();
-
-    rerender(
-      <ThoughtAccordion
-        thinking="Inspecting AST neighbors first"
-        durationSec={3}
-        thinkingTokens={420}
-      />,
-    );
-    expect(screen.getByText(/420\s+think tok/i)).toBeInTheDocument();
-  });
-});
-
-describe("ToolEventRow", () => {
-  it("renders edit summary, snapshot restore button, and expands output details", () => {
-    const onRestore = vi.fn();
-    render(
-      <ToolEventRow
-        item={{
-          call: { id: "c1", name: "fs_edit", arguments: { path: "src/app.py" } },
-          result: {
-            tool_call_id: "c1",
-            tool_name: "fs_edit",
-            ok: true,
-            output: "Edited src/app.py (+2 -1) snapshot=step_7",
-            error: null,
-          },
-        }}
-        matchingSnapshot={{
-          step_id: 7,
-          session_id: "s1",
-          target_path: "src/app.py",
-          created_new: false,
-        }}
-        onRestoreSnapshot={onRestore}
-      />,
-    );
-
-    expect(screen.getByText(/Edited src\/app\.py \(\+2 -1\)/)).toBeInTheDocument();
-    const restoreBtn = screen.getByRole("button", { name: /Restore Snapshot/i });
-    fireEvent.click(restoreBtn);
-    expect(onRestore).toHaveBeenCalledWith(7);
-
-    fireEvent.click(screen.getByText(/Edited src\/app\.py/));
-    expect(screen.getByText(/snapshot=step_7/)).toBeInTheDocument();
+  it("works with the keyboard alone", () => {
+    const props = setup();
+    open();
+    expect(screen.getByRole("menuitemradio", { name: "Five" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(screen.getByRole("menuitem", { name: /Effort/ })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(screen.getByRole("menuitemradio", { name: "High" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.click(document.activeElement!);
+    expect(props.onSelectEffort).toHaveBeenCalledWith("max");
+    open();
+    fireEvent.keyDown(document.activeElement!, { key: "2" });
+    expect(props.onSelectModel).toHaveBeenCalledWith("a/one");
+    expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("renders live prompt processing activity indicator with stages, thinking preview, and KV metadata", () => {
-    const { rerender } = render(
-      <TurnActivityBar
-        stage="prefill"
-        label="Processing prompt (~3,420 tok · KV Cold) · waiting for model"
-        startedAtMs={performance.now() - 4000}
-        step={1}
-        kvStatus="Cold"
-        promptTokens={3420}
-      />,
-    );
-    const bar = screen.getByRole("status", { name: "Model processing status" });
-    expect(bar).toHaveTextContent(/Processing prompt \(~3,420 tok/i);
-    expect(bar).toHaveTextContent("Step 1");
-    expect(bar).toHaveTextContent("KV Cold");
-    expect(bar).toHaveTextContent("Prompt Prefill");
+  it("offers only what the model can do", () => {
+    setup({ effort: null, keepThinking: null });
+    open();
+    expect(screen.queryByRole("menuitem", { name: /Effort|Thinking/ })).toBeNull();
+    fireEvent.click(screen.getByRole("menuitem", { name: "More models" }));
+    expect(screen.getByRole("menuitemradio", { name: "Three" })).toBeInTheDocument();
+  });
 
-    rerender(
-      <TurnActivityBar
-        stage="thinking"
-        label="Thinking (inkling-2-mini)..."
-        startedAtMs={performance.now() - 8000}
-        step={1}
-        kvStatus="Cold"
-        thinking={"Line 1\nInspecting schema migrations first"}
-      />,
-    );
-    expect(bar).toHaveTextContent("Inspecting schema migrations first");
+  it("says Thinking for models that only know on and off", () => {
+    setup({ effort: { levels: ["off", "on"], current: "on", standard: "off" } });
+    expect(screen.getByRole("button", { name: /^Model:/ })).toHaveTextContent("FiveThinking");
+    open();
+    expect(screen.getByRole("menuitem", { name: /Thinking/ })).toBeInTheDocument();
   });
 });
 
-describe("PermissionBar", () => {
-  it("renders diff preview and resolves approval or denial with user note", () => {
-    const onResolve = vi.fn();
-    render(
-      <PermissionBar
-        prompt={{
-          request_id: "req_42",
-          session_id: "s1",
-          action: "fs_edit",
-          target: "src/main.py",
-          summary: "Update return code in src/main.py",
-          risk_level: "write",
-          diff_preview: "--- a/src/main.py\n+++ b/src/main.py\n@@ -1 +1 @@\n-return 1\n+return 0",
-        }}
-        onResolve={onResolve}
-      />,
-    );
-
-    expect(screen.getByText("+return 0")).toBeInTheDocument();
-    expect(screen.getByText("-return 1")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Allow Once" }));
-    expect(onResolve).toHaveBeenCalledWith("once");
-
-    const noteInput = screen.getByPlaceholderText(/Optional note to agent/i);
-    fireEvent.change(noteInput, { target: { value: "Keep exit code 1" } });
-    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
-    expect(onResolve).toHaveBeenCalledWith("deny", "Keep exit code 1");
-  });
-});
-
-describe("Composer template-adaptive reasoning controls", () => {
-  const baseProps = {
-    phase: "IDLE" as const,
-    reasoningMode: "fast" as const,
-    webEnabled: false,
-    terminalMode: "advanced" as const,
-    skills: [],
-    onFetchWorkspaceFiles: async () => [],
-    onToggleWeb: vi.fn(),
-    onChangeTerminalMode: vi.fn(),
-    onSendMessage: vi.fn(),
-    onSlashAction: vi.fn(),
-    onStopStream: vi.fn(),
-    onOpenPalette: vi.fn(),
+describe("message box", () => {
+  const setup = (over: Partial<Parameters<typeof Composer>[0]> = {}) => {
+    const props = {
+      mode: "code" as const,
+      busy: false,
+      placeholder: "Message",
+      modelMenu: null,
+      webEnabled: false,
+      terminalMode: "advanced" as const,
+      canSeeImages: null,
+      draft: null,
+      onFindFiles: vi.fn(async () => ["src/app.py"]),
+      onToggleWeb: vi.fn(),
+      onChangeTerminalMode: vi.fn(),
+      onSend: vi.fn(),
+      onStop: vi.fn(),
+      onSlash: vi.fn(),
+      ...over,
+    };
+    render(<Composer {...props} />);
+    const box = screen.getByRole("textbox", { name: "Message" });
+    const type = (value: string) => fireEvent.change(box, { target: { value } });
+    return { props, box, type, enter: () => fireEvent.keyDown(box, { key: "Enter" }) };
   };
 
-  it("renders Thinking and Preserve toggles for binary-template Gemma 4", () => {
-    const onChangeLevel = vi.fn();
-    const onTogglePreserve = vi.fn();
-    render(
-      <Composer
-        {...baseProps}
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        activeModelInfo={null}
-        reasoningLevel="off"
-        preserveThinking={false}
-        onChangeReasoningLevel={onChangeLevel}
-        onTogglePreserveThinking={onTogglePreserve}
-      />,
-    );
-
-    const thinkBtn = screen.getByRole("button", { name: /Thinking: OFF/i });
-    const preserveBtn = screen.getByRole("button", { name: /Preserve: OFF/i });
-    expect(screen.queryByRole("slider", { name: /Reasoning level slider/i })).not.toBeInTheDocument();
-
-    fireEvent.click(thinkBtn);
-    expect(onChangeLevel).toHaveBeenCalledWith("on");
-    fireEvent.click(preserveBtn);
-    expect(onTogglePreserve).toHaveBeenCalled();
+  it("sends with Enter, and not while an answer is running", () => {
+    const { props, box, type, enter } = setup();
+    enter();
+    expect(props.onSend).not.toHaveBeenCalled();
+    type("  hello ");
+    enter();
+    expect(props.onSend).toHaveBeenCalledWith("hello", { files: [] });
+    expect(box).toHaveValue("");
   });
 
-  it("renders reasoning slider up to max for Inkling 2 Mini and xhigh for Qwen4", () => {
-    const onChangeLevel = vi.fn();
-    const { rerender } = render(
-      <Composer
-        {...baseProps}
-        activeModelId="unsloth/inkling-2-mini"
-        activeModelInfo={null}
-        reasoningLevel="high"
-        preserveThinking={true}
-        onChangeReasoningLevel={onChangeLevel}
-        onTogglePreserveThinking={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("slider", { name: /Reasoning level slider/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Set reasoning level max" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Preserve: ON/i })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Set reasoning level max" }));
-    expect(onChangeLevel).toHaveBeenCalledWith("max");
-
-    rerender(
-      <Composer
-        {...baseProps}
-        activeModelId="qwen/qwen4-35b-a3b"
-        activeModelInfo={null}
-        reasoningLevel="xhigh"
-        preserveThinking={false}
-        onChangeReasoningLevel={onChangeLevel}
-        onTogglePreserveThinking={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("button", { name: "Set reasoning level xhigh" })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Set reasoning level max" })).not.toBeInTheDocument();
+  it("shows Stop while busy", () => {
+    const { props, type, enter } = setup({ busy: true });
+    type("next");
+    enter();
+    expect(props.onSend).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    expect(props.onStop).toHaveBeenCalled();
   });
 
-  it("toggles Chat-Only mode and disables terminal/skills clutter while keeping Web control", () => {
-    const onToggleChatOnly = vi.fn();
-    const { rerender } = render(
-      <Composer
-        {...baseProps}
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        activeModelInfo={null}
-        reasoningLevel="off"
-        preserveThinking={false}
-        chatOnly={false}
-        onChangeReasoningLevel={vi.fn()}
-        onTogglePreserveThinking={vi.fn()}
-        onToggleChatOnly={onToggleChatOnly}
-      />,
-    );
+  it("runs commands, and sends paths and unknown commands as text", () => {
+    const { props, box, type, enter } = setup();
+    type("/com");
+    fireEvent.keyDown(box, { key: "Tab" });
+    expect(props.onSlash).toHaveBeenLastCalledWith("/compress", "");
+    type("/checkpoint login done");
+    enter();
+    expect(props.onSlash).toHaveBeenLastCalledWith("/checkpoint", "login done");
+    type("/plan add dark mode");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("add dark mode", { files: [], planMode: true });
+    type("/skill safe-edit rename x");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("rename x", { files: [], forcedSkill: "safe-edit" });
+    type("/home/me/file.txt is broken");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("/home/me/file.txt is broken", { files: [] });
+  });
 
-    const chatBtnOff = screen.getByRole("button", { name: /Chat-Only: OFF/i });
-    expect(chatBtnOff).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("combobox", { name: /Terminal isolation mode/i })).toBeEnabled();
-    fireEvent.click(chatBtnOff);
-    expect(onToggleChatOnly).toHaveBeenCalledTimes(1);
+  it("offers only commands that make sense in Chat", () => {
+    const { type } = setup({ mode: "chat" });
+    type("/");
+    const menu = screen.getByRole("listbox", { name: "Commands" });
+    expect(within(menu).getByText("/web")).toBeInTheDocument();
+    expect(within(menu).queryByText("/graph")).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Permissions" })).toBeNull();
+  });
 
-    rerender(
-      <Composer
-        {...baseProps}
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        activeModelInfo={null}
-        reasoningLevel="off"
-        preserveThinking={false}
-        chatOnly={true}
-        onChangeReasoningLevel={vi.fn()}
-        onTogglePreserveThinking={vi.fn()}
-        onToggleChatOnly={onToggleChatOnly}
-      />,
-    );
+  it("puts a project file into the message", async () => {
+    const { box, type } = setup();
+    type("look at @app");
+    fireEvent.click(await screen.findByRole("button", { name: "@src/app.py" }));
+    expect(box).toHaveValue("look at @src/app.py ");
+  });
 
-    const chatBtnOn = screen.getByRole("button", { name: /Chat-Only: ON/i });
-    expect(chatBtnOn).toHaveAttribute("aria-pressed", "true");
-    expect(screen.getByPlaceholderText(/Chat with local model/i)).toBeInTheDocument();
-    expect(screen.getByRole("combobox", { name: /Terminal isolation mode/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /Web: OFF/i })).toBeEnabled();
+  it("attaches files, and warns when the model cannot see pictures", () => {
+    const { props, enter } = setup({ canSeeImages: false });
+    const picture = new File(["x"], "cat.png", { type: "image/png" });
+    const notes = new File(["y"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [picture, notes] } });
+    expect(screen.getByText(/cannot see pictures/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Remove cat.png" }));
+    expect(screen.queryByText(/cannot see pictures/)).toBeNull();
+    enter();
+    expect(props.onSend).toHaveBeenCalledWith("", { files: [notes] });
+  });
+
+  it("shrinks pictures but keeps their shape", () => {
+    expect(fitInside(4000, 3000)).toEqual([1280, 960]);
+    expect(fitInside(300, 5000)).toEqual([77, 1280]);
+    expect(fitInside(640, 480)).toEqual([640, 480]);
   });
 });
 
-describe("SettingsModal per-project prompts", () => {
-  it("loads and saves Agent Project Rules Prompt and Agent Project Brief per workspace", () => {
-    const onSaveProjectPrompts = vi.fn().mockResolvedValue(undefined);
+describe("approvals", () => {
+  const prompt: PermissionPrompt = {
+    request_id: "r",
+    action: "fs_edit",
+    target: "/p/src/app.py",
+    summary: "",
+    diff_preview: "--- a\n+++ b\n@@ -1,2 +1,2 @@\n-VERSION = 1\n+VERSION = 2\n x\n",
+    risk_level: "normal",
+  };
+
+  it("names the file, counts the changes and passes the answer on", () => {
+    const onResolve = vi.fn();
+    render(<PermissionCard prompt={prompt} project="/p" onResolve={onResolve} />);
+    expect(screen.getByText("Edit src/app.py?")).toBeInTheDocument();
+    expect(screen.getByText("+1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Allow in this session" }));
+    expect(onResolve).toHaveBeenLastCalledWith("session");
+    fireEvent.click(screen.getByRole("button", { name: "Deny…" }));
+    fireEvent.change(screen.getByPlaceholderText(/instead/), { target: { value: "use v3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Deny" }));
+    expect(onResolve).toHaveBeenLastCalledWith("deny", "use v3");
+  });
+
+  it("shows a command in full and says why it asks", () => {
     render(
-      <SettingsModal
-        open={true}
-        settings={null}
-        workspaceRoot="/tmp/proj-alpha"
-        projectPrompts={{
-          workspace_root: "/tmp/proj-alpha",
-          project_rules: "Always run pytest.",
-          project_brief: "FastAPI service; prefer minimal diffs.",
-          rules_path: "/tmp/proj-alpha/.harness/PROJECT_RULES.md",
-          brief_path: "/tmp/proj-alpha/.harness/PROJECT_BRIEF.md",
-          estimated_tokens: 24,
+      <PermissionCard
+        prompt={{
+          ...prompt,
+          action: "cmd_exec",
+          target: "cat .env",
+          diff_preview: null,
+          risk_level: "sensitive",
+          summary: "Run `cat .env` (reads a protected file)",
         }}
-        rules={[]}
-        preflight={null}
-        onRunPreflight={vi.fn()}
-        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
-        onSaveProjectPrompts={onSaveProjectPrompts}
-        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
-        onClose={vi.fn()}
+        project="/p"
+        onResolve={vi.fn()}
       />,
     );
+    expect(screen.getByText("cat .env")).toBeInTheDocument();
+    expect(screen.getByText("reads a protected file")).toBeInTheDocument();
+  });
+});
 
-    expect(screen.getAllByText("/tmp/proj-alpha").length).toBeGreaterThanOrEqual(1);
-    const rulesBox = screen.getByLabelText("Agent Project Rules Prompt") as HTMLTextAreaElement;
-    const briefBox = screen.getByLabelText("Agent Project Brief") as HTMLTextAreaElement;
-    expect(rulesBox.value).toBe("Always run pytest.");
-    expect(briefBox.value).toBe("FastAPI service; prefer minimal diffs.");
+const turn = (over: Partial<LiveTurn>): LiveTurn => ({
+  controller: new AbortController(),
+  timeline: [],
+  answer: { kind: "assistant", id: "a", parts: [], notices: [] },
+  stage: "reading",
+  startedAt: performance.now(),
+  stageStartedAt: performance.now(),
+  step: 1,
+  permissionPrompt: null,
+  ...over,
+});
 
-    fireEvent.change(rulesBox, { target: { value: "Never edit db/migrations/." } });
-    fireEvent.change(briefBox, { target: { value: "Billing service." } });
-    fireEvent.click(screen.getByRole("button", { name: /Save Project Prompts/i }));
+describe("progress while the model reads", () => {
+  it("shows the exact progress the engine reports", () => {
+    render(<TurnStatus turn={turn({ progress: { fraction: 0.62, secondsLeft: 9 } })} />);
+    expect(screen.getByRole("progressbar")).toHaveAttribute("aria-valuenow", "62");
+    expect(screen.getByRole("status")).toHaveTextContent("Reading your message62% · about 9 s left");
+  });
 
-    expect(onSaveProjectPrompts).toHaveBeenCalledWith({
-      project_rules: "Never edit db/migrations/.",
-      project_brief: "Billing service.",
+  it("estimates it from the last reading speed otherwise", () => {
+    const stageStartedAt = performance.now() - 5000;
+    render(<TurnStatus turn={turn({ stageStartedAt, expectedSeconds: 20 })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("25% · about 15 s left");
+  });
+
+  it("shows a moving bar when nothing is known yet", () => {
+    render(<TurnStatus turn={turn({ step: 2 })} />);
+    expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the results");
+  });
+});
+
+describe("conversation", () => {
+  const timeline: TimelineEntry[] = [
+    { kind: "user", id: "1", messageId: 1, text: "first", attachments: [] },
+    { kind: "assistant", id: "2", parts: [{ kind: "text", text: "one" }], notices: [] },
+    { kind: "user", id: "3", messageId: 3, text: "second", attachments: [] },
+    { kind: "assistant", id: "4", parts: [{ kind: "text", text: "two" }], notices: [], cutOff: true },
+  ];
+  const setup = (over: Partial<Parameters<typeof Conversation>[0]> = {}) => {
+    const actions = {
+      undoEdit: vi.fn(),
+      resend: vi.fn(),
+      continueAnswer: vi.fn(),
+      resolvePermission: vi.fn(),
+      loadAttachment: vi.fn(),
+    };
+    render(
+      <Conversation
+        timeline={timeline}
+        live={null}
+        project="/p"
+        canRewrite
+        actions={actions}
+        empty={null}
+        {...over}
+      />,
+    );
+    return actions;
+  };
+
+  it("retries the last answer and sends an edited question again", () => {
+    const actions = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    expect(actions.resend).toHaveBeenLastCalledWith(timeline[2], "second");
+    fireEvent.click(screen.getAllByRole("button", { name: "Edit message" })[0]);
+    const box = screen.getByRole("textbox", { name: "Edit message" });
+    fireEvent.change(box, { target: { value: "better" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(actions.resend).toHaveBeenLastCalledWith(timeline[0], "better");
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(actions.continueAnswer).toHaveBeenCalled();
+  });
+
+  it("cannot rewrite history in Code, where files were already changed", () => {
+    setup({ canRewrite: false });
+    expect(screen.queryByRole("button", { name: /Try again|Edit message/ })).toBeNull();
+  });
+
+  it("shows the changed lines of an edit and can undo it", () => {
+    const output =
+      "Edited `a.py` (+1 -1, snapshot=step_7).\n--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n\nFresh anchors:\n1:5e| x = 2";
+    const actions = setup({
+      timeline: [
+        {
+          kind: "assistant",
+          id: "1",
+          notices: [],
+          parts: [
+            {
+              kind: "tools",
+              items: [
+                {
+                  call: { id: "e", name: "fs_edit", arguments: { path: "a.py" } },
+                  result: { tool_call_id: "e", tool_name: "fs_edit", ok: true, output },
+                },
+              ],
+            },
+          ],
+        },
+      ],
     });
+    fireEvent.click(screen.getByRole("button", { name: "Edited 1 file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit a.py" }));
+    expect(screen.getByRole("figure", { name: "Changes" })).toHaveTextContent(/^1−x = 11\+x = 2$/);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(actions.undoEdit).toHaveBeenCalledWith(7);
+  });
+
+  it("does not claim steps that failed", () => {
+    const failed = (id: string, name: string) => ({
+      call: { id, name, arguments: { path: "a.py" } },
+      result: { tool_call_id: id, tool_name: name, ok: false, output: "", error: "missing" },
+    });
+    const items = [failed("1", "fs_read"), failed("2", "fs_edit")];
+    setup({ timeline: [{ kind: "assistant", id: "1", notices: [], parts: [{ kind: "tools", items }] }] });
+    expect(screen.getByRole("button", { name: /steps/ })).toHaveTextContent("2 steps2 failed");
+  });
+
+  it("does not claim an edit before it was approved", () => {
+    const call = { id: "e", name: "fs_edit", arguments: { path: "src/app.py" } };
+    setup({
+      live: turn({
+        stage: "approval",
+        answer: { kind: "assistant", id: "a", notices: [], parts: [{ kind: "tools", items: [{ call }] }] },
+      }),
+    });
+    expect(screen.getByRole("button", { name: /Edit src\/app\.py/ })).toBeInTheDocument();
+    expect(screen.queryByText(/edited 1 file/i)).toBeNull();
   });
 });
 
-describe("SettingsModal workspace decider, Provider & Local MoE, and Composer", () => {
-  it("shows Apply button on modified workspace path and hints Open in browser mode inside Settings", () => {
-    const onChangeWorkspace = vi.fn().mockResolvedValue(undefined);
-    render(
-      <SettingsModal
-        open={true}
-        settings={null}
-        workspaceRoot="/tmp/proj-one"
-        workspaces={["/tmp/proj-one", "/tmp/proj-three"]}
-        onChangeWorkspace={onChangeWorkspace}
-        onPickFolderDesktop={vi.fn()}
-        provider="lmstudio"
-        onChangeProvider={vi.fn()}
-        models={[]}
-        modelsError={null}
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        onSelectModel={vi.fn()}
-        onRefreshModels={vi.fn()}
-        rules={[]}
-        preflight={null}
-        onRunPreflight={vi.fn()}
-        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
-        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
-        onClose={vi.fn()}
-      />,
-    );
+describe("sidebar", () => {
+  const session = (id: string, title: string, extra: Partial<SessionInfo> = {}) =>
+    ({ id, title, workspace_root: "/w/shop", chat_only: false, updated_at: new Date().toISOString(), ...extra }) as SessionInfo;
+  const setup = (over: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
+    const props = {
+      mode: "code" as const,
+      onChangeMode: vi.fn(),
+      sessions: [
+        session("1", "Fix login"),
+        session("2", "Dark mode", { workspace_root: "/w/site" }),
+        session("3", "Trip ideas", { chat_only: true, workspace_root: "/chats" }),
+        session("4", "Old recipe", { chat_only: true, workspace_root: "/chats", updated_at: "2020-05-05T10:00:00Z" }),
+      ],
+      activeSessionId: "1",
+      liveStatus: { "2": "approval" as const },
+      projects: ["/w/shop", "/w/site"],
+      project: "/w/shop",
+      engineCard: null,
+      theme: "light" as const,
+      onSearch: vi.fn(async () => [{ session_id: "4", snippet: "…two eggs" }]),
+      onOpen: vi.fn(),
+      onNew: vi.fn(),
+      onDelete: vi.fn(),
+      onOpenProject: vi.fn(),
+      onDeleteProject: vi.fn(),
+      onOpenSkills: vi.fn(),
+      onOpenSettings: vi.fn(),
+      onToggleTheme: vi.fn(),
+      onHide: vi.fn(),
+      ...over,
+    };
+    render(<Sidebar {...props} />);
+    return props;
+  };
 
-    const wsInput = screen.getByLabelText("Workspace path") as HTMLInputElement;
-    expect(screen.queryByRole("button", { name: /Apply workspace path/i })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /Open/i }));
-    expect(screen.getByText(/Type folder path & press Enter/i)).toBeInTheDocument();
-
-    fireEvent.change(wsInput, { target: { value: "/tmp/proj-two" } });
-    const applyBtn = screen.getByRole("button", { name: /Apply workspace path/i });
-    fireEvent.click(applyBtn);
-    expect(onChangeWorkspace).toHaveBeenCalledWith("/tmp/proj-two");
+  it("keeps chats out of the project list and puts sessions under their project", () => {
+    setup();
+    const site = screen.getByRole("region", { name: "Project site" });
+    expect(within(site).getByRole("button", { name: "Dark mode" })).toBeInTheDocument();
+    expect(within(site).queryByText("Fix login")).toBeNull();
+    expect(within(site).getByRole("img", { name: "Waiting for your approval" })).toBeInTheDocument();
+    expect(screen.queryByText("Trip ideas")).toBeNull();
   });
 
-  it("hides Preset duplicates when engine is connected and renders Load control for On-Disk K2 in Settings", () => {
-    const onLoadModel = vi.fn().mockResolvedValue(undefined);
-    render(
-      <SettingsModal
-        open={true}
-        settings={null}
-        workspaceRoot="/tmp/proj-one"
-        provider="lmstudio"
-        onChangeProvider={vi.fn()}
-        models={[
-          {
-            model_id: "unsloth/inkling-2-mini",
-            provider: "lmstudio",
-            is_loaded: true,
-            dialect: "inkling_loop",
-            context_length: 24576,
-            capability_source: "profile",
-            reasoning_ui_mode: "slider",
-            reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
-            default_reasoning_level: "low",
-            supports_preserve_thinking: true,
-          },
-          {
-            model_id: "ifm/k2-horizon-mova-36b-a4b",
-            provider: "lmstudio",
-            is_loaded: false,
-            dialect: "k2_horizon",
-            approx_ram_gb: 22.4,
-            capability_source: "api",
-            reasoning_ui_mode: "slider",
-            reasoning_levels: ["low", "medium", "high"],
-            default_reasoning_level: "low",
-            supports_preserve_thinking: true,
-          },
-        ]}
-        modelsError={null}
-        activeModelId="IFM/k2-horizon-mova-36b-a4b"
-        onSelectModel={vi.fn()}
-        onRefreshModels={vi.fn()}
-        onLoadModel={onLoadModel}
-        rules={[]}
-        preflight={null}
-        onRunPreflight={vi.fn()}
-        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
-        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
-        onClose={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText(/○ On-Disk/i)).toBeInTheDocument();
-    expect(screen.getByText(/Effort: low\.\.high · API/i)).toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: /◇/ })).not.toBeInTheDocument();
-    const loadBtn = screen.getByRole("button", { name: /Load in LM Studio/i });
-    fireEvent.click(loadBtn);
-    expect(onLoadModel).toHaveBeenCalledWith("ifm/k2-horizon-mova-36b-a4b");
+  it("groups chats by day and also finds words inside them", async () => {
+    setup({ mode: "chat" });
+    expect(within(screen.getByRole("region", { name: "Today" })).getByText("Trip ideas")).toBeInTheDocument();
+    expect(screen.queryByText("Fix login")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "eggs" } });
+    expect(await screen.findByText("…two eggs")).toBeInTheDocument();
+    expect(screen.queryByText("Trip ideas")).toBeNull();
   });
 
-  it("shows Unsloth Studio guidance and Settings saved confirmation", async () => {
-    const onSaveSettings = vi.fn().mockResolvedValue(undefined);
-    render(
-      <SettingsModal
-        open={true}
-        settings={{
-          default_provider: "unsloth",
-          lmstudio_url: "http://localhost:1234",
-          lmstudio_api_key_preview: "lmst...io",
-          unsloth_url: "http://127.0.0.1:8888",
-          unsloth_api_key_preview: "none",
-          prefer_anthropic_endpoint: false,
-          soft_token_cap: 10000,
-          rollover_floor_tokens: 2800,
+  it("asks once more before it deletes", async () => {
+    const props = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Delete Fix login" }));
+    expect(props.onDelete).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Keep Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Fix login" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete Fix login" }));
+    await waitFor(() => expect(props.onDelete).toHaveBeenCalledWith("1"));
+  });
+});
+
+describe("settings", () => {
+  const setup = (over: Partial<Harness> = {}) => {
+    const h = {
+      settings: {
+        default_provider: "lmstudio",
+        lmstudio_url: "http://localhost:1234",
+        unsloth_url: "http://127.0.0.1:8888",
+        unsloth_api_key_preview: "sk-…9f",
+        soft_token_cap: 10000,
+        rollover_floor_tokens: 2800,
         max_output_tokens: 3072,
-          checkpoint_floor_tokens: 1500,
-          rollover_mode: "auto",
-          rollover_keep_recent_turns: 2,
-          fs_read_line_cap: 180,
-          scratch_line_cap: 100,
-          recall_line_cap: 80,
-          web_line_cap: 100,
-          auto_index_graph: true,
-          terminal_mode: "advanced",
-          saved_workspaces: ["/tmp/proj-one"],
-          settings_path: "/tmp/settings.json",
-        }}
-        workspaceRoot="/tmp/proj-one"
-        provider="unsloth"
-        onChangeProvider={vi.fn()}
-        models={[]}
-        modelsError="Unsloth Studio authentication required (HTTP 401)"
-        activeModelId=""
-        onSelectModel={vi.fn()}
-        onRefreshModels={vi.fn()}
-        rules={[]}
-        preflight={null}
-        onRunPreflight={vi.fn()}
-        onSaveSettings={onSaveSettings}
-        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
-        onClose={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText(/Connection failed \(Unsloth Studio authentication required/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /Configure Unsloth URL & Key/i })).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /^Save Settings$/i }));
-    expect(onSaveSettings).toHaveBeenCalledTimes(1);
-    expect(await screen.findByText("Settings saved.")).toBeInTheDocument();
-  });
-
-  it("populates Composer text when externalDraft updates", () => {
-    render(
-      <Composer
-        phase="IDLE"
-        activeModelId="google/gemma-4-26b-a4b-qat"
-        activeModelInfo={null}
-        reasoningMode="fast"
-        reasoningLevel="off"
-        preserveThinking={false}
-        webEnabled={false}
-        terminalMode="advanced"
-        skills={[]}
-        externalDraft={{ id: 1, text: "Run pytest cleanly" }}
-        onFetchWorkspaceFiles={async () => []}
-        onChangeReasoningLevel={vi.fn()}
-        onTogglePreserveThinking={vi.fn()}
-        onToggleWeb={vi.fn()}
-        onChangeTerminalMode={vi.fn()}
-        onSendMessage={vi.fn()}
-        onSlashAction={vi.fn()}
-        onStopStream={vi.fn()}
-        onOpenPalette={vi.fn()}
-      />,
-    );
-    const box = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
-    expect(box.value).toBe("Run pytest cleanly");
-  });
-});
-
-describe("Sidebar per-workspace chat isolation and chat deletion", () => {
-  it("groups chats strictly under their own workspace and deletes chats and workspaces cleanly", async () => {
-    const onSelectWorkspace = vi.fn();
-    const onDeleteSession = vi.fn().mockResolvedValue(undefined);
-    const onDeleteWorkspace = vi.fn().mockResolvedValue(undefined);
-    const sessions = [
-      {
-        id: "s_alpha",
-        workspace_root: "/tmp/proj-alpha",
-        title: "Alpha API Fix",
-        provider: "lmstudio" as const,
-        active_model_id: "google/gemma-4-26b-a4b-qat",
-        web_enabled: false,
-        chat_only: false,
-        terminal_mode: "advanced" as const,
-        reasoning_mode: "fast" as const,
-        reasoning_level: "off",
-        preserve_thinking: false,
-        rollover_mode: "auto" as const,
-        active_handoff_note: "",
-        last_prompt_tokens: 0,
-        last_prefix_hash: "",
-        last_prefix_len: 0,
-        created_at: "2026-12-10T00:00:00Z",
-        updated_at: "2026-12-10T00:00:00Z",
+        rollover_mode: "auto",
+        terminal_mode: "advanced",
+        chat_instructions: "",
       },
-      {
-        id: "s_beta",
-        workspace_root: "/tmp/proj-beta",
-        title: "Beta Migration",
-        provider: "lmstudio" as const,
-        active_model_id: "unsloth/inkling-2-mini",
-        web_enabled: false,
-        chat_only: false,
-        terminal_mode: "advanced" as const,
-        reasoning_mode: "think" as const,
-        reasoning_level: "high",
-        preserve_thinking: false,
-        rollover_mode: "auto" as const,
-        active_handoff_note: "",
-        last_prompt_tokens: 0,
-        last_prefix_hash: "",
-        last_prefix_len: 0,
-        created_at: "2026-12-10T00:01:00Z",
-        updated_at: "2026-12-10T00:01:00Z",
-      },
-    ];
+      projectPrompts: { project_rules: "", project_brief: "A shop" },
+      project: "/w/shop",
+      provider: "lmstudio",
+      models: [],
+      modelsError: null,
+      activeModelId: "m",
+      rules: [{ id: 7, action: "cmd_exec", pattern: "npm test", workspace_root: "/w/shop" }],
+      saveSettings: vi.fn(async () => {}),
+      savePrompts: vi.fn(async () => {}),
+      revokeRule: vi.fn(async () => {}),
+      changeProvider: vi.fn(async () => {}),
+      ...over,
+    } as unknown as Harness;
+    render(<SettingsDialog h={h} section="general" onClose={vi.fn()} />);
+    return h;
+  };
 
-    render(
-      <Sidebar
-        workspaces={["/tmp/proj-alpha", "/tmp/proj-beta", "/tmp/proj-empty"]}
-        workspaceRoot="/tmp/proj-alpha"
-        onSelectWorkspace={onSelectWorkspace}
-        onDeleteWorkspace={onDeleteWorkspace}
-        sessions={sessions}
-        activeSessionId="s_alpha"
-        onSelectSession={vi.fn()}
-        onNewSession={vi.fn()}
-        onDeleteSession={onDeleteSession}
-        onOpenWorkspaceSettings={vi.fn()}
-        onOpenSkills={vi.fn()}
-        onOpenSettings={vi.fn()}
-        theme="dark"
-        onToggleTheme={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByRole("region", { name: "Workspace proj-alpha" })).toHaveTextContent("Alpha API Fix");
-    expect(screen.getByRole("region", { name: "Workspace proj-alpha" })).not.toHaveTextContent("Beta Migration");
-    expect(screen.getByRole("region", { name: "Workspace proj-beta" })).toHaveTextContent("Beta Migration");
-    expect(screen.getByRole("region", { name: "Workspace proj-empty" })).toHaveTextContent("No chats yet");
-
-    fireEvent.click(screen.getByRole("button", { name: "Select workspace proj-beta" }));
-    expect(onSelectWorkspace).toHaveBeenCalledWith("/tmp/proj-beta");
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete chat Beta Migration" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm delete chat Beta Migration" }));
-    expect(onDeleteSession).toHaveBeenCalledWith("s_beta");
-
-    fireEvent.click(screen.getByRole("button", { name: "Delete workspace proj-empty" }));
-    fireEvent.click(screen.getByRole("button", { name: "Confirm delete workspace proj-empty" }));
-    expect(onDeleteWorkspace).toHaveBeenCalledWith("/tmp/proj-empty");
+  it("saves only what was changed, across pages", async () => {
+    const h = setup();
+    const save = screen.getByRole("button", { name: "Save" });
+    expect(save).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Your instructions for every chat"), { target: { value: "Be brief" } });
+    fireEvent.click(screen.getByRole("tab", { name: "This project" }));
+    fireEvent.change(screen.getByLabelText("Rules the model must follow"), { target: { value: "Run tests" } });
+    fireEvent.click(save);
+    expect(await screen.findByText("Saved")).toBeInTheDocument();
+    expect(h.saveSettings).toHaveBeenCalledWith({ chat_instructions: "Be brief" });
+    expect(h.savePrompts).toHaveBeenCalledWith({ project_rules: "Run tests", project_brief: "A shop" });
   });
 
-  it("handles Tab/Escape cleanly in Composer menus and surfaces iGPU warnings in Settings", () => {
-    const onStopStream = vi.fn();
-    render(
-      <Composer
-        phase="STREAMING"
-        activeModelId="Inkling-2-Mini-GGUF"
-        activeModelInfo={null}
-        reasoningMode="fast"
-        reasoningLevel="low"
-        preserveThinking={false}
-        webEnabled={false}
-        terminalMode="advanced"
-        skills={[]}
-        onFetchWorkspaceFiles={async () => []}
-        onChangeReasoningLevel={vi.fn()}
-        onTogglePreserveThinking={vi.fn()}
-        onToggleWeb={vi.fn()}
-        onChangeTerminalMode={vi.fn()}
-        onSendMessage={vi.fn()}
-        onSlashAction={vi.fn()}
-        onStopStream={onStopStream}
-        onOpenPalette={vi.fn()}
-      />,
-    );
+  it("shows what went wrong and keeps the text", async () => {
+    setup({
+      saveSettings: vi.fn(async () => {
+        throw new Error("The address is not valid.");
+      }),
+    });
+    fireEvent.change(screen.getByLabelText("Your instructions for every chat"), { target: { value: "x" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(await screen.findByText("The address is not valid.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Your instructions for every chat")).toHaveValue("x");
+  });
 
-    const ta = screen.getByPlaceholderText(/Message local model/i) as HTMLTextAreaElement;
-    fireEvent.change(ta, { target: { value: "/ch" } });
-    expect(screen.getByRole("listbox", { name: "Slash commands" })).toBeInTheDocument();
-
-    fireEvent.keyDown(ta, { key: "Tab" });
-    expect(ta.value).toBe("/chat ");
-
-    fireEvent.change(ta, { target: { value: "/ch" } });
-    fireEvent.keyDown(ta, { key: "Escape" });
-    expect(screen.queryByRole("listbox", { name: "Slash commands" })).not.toBeInTheDocument();
-    expect(onStopStream).not.toHaveBeenCalled();
-
-    render(
-      <SettingsModal
-        open={true}
-        settings={null}
-        workspaceRoot="/tmp/proj-alpha"
-        provider="unsloth"
-        onChangeProvider={vi.fn()}
-        models={[
-          {
-            model_id: "Inkling-2-Mini-GGUF",
-            provider: "unsloth",
-            is_loaded: true,
-            dialect: "inkling_loop",
-            context_length: 150528,
-            igpu_warning: "Loaded context_length=150,528 exceeds iGPU safe limit (32,768); prefer 16,384–24,576.",
-            capability_source: "profile",
-            reasoning_ui_mode: "slider",
-            reasoning_levels: ["off", "low", "medium", "high", "xhigh", "max"],
-            default_reasoning_level: "low",
-            supports_preserve_thinking: true,
-          },
-        ]}
-        modelsError={null}
-        activeModelId="Inkling-2-Mini-GGUF"
-        onSelectModel={vi.fn()}
-        onRefreshModels={vi.fn()}
-        rules={[]}
-        preflight={null}
-        onRunPreflight={vi.fn()}
-        onSaveSettings={vi.fn().mockResolvedValue(undefined)}
-        onRevokeRule={vi.fn().mockResolvedValue(undefined)}
-        onClose={vi.fn()}
-      />,
-    );
-
-    expect(screen.getByText(/Loaded context_length=150,528 exceeds iGPU safe limit/i)).toBeInTheDocument();
+  it("lists saved permissions and takes them back", () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "Permissions" }));
+    fireEvent.click(screen.getByRole("button", { name: "Stop allowing npm test" }));
+    expect(h.revokeRule).toHaveBeenCalledWith(7);
   });
 });

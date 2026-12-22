@@ -22,7 +22,7 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 - **Minimal KV-Stable Prompt Assembly (`backend/harnass/engine/prompt.py`):**
   - Lean offline `SYSTEM_PROMPT` (`<= 60` words) + `5` core tools (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`), keeping offline Slots `0+1+3` `<= 520` tokens.
   - Per-project **Agent Project Rules Prompt** (`.harness/PROJECT_RULES.md`) and **Agent Project Brief** (`.harness/PROJECT_BRIEF.md`) editable in **Settings** and isolated per workspace, injecting into Slot 3 (`[PROJECT BRIEF]` / `[PROJECT RULES — MUST FOLLOW]`) with `0` tokens when empty and byte-identical KV prefix stability across turns.
-  - Optional **Chat-Only Mode** (`--chat-only`, `/chat`, or Composer **Chat-Only** toggle) swaps to `CHAT_SYSTEM_PROMPT` (`~15` tokens), omits workspace/terminal tool schemas (`0` tools offline or `web`-only when enabled), and disables coding skill injection for fast everyday Q&A.
+  - **Chat mode** next to Code mode (`--chat-only` in the terminal): normal chatting without a project and without file or terminal tools. It has web search, pictures and text files, retry and edit, search in all chats, and your own standing instructions. Its system prompt is about 15 tokens.
   - Byte-identical static prompt prefix between rollovers so iGPU KV caches remain `Warm`.
   - Per-step mistake diagnosis prompt (`[Step failed — diagnose the exact mistake before retrying]`) and deterministic 2-strike doom-loop breaker (`engine/loop.py`).
 - **iGPU `10k -> 2.8k` Rollover & Lossless FTS5 Recall (`engine/archive.py`, `storage/`):**
@@ -42,7 +42,7 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
   - 7 editable `.md` checklists (`repo-explore`, `plan-task`, `safe-edit`, `debug-verify`, `web-research`, `chat-recall`, `model-handoff`) stored in `.harness/skills/` and `~/.config/local-harness/skills/`, injected inline only when triggered by turn intent.
   - Every step appends secret-scrubbed status & error diagnostics to `.harness/sessions/<id>/WORKLOG.md` and `.harness/HANDOFF.md` on disk (`<2 ms`) so switching models mid-task preserves prior error context without repeating failed steps.
 - **Native Ubuntu Desktop App (`frontend/`):**
-  - Built on **Tauri v2** (`frontend/src-tauri/`) + **React 19 / TypeScript / Vite** with Warm Alabaster/Charcoal palette, memoized block Markdown streaming, finite-state turn controls (`Esc` abort), diff/snapshot approval cards, `@file` / slash composer, and a 5-tab Inspector drawer (`Tokens`, `Worklog`, `Graph`, `Archives`, `Terminal` via `xterm.js`).
+  - Built on **Tauri v2** (`frontend/src-tauri/`) + **React 19 / TypeScript / Vite**. A switch in the sidebar changes between **Chat** and **Code**. The model menu in the message box shows only the effort levels a model supports. While the model reads a long prompt, a bar shows how far it is. A details panel holds context use, changed files, the archive, notes, the project map and a terminal.
 
 ---
 
@@ -151,7 +151,7 @@ npm --prefix frontend run test:e2e
 │   └── tools/              # Hashline FS tools, SnapshotManager, GraphManager, PTY runner, WebTools
 ├── evals/                  # 21-task eval suite, OpenAI vs Anthropic dialect comparator, iGPU threshold tuner
 ├── frontend/
-│   ├── src/                # React 19 UI (App, Sidebar, Composer, MarkdownCanvas, ToolEventRow, ContextDrawer, Modals)
+│   ├── src/                # React 19 UI: features/ (conversation, composer, sidebar, details, settings, skills), state/, api/
 │   ├── src-tauri/          # Tauri v2 Rust sidecar launcher & native folder dialog wrapper
 │   └── e2e/                # Playwright E2E spec + live deterministic FastAPI backend harness
 ├── tests/                  # Pytest suite covering Phases 1–6
