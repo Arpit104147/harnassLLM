@@ -30,7 +30,7 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
   - When hot context crosses `10,000` tokens (`soft_token_cap`), older turns archive automatically to `.harness/sessions/<id>/archive/*.md` indexed in SQLite FTS5 (`turns_fts`), shrinking active context toward `~2,800` tokens (`rollover_floor_tokens`); `/checkpoint` resets completed subtasks down to `~1,500` tokens.
   - Archive queries via `fs_search` route to `turns_fts` and `fs_read` enforces a `40–80` line slice cap (`recall_line_cap = 80`) so recalled facts never re-bloat the hot window.
 - **Hashline FS Edits, AST Guard & Shadow Snapshots (`tools/fs.py`, `tools/snapshots.py`):**
-  - `fs_read` returns `line:hash|` (`xxh32`) anchors bounded to `180` lines.
+  - `fs_read` returns `line:hash|` anchors (two hex digits of a CRC32) and at most `110` lines at a time.
   - `fs_edit` enforces Read-Before-Edit, rejects stale anchors, runs a pre-commit syntax/AST check before modifying disk, and stores pre-edit bytes under `.harness/sessions/<id>/snapshots/step_N/` for 1-click **Restore Snapshot**.
 - **3-Mode Isolated Linux PTY Terminal (`tools/pty_runner.py`, `permissions/policy.py`):**
   - Executes workspace commands in `pty.openpty()` with secret-scrubbed environment (`PYTHONDONTWRITEBYTECODE=1`), offloading outputs over `100` lines to `.harness/scratch/cmd_<n>.log`.
@@ -96,7 +96,7 @@ harnassllm chat --provider lmstudio --workspace /path/to/repo --terminal-mode ad
 harnassllm chat --chat-only -m "Explain Python closures concisely"
 harnassllm chat -m "Trace callers of verify_token" --think --web
 
-# Run FastAPI daemon manually (ephemeral port + Bearer auth supported)
+# Run the API by itself. It prints a random password, or takes yours from --auth-token
 harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
 
 # Run automated 21-task eval suite + OpenAI/Anthropic dialect compare + threshold tuner
@@ -107,8 +107,8 @@ harnassllm eval --mode live --provider lmstudio --model google/gemma-4-26b-a4b-q
 ### Desktop App (Browser Dev Mode or Native Tauri Window)
 
 ```bash
-# Browser dev mode (backend + Vite dev UI)
-.venv/bin/harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
+# Browser dev mode: run both, then open the link that `serve` prints
+.venv/bin/harnassllm serve --workspace /path/to/repo
 npm --prefix frontend run dev
 
 # Native Ubuntu desktop window / bundle (requires apt -dev headers listed above)

@@ -208,6 +208,60 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
             assert refreshed["title"] == "Inspect main.py"
 
 
+async def test_terminal_tab_runs_what_the_user_types_but_keeps_the_blocks(tmp_path: Path) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".g", auto_index_graph=False)
+    app = create_app(cfg)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            body = {"workspace_root": str(ws), "active_model_id": "m"}
+            sid = (await client.post("/sessions", json=body)).json()["id"]
+
+            async def run(command: str) -> dict:
+                url = f"/sessions/{sid}/terminal/exec"
+                return (await client.post(url, json={"command": command})).json()
+
+            assert (await run("mkdir made && echo done"))["ok"] is True
+            assert (ws / "made").is_dir()
+            # Only harmless commands belong here: this test uses the real terminal
+            assert (await run("printenv"))["ok"] is False
+
+
+async def test_requests_for_other_host_names_are_refused(tmp_path: Path) -> None:
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g")
+    app = create_app(cfg, allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1"}))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://127.0.0.1:8765"
+        ) as client:
+            for host in ("127.0.0.1:8765", "localhost", "[::1]:8765"):
+                assert (await client.get("/sessions", headers={"Host": host})).status_code == 200
+            for host in ("evil.example", "127.0.0.1.evil.example", ""):
+                assert (await client.get("/sessions", headers={"Host": host})).status_code == 403
+
+
+async def test_settings_reject_unusable_numbers_and_keep_unknown_keys(tmp_path: Path) -> None:
+    folder = tmp_path / ".g"
+    folder.mkdir()
+    (folder / "settings.json").write_text('{"my_own_key": 1, "max_steps_per_turn": 20}')
+    cfg = HarnessConfig.load_with_user_settings(workspace_root=tmp_path, global_config_dir=folder)
+    app = create_app(cfg)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            for bad in ({"soft_token_cap": 0}, {"soft_token_cap": -5}, {"max_output_tokens": 1}):
+                assert (await client.patch("/settings", json=bad)).status_code == 422
+            saved = await client.patch("/settings", json={"max_output_tokens": 8000})
+            assert saved.json()["max_output_tokens"] == 8000
+    on_disk = json.loads((folder / "settings.json").read_text())
+    assert on_disk["my_own_key"] == 1 and on_disk["max_steps_per_turn"] == 20
+    assert (folder / "settings.json").stat().st_mode & 0o777 == 0o600
+
+
 async def test_cli_serve_ephemeral_port_ready_json_handshake(tmp_path: Path) -> None:
     ws = tmp_path / "srv_ws"
     ws.mkdir()

@@ -6,9 +6,13 @@ import argparse
 import asyncio
 import json
 import os
+import secrets
+import signal
 import socket
 import sys
+from enum import StrEnum
 from pathlib import Path
+from typing import TypeVar
 
 import uvicorn
 
@@ -28,10 +32,23 @@ from harnass.permissions.broker import (
     PermissionDecision,
     PermissionPromptRequest,
 )
-from harnass.providers import create_provider_adapter
+from harnass.providers import ProviderError, create_provider_adapter
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import attach_phase2_tools, build_phase2_bundle
+
+
+_E = TypeVar("_E", bound=StrEnum)
+_LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+
+
+def _choice(kind: type[_E], raw: str) -> _E | None:
+    """Read a mode name typed by the user; explain the options when it is not one of them."""
+    try:
+        return kind(raw.strip().lower())
+    except ValueError:
+        print(f"Unknown option `{raw.strip()}`. Use one of: {', '.join(kind)}.")
+        return None
 
 
 def _build_parser() -> argparse.ArgumentParser:
@@ -90,7 +107,12 @@ def _build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument(
         "--auth-token",
         default="",
-        help="Optional Bearer token protecting daemon routes (or HARNASS_AUTH_TOKEN env)",
+        help="Password for the API (or HARNASS_AUTH_TOKEN). Default: a new random one each start",
+    )
+    p_serve.add_argument(
+        "--no-auth",
+        action="store_true",
+        help="Run without a password. Any program on this computer can then use the API",
     )
     p_serve.add_argument(
         "--print-ready-json",
@@ -286,6 +308,9 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         ) -> None:
             in_think = False
             cancel_ev = asyncio.Event()
+            # Ctrl-C stops the answer, not the whole chat
+            running = asyncio.get_running_loop()
+            running.add_signal_handler(signal.SIGINT, cancel_ev.set)
             attach_phase2_tools(
                 loop,
                 lambda: session,
@@ -344,11 +369,16 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                             f"KV={d.get('kv_cache_status')} | TTFT={d.get('ttft_ms')}ms | "
                             f"Prefill={d.get('prefill_tok_s')} tok/s | Gen={d.get('gen_tok_s')} tok/s"
                         )
+                    elif ev.type == "content_recalled":
+                        print("\n[the text above was the model thinking]\n")
+                    elif ev.type == "done" and ev.data.get("cut_off"):
+                        print("\n[stopped at the length limit; type 'continue' for the rest]")
+                    elif ev.type == "aborted":
+                        print("\n[Aborted]")
                     elif ev.type == "error":
                         print(f"\n[ERROR] {ev.data.get('message')}", file=sys.stderr)
-            except KeyboardInterrupt:
-                cancel_ev.set()
-                print("\n[Aborted]")
+            finally:
+                running.remove_signal_handler(signal.SIGINT)
 
         if args.message:
             await run_one(args.message)
@@ -430,9 +460,11 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     )
                 continue
             if line.startswith("/rollover "):
-                raw_rm = line[10:].strip().lower()
+                rollover_mode = _choice(RolloverMode, line[10:])
+                if rollover_mode is None:
+                    continue
                 session = await store.update_session_settings(
-                    session.id, rollover_mode=RolloverMode(raw_rm)
+                    session.id, rollover_mode=rollover_mode
                 )
                 print(f"Rollover mode: {session.rollover_mode.value}")
                 continue
@@ -512,9 +544,11 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 print(f"Switched active model to {new_model} (handoff active).")
                 continue
             if line.startswith("/mode "):
-                raw_mode = line[6:].strip().lower()
+                terminal_mode = _choice(TerminalMode, line[6:])
+                if terminal_mode is None:
+                    continue
                 session = await store.update_session_settings(
-                    session.id, terminal_mode=TerminalMode(raw_mode)
+                    session.id, terminal_mode=terminal_mode
                 )
                 print(f"Terminal mode: {session.terminal_mode.value}")
                 continue
@@ -538,7 +572,12 @@ async def _run_daemon_server(
     print_ready_json: bool,
 ) -> None:
     """Bind socket (supporting ephemeral port 0), signal readiness, and serve FastAPI."""
-    app = create_app(cfg, auth_token=auth_token)
+    # Names other than this computer's own are refused, unless the user opened it to a network
+    app = create_app(
+        cfg,
+        auth_token=auth_token or "",
+        allowed_hosts=_LOCAL_HOSTS if host in _LOCAL_HOSTS else None,
+    )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sock.bind((host, port))
@@ -557,6 +596,12 @@ async def _run_daemon_server(
     async def _announce_when_started() -> None:
         while not server.started and not server.should_exit:
             await asyncio.sleep(0.01)
+        if server.started and not print_ready_json:
+            print(f"harnassLLM is running on http://{host}:{actual_port}")
+            if auth_token:
+                port_part = "" if actual_port == 8765 else f"&port={actual_port}"
+                print("Browser mode: start `npm --prefix frontend run dev`, then open")
+                print(f"  http://127.0.0.1:5173/#token={auth_token}{port_part}", flush=True)
         if server.started and print_ready_json:
             payload = {
                 "event": "harnassllm_ready",
@@ -566,12 +611,11 @@ async def _run_daemon_server(
             }
             print(json.dumps(payload), flush=True)
 
-    announcer = asyncio.create_task(_announce_when_started()) if print_ready_json else None
+    announcer = asyncio.create_task(_announce_when_started())
     try:
         await server.serve(sockets=[sock])
     finally:
-        if announcer is not None and not announcer.done():
-            announcer.cancel()
+        announcer.cancel()
         sock.close()
 
 
@@ -637,8 +681,25 @@ def main() -> None:
     ws = Path(getattr(args, "workspace", ".")).resolve()
     cfg = HarnessConfig.load_with_user_settings(workspace_root=ws)
 
+    try:
+        _run_command(parser, args, cfg)
+    except ProviderError as exc:
+        print(f"harnassllm: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
+    except KeyboardInterrupt:
+        raise SystemExit(130) from None
+
+
+def _run_command(
+    parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: HarnessConfig
+) -> None:
     if args.command == "serve":
         token = (args.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or "").strip() or None
+        if args.no_auth:
+            if token or args.host not in _LOCAL_HOSTS:
+                parser.error("--no-auth only works on this computer and without --auth-token")
+        elif token is None:
+            token = secrets.token_urlsafe(24)
         asyncio.run(
             _run_daemon_server(
                 cfg,

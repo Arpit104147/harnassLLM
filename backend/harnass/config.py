@@ -41,6 +41,39 @@ class RolloverMode(StrEnum):
     OFF = "off"
 
 
+# What a user can change; saved in settings.json
+USER_SETTINGS = (
+    "default_provider",
+    "lmstudio_url",
+    "lmstudio_api_key",
+    "unsloth_url",
+    "unsloth_api_key",
+    "prefer_anthropic_endpoint",
+    "soft_token_cap",
+    "rollover_floor_tokens",
+    "checkpoint_floor_tokens",
+    "rollover_mode",
+    "rollover_keep_recent_turns",
+    "max_output_tokens",
+    "fs_read_line_cap",
+    "scratch_line_cap",
+    "recall_line_cap",
+    "web_line_cap",
+    "auto_index_graph",
+    "terminal_mode",
+    "saved_workspaces",
+)
+
+
+def _read_json_object(path: Path) -> dict[str, Any]:
+    """Read a JSON object from disk; a missing or damaged file counts as empty."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 class HarnessConfig(BaseModel):
     """Top-level configuration tuned for iGPU 26B-36B MoE execution."""
 
@@ -122,15 +155,7 @@ class HarnessConfig(BaseModel):
                 else (Path.home() / ".config" / "local-harness").resolve()
             )
         )
-        data: dict[str, Any] = {}
-        settings_path = cfg_dir / "settings.json"
-        if settings_path.exists():
-            try:
-                loaded = json.loads(settings_path.read_text(encoding="utf-8"))
-                if isinstance(loaded, dict):
-                    data.update(loaded)
-            except (OSError, ValueError):
-                pass
+        data = _read_json_object(cfg_dir / "settings.json")
         if workspace_root is not None:
             data["workspace_root"] = workspace_root
         data["global_config_dir"] = cfg_dir
@@ -143,29 +168,11 @@ class HarnessConfig(BaseModel):
         """Persist editable runtime preferences safely with owner-only permissions."""
         path = self.settings_json_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "default_provider": self.default_provider.value,
-            "lmstudio_url": self.lmstudio_url,
-            "lmstudio_api_key": self.lmstudio_api_key,
-            "unsloth_url": self.unsloth_url,
-            "unsloth_api_key": self.unsloth_api_key,
-            "prefer_anthropic_endpoint": self.prefer_anthropic_endpoint,
-            "soft_token_cap": self.soft_token_cap,
-            "rollover_floor_tokens": self.rollover_floor_tokens,
-            "checkpoint_floor_tokens": self.checkpoint_floor_tokens,
-            "rollover_mode": self.rollover_mode.value,
-            "rollover_keep_recent_turns": self.rollover_keep_recent_turns,
-            "fs_read_line_cap": self.fs_read_line_cap,
-            "scratch_line_cap": self.scratch_line_cap,
-            "recall_line_cap": self.recall_line_cap,
-            "web_line_cap": self.web_line_cap,
-            "auto_index_graph": self.auto_index_graph,
-            "terminal_mode": self.terminal_mode.value,
-            "saved_workspaces": self.saved_workspaces,
-        }
-        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
-        try:
-            os.chmod(path, 0o600)
-        except OSError:
-            pass
+        # Keep keys this version does not know, such as ones added by hand
+        payload = _read_json_object(path)
+        payload.update(self.model_dump(mode="json", include=set(USER_SETTINGS)))
+        draft = path.with_suffix(".tmp")
+        with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+            fh.write(json.dumps(payload, indent=2) + "\n")
+        os.replace(draft, path)
         return path

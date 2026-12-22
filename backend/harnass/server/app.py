@@ -22,6 +22,7 @@ from pydantic import BaseModel, Field
 
 from harnass import __version__
 from harnass.config import (
+    USER_SETTINGS,
     HarnessConfig,
     ProviderType,
     ReasoningMode,
@@ -264,6 +265,7 @@ class RuntimeSettingsResponse(BaseModel):
     checkpoint_floor_tokens: int
     rollover_mode: RolloverMode
     rollover_keep_recent_turns: int
+    max_output_tokens: int
     fs_read_line_cap: int
     scratch_line_cap: int
     recall_line_cap: int
@@ -283,15 +285,16 @@ class UpdateSettingsRequest(BaseModel):
     unsloth_url: str | None = None
     unsloth_api_key: str | None = None
     prefer_anthropic_endpoint: bool | None = None
-    soft_token_cap: int | None = None
-    rollover_floor_tokens: int | None = None
-    checkpoint_floor_tokens: int | None = None
+    soft_token_cap: int | None = Field(default=None, ge=2_000, le=1_000_000)
+    rollover_floor_tokens: int | None = Field(default=None, ge=500, le=1_000_000)
+    checkpoint_floor_tokens: int | None = Field(default=None, ge=200, le=1_000_000)
     rollover_mode: RolloverMode | None = None
-    rollover_keep_recent_turns: int | None = None
-    fs_read_line_cap: int | None = None
-    scratch_line_cap: int | None = None
-    recall_line_cap: int | None = None
-    web_line_cap: int | None = None
+    rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
+    max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
+    fs_read_line_cap: int | None = Field(default=None, ge=20, le=5_000)
+    scratch_line_cap: int | None = Field(default=None, ge=20, le=5_000)
+    recall_line_cap: int | None = Field(default=None, ge=20, le=5_000)
+    web_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     auto_index_graph: bool | None = None
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
@@ -337,6 +340,12 @@ class UpdateProjectPromptsRequest(BaseModel):
     project_brief: str | None = None
 
 
+def _host_name(header: str) -> str:
+    """Return the name in a Host header such as `localhost:8765` or `[::1]:8765`."""
+    name = header[1:].partition("]")[0] if header.startswith("[") else header.partition(":")[0]
+    return name.lower()
+
+
 # How long a stopped turn may take to save its partial answer and clean up
 _STOP_GRACE_S = 8.0
 
@@ -357,8 +366,13 @@ def create_app(
     auto_allow_workspace_edits: bool = False,
     auth_token: str | None = None,
     sse_keepalive_s: float = 10.0,
+    allowed_hosts: frozenset[str] | None = None,
 ) -> FastAPI:
-    """Create configured FastAPI app instance."""
+    """Create configured FastAPI app instance.
+
+    With `allowed_hosts`, requests addressed to any other name are refused. A website can make
+    its own name point at this computer, and would otherwise be let in like a local page.
+    """
     cfg = config or HarnessConfig()
     effective_token = auth_token if auth_token is not None else (
         cfg.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or None
@@ -519,6 +533,14 @@ def create_app(
                 )
             return await call_next(request)
 
+    if allowed_hosts is not None:
+
+        @app.middleware("http")
+        async def _host_guard(request: Request, call_next: Any) -> Any:
+            if _host_name(request.headers.get("host", "")) not in allowed_hosts:
+                return JSONResponse(status_code=403, content={"detail": "Unknown host name."})
+            return await call_next(request)
+
     app.state.config = cfg
     app.state.layout = layout
     app.state.store = store
@@ -533,25 +555,11 @@ def create_app(
         )
 
     def _settings_response() -> RuntimeSettingsResponse:
+        shown = set(USER_SETTINGS) & RuntimeSettingsResponse.model_fields.keys()
         return RuntimeSettingsResponse(
-            default_provider=cfg.default_provider,
-            lmstudio_url=cfg.lmstudio_url,
+            **cfg.model_dump(include=shown),
             lmstudio_api_key_preview=_mask_key(cfg.lmstudio_api_key),
-            unsloth_url=cfg.unsloth_url,
             unsloth_api_key_preview=_mask_key(cfg.unsloth_api_key),
-            prefer_anthropic_endpoint=cfg.prefer_anthropic_endpoint,
-            soft_token_cap=cfg.soft_token_cap,
-            rollover_floor_tokens=cfg.rollover_floor_tokens,
-            checkpoint_floor_tokens=cfg.checkpoint_floor_tokens,
-            rollover_mode=cfg.rollover_mode,
-            rollover_keep_recent_turns=cfg.rollover_keep_recent_turns,
-            fs_read_line_cap=cfg.fs_read_line_cap,
-            scratch_line_cap=cfg.scratch_line_cap,
-            recall_line_cap=cfg.recall_line_cap,
-            web_line_cap=cfg.web_line_cap,
-            auto_index_graph=cfg.auto_index_graph,
-            terminal_mode=cfg.terminal_mode,
-            saved_workspaces=list(cfg.saved_workspaces),
             settings_path=str(cfg.settings_json_path),
         )
 
@@ -580,39 +588,14 @@ def create_app(
     @app.patch("/settings", response_model=RuntimeSettingsResponse)
     async def update_settings(body: UpdateSettingsRequest) -> RuntimeSettingsResponse:
         endpoint_changed = False
-        for field_name in (
-            "default_provider",
-            "lmstudio_url",
-            "lmstudio_api_key",
-            "unsloth_url",
-            "unsloth_api_key",
-            "prefer_anthropic_endpoint",
-            "soft_token_cap",
-            "rollover_floor_tokens",
-            "checkpoint_floor_tokens",
-            "rollover_mode",
-            "rollover_keep_recent_turns",
-            "fs_read_line_cap",
-            "scratch_line_cap",
-            "recall_line_cap",
-            "web_line_cap",
-            "auto_index_graph",
-            "terminal_mode",
-            "saved_workspaces",
-        ):
+        for field_name in USER_SETTINGS:
             val = getattr(body, field_name)
-            if val is not None:
-                if field_name == "saved_workspaces":
-                    val = _dedupe_workspaces(val)
-                if field_name in (
-                    "lmstudio_url",
-                    "lmstudio_api_key",
-                    "unsloth_url",
-                    "unsloth_api_key",
-                    "prefer_anthropic_endpoint",
-                ):
-                    endpoint_changed = True
-                setattr(cfg, field_name, val)
+            if val is None:
+                continue
+            if field_name == "saved_workspaces":
+                val = _dedupe_workspaces(val)
+            endpoint_changed |= field_name.endswith(("_url", "_api_key", "_endpoint"))
+            setattr(cfg, field_name, val)
 
         cfg.save_user_settings()
         if endpoint_changed:
@@ -1231,6 +1214,7 @@ def create_app(
                     "timeout_s": body.timeout_s,
                 },
             ),
+            typed_by_user=True,
         )
         return TerminalExecResponse(
             ok=res.ok,
