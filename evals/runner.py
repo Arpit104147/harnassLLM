@@ -924,6 +924,12 @@ def format_markdown_report(
                 f"- **Everything a developer does, by topic:** {skills.accuracy_coverage:.0%}",
                 f"- **Examples the app does not know:** {skills.accuracy_left_out:.0%}",
                 f"- **Average size of a chosen skill:** {skills.avg_routed_skill_tokens} tokens",
+                "- **Wrong choices:**",
+                *(
+                    f"  - {case.message[:90]!r}: {case.chosen or 'none'},"
+                    f" right: {' or '.join(name or 'none' for name in case.right)}"
+                    for case in skills.mismatches
+                ),
             ]
         )
 

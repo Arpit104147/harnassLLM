@@ -2209,6 +2209,14 @@ pre.text-box {
 ul.skill-words {
   padding-left: 17px;
 }
+/* In a list it shows up under the mouse. Here it stands alone, so it is always there */
+.model-panel .row-action {
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  opacity: 1;
+}
 fieldset.model-panel-body {
   margin: 0;
   border: 0;

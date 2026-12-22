@@ -1219,6 +1219,8 @@ please fix the null pointer error in this file
 plz fix the save button, its broken
 bhai ye bug theek karo
 is bug ko fix kar do yaar
+segfault with large inputs
+it segfaults as soon as the file is bigger than 2 gb
 
 [wrong-result]
 words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
@@ -1715,6 +1717,8 @@ My teacher gave us tests and my solution fails three of them. Can you find out w
 jest throws "not wrapped in act" in the component tests, how do we get rid of it
 The test waits for an event that never comes, is the test wrong or the code?
 tests fail ho rahe hai theek karo
+test_parse_date is red
+why is this test red?
 
 [fix-build]
 words: build fails, build error, build failed, build gives, compile, compiler, linker, cannot install
@@ -2546,6 +2550,8 @@ containerize my django app and tell me how to run it
 a simple dockerfile please, and how to start it
 write a docker compose file with a database
 docker compose for the app and mysql please
+make a dockerfile
+create a dockerfile for the backend
 
 [database]
 words: sql, query for, write a query, select all, migration that, create a migration, database migration

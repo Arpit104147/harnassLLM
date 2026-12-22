@@ -76,7 +76,7 @@ _POLITE_RE = re.compile(
 # Something does not work, whatever it is
 _BROKEN_RE = re.compile(
     r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ures?)?|crash\w*|broken?|breaks|bugs?|buggy|wrong|weird|stuck"
-    r"|hang(?:s|ing)?|fr(?:ee|o)z\w*|null|undefined|nan|issues?|problems?|trouble|tim(?:es?|ed|ing) ?out|timeouts?"
+    r"|hang(?:s|ing)?|fr(?:ee|o)z\w*|null|undefined|nan|issues?|problems?|trouble|tim(?:es|ed|ing) ?out"
     r"|reject(?:s|ed|ing)|block(?:s|ed|ing)|lag(?:s|gy|ging)|slow\w*|leak\w*|missing|invalid|incorrect\w*"
     r"|unexpected\w*|mess(?:ed|ing)? up|struggling|instead of|accidentally|glitch\w*|throw(?:s|ing)"
     r"|not (?:work|show|start|load|updat|match|sav|respond|open|connect)\w*"
@@ -147,7 +147,7 @@ _FILLERS = frozenset(
 _GLUE = frozenset(
     """a an and are at be but can did do does for from has have here how i im in is it its me my no not now of
     on or our so some that the them then there these they this to us was we what when where which who why
-    will with you your""".split()
+    will with you your ?""".split()
 )
 
 

@@ -248,7 +248,9 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
 
   await page.getByRole("button", { name: "Skills" }).click();
   await own.getByRole("button", { name: /^ledger-rules/ }).click();
-  await page.getByRole("button", { name: "Delete ledger-rules" }).click();
+  const bin = page.getByRole("button", { name: "Delete ledger-rules" });
+  await expect(bin).toHaveCSS("opacity", "1"); // seen without the mouse being on it
+  await bin.click();
   await page.getByRole("button", { name: "Confirm delete ledger-rules" }).click();
   await expect(own).toHaveCount(0);
 });

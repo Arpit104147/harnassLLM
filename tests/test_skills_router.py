@@ -144,6 +144,8 @@ def test_small_talk_and_general_questions_cost_nothing(case) -> None:
         ("put this folder under git and make a first commit", {}, "commit-and-release"),
         # One vague word is no reason for a skill that changes files
         ("help", {}, ""),
+        ("why?", {}, ""),
+        ("make the timeout configurable", {}, "build-feature"),
         ("Quick followup check", {}, "review-changes|"),
         ("what is a docker volume", {}, ""),
         ("what port did we pick earlier?", {}, ""),
@@ -543,6 +545,8 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         tried = (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()
         assert tried["chosen"] == "debug-verify"
         assert "crash" in tried["matches"][0]["reasons"] and "teh" not in tried["matches"][0]["reasons"]
+        asked = (await c.post("/skills/try", json={"text": "why does the login crash?"})).json()
+        assert "?" not in [reason for match in asked["matches"] for reason in match["reasons"]]
 
         await c.put("/skills/debug-verify/enabled", json={"enabled": False})
         assert (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()["chosen"] != "debug-verify"
