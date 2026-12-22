@@ -82,7 +82,7 @@ class RoutedSkill(BaseModel):
     @property
     def injected_block(self) -> str:
         """Return the text that goes to the model together with the message."""
-        return f"[SKILL: {self.skill.name}]\n{_inline_text(self.skill)}"
+        return f"[SKILL: {self.skill.name}]\n{_inline_text(self.skill)}{_where_its_files_are(self.skill)}"
 
 
 def _inline_text(skill: SkillDocument) -> str:
@@ -95,6 +95,15 @@ def _inline_text(skill: SkillDocument) -> str:
             break
         kept.append(line)
     return "\n".join(kept) + f"\n[The rest is in {skill.path}. Read it if you need it.]"
+
+
+def _where_its_files_are(skill: SkillDocument) -> str:
+    """Name the folder of a skill that has more files, because it only says `scripts/fill.py`."""
+    path = Path(skill.path)
+    if skill.source == "builtin" or skill.mode == "chat" or path.name != "SKILL.md" or not path.parent.is_dir():
+        return ""
+    more = any(entry.name != "SKILL.md" and not entry.name.startswith(".") for entry in path.parent.iterdir())
+    return f"\n[Its files are in {path.parent}]" if more else ""
 
 
 def _read_frontmatter(block: str) -> dict[str, Any]:

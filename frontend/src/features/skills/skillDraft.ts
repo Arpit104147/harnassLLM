@@ -9,11 +9,16 @@ export interface SkillDraft {
   procedure: string;
   mode: SkillDocument["mode"];
   scope: "workspace" | "global";
-  /** Only a new skill can still get a name and a place */
+  /** Only a new skill can still get a name */
   isNew: boolean;
+  /** A new skill, or the first own version of another one: it can be for one project or for all */
+  placeOpen: boolean;
   /** The built-in skill it replaces. It stays the choice for the same messages */
   standard?: boolean;
 }
+
+/** Chats belong to no project, so a skill for Chat is only found there when it is for all projects. */
+const placeFor = (mode: SkillDocument["mode"]) => (mode === "code" ? "workspace" : "global");
 
 export const emptyDraft = (mode: SkillDocument["mode"]): SkillDraft => ({
   name: "",
@@ -21,9 +26,12 @@ export const emptyDraft = (mode: SkillDocument["mode"]): SkillDraft => ({
   triggers: "",
   procedure: "",
   mode,
-  scope: "workspace",
+  scope: placeFor(mode),
   isNew: true,
+  placeOpen: true,
 });
+
+const isOwn = (skill: SkillDocument) => skill.source !== "builtin" && !skill.read_only;
 
 export const draftFrom = (skill: SkillDocument): SkillDraft => ({
   name: skill.name,
@@ -31,8 +39,9 @@ export const draftFrom = (skill: SkillDocument): SkillDraft => ({
   triggers: (skill.triggers ?? []).join(", "),
   procedure: skill.procedure,
   mode: skill.mode,
-  scope: skill.source === "global" ? "global" : "workspace",
+  scope: isOwn(skill) ? (skill.source === "global" ? "global" : "workspace") : placeFor(skill.mode),
   isNew: false,
+  placeOpen: !isOwn(skill),
   standard: (skill.examples ?? []).length > 0,
 });
 

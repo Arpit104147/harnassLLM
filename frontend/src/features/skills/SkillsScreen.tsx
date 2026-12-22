@@ -165,11 +165,12 @@ export function SkillsScreen({ h }: { h: Harness }) {
 
   const save = async () => {
     if (!client || !draft) return;
-    const { name, triggers, isNew: _isNew, standard: _standard, ...parts } = draft;
+    const { name, triggers, description, procedure, mode: worksIn, scope } = draft;
     if (draft.isNew && skills.some((s) => s.name === name.trim())) {
       throw new Error("There is a skill with this name already. Open it to change it.");
     }
-    const saved = await client.saveSkill(name.trim(), { ...parts, triggers: triggerList(triggers) }, project);
+    const parts = { description, procedure, mode: worksIn, scope, triggers: triggerList(triggers) };
+    const saved = await client.saveSkill(name.trim(), parts, project);
     await refreshSkills();
     open(saved.name);
   };

@@ -21,6 +21,7 @@ from harnass.engine.skills import (
     parse_skill,
 )
 from harnass.models import LoadedModelInfo, StepRecord, ToolCall, ToolExecutionResult
+from harnass.providers import ProviderError
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -322,7 +323,11 @@ def test_save_import_and_delete(layout: WorkspaceLayout, tmp_path: Path) -> None
     (tmp_path / "pdf" / "scripts" / "fill.sh").chmod(0o755)
     for number in range(80):
         _write(tmp_path / "pdf" / ".git" / "objects" / str(number), "x")
-    folder = Path(SkillRegistry.import_skill(layout, tmp_path / "pdf" / "SKILL.md").path).parent
+    pdf = SkillRegistry.import_skill(layout, tmp_path / "pdf" / "SKILL.md")
+    folder = Path(pdf.path).parent
+    pdf = SkillRegistry.load_all(layout)["pdf"]
+    # The model has to know where "scripts/fill.sh" is
+    assert RoutedSkill(skill=pdf, reason="").injected_block.endswith(f"[Its files are in {folder}]")
     assert sorted(p.name for p in folder.rglob("*")) == ["SKILL.md", "fill.sh", "scripts"]
     assert (folder / "scripts" / "fill.sh").stat().st_mode & 0o100  # it can still be run
     for name, text in (("../evil", "x"), ("ok", "   ")):
@@ -511,6 +516,7 @@ async def test_pressing_stop_is_not_an_error(tmp_path: Path) -> None:
 class _Writer(BaseProviderAdapter):
     def __init__(self) -> None:
         self.requests: list[ProviderRequest] = []
+        self.broken = False
 
     async def list_models(self) -> list[LoadedModelInfo]:
         return []
@@ -520,6 +526,8 @@ class _Writer(BaseProviderAdapter):
 
     async def stream_chat(self, request: ProviderRequest, cancel_event=None):
         self.requests.append(request)
+        if self.broken:
+            raise ProviderError("The engine is not running.")
         yield ProviderStreamChunk(content_delta="---\nname: new-skill\n---\n")
         yield ProviderStreamChunk(content_delta="1. Run make check.")
 
@@ -557,3 +565,19 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         draft = await c.post(f"/sessions/{session}/skill-draft")
         assert draft.text == "---\nname: new-skill\n---\n1. Run make check."
         assert "use make check, not pytest" in writer.requests[-1].messages[0]["content"]
+        writer.broken = True  # an error is a message, and not a part of the skill
+        failed = await c.post(f"/sessions/{session}/skill-draft")
+        assert (failed.status_code, failed.json()["detail"]) == (502, "The engine is not running.")
+
+        # The message box also shows skills that are not chosen by the words of the message
+        async def shown(text: str) -> list[str]:
+            answer = (await c.post("/skills/try", json={"text": text, "session_id": session})).json()
+            assert not answer["chosen"] or answer["matches"][0]["name"] == answer["chosen"]
+            return [m["name"] for m in answer["matches"][:1]]
+
+        assert await shown("the second option") == []
+        step = StepRecord(step_number=1, model_id="m", intent="", action="run", target="x", status="ERROR")
+        await app.state.store.append_step(session, step)
+        assert await shown("the second option") == ["debug-verify"]
+        await c.patch(f"/sessions/{session}", json={"active_model_id": "other"})
+        assert await shown("the second option") == ["model-handoff"]

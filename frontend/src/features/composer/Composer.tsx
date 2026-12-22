@@ -125,6 +125,9 @@ export function Composer({
   const canSend = !busy && (text.trim().length > 0 || files.length > 0);
   const hasPicture = files.some((f) => f.type.startsWith("image/"));
 
+  // A skill for Code does not work in Chat, and the other way round
+  useEffect(() => setSkillChoice(null), [mode]);
+
   useEffect(() => {
     if (!draft) return;
     setText(draft.text);
@@ -223,7 +226,7 @@ export function Composer({
       {slashMatches.length > 0 && (
         <div className="menu composer-menu" role="listbox" aria-label="Commands">
           {slashMatches.map((c) => (
-            <button key={c.cmd} type="button" className="menu-item" onClick={() => pickCommand(c)}>
+            <button key={"skill" in c ? `skill ${c.cmd}` : c.cmd} type="button" className="menu-item" onClick={() => pickCommand(c)}>
               <span className="menu-label">{c.cmd}</span>
               <span className="menu-hint">{c.desc}</span>
             </button>
@@ -288,7 +291,10 @@ export function Composer({
             else pickCommand(slashMatches[0]);
           } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
-            send();
+            // "/fast" is the start of a name and no message
+            if (slashMatches.length > 0 && !slashMatches.some((c) => c.cmd === text.toLowerCase())) {
+              pickCommand(slashMatches[0]);
+            } else send();
           }
         }}
       />

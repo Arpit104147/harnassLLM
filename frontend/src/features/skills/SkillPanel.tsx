@@ -11,6 +11,9 @@ export const MODES: Record<SkillDocument["mode"], string> = {
   any: "Chat and Code",
 };
 
+/** The app sends no more than this at once, see `_MAX_INLINE_TOKENS` in skills.py */
+const LONG = 350;
+
 /** Everything about one skill, and what can be done with it. */
 export function SkillInfo({
   skill,
@@ -112,6 +115,7 @@ export function SkillForm({
   onClose: () => void;
 }) {
   const [error, setError] = useState<string | null>(null);
+  const tokens = Math.ceil(draft.procedure.trim().length / 3.7);
   const set = (part: Partial<SkillDraft>) => {
     setError(null);
     onChange({ ...draft, ...part });
@@ -166,9 +170,11 @@ export function SkillForm({
         <Field
           label="What to tell the model"
           hint={
-            draft.procedure
-              ? `About ${Math.ceil(draft.procedure.length / 3.7)} tokens each time it is used`
-              : "Short steps work best. It costs tokens only when it is used."
+            tokens > LONG
+              ? `This is long. The model gets the first ${LONG} tokens and reads the rest only if it needs it.`
+              : tokens
+                ? `About ${tokens} tokens each time it is used`
+                : "Short steps work best. It costs tokens only when it is used."
           }
         >
           <textarea
@@ -180,28 +186,33 @@ export function SkillForm({
           />
         </Field>
         <div className="field-row">
-          <Field label="Works in">
-            <select
-              className="input-line"
-              value={draft.mode}
-              onChange={(e) => set({ mode: e.target.value as SkillDraft["mode"] })}
-            >
-              {Object.entries(MODES).map(([value, label]) => (
-                <option key={value} value={value}>
-                  {label}
-                </option>
-              ))}
-            </select>
-          </Field>
-          {draft.isNew && (
+          {draft.placeOpen && (
             <Field label="Use it for">
               <select
                 className="input-line"
                 value={draft.scope}
-                onChange={(e) => set({ scope: e.target.value as SkillDraft["scope"] })}
+                onChange={(e) =>
+                  // Chats belong to no project, so a skill of one project only works in Code
+                  set(e.target.value === "global" ? { scope: "global" } : { scope: "workspace", mode: "code" })
+                }
               >
                 <option value="workspace">This project</option>
                 <option value="global">All projects</option>
+              </select>
+            </Field>
+          )}
+          {(draft.scope === "global" || draft.mode !== "code") && (
+            <Field label="Works in">
+              <select
+                className="input-line"
+                value={draft.mode}
+                onChange={(e) => set({ mode: e.target.value as SkillDraft["mode"] })}
+              >
+                {Object.entries(MODES).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </Field>
           )}

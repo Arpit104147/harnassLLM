@@ -114,10 +114,13 @@ def build_skill_router(
         session = await store.get_session(body.session_id) if body.session_id else None
         if session is not None:
             workspace_root = session.workspace_root
+            messages = await store.get_active_messages(session.id)
+            models = [m.model_id for m in messages if m.role == "assistant" and m.model_id]
             now = Situation(
                 chat_only=session.chat_only,
                 web_enabled=session.web_enabled,
                 has_archives=bool(await store.list_archive_chunks(session.id)),
+                model_switched=bool(models) and models[-1] != session.active_model_id,
                 recent_error=last_step_failed(await store.get_recent_steps(session.id, limit=1)),
             )
         else:
@@ -125,13 +128,15 @@ def build_skill_router(
             now = Situation(chat_only=body.chat_only, web_enabled=body.web_enabled)
         skills = SkillRegistry.load_all(_layout(workspace_root), cfg.disabled_skills)
         chosen = choose_skill(body.text, skills, now)
-        matches = rank_skills(body.text, skills.values(), now)[:3]
-        return TrySkillsResponse(
-            chosen=chosen.skill.name if chosen else "",
-            matches=[
-                SkillMatch(name=m.skill.name, reasons=m.reasons[:4], tokens=m.skill.tokens) for m in matches
-            ],
-        )
+        matches = [
+            SkillMatch(name=m.skill.name, reasons=m.reasons[:4], tokens=m.skill.tokens)
+            for m in rank_skills(body.text, skills.values(), now)[:3]
+        ]
+        if chosen and all(m.name != chosen.skill.name for m in matches):
+            # Not chosen by the words of the message, for example after the last step failed
+            first = SkillMatch(name=chosen.skill.name, reasons=[chosen.reason], tokens=chosen.skill.tokens)
+            matches = [first, *matches[:2]]
+        return TrySkillsResponse(chosen=chosen.skill.name if chosen else "", matches=matches)
 
     @router.post("/skills/import", response_model=SkillDocument)
     async def import_skill(body: ImportSkillRequest) -> SkillDocument:
@@ -193,13 +198,27 @@ def build_skill_router(
         )
 
         async def write() -> AsyncIterator[str]:
-            try:
-                async for chunk in get_adapter(session.provider).stream_chat(request):
-                    if chunk.content_delta:
-                        yield chunk.content_delta
-            except ProviderError as exc:
-                yield f"\n[{exc}]"
+            async for chunk in get_adapter(session.provider).stream_chat(request):
+                if chunk.content_delta:
+                    yield chunk.content_delta
 
-        return StreamingResponse(write(), media_type="text/plain; charset=utf-8")
+        # Wait for the first words, so that an error becomes a message and not a part of the skill
+        written = write()
+        try:
+            first = await anext(written, "")
+        except ProviderError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        if not first:
+            raise HTTPException(status_code=502, detail="The model wrote nothing. Try it again.")
+
+        async def answer() -> AsyncIterator[str]:
+            yield first
+            try:
+                async for text in written:
+                    yield text
+            except ProviderError:
+                return  # what is there so far can be edited and saved
+
+        return StreamingResponse(answer(), media_type="text/plain; charset=utf-8")
 
     return router

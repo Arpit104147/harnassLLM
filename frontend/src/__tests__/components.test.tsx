@@ -183,6 +183,11 @@ describe("message box", () => {
     expect(props.onSend).toHaveBeenLastCalledWith("the tests too", { files: [], skill: "safe-edit" });
     type("/translate"); // only in Chat
     expect(screen.queryByRole("listbox")).toBeNull();
+    vi.mocked(props.onSend).mockClear();
+    type("/fix-t");
+    enter(); // the start of a name chooses it, and is not sent as a message
+    expect(props.onSend).not.toHaveBeenCalled();
+    expect(screen.getByText("fix-tests")).toBeInTheDocument();
   });
 
   it("puts a project file into the message", async () => {

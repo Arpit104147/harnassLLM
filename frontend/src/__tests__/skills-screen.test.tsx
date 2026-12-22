@@ -86,8 +86,10 @@ describe("skills screen", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("already");
     type("Name", "ledger");
     type("Words that call it", "ledger!, book keeping,, ");
-    type("Works in", "any");
+    // Chats belong to no project, so only a skill for all projects can work there
+    expect(screen.queryByLabelText("Works in")).toBeNull();
     type("Use it for", "global");
+    type("Works in", "any");
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() =>
       expect(client.saveSkill).toHaveBeenCalledWith(
@@ -102,6 +104,23 @@ describe("skills screen", () => {
         "/w/shop",
       ),
     );
+  });
+
+  it("saves skills for Chat where Chat finds them", async () => {
+    const translate = aSkill("translate", { mode: "chat", group: "Chat", examples: ["say it in french"] });
+    const { client } = setup({ mode: "chat", skills: [translate] });
+    fireEvent.click(screen.getByRole("button", { name: /^translate/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Make my own version" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    const place = expect.objectContaining({ mode: "chat", scope: "global" });
+    await waitFor(() => expect(client.saveSkill).toHaveBeenCalledWith("translate", place, "/w/shop"));
+    fireEvent.click(screen.getByRole("button", { name: "New skill" }));
+    expect(screen.getByLabelText("Use it for")).toHaveValue("global");
+    expect(screen.getByLabelText("Works in")).toHaveValue("chat");
+    type("Use it for", "workspace"); // then it is for Code
+    expect(screen.queryByLabelText("Works in")).toBeNull();
+    type("What to tell the model", "A rule. ".repeat(200));
+    expect(screen.getByText(/^This is long/)).toBeInTheDocument();
   });
 
   it("changes own skills, and only makes copies of the others", async () => {
