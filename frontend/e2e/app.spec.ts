@@ -69,7 +69,10 @@ test("chat shows reading progress, and a question can be edited and retried", as
   await chat.getByRole("textbox", { name: "Edit message" }).fill("hello edited question");
   await chat.getByRole("button", { name: "Send" }).click();
   await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+  // The old answer stays visible for a moment, so wait until the new one has arrived in full
+  const answered = page.waitForResponse((r) => r.url().endsWith("/chat")).then((r) => r.finished());
   await chat.getByRole("button", { name: "Try again" }).click();
+  await answered;
   await expect(chat.getByRole("button", { name: "Try again" })).toBeVisible();
   const speed = chat.getByLabel("Speed of this answer");
   await expect(speed).toContainText(/tok\/s28 tokens.*to first token.*total/);
@@ -237,7 +240,7 @@ test("a model can be set up, loaded, used in a chat and unloaded", async ({ page
   await page.getByRole("spinbutton", { name: /^Context length/ }).press("Enter");
   const settings = page.getByRole("region", { name: "llama.cpp arguments" });
   await expect(settings.getByText("8192")).toBeVisible();
-  await page.getByRole("button", { name: "Load model" }).click();
+  await page.getByRole("button", { name: /^Load (model|again)$/ }).click();
   await expect(card).toContainText("Loaded · 8k context");
   await page.getByRole("button", { name: "Back to the library" }).click();
   await expect(page.getByRole("img", { name: "Has its own settings" })).toBeVisible();
