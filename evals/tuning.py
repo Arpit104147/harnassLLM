@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from pydantic import BaseModel, Field
 
-from evals.skill_messages import BY_HAND, BY_MODEL, Case
+from evals.skill_messages import BY_HAND, BY_MODEL, COVERAGE, Case
 from harnass.engine.skill_router import NO_SKILL, Situation, choose_skill, rank_skills
 from harnass.engine.skills import builtin_skills, example_messages
 
@@ -27,7 +27,9 @@ class SkillRouterBenchmarkReport(BaseModel):
     accuracy: float
     # Longer ones, written by a language model and labelled by hand
     accuracy_by_model: float
-    # Every example message, chosen without knowing this one. The hardest of the three
+    # One topic after the other, everything a developer does
+    accuracy_coverage: float
+    # Every example message, chosen without knowing this one. The hardest of them
     accuracy_left_out: float
     avg_routed_skill_tokens: float = 0.0
     mismatches: list[SkillProbeCase] = Field(default_factory=list)
@@ -65,16 +67,18 @@ def benchmark_skill_router() -> SkillRouterBenchmarkReport:
                 found.append(SkillProbeCase(message=case.text, right=list(case.right), chosen=chosen))
         return found
 
-    by_hand, by_model = wrong(BY_HAND), wrong(BY_MODEL)
-    total = len(BY_HAND) + len(BY_MODEL)
+    topics = [case for cases in COVERAGE.values() for case in cases]
+    by_hand, by_model, by_topic = wrong(BY_HAND), wrong(BY_MODEL), wrong(topics)
+    total = len(BY_HAND) + len(BY_MODEL) + len(topics)
     return SkillRouterBenchmarkReport(
         total_cases=total,
-        passed_cases=total - len(by_hand) - len(by_model),
+        passed_cases=total - len(by_hand) - len(by_model) - len(by_topic),
         accuracy=round(1 - len(by_hand) / len(BY_HAND), 4),
         accuracy_by_model=round(1 - len(by_model) / len(BY_MODEL), 4),
+        accuracy_coverage=round(1 - len(by_topic) / len(topics), 4),
         accuracy_left_out=round(_left_out_accuracy(), 4),
         avg_routed_skill_tokens=round(sum(tokens) / max(1, len(tokens)), 1),
-        mismatches=[*by_hand, *by_model],
+        mismatches=[*by_hand, *by_model, *by_topic],
     )
 
 

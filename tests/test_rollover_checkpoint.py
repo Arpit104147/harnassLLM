@@ -91,9 +91,9 @@ async def test_auto_rollover_compresses_above_soft_cap_and_rebuilds_kv_warm(tmp_
         assert chunk_file.name in last_slot3
 
         # Run one more compact turn immediately after rollover -> MUST stay KV Warm
-        extra_evs = [
-            ev async for ev in loop.run_turn(session=sess, user_text="Quick followup check")
-        ]
+        # and without a skill, because that would make this turn longer
+        followup = loop.run_turn(session=sess, user_text="Quick followup check", forced_skill="none")
+        extra_evs = [ev async for ev in followup]
         telem = next(e.data for e in extra_evs if e.type == "telemetry")
         assert telem["kv_cache_status"] == "Warm"
 

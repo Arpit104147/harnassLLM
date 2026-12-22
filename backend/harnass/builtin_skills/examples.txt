@@ -3,7 +3,15 @@
 # "words" holds typical words and short phrases.
 
 [repo-explore]
-words: where is, where are, where does, which file, what file, who calls, who uses, find where, find all, show me where, how does the, how do the, how is the, explain how, explain the, explain this, explain it, explain why, what does, what is this, what this, why do we, why does the, overview, codebase, trace what, trace how, understand, architecture of, walk me through, look at the code
+words: where is, where are, where does, which file, what file, who calls, who uses, find where, find all
+words: show me where, how does the, how do the, how is the, explain how, explain the, explain this
+words: explain it, explain why, what does, what is this, what this, why do we, why does the, overview
+words: codebase, trace what, trace how, understand, architecture of, walk me through, look at the code
+words: how does this, what this function does, what this file does, which component, which class
+words: which module, in the code, in this repo, in this project, responsible for, used anywhere
+words: still used, defined, point me to, show me the, folder structure, help me understand the code
+words: understand how it works, how it works, break down, what each line, new on the team, inherited this
+words: who wrote
 where do we save the user data
 im trying to find where the emails are sent
 can you show me which part handles the uploads
@@ -115,9 +123,44 @@ my english is not so good, please explain slowly what this controller is doing w
 before i approve this i want to understand it: how does the new queue decide which job comes first?
 we have a folder called legacy and nobody knows what it is for. can you look around and tell me if anything still uses it?
 customer asks where his data is stored. look in the code and tell me which tables and which server
+hey, i inherited this project from a colleague, can you help me understand how the pieces fit together?
+I'm new on the team and a bit lost. Could you explain what this service is responsible for and who calls it?
+quick question, where in the code do we decide which template gets rendered?
+I don't really understand this function, can you break down what each line is doing?
+Can you explain why the previous developer used a queue here instead of calling the service directly?
+hi, i need to explain this file to my teacher tomorrow, can you tell me what it does in simple words?
+I'm trying to figure out where the shipping cost is calculated, can you point me to the right file?
+Did we already write something that validates phone numbers, or is it missing?
+What does this query actually do? I copied it from an old project and don't get the second part.
+can u tell me which component renders the sidebar and what props it gets
+Before I touch anything I'd like to know how the state flows from the store to the chart.
+Is the websocket code still used anywhere? I can't tell from the imports.
+Could you walk me through what happens between pressing the start button and the first enemy spawning?
+I found a function called normalize in three places. Which one is used by the importer?
+why do we need the second loop in this function? i'm not saying its wrong, i just want to understand it
+Do we have any place where the retry count is configured? I couldn't find it.
+Can you show me how the firmware reads the buttons and where the pins are set?
+What is the training script doing with the labels before they go into the model?
+which of these kubernetes files is the one that sets the memory limit?
+ye code kya karta hai mujhe samjhao
+login ka code kahan hai
+mujhe ye file samjha do
+explicame este codigo por favor
+wo wird das im code gemacht
+find all todo comments
+search the project for functions nobody uses and list them
+list all files that contain the word legacy
+were is the config
+were do we set the colors
+were can i find the routes
 
 [plan-task]
-words: plan, plan first, make a plan, step by step plan, before you start, before coding, how should we, how would you, design the, architecture for, break this into steps, break down, roadmap, best way to split, approach for, propose
+words: plan, plan first, make a plan, step by step plan, before you start, before coding, how should we
+words: how would you, design the, architecture for, break this into steps, break down, roadmap
+words: best way to split, approach for, propose, should we, should i, or should i, or should we
+words: pros and cons, trade offs, approach, how to approach, what do you recommend, before we start
+words: before i start, rough estimate, how much work, which order, what first, outline, strategy
+words: how would you go about, better to use, think it through, decide between, prepare for, long term
 think this through before writing any code
 how would you approach adding multi tenancy
 outline the approach first
@@ -193,9 +236,35 @@ i have a rough idea for a loyalty program with points and levels. think about wh
 for my final project i need an app with a server and a client. help me plan the parts and the database before we begin
 our monolith is getting too big. how would you cut it into pieces, and what would you do first? i just want to discuss it
 please make a proposal how we can support several companies in one installation. list the options with pros and cons, i will pick one
+Should we store the files in the database or in a bucket? Help me decide before I start.
+I'm not sure how to approach this. Should I split the service first or add the new endpoint to the old one?
+We want to support several currencies next quarter. How would you go about it, step by step?
+Would it be better to use a message queue or a cron job for sending the reminders? What do you recommend?
+I have two weeks for the rewrite of the checkout. Can you help me put the steps in a sensible order?
+hey, before we jump in, can you outline what has to change for offline mode?
+My customer wants a loyalty program. What parts do we need and what should come first?
+How much work would it be to move the login into its own service? Just a rough estimate for now.
+Let's think about the structure first. How should the classes for enemies and weapons relate to each other?
+I need to decide between server side rendering and a static site for the shop, what are the trade-offs for our project?
+What would be a good order to tackle these three refactorings without breaking the release?
+the app needs to handle ten times more users next month, what should we change first?
+Could you write down a roadmap for the beta? I'll go through it with the team tomorrow.
+Do you think we should cache this in redis or in memory? Give me the pros and cons for our setup.
+How would you design the tables and endpoints for a booking calendar? No code yet please.
+I want to add multiplayer later. What should I prepare now so it won't be painful?
+pehle plan batao fir code karna
+isko kaise banaye pehle steps batao
 
 [build-feature]
-words: add, implement, build a, create a, create an, new feature, feature, endpoint, support for, let users, let admins, users to be able, allow users, i want, we need a, make it possible, page for, button that, command to, option to
+words: add, implement, build a, create a, create an, new feature, feature, endpoint, support for
+words: let users, let admins, users to be able, allow users, i want, we need a, make it possible
+words: page for, button that, command to, option to, add a filter, add sorting, sort by, filter by
+words: add support, add an option, add a page, add a button, add a check, pagination, notifications
+words: upload, download button, export to, import from, permissions for, settings page, search function
+words: leaderboard, pause menu, power up, new command, new route, new field, new screen, new level
+words: should be able to, should also, is it possible to add, we also need, next feature
+words: would be great if, keep track of, remember the, extend, handle the case, multiple languages
+words: reminder, let the user, validation, accept a
 can you make the app send push notifications
 users should be able to delete their account
 let people sort the table by price
@@ -328,9 +397,45 @@ for my homework the program must also save the results in a file and load them a
 please implement the function that is only a stub right now, it should return the shortest path between two cities
 my boss wants a button in the admin area to block a customer, needed today
 can we have an option that hides finished tasks? people complain that the list is too long
+Hey, could you add tags to the notes? Customers keep asking for it.
+There is no way to start over in the game. When the player dies he should get three lives.
+can u make the bot reply with the current server time when someone types !time
+That part is done. Next the user should be able to delete his account.
+We should let users change their email address on the profile page, with a confirmation mail.
+I'd like the script to accept the folder as an argument instead of the fixed path.
+Our support team wants to see the last login of every user in the admin area. Can you add that?
+please add a check that the start date is before the end date, and show a message if not
+The sensor values should also be saved every ten minutes so I can look at them later.
+How do I add a double jump for the player? It should only work while he is in the air.
+Our api needs a way to upload several files in one request.
+I want the app to remember the last opened file and open it again at the start.
+Let's add a daily summary mail for the team leads, sent at seven in the morning.
+It would be great if the extension could also work on youtube, can you add that?
+We need an option to mark invoices as paid, and the date of the payment should be stored as well.
+can you extend the command so it also accepts a mention and shows the stats of that user
+I need a new route that returns only the events of the logged in teacher.
+Time to add the leaderboard. It should show the ten best players with their score.
+hi i want that the user can choose the language in the menu, german and english is enough
+I also need a second player who uses the arrow keys, could you put that in?
+isme dark mode add kar do
+ek search ka option bana do
+ye feature bhi add karo
+agrega una opcion para exportar
+fuege eine suche hinzu
+add a dark theme
+add a login
+create a command that deletes old logs
+we need a cli command for the export
+make the retry count configurable
+the output folder should be configurable
 
 [new-project]
-words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app, new app, scaffold, boilerplate, starter, build me a, make me a, make a game, hello world, empty project
+words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
+words: new app, scaffold, boilerplate, starter, build me a, make me a, make a game, hello world
+words: empty project, start a project, first version, basic version, side project, starting point
+words: skeleton, template for a, empty folder, fresh repo, set up a new, create a simple, make a simple
+words: simple website, simple app, homework project, prototype, nothing exists yet, begin with, build me
+words: i want to make a, i want to build a, hackathon
 make a todo app in react
 can you bootstrap a simple flask server
 i have an empty folder, set up a node project with typescript
@@ -407,9 +512,27 @@ for school i have to write a program that manages a library with books and reade
 i have a free weekend and want to try rust. create a little command line game with me from the beginning
 please generate the whole structure for a new express backend with login, users and posts, i will fill in the rest
 make a simple app for android where my father can write down his blood pressure every day
+I have to hand in a small java program for school next week, a library with books and members. Can you set up the basic version?
+Hey, I want to start a side project: an app that tracks my plants and reminds me to water them. Nothing exists yet.
+Can you give me a starting point for a discord bot in python? I have an empty folder and a token.
+We need a small internal tool to book meeting rooms, please create the project with a simple frontend and backend.
+I'd like to learn unity, can you build a tiny platformer that I can play around with?
+Let's begin with a fresh repo for the landing page, next.js and tailwind please.
+My customer needs a simple website for his restaurant with a menu, opening hours and a contact form. Start from zero.
+could you generate the skeleton for a rust cli with subcommands and a config file?
+I want to make a quiz game for my kids that runs in the browser, can you build the first version?
+please set up a new spring boot service with one health endpoint, we will add the rest later
+ek naya project banao react me
+build an express api with login, docker and a pipeline
 
 [use-library]
-words: api to, use the api, sdk, integrate, integration, connect to, connect stripe, hook up, webhook, stripe, paypal, twilio, oauth, google login, openai, api key, third party, library for, call the api
+words: api to, use the api, sdk, integrate, integration, connect to, connect stripe, hook up, webhook
+words: stripe, paypal, twilio, oauth, google login, openai, api key, third party, library for
+words: call the api, external api, library that, package that, which library, which package
+words: use a library, connect my app to, talk to, fetch from the api, pull from the api
+words: send a message to slack, slack, firebase, google maps, sign in with, payment provider, newsletter
+words: mqtt, websocket api, embed, plugin for, client for, bluetooth, s3, supabase, sentry, telegram api
+words: discord api, rate limits of the api
 connect the app to slack
 use the github api to list my repos
 i want to send sms with twilio
@@ -493,9 +616,32 @@ we want customers to pay by card. use the official package of the payment provid
 i would like to use the camera of the phone in my app, which package is good for that and how do i add it?
 please write the code that uploads the invoice to our cloud storage with their sdk, i already have the credentials in the env file
 the school uses microsoft accounts. can people sign in to my site with them?
+I want to show a map with our stores on the contact page. Can we use leaflet or google maps for that?
+How do I connect my app to firebase so the messages are saved online?
+We got an api key for the shipping provider. Can you fetch the delivery status from them and show it?
+Is there a library that can read qr codes in the browser? Please build it into the scan page.
+Can you hook the form up to mailchimp so new people land on our newsletter list?
+I'd like to send a message to our slack channel every time a deploy is finished.
+hey how can i get the live prices from the binance api into my bot
+We want to offer paypal next to the credit card. Could you integrate their sdk?
+Can you connect the temperature sensor to home assistant through mqtt?
+I need to talk to a soap service of the insurance company, which package should we use and how do I call it?
+Please use the openai api to write a short title for each ticket.
+The customer wants single sign on with microsoft accounts. Can you wire that up?
+i want to use chart.js for the statistics page, how do i include it and pass my data
+Can the app read events from google calendar and write new ones back?
 
 [interface]
-words: ui, ux, css, styling, layout, responsive, mobile, small screens, dark mode, looks bad, look nicer, look better, center the, spacing, padding, font, color, colour, theme, overlaps, button, header, footer, sidebar, navbar, modal, form look, search box, animation, accessibility, screen reader, icons, design, colors, align, mobile view
+words: ui, ux, css, styling, layout, responsive, mobile, small screens, dark mode, looks bad, look nicer
+words: look better, center the, spacing, padding, font, color, colour, theme, overlaps, button, header
+words: footer, sidebar, navbar, modal, form look, search box, animation, accessibility, screen reader
+words: icons, design, colors, align, mobile view, background, border, rounded corners, shadow, hover
+words: tooltip, popup, dropdown, menu bar, grid, flexbox, tailwind, bootstrap, stylesheet, inline styles
+words: primary color, logo, banner, hero, card, cards, table looks, too small, too big, smaller, bigger
+words: bigger font, looks ugly, looks weird, looks odd, looks broken, looks off, nicer, prettier, modern
+words: cleaner look, white space, on my phone, on small screens, on the phone, mobile layout, left side
+words: right side, top right, text color, formatting, readable text, contrast, screen size, zoom
+words: scroll bar, sticky, fade, transition, placeholder, landing page look, print layout
 the page looks ugly, make it modern
 buttons are too small on my phone
 align the cards in one row
@@ -598,9 +744,40 @@ the table has 12 columns and nobody can read it. make the important ones bigger 
 the green text on the yellow box is really hard to read, choose better colors please
 i want the pictures in the gallery to open large when you click on them, with a dark background
 the login form should be in the middle of the page and have a bit more air
+Hey, can you make the header a bit smaller? It takes half of the screen on my phone.
+The colors on the login page are too bright, could we use something calmer?
+I'd like the cards to line up in a grid, three next to each other on a desktop and one on a phone.
+My client says the font is too small and hard to read. Can you increase it everywhere?
+the text in the table runs out of the cell on small screens, can u fix the layout
+Can you change the logo and move the menu to the left side?
+I'm not happy with how the settings page looks. It feels crowded. Any ideas to make it cleaner?
+Could you add a little animation when a card is added to the board?
+please make the health bar green when it is full and red when it is almost empty
+hi, the placeholder text is nearly invisible in dark mode, can you pick a better color?
+We need the invoice to look nicer when it is printed. The logo should be in the top right corner.
+how do i keep the footer at the bottom of the page even if there is little text
+Can we have rounded corners and a soft shadow on the product cards, like on the screenshot?
+The form looks fine in chrome but the fields are way too wide in safari.
+Could you rewrite the error message under the field so that normal people understand it and show it in red?
+I need a nicer empty state for the list when there are no tasks yet.
+The columns of the report are not aligned in the terminal, can you format the output as a table?
+Just a small thing: the icons should be a bit bigger and have more space between them.
+button ka color change karo
+ye page mobile pe theek nahi dikh raha
+design thoda accha kar do
 
 [safe-edit]
-words: refactor, rename, clean up, cleanup, dead code, unused, duplicated, duplicate code, move the, move into, own file, into their own, split up, split it, split this file, extract into, simplify, too long, restructure, reorganize, lint, type errors, tidy, variable name, change name, everywhere, refactoring, extract, readable
+words: refactor, rename, clean up, cleanup, dead code, unused, duplicated, duplicate code, move the
+words: move into, own file, into their own, split up, split it, split this file, extract into, simplify
+words: too long, restructure, reorganize, lint, type errors, tidy, variable name, change name, everywhere
+words: refactoring, extract, readable, clean this up, cleaner, messy, spaghetti, magic numbers, constants
+words: helper function, own function, own class, own module, smaller functions, smaller methods
+words: smaller classes, smaller components, break it up, pattern instead, strategy pattern, factory
+words: switch statement, nested ifs, if else chain, too many lines, lines long, does too much
+words: same behaviour, without changing what, dry, reuse, reusable, repeated code, repeating the code
+words: copy pasted, type hints, naming, better names, inline, unused variable, unused imports, linter
+words: eslint, formatter, list comprehension, use recursion, recursive, iterative, async await instead
+words: extract the, simplify this, shorter, more pythonic, idiomatic, modular
 this code is a mess, tidy it up but keep the behaviour
 make this neat without changing the logic
 fix all the spaghetti code
@@ -695,9 +872,39 @@ i wrote this at 3 in the morning and the names are terrible. give the variables 
 the linter complains in 40 places. fix all of them but do not touch how it works
 my professor says the functions are too long. can you divide them into smaller ones with clear names?
 we do not sell tickets any more, so everything about tickets can go. please delete that code and what only it uses
+Hey, this class has grown to over a thousand lines. Can you break it up into smaller ones?
+I'd like to get rid of all these nested ifs, can you turn them into something easier to read?
+Can we clean this up? There are three functions that do nearly the same thing.
+This method does way too much. Please extract the validation and the mail sending into their own functions.
+Could you replace the magic numbers with constants? The behaviour should stay exactly the same.
+my teacher wants the program split into methods, can you restructure it without changing what it prints
+I want to use list comprehensions instead of these loops, can you change that without altering the result?
+please give the variables better names, nobody understands a, b and tmp2
+The main script contains everything. Let's move the database part into its own module.
+Can you turn these callbacks into async await? It has to do the same as before.
+I'd like to restructure the folders, components in one place and hooks in another, and fix the imports.
+There is a lot of commented out code in here, can you delete what is not used any more?
+Can you help me simplify this mess of if statements in the parser?
+eslint complains about unused imports and missing semicolons in almost every file, please tidy that up
+I copied the same block into four files. Can you put it into one shared helper?
+Please add type hints to this module, the logic is fine as it is.
+Could you split the big settings file into one for development and one for production?
+I'd like to use a factory here instead of the long chain of conditions, can you refactor that?
+code thoda clean kar do
+is function ka naam badal do sab jagah
+replace the deprecated call with the modern one, the result stays the same
+remove unused styles
+delete unused files and functions
 
 [migrate-code]
-words: convert from, convert this project, from javascript to, javascript to typescript, migrate from, migrate to, port this, port to, rewrite in, rewrite the backend in, rewrite this in, switch from, move us from, move from, replace flask with, to typescript, to rust, to fastapi, to vite, migrate, port, convert to, typescript
+words: convert from, convert this project, from javascript to, javascript to typescript, migrate from
+words: migrate to, port this, port to, rewrite in, rewrite the backend in, rewrite this in, switch from
+words: move us from, move from, replace flask with, to typescript, to rust, to fastapi, to vite, migrate
+words: port, convert to, typescript, convert, convert it to, translate this code, rewrite it in
+words: turn this into, in java instead, in python instead, to kotlin, to swift, to go, to python, to java
+words: to react, to vue, to pytest, to postgres, from php, from python, from java, from jquery
+words: from mysql, get away from, replace jquery, class components to, to composition api, to graphql
+words: new framework, other framework, legacy code to
 translate the whole project to go
 please convert everything to typescript
 move the frontend from vue to react
@@ -767,9 +974,25 @@ i wrote my thesis code in matlab but my supervisor only has python. can you conv
 the old site is made with plain php files. we want the same pages in laravel, please start with the login
 our team wants to stop using redux because it is too much code. replace it with the context api in the whole app
 the tests are written for mocha, but the new template comes with vitest. change them all please
+We want to get away from jquery. Can you rewrite the scripts in plain javascript?
+My boss wants the old php pages in laravel. Can you start moving them over?
+I wrote this in python for school, but now we have to hand it in as java. Can you translate the program?
+Can you help me switch the project from maven to gradle?
+We're leaving mysql and going to postgres, what has to change in the code? Please do it.
+the old app uses vue 2 and options api, i want everything in vue 3 with composition api
+Our tests still use unittest, can you change all of them to pytest?
+I'd like to replace redux with zustand in the whole app.
+Please turn this matlab script into python with numpy.
+We need to move from rest to graphql for the mobile clients, can you convert the endpoints?
 
 [dependencies]
-words: upgrade, update packages, update all packages, dependencies, dependency, outdated, bump, to version, latest version of, new version of, package updates, deprecated, lock file, update react, update numpy, 2.x, newest version, latest version, vulnerable packages
+words: upgrade, update packages, update all packages, dependencies, dependency, outdated, bump
+words: to version, latest version of, new version of, package updates, deprecated, lock file
+words: update react, update numpy, 2.x, newest version, latest version, vulnerable packages
+words: update the packages, new major version, breaking changes, npm audit, pin the versions
+words: requirements file, package json, lockfile, end of life, out of support, newer version
+words: old version of, version of the, renovate, dependabot, peer dependency, remove the package
+words: get rid of the package, sdk version, transitive
 need current versions of these libraries
 the packages are really old, bring them up to date
 update express to the newest major
@@ -834,9 +1057,30 @@ the security scanner reports three packages with known holes. raise them to a sa
 there are 60 packages in this project and i think half of them is not needed. find out which and throw them out
 the framework gets no updates after march. move us to the next major version and change what is needed for it
 please install the date library everybody uses now and take out the old one
+npm audit shows 14 vulnerabilities, can you update the packages that cause them?
+Hey, we're still on node 16, which is out of support. Can you move us to the current version?
+I get a warning that this package is deprecated. What should we use instead, and can you swap it?
+After a year without updates our requirements file is really old. Please bring it up to date carefully.
+Can we get rid of moment.js? It makes the bundle huge and we only format two dates with it.
+two of our libraries need different versions of the same package, how do we sort that out?
+please pin the versions in the requirements file so everybody gets the same ones
+Dependabot opened ten pull requests, can you check which ones we can take and update them together?
+gradle says a newer version of the android plugin is available, can you upgrade it?
+We need at least version 5 of the sdk for the new feature, please upgrade and fix the calls that changed
 
 [debug-verify]
-words: error, exception, traceback, stack trace, crash, crashes, throws, segfault, exit code, fix the bug, debug, fix the error, undefined, null pointer, panic, 500 error, bug
+words: error, exception, traceback, stack trace, crash, crashes, throws, segfault, exit code, fix the bug
+words: debug, fix the error, undefined, null pointer, panic, 500 error, bug, crashing, keeps crashing
+words: exceptions, error message, throwing, getting an error, get an error, gives an error, an error when
+words: error on line, fails with, failing with, 400, 401, 403, 404, 405, 422, 429, 500, 502, 503, 504
+words: returns 500, status code, not found error, bad request, forbidden, permission denied
+words: permission error, connection refused, not connected, timed out, timeout error
+words: null pointer exception, npe, is not defined, is not a function, is none, out of range
+words: out of bounds, indexerror, keyerror, typeerror, indentationerror, syntax error, indentation error
+words: stack overflow, infinite loop, endless loop, freezes, freeze, hangs, stuck, gets stuck
+words: keeps restarting, restarts, oom, killed, core dump, blue screen, white screen, cors, ssl error
+words: hydration, mismatch, shape mismatch, watchdog, unhandled, rejected, stopped responding, wont start
+words: can't log in, debugging, why does it fail, on line
 why is this error happening
 it crashes right after the start
 i get a null pointer exception
@@ -941,9 +1185,56 @@ hello, my program has a problem. it says list index out of range, but my list ha
 production is down, users get a 503 since ten minutes. here is the output of the service, please find the cause
 every time i open the settings page the app quits. the log says something about a missing key
 please help me fast, i have to give this to my teacher in one hour and it shows a red error when i start it
+Hey, my game closes itself as soon as I open the inventory. Can you find out why?
+I keep getting a 404 for this route although the controller is there. What am I missing?
+When I send the form I get "cannot read property name of undefined". Can you help?
+My bot goes offline whenever somebody uses an emoji in the command, any idea what causes it?
+my while loop never ends and the program hangs, can you help me find the reason?
+Since I'm a beginner I don't understand this message: list index out of range. Where does it come from?
+the server returns 401 for every request even with the right token, can you look into it
+I get a null pointer in the service when the customer has no address.
+It says permission denied when the script tries to write the log file. How do I fix that?
+The upload of the sketch works but then the board keeps resetting and prints a watchdog error.
+Our container exits right after the start with code 1 and I can't see anything in the logs.
+My notebook kernel dies when I load the second dataset, what can I do?
+hey can you check why the api gives me a bad request, i think the json is right
+I'm getting a CORS error in the console when the frontend calls the backend.
+The app freezes completely when I rotate the phone while the camera is open.
+There's a shape mismatch between the last layer and the labels, can you help me fix this?
+The program stops with a stack overflow when the folder is very deep.
+Can you debug this with me? The websocket closes after a few seconds with code 1006.
+undefined variable in line 88 it says, but i declared it above, what is wrong
+Whenever I scan two codes quickly one after the other the app crashes.
+I can't log in to the admin page, it throws an exception about a missing key.
+The extension shows "unchecked runtime.lastError" and the popup stays empty.
+ye error aa raha hai isko fix karo
+app crash ho raha hai jab save karta hu
+arregla el error por favor
+das programm stuerzt ab
+fix the login page please
+the signup form is broken, fix it
+please fix the null pointer error in this file
+plz fix the save button, its broken
+bhai ye bug theek karo
+is bug ko fix kar do yaar
 
 [wrong-result]
-words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing, no results, shows the wrong, too early, too late, off by one, missing from, empty even though, redirects to, not saved, doesn't work, not updating, unexpected, even though
+words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
+words: no results, shows the wrong, too early, too late, off by one, missing from, empty even though
+words: redirects to, not saved, doesn't work, not updating, unexpected, even though, shows null
+words: showing null, shows undefined, shows nan, returns null, returns none, returns nothing
+words: returns zero, always returns, always the same, null instead, zero instead, wrong order
+words: wrong value, wrong values, wrong number, wrong direction, wrong place, wrong time, wrong date
+words: wrong way, twice, two times, duplicates, double, backward, backwards, upside down, reversed
+words: mirrored, inverted, not saving, doesn't save, isn't saved, isn't saving, doesn't update
+words: isn't updating, doesn't show, isn't showing, doesn't appear, doesn't change, isn't persisting
+words: not persisting, disappears, vanishes, falls through, walks through, goes through, passes through
+words: slides, sliding, too far, too fast, too much, too many, too few, glitch, glitching, glitchy
+words: flickers, jumps, jitters, jerks, jerky, blank, empty, stays empty, missing rows, rows are missing
+words: drops rows, dropping, lost, mixed up, does not match, don't match, doesn't match, nan, negative
+words: ignores, ignored, not triggered, never called, never reached, not firing, off by, less than
+words: garbage, garbage data, only the first, only shows, overlapping values, rounding, time zone
+words: timezone, encoding, weird characters, overfits, accuracy
 why is the output wrong if there are no errors
 the sum is off by a few cents
 it saves but the old value comes back
@@ -1039,9 +1330,46 @@ my function should give back the biggest number, but for negative numbers it alw
 the report for march contains bookings from april too. there must be something wrong with the dates
 when two players join, the second one sees the cards of the first one. that should not be possible
 the export looks good in the preview, but in the real file two columns have switched places
+The profile page shows undefined where the user name should be. What did I do wrong?
+My function always returns zero, even though the list has items in it.
+I calculated the average by hand and the script gives me a different number. Can you check where it goes wrong?
+the list is sorted by id and not by name as it should be
+Every mail is sent two times, and I only call the function once as far as I can see.
+hey the enemy walks through the wall instead of stopping, what did i miss
+The numbers in the chart don't match the table below it. Which of them is right?
+After the import 200 customers are missing and nobody told us about any problem.
+My timer runs about ten percent too slow, after an hour it is several minutes off.
+The model predicts the same class for every picture. Is there a mistake in my preprocessing?
+When I change the amount the total isn't updated until I reload the page.
+I save the settings but after a restart the old values are back.
+the discount is taken off twice when the customer goes back one step
+The date filter also returns entries from the day before, I guess it's a time zone thing.
+The lamp goes on when I release the button instead of when I press it. Is my logic the wrong way round?
+My query returns more rows than there are orders, probably because of the join.
+The condition looks right to me, but the else branch is never reached.
+Some words are counted separately because of upper and lower case, how can I correct that?
+The scraper puts the price of one product next to the name of another one.
+why does my loop stop one element too early
+The checkbox is ticked but the value arrives as false in the backend.
+I expected ten results but I only get nine, where does the last one go?
+total galat aa raha hai
+button pe click karne se kuch nahi hota
+data save nahi ho raha
+the search shows all entries instead of only mine
+the list displays old items instead of the new ones
+the filter has no effect, all rows are still there
 
 [still-broken]
-words: still not, still broken, still wrong, still the same, still fails, same error, same problem, same issue, didn't fix, did not fix, didn't work, didnt help, not fixed, made it worse, it's worse, nope, tried it, doesn't work, does not work, again the same, no change
+words: still not, still broken, still wrong, still the same, still fails, same error, same problem
+words: same issue, didn't fix, did not fix, didn't work, didnt help, not fixed, made it worse, it's worse
+words: nope, tried it, doesn't work, does not work, again the same, no change, still getting, still get
+words: still see, still can't, still cant, still nothing, still no, still doesn't, still does not
+words: still isn't, still there, still happens, still happening, still crashes, still shows
+words: still glitching, still failing, still stuck, persists, keeps coming back, comes back, no luck
+words: no difference, same as before, tried that, tried everything, tried your, i already tried
+words: tried again, checked again, didn't change anything, not helping, didn't help, any other idea
+words: other ideas, third time, as you said, like you said, your fix, your change, last fix
+words: your last edit
 its not working yet
 why is this still happening
 i did what you said and nothing changed
@@ -1114,9 +1442,32 @@ i restarted the server and cleared the cache like you said, the page is still em
 you wrote that it is fixed, but when i open the form i get the same problem again
 hmm, now the first error is gone but there is a new one in the same file
 your solution works for small files, but with my real file it still breaks
+Hmm, I tried what you suggested, but I still see the same message.
+It's better now, but the problem comes back when I reload the page.
+Sorry, that wasn't it. The list is still empty.
+I restarted everything like you said and the error hasn't changed at all.
+We've been at this for an hour. The login is still not working, maybe we are looking in the wrong place?
+no luck, the screen still stays black
+Your change fixed the first case but the second one is still wrong.
+I've cleared the cache, reinstalled everything and it's exactly the same.
+third attempt and the button still does nothing, can you think about it differently?
+Are you sure about that fix? Nothing has changed on my side.
+the crash is still there after your last edit
+Okay I followed all the steps again, and it keeps failing at the same point.
+That helped for a moment, now the same thing happens again.
+I already tried that yesterday, it did not help. Any other idea?
+abhi bhi nahi chal raha
+fir se wahi error aa raha hai
+isse bhi theek nahi hua
 
 [works-sometimes]
-words: sometimes, flaky, randomly, random timeouts, race condition, deadlock, intermittent, now and then, passes on retry, at the same time, not always, once in a while, hangs sometimes, two workers, concurrency, thread safe, nondeterministic
+words: sometimes, flaky, randomly, random timeouts, race condition, deadlock, intermittent, now and then
+words: passes on retry, at the same time, not always, once in a while, hangs sometimes, two workers
+words: concurrency, thread safe, nondeterministic, some times, intermittently, occasionally, sporadically
+words: at random, random, every now and then, from time to time, most of the time
+words: works fine but sometimes, once a day, one in ten, every few, only under load, can't reproduce
+words: cannot reproduce, hard to reproduce, depends on timing, timing issue, unstable, unreliable
+words: simultaneously, both at once, at the same moment, out of order, parallel, threads, lock, race
 the test only fails sometimes and i dont know why
 it is intermittent
 every tenth request fails
@@ -1185,9 +1536,33 @@ on monday the import took all orders, on tuesday two were missing, today it was 
 when i start the program ten times, it gets stuck in two of them. always at another place
 if two people save at the same moment, one of the changes is lost. alone i can never reproduce it
 the test is green on my computer, but on the build server it is red in maybe one of four runs
+Every now and then a message is delivered twice, most of the time it's fine.
+My test passes nine times out of ten. How do I find out what is different in the tenth run?
+The sensor gives good values for hours and then suddenly a crazy one.
+It only happens when a lot of people are online, I can't reproduce it on my machine.
+Sometimes the bot answers right away and sometimes not at all, the code is the same.
+the animation stutters from time to time but not always, what could it be
+Randomly the payment is booked two times when customers click fast.
+If I run the suite alone it passes, together with the others it fails now and again.
+The app hangs once or twice a day and we have no idea when exactly.
+Depending on which request finishes first the wrong picture is shown.
+the build server fails about every fifth run without any code change
+When two admins save at the same moment one of the changes gets lost.
+On some phones the first tap is ignored, but not every time.
+My threads finish in a different order every time and the output is mixed up.
+i suspect a race between two workers
+looks like a race, the second save wins
 
 [worked-before]
-words: worked yesterday, worked before, used to work, it worked, worked last, broke after, stopped working, since the merge, since the update, since the last, after the last update, after updating, regression, bisect, with the old version, anymore
+words: worked yesterday, worked before, used to work, it worked, worked last, broke after
+words: stopped working, since the merge, since the update, since the last, after the last update
+words: after updating, regression, bisect, with the old version, anymore, since yesterday
+words: since the upgrade, since i updated, since we updated, since i added, since i changed
+words: after the update, after the upgrade, after the deploy, after i deployed, after i merged
+words: after i changed, after i added, after i renamed, after the refactoring, until yesterday, until i
+words: until today, was working, was fine, worked fine, worked until, worked last week, no longer
+words: any more, not anymore, all of a sudden, suddenly, broke it, which commit, what changed
+words: i added yesterday, changed yesterday
 this was fine until last week
 yesterday everything was ok, today the login is dead
 after your change the tests are red
@@ -1247,9 +1622,24 @@ until version 2.3 the print looked right. since the update the margins are gone
 last night we merged three branches and this morning the search finds nothing. find out which one did it
 the script worked on my old computer, on the new one it does not. it is the same code
 since we changed the config on friday, the nightly job does not run
+Everything was fine on Friday. This morning the import doesn't find any files, and I didn't touch it.
+Since we updated the framework, the date picker doesn't open any more.
+The game ran smoothly until I added the new level, now the music is gone.
+After I merged the branch of my colleague, the search stopped working.
+This used to print the total at the end. Which change removed it?
+my bot worked last week, nothing changed on my side and now it ignores commands
+After the refactoring the export has no header line any more. Can you find out what did that?
+The old version of the page loaded the pictures, the new one doesn't. What is different?
+Since the system update the script can't find the serial port.
+It was working before I renamed the folder, what did I break?
 
 [fix-tests]
-words: failing tests, tests are failing, tests fail, test fails, failed tests, 2 failed, tests failing, test suite pass, make tests pass, tests pass, fix the tests, red, pytest shows, jest fails, test is red, broken tests
+words: failing tests, tests are failing, tests fail, test fails, failed tests, 2 failed, tests failing
+words: test suite pass, make tests pass, tests pass, fix the tests, red, pytest shows, jest fails
+words: test is red, broken tests, test keeps failing, test case fails, test cases fail, unit test fails
+words: unit tests fail, assertion, assertion error, assert, mock, mocks, mocking, fixture, stub
+words: snapshot test, expected but got, spec, spec fails, jest, vitest, junit, pytest, cypress
+words: playwright, flaky test, green, test runner, test suite
 some tests dont pass
 two unit tests are red after my change
 get the tests green again
@@ -1310,9 +1700,33 @@ the pipeline does not let me merge because two specs are failing. can you look w
 i ran the tests like the readme says and got 4 failures, all about the date format. is it the test or the code?
 my homework is graded by automatic tests and three of them do not pass. help me find out why
 someone changed the text of a button and now the end to end test cannot find it
+After my change two unit tests complain that the expected value is different. Can you have a look?
+I'm working on the login test and the mock is never called. How do I set it up correctly?
+Our snapshot tests all fail since I changed the button text, what should I do with them?
+hey pytest says fixture not found, can you fix the tests for me
+The integration tests can't connect to the test database, please get them running again.
+test for the date parser is failing on my machine, expected 2024 but got 2023
+Can you help me get the coverage job green? One assertion in the cart spec fails.
+The e2e test can't find the save button any more because the label is different now.
+I've got 12 red tests after the merge, please work through them.
+My teacher gave us tests and my solution fails three of them. Can you find out why?
+jest throws "not wrapped in act" in the component tests, how do we get rid of it
+The test waits for an event that never comes, is the test wrong or the code?
+tests fail ho rahe hai theek karo
 
 [fix-build]
-words: build fails, build error, build failed, build gives, compile, compiler, linker, cannot install, cant install, can't install, install fails, installation, npm install, pip install, install the requirements, ci is red, actions is red, pipeline fails, ci fails, in ci, environment, version mismatch, path not found, no module named, cannot find module, compilation, does not build, dependency conflict
+words: build fails, build error, build failed, build gives, compile, compiler, linker, cannot install
+words: cant install, can't install, install fails, installation, npm install, pip install
+words: install the requirements, ci is red, actions is red, pipeline fails, ci fails, in ci, environment
+words: version mismatch, path not found, no module named, cannot find module, compilation, does not build
+words: dependency conflict, build broke, build is broken, build is red, doesn't build, won't build
+words: wont compile, doesn't compile, does not compile, won't compile, can't compile, compiler error
+words: compiler says, compiler complains, compile error, missing import, import error, import issue
+words: cannot resolve, can't resolve, could not resolve, unresolved, module not found, package not found
+words: gradle, gradle sync, maven, cmake, makefile, make fails, webpack, vite build, bundler, xcode
+words: signing, visual studio, virtual environment, venv, conda, pip, node modules, npm run build
+words: docker build, workflow fails, pipeline is red, lint step, setup fails, set it up on
+words: get it running, get it to run, wrong java version, path variable, headers not found, dll
 why wont it install
 compilation errors after cloning
 it does not compile
@@ -1395,9 +1809,36 @@ the image builds locally but on the server it stops at the step where the packag
 after i installed the new java version nothing compiles any more, there are hundreds of errors
 i am a beginner and i dont know how to start this project. when i type npm start it says missing script
 the release pipeline stops in the second job, something with a missing token. please repair it
+I just cloned the project and can't get it to start, it says some module is missing.
+Gradle sync failed and I have no idea what this message wants from me.
+The pipeline is red since an hour, it stops at the install step.
+hi, visual studio says the reference could not be found, how do i get it to compile
+typescript reports a lot of type errors after I added the new package, the build stops there
+My colleague can build it, on my laptop it fails with an unsupported class version.
+pip wants a compiler for one of the packages, how can I install it on windows?
+The arduino ide doesn't find the library although I installed it.
+Xcode complains about signing when I want to run the app on my phone.
+It doesn't compile, the compiler says that the borrowed value does not live long enough.
+webpack can't resolve the path of my scss file, can you check the config?
+We have a failing lint step in the pipeline that blocks the merge. Can you get it through?
+My virtual environment is broken, python doesn't find any of the installed packages.
+the docker image doesn't build any more, it hangs at apt-get update
+cmake can't find opencv even though it is installed, what do i have to set
+I upgraded my laptop and now the project doesn't build, it says the java version is wrong.
+npm install nahi ho raha
+project run nahi ho raha setup me problem hai
 
 [faster]
-words: slow, faster, speed up, performance, optimize, optimise, takes forever, takes too long, takes seconds, seconds, memory usage, memory leak, memory keeps growing, out of memory, reduce memory, latency, bottleneck, profile, laggy, high cpu, lagging
+words: slow, faster, speed up, performance, optimize, optimise, takes forever, takes too long
+words: takes seconds, seconds, memory usage, memory leak, memory keeps growing, out of memory
+words: reduce memory, latency, bottleneck, profile, laggy, high cpu, lagging, slowly, slower
+words: slowing down, lag, lags, choking, chokes, stutters, stuttering, frame rate, fps, frames per second
+words: drops frames, too slow, takes long, takes so long, takes minutes, takes hours, minutes
+words: loading time, load times, forever to load, loads slowly, response time, timeouts under load
+words: high memory, too much memory, memory spike, spike, ram, free up, free up ram, less memory
+words: cpu usage, 100 cpu, cpu, optimizing, optimization, efficient, more efficient, inefficient
+words: throughput, scale, many users, big files, large files, huge, million rows, million, n+1, caching
+words: cache it, batch it, battery, buffering
 why is my ram usage through the roof
 the page takes 10 seconds to load
 this loop is too slow for big files
@@ -1477,9 +1918,30 @@ after some hours the service needs 6 gigabytes and then the server kills it. fin
 the game was smooth at the beginning, but with 200 enemies on the screen it only has 12 frames
 we pay a lot for the database because every page makes 80 queries. bring that down
 the script reads a file with 4 million lines and needs the whole night. can it be done in minutes?
+The page needs eight seconds until something appears. Can you find out what takes so long?
+My game drops to 20 frames per second as soon as there are many enemies on the screen.
+Our nightly job now takes five hours. Is there a way to get it under one?
+The website gets slow as soon as more than fifty people use it.
+Memory use goes up with every request until the server has to be restarted.
+hey my loop over 2 million rows takes forever in pandas, how can i speed it up
+The list stutters when I scroll through a few thousand entries.
+This endpoint makes one database call per user, that can't be good. Can you improve it?
+We pay a lot for memory. Can we make the worker use less of it?
+Training one epoch takes 40 minutes, do I load the data in a bad way?
+My code works but it times out for the big test case, how do I make it more efficient?
+The app takes ages to start since it reads all the files at once.
+The program needs 6 GB of memory for a 200 MB file, can we get that down?
+Can you have a look at the indexes? The report query is really slow now that we have more data.
+the images are huge and the site loads slowly on mobile, can we shrink them
+CPU is at 100 percent all the time although nothing happens, can you find the reason?
+ye bahut slow hai isko fast karo
+page load hone me bahut time lag raha hai
 
 [merge-conflict]
-words: merge conflict, merge conflicts, conflicts, conflict, after rebase, both modified, conflict markers, rebase, cherry pick
+words: merge conflict, merge conflicts, conflicts, conflict, after rebase, both modified
+words: conflict markers, rebase, cherry pick, conflicting changes, both changed, both edited
+words: both branches, accept both, keep both, ours and theirs, head, git pull, pulled the latest
+words: merge main, merging, rebasing, resolve conflicts, conflicts in, diverged, unmerged
 pulled and now both sides changed the same lines
 i cannot merge, git complains
 there are arrows and equal signs in my files after the merge
@@ -1525,9 +1987,19 @@ my colleague and i worked on the same file all week and now git does not know wh
 i wanted to update my branch with the newest main and now three files are full of strange lines with arrows
 the pull request can not be merged because the lock file is different on both sides. what do i do?
 i am in the middle of a rebase and dont know how to go on. please solve what is open and finish it
+Hi, I pulled the latest changes and now git shows these arrows and equal signs in my file. What do I do?
+My branch and main both changed the settings file, can you combine them so that nothing gets lost?
+the pull request says this branch has conflicts that must be resolved, can you help
+I'm in the middle of a rebase and it stopped at the second commit. Both versions look important to me.
+We both edited package.json and the lock file, how do we bring that together?
+I accidentally committed the conflict markers, can you sort out which lines should stay?
 
 [write-tests]
-words: write tests, write a test, write unit tests, add tests, add a test, add unit tests, unit test, test for, tests for, test coverage, coverage, no tests, integration test, e2e test, test cases, unit tests, integration tests
+words: write tests, write a test, write unit tests, add tests, add a test, add unit tests, unit test
+words: test for, tests for, test coverage, coverage, no tests, integration test, e2e test, test cases
+words: unit tests, integration tests, more tests, some tests, regression test, end to end test, test the
+words: test it with, cover the, cover with tests, edge cases, untested, test data, test first, tdd
+words: mock data, property test, load test, tests as well
 i want automatic checks for this module
 nothing here is tested, change that
 cover the edge cases of the date parser
@@ -1591,9 +2063,30 @@ my teacher gives extra points when the program has automatic tests. can you add 
 we had the same bug three times now. make a test that catches it before i fix it
 please make sure with tests that nobody without rights can open the admin pages
 the parser has many special cases. go through them and write one test for each
+I just finished the discount calculation. Could you write some tests for it, also for the strange cases?
+Our team lead wants tests for every endpoint. Can you begin with the orders?
+How would I test this component? Please write an example I can copy from.
+please add a test that makes sure a user cannot see the orders of another user
+We have almost no coverage in the payment module, can you improve that?
+I'd like to have an end to end test for the sign up, with a wrong email and a right one.
+Can you write a test first, and then we change the code?
+the function handles empty lists and negative numbers now, add tests for both please
+I want to make sure this bug never comes back, can you add a regression test?
+Could you create some mock data and test the import with it?
+Are there cases that my tests don't cover yet? Add the missing ones.
+hey can u make a few simple junit tests for my bank account class
+iske liye tests likho
 
 [review-changes]
-words: review, code review, review my, look over my, check my code, check the diff, is this code good, any problems, whats wrong with it, what do you think of, feedback on, before i commit, before i merge, is this ok, find bugs, improve this code, feedback, critique, second opinion, look over
+words: review, code review, review my, look over my, check my code, check the diff, is this code good
+words: any problems, whats wrong with it, what do you think of, feedback on, before i commit
+words: before i merge, is this ok, find bugs, improve this code, feedback, critique, second opinion
+words: look over, double check, double-check, have a look at my, take a look at my, quick look at
+words: look it over, looks right, look right, looks good, does this look, is this correct, is it correct
+words: is this right, is my, am i doing, verify, verify the, validate my, did i miss, missed anything
+words: overlooked, forgot anything, anything wrong with, bad practice, bad style, best practice here
+words: sanity check, before i push, before i submit, before i hand it in, approve, opinion, your opinion
+words: critique my, mistakes, spot any, code quality
 what do you think of this logic
 can you glance at my code and give feedback
 this code looks messy, whats your take
@@ -1663,9 +2156,33 @@ before my colleague sees this pull request i would like to know what you would c
 i am new in the team and want to write code like the others. tell me what is unusual in my last commit
 i have to hand this in tonight. can you check if there are mistakes left? dont fix them, just list them
 is it a good idea to do it with inheritance here, or would you solve it differently?
+I'm done with the feature, could you look over it before I open the pull request?
+Does this look right to you? I'm not sure about the way I handle errors.
+Can you double check my solution? I have to hand it in tonight.
+hey can you have a quick look at my code and tell me if there is anything stupid in it
+I rewrote the parser. Is there anything I overlooked?
+What do you think of this approach? Would you do something differently?
+Please check whether my loop handles an empty list correctly.
+I'd like some feedback on the structure of my project before I go on.
+Can you verify that the formula is implemented correctly?
+My colleague wrote this and I have to approve it. Are there any problems you can see?
+Is it okay to catch all exceptions here, or is that bad style?
+Look at the last three commits and tell me if something could break.
+Can you proofread my sql before I run it on the live database?
+I think it's finished now. Can you check it once more for mistakes?
+mera code check karo koi galti to nahi hai
+review this hook and look for race conditions
+review the service, is any error handling missing?
 
 [security-check]
-words: security review, security check, security audit, security, secure, vulnerability, vulnerable, injection, xss, csrf, hack, hacked, safe against, exploit, attacker, leak secrets, secrets in, permissions check, sanitize, password storage, vulnerabilities
+words: security review, security check, security audit, security, secure, vulnerability, vulnerable
+words: injection, xss, csrf, hack, hacked, safe against, exploit, attacker, leak secrets, secrets in
+words: permissions check, sanitize, password storage, vulnerabilities, is it safe, is this safe, safe way
+words: dangerous, risk, risky, attack, attackers, strangers, unauthorized, access control, who can see
+words: see the data of, private data, leaked, leak, leaks, exposed, publicly, public bucket, brute force
+words: rate limit logins, password hashing, plain text passwords, hashing, encrypt, encryption, tokens
+words: token in, cookies, pentest, penetration test, gdpr, malicious, abuse, abused, escape the input
+words: trust the input
 stop strangers from abusing my app
 can someone see data of other users
 are the passwords stored safely
@@ -1734,9 +2251,24 @@ i found out that you can open the invoice of another customer if you change the 
 somebody tries thousands of passwords on our login every night. what can we do in the code?
 i think i pushed a password to github by accident. what do i have to do now?
 the students upload their own files. make sure nobody can upload something that runs on the server
+We store the api key in the javascript file, is that a problem?
+I'm worried that users could change the id in the address and see somebody else's data. Can you check that?
+Can someone read the passwords if they get hold of our database?
+hey is it ok to put the token into the url or is that dangerous
+We had a pentest and they say the comment field is open to scripts from strangers. Please look into it.
+Before we go live I'd like to know if the upload form can be abused.
+I committed a password by accident. What do I have to do now?
+Does our login protect against people who try thousands of passwords?
+Can you go through the permissions and see if a normal user can reach admin functions?
+Are the cookies set up in a safe way? I've read something about http only.
 
 [commit-and-release]
-words: commit, commit message, commit this, pull request, pr description, changelog, release notes, release, tag a version, push this, squash, git message, push, tag, publish
+words: commit, commit message, commit this, pull request, pr description, changelog, release notes
+words: release, tag a version, push this, squash, git message, push, tag, publish, commit everything
+words: commit my, commit the, commit all, commit it, good commit, open a pull request, open a pr, pr text
+words: pr title, merge request, version number, bump the version, new release, new version for, tag the
+words: what changed since, what is new, whats new, summary of the changes, summary of changes
+words: summarize the changes, list of changes, app store text, stage, branch and push
 help me commit it with a good summary
 save this to git with a clean message
 im done, put it in git
@@ -1802,9 +2334,29 @@ i have many changed files from two different topics. make two clean commits out 
 the version for the customers should go out today. raise the number, write down what is new and make the tag
 please open a pull request for this branch and describe the change so that my boss understands it
 i am finished with the ticket, save my work and push it to the server
+I'm finished for today, can you commit everything with a sensible message?
+Could you write a summary of what is new since the last version? It's for our customers.
+What should I write into the pull request? I changed the login and fixed two small bugs.
+hey pls make a commit for the new menu and push it
+We are releasing version 3 tomorrow, please prepare the notes.
+Can you split my changes into two commits, one for the fix and one for the cleanup?
+My commit messages are terrible. Can you suggest a better one for these changes?
+Please tag the current state as 1.4.0 and update the version number.
+I need a short text for the app store about what is new.
+Let's put this on a new branch and open a pull request.
+What has changed between these two versions? Write it down for the team.
+sab commit kar do acche message ke saath
+put the project under git
+make the first commit
+init a git repo and commit everything
 
 [write-docs]
-words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to, add comments, tutorial, how to install this, usage guide, wiki, api docs, document, manual, guide
+words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to
+words: add comments, tutorial, how to install this, usage guide, wiki, api docs, document, manual, guide
+words: write a guide, short guide, how to use, instructions for, setup instructions, installation steps
+words: explain in the readme, comments in the code, comment the code, commented, code comments
+words: api documentation, swagger, openapi spec, onboarding, faq, handbook, diagram
+words: architecture document, help text, describe the, user manual, for new developers, for other people
 explain in the readme how to start it
 write a guide for new developers
 describe the api for other people
@@ -1868,9 +2420,33 @@ our partners will use the api from their own programs. they need a page that sho
 i have to hand in the project with a description. please write one page about what it does and how it is built
 the functions in this file have no explanation at all. add short comments that say what goes in and what comes out
 the instructions still talk about the old command, please correct them
+Nobody knows how to start the project, can you write a short guide for new colleagues?
+Could you add comments to the tricky parts? My teacher wants to see that I understood it.
+The readme still describes the old setup, please bring it up to date.
+I need a description of all endpoints with examples for the mobile team.
+hey can you write down how the config file works, with an example for every option
+Please document the wiring of the sensors and which pin is used for what.
+We need a manual for the people in the office, without technical words.
+Can you explain the parameters in the docstring? They are not clear at the moment.
+I'd like a diagram and a short text about the architecture in the docs folder.
+The help text of the command is empty, please fill it in.
+Write a how-to for adding a new language to the app.
+can you put the installation steps for windows into the readme too
+iska readme bana do
 
 [ship-it]
-words: dockerfile, docker, docker compose, kubernetes, deploy, deployment, ci pipeline, github actions to, set up github actions, gitlab, nginx, systemd, server, hosting, env variables, environment variables, terraform, publish to, production, containerize, dockerize, put online, on a server
+words: dockerfile, docker, docker compose, kubernetes, deploy, deployment, ci pipeline, github actions to
+words: set up github actions, gitlab, nginx, systemd, server, hosting, env variables
+words: environment variables, terraform, publish to, production, containerize, dockerize, put online
+words: on a server, deploy it, deploy the, deploying, deployed to, go live, going live, staging
+words: staging server, to production, in production, container, containers, containerized, compose
+words: compose file, k8s, helm, pod, pods, cluster, ingress, network policy, load balancer, port, ports
+words: open the port, reverse proxy, https, ssl, certificate, domain, dns, vps, aws, azure, gcp, heroku
+words: vercel, netlify, cloudflare, raspberry pi start, run at boot, as a service, cron job, backup
+words: backups, volume, volume mount, mount, env file, secrets, config file for, health check, replica
+words: replicas, registry, push the image, app store, play store, installer, package it, distribute
+words: release build, continuous integration, ci setup, pipeline that, yaml, uptime, monitoring
+words: run it on a server, run all the time
 put this in a container
 how do i get this online
 run it on my raspberry pi as a service
@@ -1945,9 +2521,39 @@ please pack the program so that my parents can just double click it on windows
 every time somebody pushes to main, the site should be updated by itself. set that up
 we have a database, a backend and a frontend. i want to start all three with one command on any computer
 put this in a small image, the one we have now is 2 gigabytes
+How do I get my bot to run all the time, even when my laptop is off?
+We want to put the app online this week. Can you help me with the server setup?
+Could you write a compose file with the app, postgres and redis?
+The staging server should get every change from main automatically. Can you set that up?
+I bought a domain, how do I connect it to my app and get https?
+hey can you help me publish my app in the play store
+How do I pass secrets to the container without writing them into the image?
+Our site has to run behind nginx, please write the config for it.
+I need a cron job on the server that makes a backup every night.
+Can you push the new version to production and check that it is running?
+The cluster needs a second replica and a health check, please add both to the deployment.
+My raspberry pi should start the script when it boots.
+Please add a step to the pipeline that builds the image and uploads it to our registry.
+The data should survive a restart of the container, what do I have to configure?
+can u make an installer for windows so my customers dont need python
+We need a second environment for testing with its own database and address.
+isko server pe deploy kar do
+containerize my django app and tell me how to run it
+a simple dockerfile please, and how to start it
+write a docker compose file with a database
+docker compose for the app and mysql please
 
 [database]
-words: sql, query for, write a query, select all, migration that, create a migration, database migration, schema, add a column, column for, table for, index on, foreign key, join, grouped by, group by, database, postgres, sqlite, mysql, orm, query, table, column, migration
+words: sql, query for, write a query, select all, migration that, create a migration, database migration
+words: schema, add a column, column for, table for, index on, foreign key, join, grouped by, group by
+words: database, postgres, sqlite, mysql, orm, query, table, column, migration, sql query, queries
+words: select, insert, insert into, update all rows, delete from, left join, inner join, subquery
+words: where clause, order by, having, count per, sum of, total per, average per, top 10, foreign keys
+words: primary key, unique, constraint, relation, relationship, one to many, many to many, normalize
+words: normalise, new table, create a table, create table, tables, columns, fields should, data type
+words: varchar, decimal, stored procedure, trigger, view, transaction, seed, seed data, mongodb, mongo
+words: collection, prisma, sqlalchemy, entity, alembic, dump, database schema, er diagram, records
+words: rows where
 get all users who never ordered anything
 i need the sum per month from the orders table
 add an index to make the lookup possible
@@ -2023,9 +2629,38 @@ in our list are many people two or three times because they registered again. ke
 i need a good structure for a school: classes, teachers, pupils and grades. create the tables for it
 the shop needs a statistic: income per month and product group, for the last two years
 i am learning sql and do not understand how to connect three tables. please write the query for me and explain it
+I need a table for the opening hours of each shop. How should the columns look?
+Could you write me a query that shows all members who didn't pay this year?
+How do I connect students and courses in the database? One student can have many courses.
+hey i need the sum of all sales per month as a list, the data is in the orders table
+We want to store the address separately from the customer now, please create the migration.
+The email column should be unique, but there are already duplicates in it. What do I do?
+Can you help me with this join? I want every customer, also the ones without an order.
+Please get me the ten latest bookings together with the name of the guest.
+I'd like to delete all test users from the database, but nothing else.
+Which type should I use for prices, float or decimal?
+We need a field for the birthday in the user table and in the model.
+Can you rewrite this query so that it groups by week?
+please design a schema for recipes with ingredients and amounts
+The foreign key doesn't let me delete the team, what is the right way?
+I have to show how many goals each player scored, can you write the sql for that?
+Set the status to inactive for everybody who hasn't logged in for a year.
+users table me phone ka column add karo
+get me the number of new users per week
 
 [script-and-data]
-words: regex, regular expression, bash script, shell script, python script, script that, one liner, parse this log, log file, logs, csv file, excel file, json file, extract all, extract the, from these files, rename all photos, files by date, count the, scrape, cron, text files, batch, all files in
+words: regex, regular expression, bash script, shell script, python script, script that, one liner
+words: parse this log, log file, logs, csv file, excel file, json file, extract all, extract the
+words: from these files, rename all photos, files by date, count the, scrape, cron, text files, batch
+words: all files in, regex pattern, pattern for, pattern that, match the, matches, script to
+words: small script, write a script, a script, bash, powershell, awk, sed, macro, spreadsheet, excel
+words: google sheets, csv, json, xml, yaml file, pdfs, pdf files, dataset, data set, dataframe, pandas
+words: clean the data, preprocessing, preprocess, normalization, normalize the data, split the data
+words: train and test, merge files, merge the files, combine files, convert files, rename files
+words: rename all, resize, all images, sort the files, find duplicates, every file, every line
+words: line by line, each row, extract, scraper, scraping, crawl, crawler, every morning, automate
+words: automatically, generate fake, random data, report from, parse, parser for, log files, timestamps
+words: histogram, plot, chart from
 go through all files in the folder and convert them to utf 8
 i have a big text file and want only the lines with errors
 rename 500 pictures automatically
@@ -2109,9 +2744,34 @@ in this folder are the logs from last week. i need a list with all addresses tha
 my grandmother's recipes are in one huge text file. please make one file per recipe out of it
 the supplier sends a csv with commas in the numbers and strange letters. clean it so that we can import it
 take the names from this page and put them in a table with first name and last name
+I have a folder full of csv files and need them all in one, can you write something for that?
+What would a pattern look like that only allows letters, numbers and underscores?
+hey can you make a script that deletes log files older than 30 days
+I'd like to pull the table from this website every morning and save it in a file.
+My regex also matches the comma at the end, how do I leave that out?
+Could you turn this json into an excel file with one row per order?
+I have to clean the data before the training: remove empty rows and bring the dates into one format.
+Please write a small tool that compares two folders and lists the differences.
+The log has 3 million lines. I only need the ones with a timeout and the time between them.
+i need a macro that copies the yellow rows into a second sheet
+Every photo should be made smaller and get a number as its name, can you automate that?
+How do I check with a pattern that a date is written as day, month and year?
+Can you generate 500 fake customers so I can test the import?
+I want to merge two spreadsheets by the customer number, can a script do that?
+Please read the sensor log and give me the minimum, maximum and average per day.
+go through the access log and list the ten most frequent addresses
+which user appears most often in this log?
+look into the log and tell me how many requests failed
+read the server log and find the slowest requests
 
 [undo-change]
-words: undo, revert, roll back, rollback, take it back, take that back, go back to, how it was before, restore the, put it back, as it was, take back, go back, restore the old, uncommit, discard
+words: undo, revert, roll back, rollback, take it back, take that back, go back to, how it was before
+words: restore the, put it back, as it was, take back, go back, restore the old, uncommit, discard
+words: undo that, undo this, undo the, revert that, revert the, revert it, reset the, reset to
+words: back to the old, back to how, old version back, bring it back, bring back, want it back
+words: want them back, remove what you, what you did, don't want that, dont want that, not what i wanted
+words: i liked the old, previous version, previous state, drop the last commit, last commit, git reset
+words: git stash
 i dont like what you did, take it back
 put the file back like it was
 that was wrong, reverse it
@@ -2166,9 +2826,22 @@ the new version of the page is worse than the old one. go back to the old one pl
 i deleted the wrong folder in the last commit, can we get it back?
 the last deploy broke the payment, we have to go back to the previous version right now
 i dont understand what you did there. please remove all of it, i will do it by hand
+Hmm, I liked the old version better. Can you bring it back?
+Please take back what you did in the last step, it broke the layout.
+I don't want the new menu after all, remove it again and restore the old one.
+You changed more files than I asked for. Put the other ones back please.
+can we go back to the state before lunch, everything after that was a mistake
+Forget the caching idea, please reset the two files to how they were.
+That deleted my comments! I want them back.
+Let's drop the last commit, but keep my changes in the working folder.
+pehle jaisa kar do
+jo kiya wo wapas lo
+roll back to the last good commit, the build is broken
+rollback now, production is failing
 
 [many-tasks]
-words: my todos, following tasks, all of these, these tasks, this list, my list, several things, one by one, one after another
+words: my todos, following tasks, all of these, these tasks, this list, my list, several things
+words: one by one, one after another
 work through this list for me
 do all of these things: dark mode, export, search
 here is my list, do one after another
@@ -2183,7 +2856,8 @@ handle these issues one after the other
 do the rest of the list too
 
 [web-research]
-words: search the web, web search, search online, look up, google it, latest release, newest version, newest, official docs, online docs, on the internet, current version, news, http://, https://
+words: search the web, web search, search online, look up, google it, latest release, newest version
+words: newest, official docs, online docs, on the internet, current version, news, http://, https://
 what is the newest version of node
 find out online how others solve this
 is there a known issue with this library, search for it
@@ -2227,9 +2901,15 @@ search for a free api for football results
 which model is the best right now, check online
 find the price of a hetzner server
 when is the next ubuntu release
+Can you look up whether this library is still maintained?
+What is the latest stable version of postgres? Please check online.
+Find out what other people do about this error, I'm sure somebody had it before.
+search for a good tutorial on websockets and give me the link
+Is there news about the api change of twitter? Check their site please.
 
 [explain-simply]
-words: explain, eli5, like i am five, like im five, simple words, simply, easily, dont get, don't get, dont understand, don't understand, what does it mean, how does it work, for beginners, teach me
+words: explain, eli5, like i am five, like im five, simple words, simply, easily, dont get, don't get
+words: dont understand, don't understand, what does it mean, how does it work, for beginners, teach me
 what is photosynthesis, i dont get it
 can you explain recursion with an example from daily life
 my teacher talked about entropy, what is that
@@ -2294,7 +2974,10 @@ i keep reading about interest rates in the news. what are they and why should i 
 i have to give a talk about volcanoes and do not know anything about them yet. start with the basics
 
 [rewrite]
-words: rewrite, rephrase, reword, grammar, proofread, spelling, sound more, more polite, more formal, more friendly, shorten, make this shorter, make it shorter, improve this text, improve my text, fix this text, make this email, better wording, correct this, paraphrase, awkward phrasing, wording, grammar mistakes
+words: rewrite, rephrase, reword, grammar, proofread, spelling, sound more, more polite, more formal
+words: more friendly, shorten, make this shorter, make it shorter, improve this text, improve my text
+words: fix this text, make this email, better wording, correct this, paraphrase, awkward phrasing
+words: wording, grammar mistakes
 make my text sound better
 can you improve this paragraph
 my cover letter sounds boring, make it stronger
@@ -2354,7 +3037,8 @@ this is the introduction of my thesis, my supervisor says it is too wordy. pleas
 i wrote a complaint but i was angry. make it polite but clear
 
 [summarize]
-words: summarize, summarise, summary, key points, main points, tldr, tl;dr, in short, short version, sum up, most important points
+words: summarize, summarise, summary, key points, main points, tldr, tl;dr, in short, short version
+words: sum up, most important points
 i have no time to read this, what does it say
 give me the short version
 whats important in here
@@ -2400,7 +3084,8 @@ my teacher gave us this chapter to read. what is it about, in five sentences?
 please read this long discussion and tell me what the two sides want
 
 [quiz-me]
-words: quiz, quiz me, test me, test my knowledge, ask me questions, practice questions, flashcards, exam questions, help me study, mock interview
+words: quiz, quiz me, test me, test my knowledge, ask me questions, practice questions, flashcards
+words: exam questions, help me study, mock interview
 i have an exam tomorrow, ask me things about cells
 check if i know my vocabulary
 give me practice questions for the driving test
@@ -2437,7 +3122,8 @@ i want to learn the capitals of africa. give me ten at a time and correct me
 tomorrow is my job interview. pretend you are the boss and ask me typical questions
 
 [translate]
-words: translate, translation, to french, to english, to german, to spanish, to hindi, in english please, into english, into hindi, how do you say, in spanish, in german, in french, in english, in hindi
+words: translate, translation, to french, to english, to german, to spanish, to hindi, in english please
+words: into english, into hindi, how do you say, in spanish, in german, in french, in english, in hindi
 how do i say this in spanish
 what does this mean in english
 put this into german for me
@@ -2472,7 +3158,8 @@ i got this letter from the french tax office, what does it say in english?
 how do i order a coffee without sugar in portuguese?
 
 [compare-options]
-words: or a, which is better, better for, versus, vs, compare, comparison, pros and cons, should i buy, should i choose, should i use, which one, recommend, difference between
+words: or a, which is better, better for, versus, vs, compare, comparison, pros and cons, should i buy
+words: should i choose, should i use, which one, recommend, difference between
 i cannot decide between two laptops
 which phone should i get
 is it better to rent or to buy
@@ -2513,7 +3200,9 @@ we want to go on holiday in march with two children. mallorca or egypt, what spe
 i can start a training as an electrician or go to university. help me think about both
 
 [write-for-me]
-words: write an email, write a letter, write a message, write an application, email to, letter to, message to, reply to, cover letter, write a post, invitation, birthday message, apology, draft an email
+words: write an email, write a letter, write a message, write an application, email to, letter to
+words: message to, reply to, cover letter, write a post, invitation, birthday message, apology
+words: draft an email
 i need a mail to my professor because i am sick
 write a message to cancel the appointment
 help me ask my boss for a raise
@@ -2564,7 +3253,8 @@ please write a mail to my professor, i need two more weeks for my paper because 
 write a short text about our bakery for the website, we exist since 1954
 
 [solve-steps]
-words: calculate, solve, equation, how many, how much is, what percent, percentage of, probability, when does it arrive, km/h, math problem, puzzle, word problem, integral, derivative
+words: calculate, solve, equation, how many, how much is, what percent, percentage of, probability
+words: when does it arrive, km/h, math problem, puzzle, word problem, integral, derivative
 how much do i pay per month for a loan of 12000 over 3 years
 three friends split a bill of 87, how much each
 what is 15 percent of 240
@@ -2611,7 +3301,8 @@ i drive 25 kilometers to work and back, five days a week. what do i pay for fuel
 two pipes fill a tank in 3 and 6 hours. how long do they need together? please show the way
 
 [chat-recall]
-words: earlier, before, last time, we decided, we agreed, remember, you said, as discussed, already told you
+words: earlier, before, last time, we decided, we agreed, remember, you said, as discussed
+words: already told you
 what did we decide about the database
 which port did we pick earlier
 you told me something about the cache before, what was it
@@ -2629,6 +3320,12 @@ list everything we changed in this chat
 how did we solve this last time
 
 [-]
+words: thanks, thank you, thx, sorry, good morning, good night, hello, haha, lol, no worries, all good
+words: my mistake, you were right, well done, see you, take a break, coffee, weekend, whats the syntax
+words: what is the syntax, syntax for, syntax of, in general, difference between, what does it mean
+words: meaning of, define, definition, for beginners, rule of thumb, best resource, i understand now
+words: i get it now, makes sense, works now, it works, working now, never mind, nevermind, forget it
+words: just kidding
 hello
 hey there
 good morning
@@ -2789,3 +3486,58 @@ i am new here, what can this app do for me?
 can you tell me in general when people use a queue and when a stack?
 how do other companies usually organise their code reviews?
 what should i learn first if i want to become a web developer?
+Thanks a lot, that explanation really helped me!
+Great, it works now. I'll take a break and come back later.
+Good morning! Ready for another day of coding?
+Sorry, I meant the other file, my mistake.
+Haha, that was a silly mistake of mine.
+What's the difference between an interface and an abstract class?
+hey what does the static keyword mean in java
+How do I declare a constant in javascript, is it const or let?
+Can you explain what recursion is? We talked about it in class and I was lost.
+remind me of the syntax of a for loop in go
+Is it true that python is slower than c++?
+When do you use a left join and when an inner join?
+I'm so tired today, I can't look at code any more.
+My boss finally liked the demo, thank you for your help!
+How does gradient descent work, in simple words?
+so a pointer is just an address, right?
+i think i understand now, the function returns a copy and not the original
+You were right about the semicolon, it was missing.
+Is it better to learn react or vue in 2025?
+What does the star in front of args mean in python?
+why do people use docker at all
+No worries, take your time.
+I'll test it tonight and let you know how it goes.
+Can you remind me what the word idempotent means?
+how do I check in javascript whether a string is empty
+What is a good resource to learn sql for beginners?
+Sounds like a plan, see you tomorrow.
+Is there a rule of thumb for how big a function should be?
+which is faster in general, a list or a set?
+What does http status 418 mean?
+oh I see, so the index starts at zero
+Do you know how to say good luck in japanese?
+How many pins does an arduino uno have?
+My coffee is cold again, story of my life.
+You're faster than my colleagues, nice work.
+I have a meeting now, we continue later.
+what do the three dots in javascript do
+How do websockets work compared to normal requests?
+what does O(n log n) mean
+Quick check in: everything is running fine here.
+theek hai
+shukriya bhai
+haan kar do
+accha samajh gaya
+bahut badhiya
+gracias
+danke
+help
+help me
+can you help me?
+i need some help
+what is a docker image
+what is a race condition
+what does deprecated mean
+what is the difference between git merge and rebase

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 from collections.abc import Iterator, Sequence
@@ -24,12 +25,16 @@ Scope = Literal["workspace", "global"]
 
 _BUILTIN_DIR = Path(__file__).resolve().parent.parent / "builtin_skills"
 _NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+# Not possible in a name, because it is also a part of a web address and a folder
+_NOT_IN_A_NAME_RE = re.compile(r"[^\w-]+")
 _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 _LOOSE_VALUE_RE = re.compile(r"^([A-Za-z][\w-]*):[ \t]+([^\s\"'>|\[{].*?)[ \t]*$", re.MULTILINE)
 # A longer skill is cut here, and the model reads the rest itself if it needs it
 _MAX_INLINE_TOKENS = 350
 _MAX_IMPORT_FILES = 60
 _MAX_IMPORT_BYTES = 2 * 1024 * 1024
+# Many skills are downloaded with git. These folders do not belong to the skill itself
+_NOT_IMPORTED = frozenset({".git", ".venv", "__pycache__", "node_modules"})
 # Earlier versions copied their skills into every project. Copies nobody changed are ignored
 _OLD_COPIES = frozenset(
     """
@@ -93,19 +98,27 @@ def _inline_text(skill: SkillDocument) -> str:
 
 
 def _read_frontmatter(block: str) -> dict[str, Any]:
-    """Read the facts at the top of a skill.
+    """Read the facts at the top of a skill, all as text.
 
-    Many files have a description with a colon in it but no quotes, which is not valid YAML. So
-    the second try puts such values in quotes.
+    Text, because a word like `yes` or `404` must stay a word, and an impossible date is no reason
+    to stop. Many files have a description with a colon in it but no quotes, which is not valid
+    YAML. So the second try puts such values in quotes.
     """
     for text in (block, _LOOSE_VALUE_RE.sub(lambda m: f"{m[1]}: {json.dumps(m[2], ensure_ascii=False)}", block)):
         try:
-            data = yaml.safe_load(text)
-        except yaml.YAMLError:
+            data = yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506 - it only makes text, lists and dicts
+        except (yaml.YAMLError, RecursionError):
             continue
         if isinstance(data, dict):
             return data
     return {}
+
+
+def _other_facts(block: str) -> str:
+    """Return the lines about things the app does not know, such as a license, exactly as they are."""
+    parts = re.split(r"^(?=[^\s#-])", block, flags=re.MULTILINE)
+    known = ("name", "description", "triggers", "metadata")
+    return "".join(f"{part.rstrip()}\n" for part in parts if part.strip() and part.split(":")[0].strip() not in known)
 
 
 def _words(value: Any) -> list[str]:
@@ -126,7 +139,7 @@ def parse_skill(
     body = raw.lstrip("\ufeff")[found.end() :] if found else raw
     extra = facts.get("metadata")
     extra = extra if isinstance(extra, dict) else {}
-    name = str(facts.get("name") or fallback_name).strip().lower().replace(" ", "-")
+    name = _NOT_IN_A_NAME_RE.sub("-", str(facts.get("name") or fallback_name).lower()).strip("-") or "skill"
     like = standard if standard is not None and standard.name == name else SkillDocument(
         name=name, procedure="", raw_markdown="", path=""
     )
@@ -186,10 +199,22 @@ def example_messages() -> dict[str, Examples]:
     return found
 
 
-def _files_in(folder: Path) -> Iterator[Path]:
-    """List skill files: folders with a SKILL.md, and single Markdown files."""
+def _files_in(folder: Path, *, single_files: bool) -> Iterator[Path]:
+    """List skill files: folders with a SKILL.md, and in the app's own folders single Markdown files."""
     yield from sorted(folder.glob("*/SKILL.md"))
-    yield from sorted(folder.glob("*.md"))
+    if single_files:
+        yield from (path for path in sorted(folder.glob("*.md")) if path.stem.lower() != "readme")
+
+
+def _files_to_import(folder: Path) -> list[Path]:
+    """List the files of a skill. Links are left out, because they may lead anywhere."""
+    found: list[Path] = []
+    for parent, folders, names in os.walk(folder):
+        folders[:] = sorted(set(folders) - _NOT_IMPORTED)
+        found += [path for name in sorted(names) if not (path := Path(parent) / name).is_symlink() and path.is_file()]
+        if len(found) > _MAX_IMPORT_FILES:
+            break
+    return found
 
 
 class SkillRegistry:
@@ -212,7 +237,7 @@ class SkillRegistry:
         """Return all skills by name."""
         loaded = {name: skill.model_copy() for name, skill in builtin_skills().items()}
         for folder, source, read_only in cls._places(layout):
-            for path in _files_in(folder) if folder.is_dir() else ():
+            for path in _files_in(folder, single_files=not read_only) if folder.is_dir() else ():
                 try:
                     raw = path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
@@ -254,25 +279,29 @@ class SkillRegistry:
             raise SkillError("The skill has no instructions yet.")
         name = name.strip().lower()
         before = cls.load_all(layout).get(name)
-        found = _FRONTMATTER_RE.match(before.raw_markdown) if before else None
-        facts = _read_frontmatter(found[1]) if found else {}
-        facts.pop("triggers", None)  # they have one place, so that they cannot contradict each other
-        extra = facts.pop("metadata", None)
-        facts |= {"name": name, "description": " ".join(description.split())}
-        facts["metadata"] = (extra if isinstance(extra, dict) else {}) | {
-            "mode": mode,
-            "triggers": ", ".join(t.strip() for t in triggers if t.strip()),
+        found = _FRONTMATTER_RE.match(before.raw_markdown.lstrip("\ufeff")) if before else None
+        extra = _read_frontmatter(found[1]).get("metadata") if found else None
+        facts = {
+            "name": name,
+            "description": " ".join(description.split()),
+            # The words have one place, so that they cannot contradict each other
+            "metadata": (extra if isinstance(extra, dict) else {})
+            | {"mode": mode, "triggers": ", ".join(t.strip() for t in triggers if t.strip())},
         }
         head = yaml.safe_dump(facts, sort_keys=False, allow_unicode=True, width=100)
-        return cls._write(layout, name, f"---\n{head}---\n\n{procedure.strip()}\n", scope)
+        head += _other_facts(found[1].replace("\r\n", "\n")) if found else ""
+        # The file can have another name than the skill. A second file would leave the old one in use
+        kept = before is not None and before.source == scope and not before.read_only
+        text = f"---\n{head}---\n\n{procedure.strip()}\n"
+        return cls._write(layout, name, text, scope, Path(before.path) if before and kept else None)
 
     @classmethod
-    def _write(cls, layout: WorkspaceLayout, name: str, text: str, scope: Scope) -> SkillDocument:
+    def _write(
+        cls, layout: WorkspaceLayout, name: str, text: str, scope: Scope, path: Path | None = None
+    ) -> SkillDocument:
         if not _NAME_RE.fullmatch(name):
             raise SkillError("A name can have small letters, numbers and dashes, up to 64 characters.")
-        folder = cls._own_folder(layout, scope)
-        single = folder / f"{name}.md"
-        path = single if single.is_file() else folder / name / "SKILL.md"
+        path = path or cls._own_folder(layout, scope) / name / "SKILL.md"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
         return parse_skill(
@@ -297,9 +326,14 @@ class SkillRegistry:
     def import_skill(cls, layout: WorkspaceLayout, origin: Path) -> SkillDocument:
         """Copy a skill from a folder or file into the user's own skills."""
         origin = origin.expanduser()
+        if origin.name == "SKILL.md":  # its folder is the skill, and can have more files
+            origin = origin.parent
         main = origin / "SKILL.md" if origin.is_dir() else origin
         if not main.is_file() or main.suffix.lower() != ".md":
             raise SkillError("Choose a folder with a SKILL.md, or a Markdown file.")
+        files = _files_to_import(origin) if origin.is_dir() else [main]
+        if len(files) > _MAX_IMPORT_FILES or sum(f.stat().st_size for f in files) > _MAX_IMPORT_BYTES:
+            raise SkillError("This skill has too many or too large files. Up to 60 files and 2 MB work.")
         try:
             skill = parse_skill(
                 main.read_text(encoding="utf-8"),
@@ -314,14 +348,10 @@ class SkillRegistry:
         old = cls.load_all(layout).get(skill.name)
         if old is not None and old.source != "builtin":
             raise SkillError(f"You already have a skill called {skill.name}.")
-        files = []
-        if origin.is_dir():
-            files = [f for f in sorted(origin.rglob("*")) if f.is_file() and not f.is_symlink() and f != main]
-        if len(files) > _MAX_IMPORT_FILES or sum(f.stat().st_size for f in files) > _MAX_IMPORT_BYTES:
-            raise SkillError("This skill has too many or too large files. Up to 60 files and 2 MB work.")
         saved = cls._write(layout, skill.name, skill.raw_markdown, "global")
         for file in files:
-            copy = Path(saved.path).parent / file.relative_to(origin)
-            copy.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(file, copy)
+            if file != main:
+                copy = Path(saved.path).parent / file.relative_to(origin)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy(file, copy)  # with its permissions, so that a script can still be run
         return saved

@@ -2,6 +2,7 @@
 
 `BY_HAND` holds short messages the way people type them. `BY_MODEL` holds longer ones that a small
 language model wrote, with the right skills added by hand afterwards. Several skills can be right.
+`COVERAGE` goes through everything a developer does with such a tool, one topic after the other.
 """
 
 from __future__ import annotations
@@ -340,4 +341,271 @@ BY_MODEL: list[Case] = [
         ],
         chat=True,
     ),
+    # Labelled before the app had seen them: 58 % were right then
+    *_cases(
+        [
+            ("How do I properly include the database connection file so it's available in every page without repeating the code?", "|safe-edit"),
+            ("My product listing shows \"NULL\" for the price instead of the actual value. What am I doing wrong with the echo statement?", "wrong-result"),
+            ("I keep getting a 500 error when trying to submit the checkout form. The PHP syntax checker says there are no errors though.", "debug-verify"),
+            ("Sorry about the typo in the loop earlier. The code works now, but my coffee addiction might be slowing down my debugging speed.", ""),
+            ("I think I finally fixed the indentation error. Can you verify the syntax? It's late and my eyes are starting to water.", "review-changes"),
+            ("Thanks for explaining the library import issue. I feel much more confident about submitting this assignment by tomorrow morning.", ""),
+            ("hi did u see the collision bug on player jump still glitching when hitting floor", "still-broken|wrong-result"),
+            ("hey need help refactoring the sprite sheet loader its choking on 4k textures", "faster|safe-edit"),
+            ("can u add a simple pause menu button to the main menu screen pls", "interface|build-feature"),
+            ("I tried to make the button red with inline styles but it looks broken. Can you fix the syntax for me?", "interface"),
+            ("I don't understand why useEffect is causing an infinite loop. Every time I run the code, the app just keeps refreshing.", "debug-verify|wrong-result"),
+            ("I wrote a function to calculate the total, but it returns null instead of zero. What am I missing?", "wrong-result"),
+            ("Hey! I added more welcome messages to make new members feel cozy. Can you help me tweak the formatting so it looks nicer?", "interface"),
+            ("I noticed the bot is lagging when everyone types at once. Should we add a queue system or optimize the command handling first?", "faster|plan-task"),
+            ("Let's try adding an image upload feature! How hard would it be to integrate a library that processes Discord attachments on the fly?", "build-feature|use-library"),
+            ("Hey, quick question: can we swap the primary color from blue to teal? I'm staring at this UI for the third time.", "interface"),
+            ("Just realized we need to handle null states on the fetch call or the app will crash on iOS. Can you add a quick check?", "debug-verify|build-feature"),
+            ("Wait, the build failed. Do we have any conflicts in the main branch? I can't wait around for a full log.", "fix-build|merge-conflict"),
+            ("Why does my model always overfit on the training set? I've tried regularization but accuracy still drops on validation.", "|wrong-result|still-broken"),
+            ("Can you explain how to properly split my dataset for time-series forecasting? I keep getting leakage between train and test.", "|script-and-data"),
+            ("My random forest is slow and I can't interpret the features. Should I switch to a simpler model or optimize the tree depth?", "faster|plan-task"),
+            ("Coffee break: Just need to validate that JSON response body before sending it back. Any quick regex pattern you'd recommend for this?", "script-and-data"),
+            ("Tuesday: Why does this unit test keep failing intermittently? I can't figure out why my mock isn't throwing the expected exception.", "works-sometimes|fix-tests"),
+            ("Friday: Wrapping up the sprint. Can you help refactor this massive switch statement into a cleaner strategy pattern?", "safe-edit"),
+            ("no more sensors reading garbage data, checked all the wires again but still nothing", "still-broken|wrong-result"),
+            ("trying to free up ram by removing unused variables, can you suggest a cleaner way", "faster|safe-edit"),
+            ("why is the motor spinning backward, did i mess up the pinout or is the code wrong", "wrong-result"),
+            ("I'm trying to connect the \"revenue\" widget but it keeps showing null. Can you help me check the API response structure again?", "wrong-result"),
+            ("Hey, the chart looks perfect but the date labels are in the wrong order. Should I sort them descending by date or keep the default?", "wrong-result|interface"),
+            ("I think we need to add a filter for active users here. How do I pass the userStatus parameter to the current query?", "build-feature|database"),
+            ("Hey, the compiler is screaming about a missing import. Can we quickly figure out which package handles file descriptors for the new scanner?", "fix-build|debug-verify"),
+            ("I'm stuck on why my test cases are flaky; sometimes the mock returns nil when it shouldn't. Help me spot the logic gap here?", "works-sometimes|fix-tests"),
+            ("Just realized our logging middleware might be buffering too much in memory. Should we switch to an async writer to fix the spike?", "faster"),
+            ("Hey, I need a quick custom CSS snippet to center the hero image on mobile before the client meeting at 3.", "interface"),
+            ("Did you add the SEO schema for the new blog posts yet? The rankings seem stuck and my boss is asking.", "repo-explore|build-feature"),
+            ("Can you deploy the staging build to production now? I have a client demo starting in twenty minutes and the link is broken.", "ship-it"),
+            ("I'm confused about how to define the foreign key between players and matches; could you explain the basic syntax?", "|database"),
+            ("The coding assistant suggested a query I don't understand. Can you break down why we need to group by team_id here?", "repo-explore|"),
+            ("I need help creating a new table for tournament brackets. What fields should I include to store match results efficiently?", "database"),
+            ("Day 4: Still can't get the network policy to work. Is there a simpler way to allow ingress on port 80 without the complex YAML?", "ship-it|still-broken"),
+            ("Day 12: The logs show the container restarts every 30 seconds. Any quick way to check if it's an OOM kill or just a bad config?", "debug-verify|ship-it"),
+            ("Day 21: Need to add a volume mount for the logs but the permission error persists. Do I need to run the container as root to fix this?", "ship-it|debug-verify"),
+            ("hey whats the syntax for passing a reference to a function in cpp", ""),
+            ("so the vector resize allocates new memory blocks and shifts elements right", ""),
+            ("i think the loop condition should be less than n instead of less than or equal", "wrong-result|"),
+            ("Can you help me fix this regex? I keep getting an error when it tries to match the email addresses in the header files.", "script-and-data|debug-verify"),
+            ("I'm trying to inject a script into the document head but the popup keeps appearing twice. Did I make a mistake in the CSS selector?", "wrong-result"),
+            ("The linter is complaining about an unused variable, but I need it to track state. How can I make this work without breaking the extension?", "safe-edit|fix-build"),
+            ("Hey! I'm trying to add a filter by price range but the logic keeps failing. Can we debug this together?", "wrong-result|debug-verify"),
+            ("Okay, the product search is working now. I just realized I need to add sorting by date too.", "build-feature"),
+            ("I deployed the update but the cart isn't persisting. Should we check the session config or the database connection first?", "wrong-result|worked-before"),
+            ("My code keeps crashing on line 42; the variable seems to be None when it shouldn't be. Can you debug this?", "debug-verify"),
+            ("I need to fix the indentation errors in my loop. It's giving me an IndentationError but I can't see where exactly.", "debug-verify"),
+            ("The professor just updated the assignment to include recursion. How do I rewrite this iterative function to use recursion instead?", "safe-edit"),
+            ("Hey, my character just falls through the floor! How do I make the ground solid in my physics code?", "wrong-result"),
+            ("I'm trying to make the player stop smoothly but it's sliding too far. Any tips on friction logic?", "wrong-result|"),
+            ("My inventory system keeps crashing when I pick up two items at once. What could be causing the error?", "debug-verify"),
+            ("I've been struggling with this infinite loop in the rendering logic. Can you help me trace where the state update is getting stuck?", "debug-verify|wrong-result"),
+            ("Could we try refactoring this component to use useEffect instead of manual setState? The performance is killing me during the deployment.", "safe-edit|faster"),
+            ("I'm getting a weird hydration mismatch error on the server. Do you think it's related to the dynamic imports I added yesterday?", "debug-verify|worked-before"),
+            ("hey i need help fixing this slash command error its not registering for users", "debug-verify"),
+            ("can you explain async await better i keep messing up the bot event listeners", ""),
+            ("why does my embed timing out sometimes it works fine but sometimes the message never comes", "works-sometimes"),
+            ("Sorry for the typo, I meant 'submit' not 'submmit'. The build failed because I forgot the semicolon again.", "|fix-build"),
+            ("I need to explain the new UI flow to the client. Can you help me summarize the changes in simple English?", "commit-and-release|repo-explore"),
+            ("My code runs locally but crashes on the server. I'm not sure why the environment variables are not loading correctly.", "debug-verify|ship-it"),
+            ("Hey, can you help me find the right hyperparameters for this random forest? I've tried a few but the validation score is still too low.", "|still-broken"),
+            ("I'm stuck on this data preprocessing step; why is my dataset dropping 30% of rows during normalization? Please check the code.", "wrong-result"),
+            ("Could you explain why my model overfits on the training set but fails completely on the test set? I've reviewed the docs but am still confused.", "|wrong-result"),
+            ("Hey, my GET endpoint is returning 500 errors in dev but works locally. Can you help me spot the NPE in this controller code?", "debug-verify"),
+            ("I need to add a new `@PathVariable` ID param to this route. Should I just append it to the URL or use a query param instead?", "build-feature|"),
+            ("Time is tight. Can you help me refactor this 200-line controller method into a few smaller service calls so the tests pass faster?", "safe-edit"),
+            ("Hi assistant, I'm trying to make an LED blink but my code keeps getting stuck. Can you help me find the syntax error?", "debug-verify"),
+            ("I need to read data from a sensor but keep getting a 'not connected' error. Is there something wrong with my pin definitions?", "debug-verify"),
+            ("The loop runs too fast and the servo jerks. How do I add a small delay to make the movement smoother?", "wrong-result|"),
+            ("That query on the customer churn rate is taking forever to load, can you help optimize the SQL?", "faster|database"),
+            ("Hey, could you pull the latest sales figures for Q3 so I can update the revenue chart?", "database|script-and-data"),
+            ("I'm stuck on a bug in the API integration, the response codes are all 500s, any help?", "debug-verify|use-library"),
+        ]
+    ),
 ]
+# fmt: on
+
+# What a developer does, with messages for it. Typing mistakes are on purpose
+COVERAGE: dict[str, list[Case]] = {
+    topic: _cases(rows)
+    for topic, rows in {
+        # Understand
+        "explore a project": [
+            ("im new here, whats in this repo and how do i find my way around", "repo-explore"),
+            ("give me a quick tour of teh codebase", "repo-explore"),
+        ],
+        "find where something is": [
+            ("were is the tax rate set", "repo-explore"),
+            ("find the place where we send the welcome mail", "repo-explore"),
+        ],
+        "explain code": [
+            ("can you explain what this reducer does", "repo-explore"),
+            ("i dont get this funtion, what is it for", "repo-explore"),
+        ],
+        "trace a value or a request": [
+            ("trace how the order id gets from the form to the invoice", "repo-explore"),
+            ("follow a request from the router down to the db", "repo-explore"),
+        ],
+        # Plan
+        "feature plan": [
+            ("make a plan for user roles before you write any code", "plan-task"),
+            ("how wuold you build an offline mode? just the plan", "plan-task"),
+        ],
+        "design choice": [
+            ("should we use a queue or a cron job for the mails", "plan-task"),
+            ("rest or graphql for our mobile app, what fits better here?", "plan-task"),
+        ],
+        "split a big task": [("the payment rewrite is huge, break it into small steps", "plan-task")],
+        # Build
+        "new feature": [
+            ("add a wishlist to the shop", "build-feature"),
+            ("users shuold be able to export their data", "build-feature"),
+        ],
+        "new project": [
+            ("start a new fastapi project with a login", "new-project"),
+            ("bild me a small habit tracker app from scratch", "new-project"),
+        ],
+        "interface": [
+            ("the navbar looks off on my phone", "interface"),
+            ("make the cards a bit smaler and add a shadow", "interface"),
+        ],
+        "api": [
+            ("add a put route to change a comment", "build-feature"),
+            ("we need an endpoint for the monthly numbers", "build-feature|database"),
+        ],
+        "database and migrations": [
+            ("add a deleted_at column to projects with a migration", "database"),
+            ("show me all customers without an order, as sql", "database"),
+        ],
+        "command-line tool": [
+            ("add a --verbose option to the cli", "build-feature"),
+            ("the tool needs a subcomand that lists all backups", "build-feature"),
+        ],
+        "configuration": [
+            ("read the port from an env variable instead of hardcoding it", "ship-it|safe-edit|build-feature"),
+            ("make the timeout configurable", "build-feature|ship-it"),
+        ],
+        "new library or service": [
+            ("send sms with twilio", "use-library"),
+            ("conect the app to our hubspot account", "use-library"),
+        ],
+        # Change
+        "refactor": [
+            ("this service class is a mess, refactor it", "safe-edit"),
+            ("make this function easier to read", "safe-edit"),
+        ],
+        "rename": [("rename the user model to account everywhere", "safe-edit"), ("change the name of parseX to parse_x", "safe-edit")],
+        "move": [("move the date helpers to utils/dates.ts", "safe-edit"), ("put the routes into ther own files", "safe-edit")],
+        "remove dead code": [("delete all functions nobody uses", "safe-edit"), ("remove unused css and js", "safe-edit")],
+        "upgrade packages": [("upgrade django from 4 to 5", "dependencies"), ("our packages are ancient, update them pls", "dependencies")],
+        "other framework or language": [
+            ("rewrite this express app in go", "migrate-code"),
+            ("convert the class components to hooks", "migrate-code|safe-edit"),
+        ],
+        "lint and type errors": [
+            ("fix all eslint warnings", "safe-edit|fix-build"),
+            ("mypy shows 40 errors, clean them up", "safe-edit|fix-build|debug-verify"),
+        ],
+        # Fix
+        "error with a traceback": [
+            (f"what is this??\n{_TRACEBACK}", "debug-verify"),
+            ("getting ValueError: invalid literal for int() when i import the csv", "debug-verify"),
+        ],
+        "failing test": [
+            ("test_invoice_total fails, make it green", "fix-tests"),
+            ("2 specs are red after my change", "fix-tests"),
+        ],
+        "flaky test": [
+            ("the login test fails every few runs", "works-sometimes|fix-tests"),
+            ("our e2e tests are flakey", "works-sometimes|fix-tests"),
+        ],
+        "wrong result without an error": [
+            ("the sum is off by one cent on some invoices", "wrong-result"),
+            ("filter shows evrything instead of only open tickets", "wrong-result"),
+        ],
+        "crash": [("the app closes as soon as i open the camera", "debug-verify"), ("server crashd again last night, find out why", "debug-verify")],
+        "slow code": [("the dashboard needs 10 seconds to load", "faster"), ("this script is painfuly slow", "faster")],
+        "memory growth": [("the worker eats more and more ram until it gets killed", "faster"), ("we have a memory leak in the image service", "faster")],
+        "race condition": [
+            ("two requests at once create the same order twice", "works-sometimes"),
+            ("i think theres a race between the timer and the save", "works-sometimes"),
+        ],
+        "broken build": [("the build is broken since i added the new package", "fix-build|worked-before"), ("wont compile, missing symbol", "fix-build")],
+        "install trouble": [
+            ("cant get this running on my new laptop, the install fails", "fix-build"),
+            ("pip install dies with a wheel error", "fix-build"),
+        ],
+        "ci failure": [("ci is failing on the lint step, passes locally", "fix-build"), ("the pipline is red, pls check", "fix-build")],
+        "merge conflict": [("git pull gave me conflicts in 3 files", "merge-conflict"), ("solve the mege conflict in app.tsx", "merge-conflict")],
+        "it worked before": [
+            ("login was fine till the last deploy", "worked-before"),
+            ("since i updated node the images are gone", "worked-before"),
+        ],
+        # Check
+        "write tests": [("cover the price calculation with tests", "write-tests"), ("ad some unit tests for the parser", "write-tests")],
+        "review changes": [
+            ("look at my diff, anything i missed?", "review-changes"),
+            ("can you reveiw this before i push", "review-changes"),
+        ],
+        "security review": [("can someone get into other accounts with this?", "security-check"), ("check the app for security holes", "security-check")],
+        # Ship
+        "commit message": [("write a commit msg for this", "commit-and-release"), ("commit and push my changes", "commit-and-release")],
+        "pull request text": [("text for the pr please, short", "commit-and-release")],
+        "changelog and release": [
+            ("add this to the changelog", "commit-and-release"),
+            ("prepare release 1.3 with notes", "commit-and-release"),
+        ],
+        "docs": [("write a readme that explains the setup", "write-docs"), ("the docs are outdated, update them", "write-docs")],
+        "docker": [("dockerize this app", "ship-it"), ("write a docker-compose with postgres", "ship-it")],
+        "ci setup": [("set up a github action that runs the linter", "ship-it"), ("i want the tests to run on every push", "ship-it")],
+        "deploy": [("how do i get this onto my vps", "ship-it"), ("deploy to staging", "ship-it")],
+        # Data
+        "sql": [("top 5 products per month, sql please", "database"), ("why is this join returning duplicates", "database|wrong-result")],
+        "regex": [("regex that matches an iban", "script-and-data"), ("my patern also catches the comma, fix it", "script-and-data")],
+        "scripts": [("small bash script that backs up a folder", "script-and-data"), ("rename all files in here to lowercase", "script-and-data|safe-edit")],
+        "reading logs": [
+            ("look through the log and tell me which ip has the most failed logins", "script-and-data"),
+            ("count how often each error is in server.log", "script-and-data"),
+        ],
+        # Edge cases
+        "one word": [("continue", ""), ("yes", ""), ("why?", "|repo-explore"), ("tests", "write-tests|fix-tests|"), ("help", "")],
+        "still broken": [("still broken", "still-broken"), ("nope, same thing", "still-broken"), ("doesnt work eihter", "still-broken")],
+        "undo": [("undo that", "undo-change"), ("put it back how it was", "undo-change"), ("i dont like it, revert", "undo-change")],
+        "several tasks": [
+            ("fix the header, add a logout button, and write tests for both", "many-tasks"),
+            ("- rename the button\n- change the title\n- update the docs", "many-tasks"),
+        ],
+        "only explain, change nothing": [
+            ("why does the cache get stale? dont change anything", "repo-explore"),
+            ("only tell me whats wrong with the login, no edits", "repo-explore|review-changes"),
+            ("explain the bug to me first, dont touch the code", "repo-explore"),
+        ],
+        "question with code words": [
+            ("what is a docker volume", ""),
+            ("what does refactoring mean", ""),
+            ("whats the difference between unit tests and integration tests", ""),
+            ("is typescript worth learning", ""),
+        ],
+        "pasted log": [
+            ("2026-01-04 10:11:12 INFO start\n2026-01-04 10:11:13 ERROR db timeout\n\nwhy does it stop here", "debug-verify|repo-explore"),
+            ("npm ERR! code ERESOLVE\nnpm ERR! ERESOLVE unable to resolve dependency tree", "fix-build"),
+        ],
+        "mixed language": [
+            ("bhai ye bug fix kar do", "debug-verify|wrong-result"),
+            ("login page ka design thoda better karo", "interface"),
+            ("ye function kya karta hai", "repo-explore"),
+        ],
+        "no tests or no git": [
+            ("there are no tests here, how do i know it works", "write-tests"),
+            ("put this folder under git and make a first commit", "commit-and-release"),
+        ],
+        "very large or generated files": [
+            ("this file has 9000 lines, where is the price logic", "repo-explore"),
+            ("the generated client is huge, find the call for refunds in it", "repo-explore"),
+        ],
+        "read-only mode": [("just look at the config and tell me if the paths are right", "repo-explore|review-changes")],
+        "web search off": [("whats the newest version of vite", "|dependencies"), ("google this error for me", "|debug-verify")],
+    }.items()
+}

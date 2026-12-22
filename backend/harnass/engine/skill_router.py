@@ -10,12 +10,19 @@ from __future__ import annotations
 
 import math
 import re
+import unicodedata
 from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 
-from harnass.engine.skills import Examples, RoutedSkill, SkillDocument, example_messages
+from harnass.engine.skills import (
+    Examples,
+    RoutedSkill,
+    SkillDocument,
+    builtin_skills,
+    example_messages,
+)
 from harnass.models import StepRecord
 
 
@@ -23,10 +30,14 @@ from harnass.models import StepRecord
 NO_SKILL = "-"
 
 _WORD_RE = re.compile(r"[a-z0-9_]+(?:['./+#-][a-z0-9_]+)*[+#]*|https?://|[?]")
+# "docker-compose" and "docker compose" are the same
+_HYPHEN_RE = re.compile(r"(?<=[a-z])-(?=[a-z])")
 _CODE_BLOCK_RE = re.compile(r"```.*?(?:```|$)", re.DOTALL)
 # Pasted output says what went wrong, but its words say nothing about what the user wants
 _OUTPUT_LINE_RE = re.compile(
-    r"^\s*(?:File \".+\", line \d+|at \S+ ?\(|Traceback \(|\d{4}-\d\d-\d\d[T ]\d\d:|\[?(?:INFO|WARN|DEBUG|ERROR)\]?[: ]|>>> |\$ |npm (?:ERR|error)|\^+$)"
+    r"^\s*(?:File \".+\", line \d+|at \S+ ?\(|Traceback \(|\d{4}-\d\d-\d\d[T ]\d\d:|\[?(?:INFO|WARN|DEBUG|ERROR)\]?[: ]|>>> |\$ |npm (?:ERR|error)|\^+$"
+    # A line of a settings file
+    r"|- [\w.-]+:(?:\s|$)|(?<=\s)[\w.-]+: \S)"
 )
 _ERROR_RE = re.compile(
     r"Traceback \(most recent|\b[A-Z]\w*(?:Error|Exception)\b|\bpanicked at\b|\bfatal:|\berror\[E\d+\]|\bSIG[A-Z]{3,4}\b"
@@ -37,7 +48,11 @@ _SETUP_ERROR_RE = re.compile(
     re.IGNORECASE,
 )
 _CLAUSE_RE = re.compile(r"[.,;!?:\n](?:\s|$)|\b(?:and|but|so|because|since|while|then)\b")
-_LIST_ITEM_RE = re.compile(r"^\s*(?:\d+[.)]|[-*])\s+\S|(?<=\s)\d[.)]\s+\S", re.MULTILINE)
+# "- run: npm test" is a line of a settings file and no task
+_LIST_ITEM_RE = re.compile(
+    r"^\s*(?:\d+[.)]|[-*])\s+(?![\w-]+:(?:\s|$))\S|(?<=\s)\d[.)]\s+\S", re.MULTILINE
+)
+_FIRST_ACTION_RE = re.compile(r"[\s\d)*-]*(?:(?:first|finally|afterwards|please|pls|just) )*(\w+)")
 _LEAVE_ALONE_RE = re.compile(
     r"\b(?:(?:do ?n[o']?t|dont|without|never) (?:change|changing|edit|editing|touch|touching|modify|modifying)"
     r"|(?:no|without) (?:changes|edits))\b"
@@ -48,9 +63,11 @@ _LEAVE_ALONE_RE = re.compile(
 # Something in this project, not programming in general
 _HERE_RE = re.compile(r"\b(?:the|this|these|our|my|we|it|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
 _IN_GENERAL_RE = re.compile(
-    r"^(?:what(?:'?s| is| are)|how do|difference|whats) (?:an? |the difference |generators|decorators)?"
-    r"|\bin (?:python|javascript|typescript|java|rust|go|c\+\+|general)\b"
+    r"^(?:what(?:'?s| is| are)|whats|explain) (?:an? |the (?:difference|syntax|meaning|point) )"
+    r"|\bdifference between\b|\bsyntax (?:for|of)\b|\bin general\b|^what does (?:\w+ ){1,3}mean\b"
+    r"|\bin (?:python|javascript|typescript|java|rust|go|c\+\+|kotlin|swift|php)\b"
 )
+_THIS_PROJECT_RE = re.compile(r"\b(?:this|these|those|our|my|we|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
 _ASKING_RE = re.compile(r"^(?:what|whats|why|how|where|who|which|when|is|are|does|do|did|was|should|whose)\b")
 _POLITE_RE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|so|now|and|also|pls|plz|please|then|next|just|again|bro|bhai)[, ]+)*"
@@ -70,13 +87,23 @@ _SMALL_TALK_RE = re.compile(
 # Too short for the general search for typos, but common
 _SMALL_TYPOS = {"teh": "the", "hte": "the", "adn": "and", "nad": "and", "taht": "that", "thsi": "this", "fo": "of"}
 _SMALL_TYPOS_RE = re.compile(r"\b(?:" + "|".join(_SMALL_TYPOS) + r")\b")
+# Lists of tasks are shorter than this. Longer ones are pasted data
+_MAX_LIST = 6_000
 # Scores only mean something compared with each other. A typical good match gets 2 to 6
-_SETUP_ERROR, _ERROR, _SEVERAL_TASKS, _ONLY_LOOK = 8.0, 5.0, 16.0, 1.5
+_SETUP_ERROR, _ERROR, _SEVERAL_TASKS, _ONE_TASK, _ONLY_LOOK = 8.0, 5.0, 16.0, 1.5, 1.5
 _GENERAL_QUESTION, _QUESTION, _NOT_HERE = 2.0, 0.5, 0.5
-# Long messages have much background: only so many words count in full, the others not at all
-_STRONGEST = 6
+# Long messages have much background: only so many words count, the others not at all
+_STRONGEST = 8
 # How much words count that hardly ever appear with a skill
 _AGAINST = 0.3
+# How much a word counts that is not one of the typical words of any skill, such as "just" or "need"
+_ORDINARY = 0.5
+# Skills of one group share this part of what a word says: "stuck" speaks for everything that fixes
+_SHARED = 0.3
+# A lower score than this is chance, and no skill is better than a random one
+_ENOUGH = -0.5
+# The request is at the start or at the end of a long message, the rest is mostly pasted
+_FIRST_WORDS, _LAST_WORDS = 70, 40
 # A message that is one of the examples always gets that skill
 _KNOWN_MESSAGE = 30.0
 # The words the user chose for a skill win over the examples
@@ -124,6 +151,10 @@ class Match:
 # ---------------------------------------------------------------- words
 
 
+def _split(text: str) -> list[str]:
+    return _WORD_RE.findall(_HYPHEN_RE.sub(" ", text.lower()))
+
+
 def _stem(word: str) -> str:
     """Cut endings, so that `tests`, `testing` and `tested` count as the same word."""
     word = word.replace("'", "")
@@ -156,14 +187,35 @@ def _slips(a: str, b: str, limit: int) -> int:
     return min(row[-1], limit + 1)
 
 
+# The rows of a keyboard, eleven keys each
+_KEYS = "qwertyuiop asdfghjkl  zxcvbnm"
+
+
+def _is_slip(typed: str, meant: str) -> bool:
+    """Tell whether a finger slipped once: letters swapped, left out or doubled, or the key next to it."""
+    start = next((i for i, (a, b) in enumerate(zip(typed, meant, strict=False)) if a != b), min(len(typed), len(meant)))
+    a, b = typed[start:], meant[start:]
+    if len(a) != len(b):
+        return a == b[1:] or (a[1:] == b and typed[start - 1 : start] == a[:1])
+    if a[1:] != b[1:]:
+        return a[1::-1] == b[:2] and a[2:] == b[2:]
+    row, key = divmod(_KEYS.find(a[:1]), 11)
+    other_row, other_key = divmod(_KEYS.find(b[:1]), 11)
+    return (abs(row - other_row) <= 1 and abs(key - other_key) <= 1) or {*a[:1], *b[:1]} <= set("aeiou")
+
+
 def _nearest(word: str, known: Iterable[str]) -> str | None:
     """Return the known word that was probably meant. `known` starts with the most frequent ones."""
     if len(word) < 4 or not word.isalpha():
         return None
-    limit = 1 if len(word) < 8 else 2
-    best, found = limit + 1, None
+    best, found = 3, None
     for other in known:
-        if len(other) >= 4 and other[0] in word[:2] and (slips := _slips(word, other, limit)) < best:
+        if len(other) < 4 or other[0] not in word[:2] or abs(len(other) - len(word)) > 2:
+            continue
+        if _is_slip(word, other):
+            return other
+        # In short words, two slips would make almost anything out of anything
+        if len(word) >= 8 and (slips := _slips(word, other, 2)) < best:
             best, found = slips, other
     return found
 
@@ -175,29 +227,73 @@ def _pairs(stems: Sequence[str]) -> list[str]:
 class _Examples:
     """Counts in how many example messages of each skill a word or a pair of words appears."""
 
-    def __init__(self, given: dict[str, Examples]) -> None:
+    def __init__(self, given: dict[str, Examples], groups: dict[str, str]) -> None:
         texts = [(name, text) for name, found in given.items() for text in found.messages]
+        typical = [(name, word) for name, found in given.items() for word in found.words]
         # Three times, because typical words say more than words that just happen to be in a message
-        texts += [(name, word) for name, found in given.items() for word in found.words] * 3
+        texts += typical * 3
         self.rows = [(name, frozenset(self._parts(text))) for name, text in texts]
         self.whole = {tuple(self._stems(text)): name for name, text in reversed(texts)}
+        self.typical = frozenset(
+            part for _, text in typical for part in self._parts(text) if part[0] != "^" and part[-1] != "$"
+        )
         self.sizes = Counter(name for name, _ in self.rows)
         self.seen: Counter[str] = Counter()
         self.by_skill: dict[str, Counter[str]] = defaultdict(Counter)
-        words = Counter(w for _, text in texts for w in _WORD_RE.findall(text.lower()))
         for name, parts in self.rows:
             self.seen.update(parts)
             self.by_skill[name].update(parts)
+        self.group = {name: groups.get(name, name) for name in self.sizes}
+        self.group_sizes: Counter[str] = Counter()
+        self.by_group: dict[str, Counter[str]] = defaultdict(Counter)
+        for name, size in self.sizes.items():
+            self.group_sizes[self.group[name]] += size
+            self.by_group[self.group[name]].update(self.by_skill[name])
+        words = Counter(w for _, text in texts for w in _split(text))
         self.words = [w for w, _ in words.most_common()]
         self.known = frozenset(self.words) | {_stem(w) for w in self.words}
+        self._weighed: dict[str, dict[str, float]] = {}
+        self._corrected: dict[str, str] = {}
 
     @staticmethod
     def _stems(text: str) -> list[str]:
-        return [_stem(w) for w in _WORD_RE.findall(text.lower()) if w not in _FILLERS]
+        return [_stem(w) for w in _split(text) if w not in _FILLERS]
 
     def _parts(self, text: str) -> list[str]:
         stems = self._stems(text)
         return stems + _pairs(stems)
+
+    def correct(self, word: str) -> str:
+        """Put a typo right, if the word looks like one."""
+        if word not in self._corrected:
+            if len(self._corrected) > 5_000:  # the app runs for days
+                self._corrected.clear()
+            self._corrected[word] = _nearest(word, self.words) or word
+        return self._corrected[word]
+
+    def _weigh(self, part: str, skip_name: str | None, skipped: bool) -> dict[str, float]:
+        """Return how much a word speaks for each skill, or against it."""
+        seen = self.seen[part] - skipped
+        if seen <= 0:
+            return {}
+        usual = seen / (len(self.rows) + 1)
+
+        def often(counts: Counter[str], size: int, left_out: bool) -> float:
+            return (counts[part] - (left_out and skipped) + usual) / (size - left_out + 1) / usual
+
+        skills = {n: often(self.by_skill[n], size, n == skip_name) for n, size in self.sizes.items()}
+        skip_group = self.group[skip_name] if skip_name else None
+        groups = {g: often(self.by_group[g], size, g == skip_group) for g, size in self.group_sizes.items()}
+        # A word that appears with every skill says little. One that appears with a single skill says much
+        total = sum(skills.values())
+        spread = -sum(v / total * math.log(v / total) for v in skills.values()) / math.log(len(skills))
+        weight = math.sqrt(max(0.0, 1 - spread))
+        # A word from a single example may be chance, and pairs repeat what the words said
+        weight *= seen / (seen + 1) * (0.6 if " " in part else 1.0) * (1.0 if part in self.typical else _ORDINARY)
+        return {
+            n: weight * ((1 - _SHARED) * math.log(v) + _SHARED * math.log(groups[self.group[n]]))
+            for n, v in skills.items()
+        }
 
     def scores(
         self, stems: Sequence[str], leave_out: int | None = None
@@ -207,32 +303,30 @@ class _Examples:
         `leave_out` ignores the example message with this number, to test the method with messages
         it does not know.
         """
-        skip_name, skip_parts = self.rows[leave_out] if leave_out is not None else (None, frozenset())
-        total = len(self.rows) + 1
         parts = dict.fromkeys([*stems, *_pairs(stems)])
-        known = {p: n for p in parts if (n := self.seen[p] - (p in skip_parts)) > 0}
+        weights: dict[str, dict[str, float]] = {}
+        for part in parts:
+            if leave_out is not None:
+                name, skipped = self.rows[leave_out]
+                weights[part] = self._weigh(part, name, part in skipped)
+            elif part in self.seen:
+                if part not in self._weighed:
+                    self._weighed[part] = self._weigh(part, None, False)
+                weights[part] = self._weighed[part]
+        size = math.sqrt(min(max(1, len(parts)), 12))
         result = {}
-        for name, count in self.sizes.items():
-            left_out = name == skip_name
-            messages = count - left_out
-            added = {}
-            for part, n in known.items():
-                base = n / total
-                here = self.by_skill[name][part] - (left_out and part in skip_parts)
-                # A word from a single example may be chance, and pairs repeat what the words said
-                weight = n / (n + 1) * (0.6 if " " in part else 1.0)
-                added[part] = weight * math.log((here + base) / (messages + 1) / base)
-            strongest = sorted((v for v in added.values() if v > 0), reverse=True)[:_STRONGEST]
-            against = sum(v for v in added.values() if v < 0)
-            size = math.sqrt(min(max(1, len(parts)), 2 * _STRONGEST))
-            result[name] = ((sum(strongest) + _AGAINST * against) / size, added)
+        for name in self.sizes:
+            added = {part: found[name] for part, found in weights.items() if found}
+            ordered = sorted(added.values())
+            against = sum(v for v in ordered if v < 0)
+            result[name] = ((sum(v for v in ordered[-_STRONGEST:] if v > 0) + _AGAINST * against) / size, added)
         return result
 
 
 @lru_cache(maxsize=1)
 def examples() -> _Examples:
     """Return the counted example messages of the built-in skills."""
-    return _Examples(example_messages())
+    return _Examples(example_messages(), {name: s.group for name, s in builtin_skills().items()})
 
 
 # ---------------------------------------------------------------- the message
@@ -247,43 +341,61 @@ class _Message:
     setup_failed: bool
     leave_alone: bool
     asks: bool
+    in_general: bool
     about_project: bool
     tasks: int
     empty: bool
 
 
-def _count_tasks(text: str) -> int:
+def _count_tasks(text: str, asks: bool) -> int:
     """Count separate requests: list items, or sentences and clauses that start with an action."""
-    items = len(_LIST_ITEM_RE.findall(text))
-    clauses = re.split(r"[\n.;,:]|\b(?:and then|then|and also|also|and|afterwards|first|finally)\b", text.lower())
-    actions = sum(bool((w := c.split()) and w[0] in _ACTIONS) for c in clauses)
-    return max(items, actions)
+    # "What does this do?" with a list below asks about the list
+    items = 0 if asks else len(_LIST_ITEM_RE.findall(text))
+    clauses = re.split(r"[\n.;,:]|\b(?:and then|then|and also|also|and)\b", text.lower())
+    starts = (_FIRST_ACTION_RE.match(clause) for clause in clauses)
+    return max(items, sum(bool(m) and m[1] in _ACTIONS for m in starts))
 
 
-def _read(text: str, known: frozenset[str], by_frequency: Sequence[str]) -> _Message:
+def _read(text: str, own: Sequence[str]) -> _Message:
+    """Take a message apart. `own` are words the user chose, which are no typing mistakes."""
     prose = _CODE_BLOCK_RE.sub(" ", text)
     lines = [line for line in prose.splitlines() if not _OUTPUT_LINE_RE.match(line)]
-    plain = " ".join(lines).lower().replace("’", "'")
+    typed = " ".join(lines).split()
+    if len(typed) > _FIRST_WORDS + _LAST_WORDS:
+        typed = [*typed[:_FIRST_WORDS], ".", *typed[-_LAST_WORDS:]]
+    # Without accents, because the words are compared letter by letter
+    plain = unicodedata.normalize("NFKD", " ".join(typed).lower().replace("’", "'"))
+    plain = "".join(c for c in plain if not unicodedata.combining(c))
     plain = _SMALL_TYPOS_RE.sub(lambda m: _SMALL_TYPOS[m[0]], plain)
-    words = [w for w in _WORD_RE.findall(plain) if w not in _FILLERS]
-    if len(words) > 110:  # the request is at the start or at the end of a long paste
-        words = words[:70] + words[-40:]
-    words = [w if w in known or _stem(w) in known else (_nearest(w, by_frequency) or w) for w in words]
-    clauses = [[w for w in _WORD_RE.findall(c) if w not in _FILLERS] for c in _CLAUSE_RE.split(plain)]
-    clauses = [c for c in clauses if len(c) > 2]
+    learned = examples()
+
+    def corrected(part: str) -> list[str]:
+        found = []
+        for word in _split(part):
+            if word not in _FILLERS:
+                known = word in learned.known or word in own or _stem(word) in learned.known
+                found.append(word if known else (_nearest(word, own) or learned.correct(word)))
+        return found
+
+    words = corrected(plain)
+    clauses = [c for part in _CLAUSE_RE.split(plain) if len(c := corrected(part)) > 2]
     request = _POLITE_RE.sub("", plain.strip(), count=1)
     first = request.split()[0] if request.split() else ""
     asks = bool(_ASKING_RE.match(request)) or (plain.strip().endswith("?") and first not in _ACTIONS)
+    in_general = bool(_IN_GENERAL_RE.search(plain)) and not _THIS_PROJECT_RE.search(plain)
+    failed, setup_failed = bool(_ERROR_RE.search(text)), bool(_SETUP_ERROR_RE.search(text))
     return _Message(
         words=words,
         clauses=clauses,
-        failed=bool(_ERROR_RE.search(text)),
-        setup_failed=bool(_SETUP_ERROR_RE.search(text)),
+        failed=failed,
+        setup_failed=setup_failed,
         leave_alone=bool(_LEAVE_ALONE_RE.search(plain)),
         asks=asks,
-        about_project=bool(_HERE_RE.search(plain)) and not _IN_GENERAL_RE.search(plain),
-        tasks=_count_tasks("\n".join(lines)),
-        empty=not plain.strip() or bool(_SMALL_TALK_RE.match(plain.strip())),
+        in_general=in_general,
+        about_project=bool(_HERE_RE.search(plain)) and not in_general,
+        tasks=_count_tasks("\n".join(lines)[:_MAX_LIST], asks),
+        # Somebody who pastes nothing but an error wants it fixed
+        empty=not (plain.strip() or failed or setup_failed) or bool(_SMALL_TALK_RE.match(plain.strip())),
     )
 
 
@@ -291,7 +403,7 @@ def _read(text: str, known: frozenset[str], by_frequency: Sequence[str]) -> _Mes
 
 
 def _phrase(text: str) -> list[tuple[str, str]]:
-    words = [(w, _stem(w)) for w in _WORD_RE.findall(text.lower())]
+    words = [(w, _stem(w)) for w in _split(text)]
     # "fix the login" also fits "fix login"
     return [w for w in words if w[0] not in _GLUE] or words
 
@@ -312,17 +424,23 @@ def _contains(phrase: Sequence[tuple[str, str]], stems: Sequence[str]) -> bool:
 
 
 def _match_own_words(skill: SkillDocument, stems: Sequence[str]) -> Match:
-    """Compare a message with the words, the name and the description of one of the user's skills."""
+    """Compare a message with the words, the name and the description of one of the user's skills.
+
+    An own version of a built-in skill is found with the same examples as before. So only the words
+    count that the user added, or a skill called `database` would be used for every database.
+    """
     match = Match(skill, 0.0)
     for raw in skill.triggers:
         phrase = _phrase(raw.rstrip("!"))
         if _contains(phrase, stems):
             match.score += 1.0 + 0.5 * raw.endswith("!") + 0.5 * (len(phrase) - 1)
             match.reasons.append(raw.rstrip("!").strip())
-    if (name := _phrase(skill.name.replace("-", " ").replace("_", " "))) and _contains(name, stems):
+    replaces_one = skill.name in examples().sizes
+    name = _phrase(skill.name.replace("-", " ").replace("_", " "))
+    if not replaces_one and _contains(name, stems):
         match.score += 1.0
         match.reasons.append(skill.name)
-    if not skill.triggers:
+    if not replaces_one and not skill.triggers:
         about = {s: w for w, s in _phrase(skill.description) if len(w) > 3 and examples().seen[s] < 25}
         shared = [w for s, w in about.items() if s in stems]
         if len(shared) >= 2:
@@ -346,9 +464,9 @@ def rank_skills(
         for s in skills
         if s.source != "builtin"
         for part in (*s.triggers, s.name, s.description)
-        for w in _WORD_RE.findall(part.lower())
+        for w in _split(part)
     ]
-    message = _read(text, learned.known.union(own), [*own, *learned.words])
+    message = _read(text, own)
     if message.empty:
         return []
     stems = [_stem(w) for w in message.words]
@@ -359,15 +477,21 @@ def rank_skills(
             name: (score + max(part[name][0] - part[NO_SKILL][0] for part in parts), added)
             for name, (score, added) in scores.items()
         }
-    if leave_out is None and (name := learned.whole.get(tuple(stems))):
+    if leave_out is None and stems and (name := learned.whole.get(tuple(stems))):
         scores[name] = (scores[name][0] + _KNOWN_MESSAGE, scores[name][1])
     typed = {_stem(w): w for w in reversed(message.words) if w not in _GLUE}
 
     matches = []
-    # What a skill has to beat: small talk, and requests for a skill that does not work here
-    none = scores[NO_SKILL][0]
+    # What a skill has to beat: small talk, and requests for a skill that is off or does not work here
+    none = max(scores[NO_SKILL][0], _ENOUGH)
     for skill in skills:
-        match = Match(skill, 0.0) if skill.source == "builtin" else _match_own_words(skill, stems)
+        usable = (
+            skill.enabled
+            and skill.mode in ("any", "chat" if now.chat_only else "code")
+            and (skill.name != "web-research" or now.web_enabled)
+            and (skill.name != "chat-recall" or now.has_archives)
+        )
+        match = _match_own_words(skill, stems) if usable and skill.source != "builtin" else Match(skill, 0.0)
         if not match.score:
             if skill.name not in scores:
                 continue
@@ -375,14 +499,9 @@ def rank_skills(
             helped = sorted((p for p, v in added.items() if v > 0 and p in typed), key=lambda p: -added[p])
             match = Match(skill, score, [typed[p] for p in helped[:3]])
         _add_signals(match, message)
-        fits_here = (
-            skill.mode in ("any", "chat" if now.chat_only else "code")
-            and (skill.name != "web-research" or now.web_enabled)
-            and (skill.name != "chat-recall" or now.has_archives)
-        )
-        if skill.enabled and not fits_here:
+        if not usable:
             none = max(none, match.score - _NOT_HERE)
-        elif skill.enabled and match.reasons:  # words like "what is this" alone say nothing
+        elif match.reasons:  # words like "what is this" alone say nothing
             matches.append(match)
     return sorted((m for m in matches if m.score > none), key=lambda m: -m.score)
 
@@ -399,6 +518,8 @@ def _add_signals(match: Match, message: _Message) -> None:
     elif name == "many-tasks" and message.tasks >= 3:
         match.score += _SEVERAL_TASKS
         match.reasons.insert(0, f"{message.tasks} tasks")
+    elif name == "many-tasks" and message.tasks < 2:
+        match.score -= _ONE_TASK
     if message.leave_alone:
         if match.skill.changes:
             match.score -= _NEVER
@@ -411,7 +532,7 @@ def _add_signals(match: Match, message: _Message) -> None:
         elif name == "repo-explore":
             match.score -= _GENERAL_QUESTION
         elif match.skill.changes:
-            match.score -= _QUESTION
+            match.score -= _GENERAL_QUESTION if message.in_general else _QUESTION
 
 
 def choose_skill(
@@ -419,16 +540,18 @@ def choose_skill(
 ) -> RoutedSkill | None:
     """Return the one skill to send along with a message, if any fits."""
 
-    def use(name: str, reason: str) -> RoutedSkill | None:
+    def use(name: str, reason: str, *, by_hand: bool = False) -> RoutedSkill | None:
         skill = skills.get(name.strip().lower())
-        return RoutedSkill(skill=skill, reason=reason) if skill else None
+        return RoutedSkill(skill=skill, reason=reason) if skill and (skill.enabled or by_hand) else None
 
-    if wanted:  # "none" is how the interface says that the user took the skill away
-        return use(wanted, "You chose it")
+    if wanted == "none":  # how the interface says that the user took the skill away
+        return None
+    if wanted:
+        return use(wanted, "You chose it", by_hand=True)
     if now.plan_mode:
-        return use("plan-task", "You asked for a plan")
-    if now.model_switched and not now.chat_only:
-        return use("model-handoff", "The model was changed")
+        return use("plan-task", "You asked for a plan", by_hand=True)
+    if now.model_switched and not now.chat_only and (handoff := use("model-handoff", "The model was changed")):
+        return handoff
     best = next(iter(rank_skills(text, skills.values(), now)), None)
     if best is not None:
         return RoutedSkill(skill=best.skill, reason=f"Fits: {', '.join(best.reasons[:3])}")

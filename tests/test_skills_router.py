@@ -7,11 +7,11 @@ from pathlib import Path
 import httpx
 import pytest
 
-from evals.skill_messages import BY_HAND
+from evals.skill_messages import BY_HAND, COVERAGE
 from evals.tuning import benchmark_skill_router
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.engine.skill_router import Situation, choose_skill, rank_skills
+from harnass.engine.skill_router import Situation, _read, choose_skill, rank_skills
 from harnass.engine.skills import (
     RoutedSkill,
     SkillError,
@@ -80,9 +80,16 @@ def test_most_messages_get_the_right_skill() -> None:
     report = benchmark_skill_router()
     wrong = [f"{m.message[:60]!r}: {m.chosen or 'none'}, not {m.right}" for m in report.mismatches]
     assert report.accuracy >= 0.95, wrong
-    assert report.accuracy_by_model >= 0.75, wrong
-    assert report.accuracy_left_out >= 0.7
+    assert report.accuracy_by_model >= 0.8, wrong
+    assert report.accuracy_coverage >= 0.95, wrong
+    assert report.accuracy_left_out >= 0.75
     assert report.avg_routed_skill_tokens <= 100
+
+
+@pytest.mark.parametrize("topic", COVERAGE)
+def test_everything_a_developer_does_is_covered(topic: str) -> None:
+    got = {case.text: _chosen(case.text) for case in COVERAGE[topic]}
+    assert any(got[case.text] in case.right for case in COVERAGE[topic]), got
 
 
 def test_every_example_gets_its_own_skill() -> None:
@@ -127,7 +134,17 @@ def test_small_talk_and_general_questions_cost_nothing(case) -> None:
         ),
         ("what does utils/retry.py do", {}, "repo-explore"),
         ("add login, fix the header and write tests", {}, "many-tasks"),
-        ("bana do yaar ek chhota sa", {}, ""),  # a language it does not know
+        ("tee minulle jokin pieni sellainen", {}, ""),  # a language it does not know
+        ("bhai ye code samjhao", {}, "repo-explore"),  # one it knows a little of
+        # Nothing but pasted output, which says enough
+        ("npm ERR! code ERESOLVE\nnpm ERR! unable to resolve dependency tree", {}, "fix-build"),
+        # Lists that are no tasks, and a "first" that is no first step
+        ("what does this do?\n- name: Checkout\n- run: npm ci\n- run: npm test", {}, "repo-explore"),
+        ("put this folder under git and make a first commit", {}, "commit-and-release"),
+        # One vague word is no reason for a skill that changes files
+        ("help", {}, ""),
+        ("Quick followup check", {}, "review-changes|"),
+        ("what is a docker volume", {}, ""),
         ("what port did we pick earlier?", {}, ""),
         ("what port did we pick earlier?", {"has_archives": True}, "chat-recall"),
         ("go on with the parser", {"model_switched": True}, "model-handoff"),
@@ -135,7 +152,8 @@ def test_small_talk_and_general_questions_cost_nothing(case) -> None:
         ("the second option", {"recent_error": True}, "debug-verify"),
         ("thanks!", {"recent_error": True}, ""),
         # Skills for coding stay out of Chat, and the other way round
-        ("fix the error in my essay", {"chat_only": True}, ""),
+        ("fix the error in my essay", {"chat_only": True}, "rewrite"),
+        ("fix the crash in auth.py", {"chat_only": True}, ""),
         ("summarize this", {}, ""),
         ("summarize this", {"chat_only": True}, "summarize"),
     ],
@@ -148,9 +166,33 @@ def test_the_user_has_the_last_word() -> None:
     skills = builtin_skills()
     assert choose_skill("hi", skills, Situation(), "faster").skill.name == "faster"
     assert choose_skill("fix this error", skills, Situation(), "none") is None
-    off = {n: s.model_copy(update={"enabled": n != "debug-verify"}) for n, s in skills.items()}
-    routed = choose_skill("there is an error", off, Situation())
-    assert routed is None or routed.skill.name != "debug-verify"
+
+
+@pytest.mark.parametrize(
+    ("off", "text", "now"),
+    [
+        # Not even the second best, which would be a wrong one
+        ("debug-verify", "there is an error", {}),
+        ("write-tests", "write tests for the cart", {}),
+        ("merge-conflict", "resolve the merge conflicts", {}),
+        ("faster", "speed up the import script", {}),
+        # Skills that are not chosen by the message
+        ("debug-verify", "the second option", {"recent_error": True}),
+        ("model-handoff", "ok go on", {"model_switched": True}),
+    ],
+)
+def test_a_skill_that_is_switched_off_is_not_used(
+    layout: WorkspaceLayout, off: str, text: str, now: dict[str, bool]
+) -> None:
+    assert choose_skill(text, SkillRegistry.load_all(layout), Situation(**now)).skill.name == off
+    assert choose_skill(text, SkillRegistry.load_all(layout, [off]), Situation(**now)) is None
+
+
+def test_long_pasted_text_is_not_read_word_by_word() -> None:
+    """The app reads the message while it is typed, so this has to be quick."""
+    message = _read("fix this please " + "Lorem ipsum, dolor; sit amet. " * 8_000 + " it crashes at the end", [])
+    assert message.words[:2] == ["fix", "this"] and message.words[-1] == "end"
+    assert len(message.words) <= 111 and sum(map(len, message.clauses)) <= 111
 
 
 # ---------------------------------------------------------------- the user's own skills
@@ -196,6 +238,54 @@ def test_the_users_own_skills_come_first(layout: WorkspaceLayout) -> None:
     assert ranked[:2] == ["routes", "build-feature"]
 
 
+def test_an_own_version_is_found_for_the_same_messages(layout: WorkspaceLayout) -> None:
+    text = "how does data get from the form into the database"
+    before = choose_skill(text, SkillRegistry.load_all(layout), Situation()).skill.name
+    SkillRegistry.save_skill(layout, "database", "Ask the admin.", description="Change a table or a query")
+    skills = SkillRegistry.load_all(layout)
+    assert choose_skill(text, skills, Situation()).skill.name == before != "database"
+    routed = choose_skill("add a column for the phone number to users", skills, Situation())
+    assert routed.skill.procedure == "Ask the admin."
+
+
+def test_an_own_skill_for_chat_does_not_disturb_code(layout: WorkspaceLayout) -> None:
+    _write(layout.skills_dir / "letters.md", "---\ntriggers: report\nmetadata:\n  mode: chat\n---\nBe kind.")
+    skills = SkillRegistry.load_all(layout)
+    text = "the report page crashes when i open it"
+    assert choose_skill(text, skills, Situation()).skill.name == "debug-verify"
+    assert choose_skill(text, skills, Situation(chat_only=True)).skill.name == "letters"
+
+
+@pytest.mark.parametrize(
+    "header", ["triggers: 404", "triggers: yes", "metadata:\n  triggers: 5", "updated: 2024-13-45", "a: " + "[" * 3_000]
+)
+def test_one_odd_file_does_not_stop_the_others(layout: WorkspaceLayout, header: str) -> None:
+    _write(layout.skills_dir / "odd.md", f"---\n{header}\n---\nStill here.")
+    skills = SkillRegistry.load_all(layout)
+    assert skills["odd"].procedure == "Still here." and len(skills) > 35
+    if header.startswith("triggers"):
+        assert choose_skill(f"what about {header.split()[1]} then", skills, Situation()).skill.name == "odd"
+
+
+def test_a_readme_between_the_skills_is_no_skill(layout: WorkspaceLayout) -> None:
+    for folder in (layout.skills_dir, layout.workspace_root / ".claude" / "skills"):
+        _write(folder / "README.md", "How to add a skill.")
+    _write(layout.workspace_root / ".claude" / "skills" / "notes.md", "No skill of the open format.")
+    skills = SkillRegistry.load_all(layout)
+    assert "readme" not in skills and "notes" not in skills
+    assert choose_skill("write a readme", skills, Situation()).skill.name == "write-docs"
+
+
+def test_a_skill_with_an_odd_name_can_be_used_and_deleted(layout: WorkspaceLayout) -> None:
+    _write(layout.skills_dir / "x.md", "---\nname: Our API / v2!\n---\nPlural names.")
+    _write(layout.skills_dir / "none.md", "A trap.")
+    skills = SkillRegistry.load_all(layout)
+    assert skills["our-api-v2"].procedure == "Plural names."
+    assert choose_skill("fix this error", skills, Situation(), "none") is None  # "none" means no skill
+    SkillRegistry.delete_skill(layout, "our-api-v2")
+    assert [p.name for p in layout.skills_dir.iterdir()] == ["none.md"]
+
+
 def test_long_skills_are_cut_with_a_pointer_to_the_rest(tmp_path: Path) -> None:
     text = "\n".join(f"{i}. A rule with quite a few words in it." for i in range(200))
     skill = parse_skill(text, fallback_name="long", path=tmp_path / "long.md", source="global")
@@ -226,6 +316,15 @@ def test_save_import_and_delete(layout: WorkspaceLayout, tmp_path: Path) -> None
     assert sorted(p.name for p in folder.rglob("*")) == ["SKILL.md", "colors.md", "more"]
     with pytest.raises(SkillError, match="already have"):
         SkillRegistry.import_skill(layout, tmp_path / "from")
+    # Many skills are git downloads, and people also give the path of the file itself
+    _write(tmp_path / "pdf" / "SKILL.md", "---\nname: pdf\n---\nRun scripts/fill.sh")
+    _write(tmp_path / "pdf" / "scripts" / "fill.sh", "#!/bin/sh\n")
+    (tmp_path / "pdf" / "scripts" / "fill.sh").chmod(0o755)
+    for number in range(80):
+        _write(tmp_path / "pdf" / ".git" / "objects" / str(number), "x")
+    folder = Path(SkillRegistry.import_skill(layout, tmp_path / "pdf" / "SKILL.md").path).parent
+    assert sorted(p.name for p in folder.rglob("*")) == ["SKILL.md", "fill.sh", "scripts"]
+    assert (folder / "scripts" / "fill.sh").stat().st_mode & 0o100  # it can still be run
     for name, text in (("../evil", "x"), ("ok", "   ")):
         with pytest.raises(SkillError):
             SkillRegistry.save_skill(layout, name, text)
@@ -234,12 +333,29 @@ def test_save_import_and_delete(layout: WorkspaceLayout, tmp_path: Path) -> None
 
 
 def test_saving_keeps_facts_the_app_does_not_know(layout: WorkspaceLayout) -> None:
-    text = "---\nname: pdf\nlicense: MIT\ntriggers: old\nmetadata:\n  author: Mia\n---\nOld."
+    text = (
+        "---\nname: pdf\nlicense: MIT\ntriggers: old\nmetadata:\n  author: Mia\nversion: 1.10\n"
+        "allowed-tools:\n  - Read\n  - Bash\n---\nOld."
+    )
     _write(layout.skills_dir / "pdf" / "SKILL.md", text)
     SkillRegistry.save_skill(layout, "pdf", "New.", description="Forms", triggers=["form"], mode="any")
     saved = SkillRegistry.load_all(layout)["pdf"]
     assert (saved.procedure, saved.mode, saved.triggers) == ("New.", "any", ["form"])
     assert "license: MIT" in saved.raw_markdown and "author: Mia" in saved.raw_markdown
+    assert "\nversion: 1.10\nallowed-tools:\n  - Read\n  - Bash\n---" in saved.raw_markdown
+    assert saved.raw_markdown.count("triggers:") == 1
+
+
+def test_a_change_goes_into_the_file_the_skill_is_in(layout: WorkspaceLayout) -> None:
+    _write(layout.skills_dir / "zz-old.md", "---\nname: invoices\n---\nOld.")
+    _write(layout.skills_dir / "v1" / "SKILL.md", "---\nname: taxes\n---\nOld.")
+    for name in ("invoices", "taxes"):
+        SkillRegistry.save_skill(layout, name, "New.")
+        assert SkillRegistry.load_all(layout)[name].procedure == "New."
+    assert sorted(str(p.relative_to(layout.skills_dir)) for p in layout.skills_dir.rglob("*.md")) == [
+        "v1/SKILL.md",
+        "zz-old.md",
+    ]
 
 
 def test_deleting_one_skill_never_touches_another(layout: WorkspaceLayout, tmp_path: Path) -> None:
