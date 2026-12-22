@@ -152,7 +152,7 @@ select.chip option {
   padding: 0 7px;
 }
 .chip.on {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent);
   background: var(--accent-subtle);
 }
@@ -338,7 +338,7 @@ textarea.input-line {
   font-size: 12.5px;
 }
 .menu-check {
-  color: var(--accent);
+  color: var(--accent-text);
   flex: none;
 }
 .menu-text {
@@ -954,7 +954,7 @@ textarea.input-line {
   border-top: 1px solid var(--border-hairline);
 }
 .prose a {
-  color: var(--accent);
+  color: var(--accent-text);
   text-underline-offset: 3px;
 }
 .prose :not(pre) > code {
@@ -1445,7 +1445,7 @@ textarea.input-line {
   font-size: 13px;
 }
 button.list-row:hover {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .list-row-text {
   flex: 1;
@@ -1677,7 +1677,7 @@ pre.text-box {
   align-items: center;
   gap: 6px;
   align-self: flex-start;
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 13.5px;
 }
 .text-link:hover {
