@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import hashlib
 import json
@@ -10,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harnass.models import ChatMessage, StepRecord, ToolCall
+from harnass.models import Attachment, ChatMessage, StepRecord, ToolCall
 
 
 _IGNORED_SCAN_DIRS = frozenset(
@@ -271,6 +272,53 @@ def estimate_tokens(text: str) -> int:
     return max(1, (len(text) * 10 + 36) // 37)
 
 
+# Text files are cut here so one file cannot fill a small model's whole context
+MAX_ATTACHED_TEXT_CHARS = 24_000
+_IMAGE_TOKENS = 1_000  # typical for the size the interface scales pictures to
+
+
+def _content_with_attachments(
+    text: str, attachments: list[Attachment]
+) -> str | list[dict[str, Any]]:
+    """Add attached files to a user message: text inline, images as OpenAI content parts."""
+    texts = [text]
+    images: list[dict[str, Any]] = []
+    for item in attachments:
+        try:
+            raw = Path(item.path).read_bytes()
+        except OSError:
+            texts.append(f"[File {item.name} is no longer available]")
+            continue
+        if item.kind == "image":
+            url = f"data:{item.mime};base64,{base64.b64encode(raw).decode('ascii')}"
+            images.append({"type": "image_url", "image_url": {"url": url}})
+            continue
+        body = raw.decode("utf-8", errors="replace")
+        if len(body) > MAX_ATTACHED_TEXT_CHARS:
+            cut = len(body) - MAX_ATTACHED_TEXT_CHARS
+            body = f"{body[:MAX_ATTACHED_TEXT_CHARS]}\n[{cut:,} more characters were left out]"
+        texts.append(f"[File: {item.name}]\n{body}")
+    joined = "\n\n".join(t for t in texts if t)
+    return [{"type": "text", "text": joined}, *images] if images else joined
+
+
+def _content_tokens(content: Any) -> int:
+    if isinstance(content, list):
+        return sum(
+            estimate_tokens(part.get("text", "")) if part.get("type") == "text" else _IMAGE_TOKENS
+            for part in content
+        )
+    return estimate_tokens(str(content or ""))
+
+
+def _without_image_data(message: dict[str, Any]) -> dict[str, Any]:
+    """Copy a message for the debug file, without the pictures' data."""
+    if not isinstance(message.get("content"), list):
+        return message
+    parts = [p if p.get("type") == "text" else {"type": p.get("type")} for p in message["content"]]
+    return {**message, "content": parts}
+
+
 def estimate_messages_tokens(
     messages: list[dict[str, Any]], tools: list[dict[str, Any]]
 ) -> int:
@@ -278,7 +326,7 @@ def estimate_messages_tokens(
     total = estimate_tokens(json.dumps(tools, separators=(",", ":"))) if tools else 0
     for msg in messages:
         total += 6  # role + template framing overhead
-        total += estimate_tokens(str(msg.get("content", "")))
+        total += _content_tokens(msg.get("content"))
         if msg.get("reasoning_content"):
             total += estimate_tokens(str(msg["reasoning_content"]))
         if msg.get("tool_calls"):
@@ -352,6 +400,10 @@ class AssembledPrompt:
     full_message_count: int
     estimated_tokens: int
 
+    def tokens_from(self, index: int) -> int:
+        """Estimate the tokens from message `index` on, which a cached prefix does not cover."""
+        return estimate_messages_tokens(self.messages[index:], [])
+
     @staticmethod
     def hash_prefix(
         messages: list[dict[str, Any]], tools: list[dict[str, Any]]
@@ -423,6 +475,7 @@ class PromptAssembler:
         handoff_block: str = "",
         project_rules: str = "",
         project_brief: str = "",
+        chat_instructions: str = "",
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
         include_graph: bool | None = None,
@@ -430,7 +483,9 @@ class PromptAssembler:
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
         """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
-        system_prompt = CHAT_SYSTEM_PROMPT if chat_only else SYSTEM_PROMPT
+        system_prompt = SYSTEM_PROMPT
+        if chat_only:
+            system_prompt = "\n\n".join(filter(None, [CHAT_SYSTEM_PROMPT, chat_instructions.strip()]))
         eff_include_graph = True if include_graph is None else include_graph
         tools = build_tool_schemas(
             web_enabled=web_enabled,
@@ -473,7 +528,7 @@ class PromptAssembler:
 
             payload_msg: dict[str, Any] = {
                 "role": msg.role,
-                "content": content_text,
+                "content": _content_with_attachments(content_text, msg.attachments),
             }
             if preserve_thinking and msg.role == "assistant" and msg.thinking.strip():
                 payload_msg["reasoning_content"] = msg.thinking
@@ -530,7 +585,7 @@ class PromptAssembler:
                             "full_payload_hash": full_hash,
                             "estimated_tokens": est_tokens,
                             "tools": tools,
-                            "messages": outbound,
+                            "messages": [_without_image_data(m) for m in outbound],
                         },
                         separators=(",", ":"),
                         ensure_ascii=False,

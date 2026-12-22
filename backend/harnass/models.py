@@ -68,6 +68,7 @@ class LoadedModelInfo(BaseModel):
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
     default_reasoning_level: str = "off"
     supports_preserve_thinking: bool = True
+    supports_vision: bool | None = None  # None when the engine does not say
 
 
 class PreflightReport(BaseModel):
@@ -104,6 +105,17 @@ class ParsedModelOutput(BaseModel):
     raw_content: str = ""
 
 
+class Attachment(BaseModel):
+    """A file added to a message. The file itself is kept in the chat's own folder."""
+
+    id: str
+    name: str
+    kind: Literal["image", "text"]
+    mime: str
+    size: int
+    path: str
+
+
 class ChatMessage(BaseModel):
     """Single message stored in session history."""
 
@@ -116,6 +128,7 @@ class ChatMessage(BaseModel):
     name: str | None = None
     model_id: str | None = None
     skill_note: str = ""
+    attachments: list[Attachment] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -225,6 +238,7 @@ class StreamEvent(BaseModel):
         "worklog_appended",
         "telemetry",
         "preflight_warning",
+        "prompt_progress",
         "done",
         "aborted",
         "error",

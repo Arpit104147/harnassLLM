@@ -9,7 +9,12 @@ from typing import Any
 
 import httpx
 
-from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
+from harnass.providers.base import (
+    PromptProgress,
+    ProviderError,
+    ProviderRequest,
+    ProviderStreamChunk,
+)
 
 
 def diagnose_provider_error(raw_msg: str) -> str:
@@ -123,6 +128,33 @@ def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
     return payload
 
 
+def _anthropic_parts(content: Any) -> list[dict[str, Any]]:
+    """Translate OpenAI text and image parts into Anthropic content blocks."""
+    if not isinstance(content, list):
+        return [{"type": "text", "text": str(content or "")}]
+    blocks: list[dict[str, Any]] = []
+    for part in content:
+        if part.get("type") != "image_url":
+            blocks.append({"type": "text", "text": part.get("text", "")})
+            continue
+        header, _, data = part["image_url"]["url"].partition(",")
+        mime = header.removeprefix("data:").removesuffix(";base64")
+        source = {"type": "base64", "media_type": mime, "data": data}
+        blocks.append({"type": "image", "source": source})
+    return blocks
+
+
+def _parse_prompt_progress(data: dict[str, Any]) -> PromptProgress | None:
+    """Read llama.cpp's `prompt_progress`, sent while it reads a long prompt."""
+    raw = data.get("prompt_progress")
+    if not isinstance(raw, dict) or not raw.get("total"):
+        return None
+    total, done, cached = raw["total"], raw.get("processed", 0), raw.get("cache", 0)
+    fresh = done - cached
+    seconds = raw.get("time_ms", 0) / 1000 * (total - done) / fresh if fresh > 0 else None
+    return PromptProgress(fraction=min(1.0, done / total), seconds_left=seconds)
+
+
 def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
     """Translate ProviderRequest into an Anthropic `/v1/messages` JSON body."""
     system_parts: list[str] = []
@@ -178,6 +210,10 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
                     }
                 )
             anthropic_messages.append({"role": "assistant", "content": blocks})
+            continue
+
+        if isinstance(msg.get("content"), list):
+            anthropic_messages.append({"role": role, "content": _anthropic_parts(msg["content"])})
             continue
 
         text_content = str(msg.get("content", ""))
@@ -267,6 +303,8 @@ async def stream_openai_chat(
                 sse_err = _extract_sse_error(event_name, data)
                 if sse_err:
                     raise ProviderError(diagnose_provider_error(sse_err))
+                if progress := _parse_prompt_progress(data):
+                    yield ProviderStreamChunk(prompt_progress=progress)
                 usage = data.get("usage") or {}
                 p_tok = usage.get("prompt_tokens")
                 c_tok = usage.get("completion_tokens")

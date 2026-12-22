@@ -55,6 +55,7 @@ USER_SETTINGS = (
     "rollover_mode",
     "rollover_keep_recent_turns",
     "max_output_tokens",
+    "chat_instructions",
     "fs_read_line_cap",
     "scratch_line_cap",
     "recall_line_cap",
@@ -125,11 +126,17 @@ class HarnessConfig(BaseModel):
     max_steps_per_turn: int = 12
     doom_loop_threshold: int = 2
     saved_workspaces: list[str] = Field(default_factory=list)
+    chat_instructions: str = ""  # the user's standing instructions for Chat mode
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     def resolve_workspace(self) -> Path:
         """Return resolved absolute workspace path."""
         return self.workspace_root.expanduser().resolve()
+
+    @property
+    def chats_dir(self) -> Path:
+        """Folder that Chat mode uses in place of a project."""
+        return self.global_config_dir.expanduser().resolve() / "chats"
 
     @property
     def settings_json_path(self) -> Path:

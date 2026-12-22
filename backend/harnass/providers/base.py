@@ -23,6 +23,15 @@ class ProviderStreamChunk:
     completion_tokens: int | None = None
     thinking_tokens: int | None = None
     finish_reason: str | None = None
+    prompt_progress: PromptProgress | None = None
+
+
+@dataclass(frozen=True)
+class PromptProgress:
+    """How far the engine is with reading the prompt."""
+
+    fraction: float
+    seconds_left: float | None = None
 
 
 @dataclass

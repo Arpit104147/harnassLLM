@@ -37,6 +37,7 @@ from harnass.engine.worklog import EnginePreflightCheck
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
     ArchiveChunkRecord,
+    Attachment,
     LoadedModelInfo,
     PreflightReport,
     RolloverOutcome,
@@ -52,6 +53,7 @@ from harnass.permissions.broker import (
     StoredPermissionRule,
 )
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
+from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
@@ -119,6 +121,7 @@ class ChatTurnRequest(BaseModel):
     engine_context_length: int | None = None
     plan_mode: bool = False
     skill: str | None = None
+    attachments: list[str] = Field(default_factory=list, max_length=20)
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
@@ -273,6 +276,7 @@ class RuntimeSettingsResponse(BaseModel):
     auto_index_graph: bool
     terminal_mode: TerminalMode
     saved_workspaces: list[str] = Field(default_factory=list)
+    chat_instructions: str = ""
     settings_path: str
 
 
@@ -298,6 +302,7 @@ class UpdateSettingsRequest(BaseModel):
     auto_index_graph: bool | None = None
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
+    chat_instructions: str | None = Field(default=None, max_length=8_000)
 
 
 class WorkspaceRegisterRequest(BaseModel):
@@ -453,7 +458,9 @@ def create_app(
         stopping_tasks.add(task)
         task.add_done_callback(stopping_tasks.discard)
 
-    async def _start_turn(session_id: str, body: ChatTurnRequest) -> _LiveTurn:
+    async def _start_turn(
+        session_id: str, body: ChatTurnRequest, attachments: list[Attachment]
+    ) -> _LiveTurn:
         """Start answering, first letting a turn that was just stopped finish saving."""
         while (previous := live_turns.get(session_id)) is not None:
             if not previous.cancel.is_set():
@@ -466,7 +473,7 @@ def create_app(
                 live_turns.pop(session_id)
         # No await from the check above to here, so two requests cannot both get through
         turn = _LiveTurn(session_id=session_id)
-        turn.task = asyncio.create_task(_drive_turn(turn, body))
+        turn.task = asyncio.create_task(_drive_turn(turn, body, attachments))
         live_turns[session_id] = turn
         return turn
 
@@ -579,7 +586,8 @@ def create_app(
     async def _all_known_workspaces() -> list[str]:
         session_ws = await store.list_workspaces()
         default_ws = _normalize_workspace_str(cfg.resolve_workspace())
-        return _dedupe_workspaces([default_ws, *cfg.saved_workspaces, *session_ws])
+        known = _dedupe_workspaces([default_ws, *cfg.saved_workspaces, *session_ws])
+        return [ws for ws in known if ws != str(cfg.chats_dir)]
 
     @app.get("/settings", response_model=RuntimeSettingsResponse)
     async def get_settings() -> RuntimeSettingsResponse:
@@ -815,11 +823,10 @@ def create_app(
 
     @app.post("/sessions", response_model=SessionInfo)
     async def create_session(body: CreateSessionRequest) -> SessionInfo:
-        ws_path = (
-            Path(body.workspace_root).expanduser().resolve()
-            if body.workspace_root
-            else cfg.resolve_workspace()
-        )
+        if body.workspace_root:
+            ws_path = Path(body.workspace_root).expanduser().resolve()
+        else:  # a chat needs no project
+            ws_path = cfg.chats_dir if body.chat_only else cfg.resolve_workspace()
         ws_layout = WorkspaceLayout(ws_path, cfg.global_config_dir)
         ws_layout.ensure_initialized()
         eff_level = (
@@ -850,7 +857,8 @@ def create_app(
             rollover_mode=body.rollover_mode,
         )
         ws_layout.session_paths(session.id)
-        cfg.saved_workspaces = _dedupe_workspaces([session.workspace_root, *cfg.saved_workspaces])
+        if ws_path != cfg.chats_dir:
+            cfg.saved_workspaces = _dedupe_workspaces([str(ws_path), *cfg.saved_workspaces])
         if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(ws_path)
         return session
@@ -1263,7 +1271,7 @@ def create_app(
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     async def _prepare_turn(
-        turn: _LiveTurn, body: ChatTurnRequest
+        turn: _LiveTurn, body: ChatTurnRequest, attachments: list[Attachment]
     ) -> AsyncIterator[StreamEvent]:
         """Apply per-message settings and return the turn's event stream, ready to run."""
         session = await store.get_session(turn.session_id)
@@ -1321,6 +1329,7 @@ def create_app(
         )
         return loop.run_turn(
             session=session,
+            attachments=attachments,
             user_text=body.message,
             cancel_event=turn.cancel,
             forced_skill=body.skill,
@@ -1328,10 +1337,12 @@ def create_app(
             engine_context_length=body.engine_context_length,
         )
 
-    async def _drive_turn(turn: _LiveTurn, body: ChatTurnRequest) -> None:
+    async def _drive_turn(
+        turn: _LiveTurn, body: ChatTurnRequest, attachments: list[Attachment]
+    ) -> None:
         """Run a turn to its end, independent of whether the client is still connected."""
         try:
-            async for ev in await _prepare_turn(turn, body):
+            async for ev in await _prepare_turn(turn, body, attachments):
                 turn.events.put_nowait(ev)
         except asyncio.CancelledError:
             turn.events.put_nowait(
@@ -1352,9 +1363,12 @@ def create_app(
 
     @app.post("/sessions/{session_id}/chat")
     async def chat_stream(session_id: str, body: ChatTurnRequest) -> StreamingResponse:
-        if await store.get_session(session_id) is None:
+        session = await store.get_session(session_id)
+        if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
-        turn = await _start_turn(session_id, body)
+        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        folder = ws_layout.session_paths(session_id).attachments_dir
+        turn = await _start_turn(session_id, body, load_attachments(folder, body.attachments))
 
         async def event_generator() -> AsyncIterator[str]:
             finished = False
@@ -1378,4 +1392,5 @@ def create_app(
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
+    app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     return app

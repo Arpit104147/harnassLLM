@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -11,6 +12,7 @@ import aiosqlite
 from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
 from harnass.models import (
     ArchiveChunkRecord,
+    Attachment,
     ChatMessage,
     FtsHit,
     SessionInfo,
@@ -60,6 +62,7 @@ CREATE TABLE IF NOT EXISTS messages (
     tool_name TEXT,
     model_id TEXT,
     skill_note TEXT NOT NULL DEFAULT '',
+    attachments_json TEXT NOT NULL DEFAULT '[]',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -162,6 +165,10 @@ class SessionStore:
         if "thinking_tokens" not in msg_cols:
             await self._conn.execute(
                 "ALTER TABLE messages ADD COLUMN thinking_tokens INTEGER"
+            )
+        if "attachments_json" not in msg_cols:
+            await self._conn.execute(
+                "ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'"
             )
         await self._conn.commit()
 
@@ -446,19 +453,19 @@ class SessionStore:
 
     async def append_message(
         self, session_id: str, message: ChatMessage, turn_index: int
-    ) -> None:
-        """Persist a chat message inside the active session window."""
+    ) -> int:
+        """Persist a chat message inside the active session window and return its ID."""
         conn = self._require_conn()
         tool_calls_json = json.dumps(
             [tc.model_dump() for tc in message.tool_calls], ensure_ascii=False
         )
-        await conn.execute(
+        cursor = await conn.execute(
             """
             INSERT INTO messages (
                 session_id, turn_index, role, content, thinking, thinking_tokens,
                 tool_calls_json, tool_call_id, tool_name, model_id,
-                skill_note, is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                skill_note, attachments_json, is_archived, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 session_id,
@@ -472,6 +479,7 @@ class SessionStore:
                 message.name,
                 message.model_id,
                 message.skill_note,
+                json.dumps([a.model_dump() for a in message.attachments], ensure_ascii=False),
                 message.created_at,
             ),
         )
@@ -480,6 +488,7 @@ class SessionStore:
             (utc_now_iso(), session_id),
         )
         await conn.commit()
+        return int(cursor.lastrowid or 0)
 
     @staticmethod
     def _row_to_stored_message(row: aiosqlite.Row) -> StoredMessage:
@@ -498,6 +507,7 @@ class SessionStore:
             name=row["tool_name"],
             model_id=row["model_id"],
             skill_note=row["skill_note"] if "skill_note" in row.keys() and row["skill_note"] else "",
+            attachments=[Attachment.model_validate(a) for a in json.loads(row["attachments_json"])],
             created_at=row["created_at"],
         )
         return StoredMessage(
@@ -541,6 +551,38 @@ class SessionStore:
         async with conn.execute(sql, params) as cur:
             rows = await cur.fetchall()
         return [self._row_to_stored_message(r) for r in rows]
+
+    async def rewind_to(self, session_id: str, message_id: int) -> int:
+        """Delete a user message and everything after it. Returns how many were deleted.
+
+        Raises KeyError unless it is a user message that is still part of the live context.
+        """
+        conn = self._require_conn()
+        async with conn.execute(
+            "SELECT 1 FROM messages WHERE id = ? AND session_id = ? AND role = 'user' AND is_archived = 0",
+            (message_id, session_id),
+        ) as cur:
+            if await cur.fetchone() is None:
+                raise KeyError(message_id)
+        cur = await conn.execute(
+            "DELETE FROM messages WHERE session_id = ? AND id >= ?", (session_id, message_id)
+        )
+        await conn.commit()
+        return cur.rowcount
+
+    async def search_messages(self, query: str, limit: int = 40) -> list[tuple[str, str]]:
+        """Find chats whose messages contain `query`: `(session_id, message)`, newest first."""
+        conn = self._require_conn()
+        escaped = re.sub(r"([!%_])", r"!\1", query)
+        async with conn.execute(
+            """
+            SELECT session_id, content, MAX(id) AS newest FROM messages
+            WHERE role IN ('user', 'assistant') AND content LIKE ? ESCAPE '!'
+            GROUP BY session_id ORDER BY newest DESC LIMIT ?
+            """,
+            (f"%{escaped}%", limit),
+        ) as cur:
+            return [(str(row["session_id"]), str(row["content"])) for row in await cur.fetchall()]
 
     async def mark_messages_archived(
         self, session_id: str, message_ids: list[int]

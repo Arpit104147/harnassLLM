@@ -33,6 +33,7 @@ from harnass.engine.prompt import (
 from harnass.engine.skills import IntentSkillRouter, SkillRegistry
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
+    Attachment,
     ChatMessage,
     SessionInfo,
     StepRecord,
@@ -48,6 +49,9 @@ from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
 _T = TypeVar("_T")
+
+# Tokens per second each model last read prompts with, to estimate the next wait
+_READ_SPEED: dict[str, float] = {}
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
@@ -188,10 +192,11 @@ class AgentLoop:
         session_id: str,
         message: ChatMessage,
         turn_index: int,
-    ) -> None:
+    ) -> int:
         """Persist message atomically in SQLite and append to scrubbed transcript.jsonl."""
-        await self.store.append_message(session_id, message, turn_index)
+        message_id = await self.store.append_message(session_id, message, turn_index)
         TranscriptLogger.append_message(transcript_path, turn_index, message)
+        return message_id
 
     async def _record_stream_error(
         self,
@@ -345,6 +350,7 @@ class AgentLoop:
         forced_skill: str | None = None,
         plan_mode: bool = False,
         engine_context_length: int | None = None,
+        attachments: list[Attachment] | None = None,
     ) -> AsyncIterator[StreamEvent]:
         """Run one user turn (potentially multi-step tool loop) and yield SSE events."""
         workspace_root = Path(session.workspace_root)
@@ -467,8 +473,11 @@ class AgentLoop:
             content=user_text,
             model_id=session.active_model_id,
             skill_note=persisted_skill_note,
+            attachments=attachments or [],
         )
-        await self._persist_message(paths.transcript_path, session.id, user_msg, turn_idx)
+        user_message_id = await self._persist_message(
+            paths.transcript_path, session.id, user_msg, turn_idx
+        )
 
         failure_counts: dict[str, int] = {}
         recent_err_cycle: list[str] = []
@@ -513,27 +522,32 @@ class AgentLoop:
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id)
             )
+
+            def _assemble(messages: list[ChatMessage], cached_messages: int) -> AssembledPrompt:
+                return PromptAssembler.assemble(
+                    workspace_root=workspace_root,
+                    active_messages=messages,
+                    web_enabled=session.web_enabled,
+                    chat_only=session.chat_only,
+                    graph_ready=graph_ready,
+                    archive_manifest=archive_manifest,
+                    handoff_block=pending_handoff,
+                    project_rules=project_rules,
+                    project_brief=project_brief,
+                    chat_instructions=self.config.chat_instructions,
+                    injected_skill_note=pending_skill_note,
+                    preserve_thinking=session.preserve_thinking,
+                    include_graph=include_graph,
+                    previous_prefix_len=cached_messages,
+                    last_prompt_path=paths.last_prompt_path,
+                )
+
             active_turns = await self.store.get_active_turns(session.id)
             active_messages = apply_pruned_tool_stubs(
                 [r.message for r in active_turns],
                 pruned_tool_stubs,
             )
-            assembled = PromptAssembler.assemble(
-                workspace_root=workspace_root,
-                active_messages=active_messages,
-                web_enabled=session.web_enabled,
-                chat_only=session.chat_only,
-                graph_ready=graph_ready,
-                archive_manifest=archive_manifest,
-                handoff_block=pending_handoff,
-                project_rules=project_rules,
-                project_brief=project_brief,
-                injected_skill_note=pending_skill_note,
-                preserve_thinking=session.preserve_thinking,
-                include_graph=include_graph,
-                previous_prefix_len=prev_prefix_len,
-                last_prompt_path=paths.last_prompt_path,
-            )
+            assembled = _assemble(active_messages, prev_prefix_len)
             if session.preserve_thinking:
                 trimmed_turns, trimmed_thinking_count = trim_stale_thinking_turns(
                     active_turns,
@@ -547,22 +561,7 @@ class AgentLoop:
                         [r.message for r in active_turns],
                         pruned_tool_stubs,
                     )
-                    assembled = PromptAssembler.assemble(
-                        workspace_root=workspace_root,
-                        active_messages=active_messages,
-                        web_enabled=session.web_enabled,
-                        chat_only=session.chat_only,
-                        graph_ready=graph_ready,
-                        archive_manifest=archive_manifest,
-                        handoff_block=pending_handoff,
-                        project_rules=project_rules,
-                        project_brief=project_brief,
-                        injected_skill_note=pending_skill_note,
-                        preserve_thinking=session.preserve_thinking,
-                        include_graph=include_graph,
-                        previous_prefix_len=prev_prefix_len,
-                        last_prompt_path=paths.last_prompt_path,
-                    )
+                    assembled = _assemble(active_messages, prev_prefix_len)
             if (
                 session.rollover_mode == RolloverMode.AUTO
                 and loop_idx >= 3
@@ -580,22 +579,7 @@ class AgentLoop:
                 if prune_outcome is not None:
                     prev_prefix_hash = ""
                     prev_prefix_len = 0
-                    assembled = PromptAssembler.assemble(
-                        workspace_root=workspace_root,
-                        active_messages=pruned_msgs,
-                        web_enabled=session.web_enabled,
-                        chat_only=session.chat_only,
-                        graph_ready=graph_ready,
-                        archive_manifest=archive_manifest,
-                        handoff_block=pending_handoff,
-                        project_rules=project_rules,
-                        project_brief=project_brief,
-                        injected_skill_note=pending_skill_note,
-                        preserve_thinking=session.preserve_thinking,
-                        include_graph=include_graph,
-                        previous_prefix_len=0,
-                        last_prompt_path=paths.last_prompt_path,
-                    )
+                    assembled = _assemble(pruned_msgs, 0)
                     prune_outcome.after_tokens = assembled.estimated_tokens
                     TranscriptLogger.append_marker(
                         paths.transcript_path,
@@ -665,6 +649,13 @@ class AgentLoop:
             t_first_token: float | None = None
             approx_out_chars = 0
 
+            # A warm cache means the engine only reads what was added since its last answer
+            unread_tokens = (
+                assembled.tokens_from(prev_prefix_len)
+                if kv_status == "Warm"
+                else assembled.estimated_tokens
+            )
+            read_speed = _READ_SPEED.get(session.active_model_id)
             prefill_label = (
                 f"Processing prompt (~{assembled.estimated_tokens:,} tok · KV {kv_status}) · waiting for model"
                 if loop_idx == 1
@@ -679,6 +670,8 @@ class AgentLoop:
                     "prompt_tokens": assembled.estimated_tokens,
                     "kv_status": kv_status,
                     "model_id": session.active_model_id,
+                    "expected_seconds": round(unread_tokens / read_speed, 1) if read_speed else None,
+                    "user_message_id": user_message_id,
                 },
             )
 
@@ -695,6 +688,14 @@ class AgentLoop:
                         if chunk.thinking_tokens is not None:
                             usage_thinking = chunk.thinking_tokens
                         finish_reason = chunk.finish_reason or finish_reason
+                        if progress := chunk.prompt_progress:
+                            yield StreamEvent(
+                                type="prompt_progress",
+                                data={
+                                    "fraction": round(progress.fraction, 3),
+                                    "seconds_left": progress.seconds_left,
+                                },
+                            )
                         if chunk.tool_call_deltas:
                             tool_deltas.extend(chunk.tool_call_deltas)
                             if t_first_token is None:
@@ -802,6 +803,8 @@ class AgentLoop:
                 if ttft_ms and ttft_ms > 5
                 else None
             )
+            if ttft_ms and ttft_ms > 200 and unread_tokens >= 100:
+                _READ_SPEED[session.active_model_id] = unread_tokens / (ttft_ms / 1000.0)
             decode_dur = (t_end - t_first_token) if t_first_token else 0.0
             gen_tok_s = round(comp_toks / decode_dur, 2) if decode_dur > 0.05 else None
 

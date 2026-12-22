@@ -115,6 +115,8 @@ class LMStudioAdapter(BaseProviderAdapter):
                     max_ctx = item.get("max_context_length")
                     loaded = item.get("loaded_instances") or []
                     ram_gb, r_levels, r_def, ui_mode, cap_src = _parse_v1_meta(item)
+                    caps = item.get("capabilities")
+                    vision = caps.get("vision") if isinstance(caps, dict) else None
                     if loaded:
                         for inst in loaded:
                             inst_id = inst.get("id") or key
@@ -135,6 +137,7 @@ class LMStudioAdapter(BaseProviderAdapter):
                                         reasoning_ui_mode=ui_mode,
                                         reasoning_levels=r_levels or ["off", "on"],
                                         default_reasoning_level=r_def or "off",
+                                        supports_vision=vision if isinstance(vision, bool) else None,
                                     )
                                 )
                             )
@@ -153,6 +156,7 @@ class LMStudioAdapter(BaseProviderAdapter):
                                     reasoning_ui_mode=ui_mode,
                                     reasoning_levels=r_levels or ["off", "on"],
                                     default_reasoning_level=r_def or "off",
+                                    supports_vision=vision if isinstance(vision, bool) else None,
                                 )
                             )
                         )
@@ -167,7 +171,8 @@ class LMStudioAdapter(BaseProviderAdapter):
                 data = resp.json()
                 models = []
                 for item in data.get("data", []):
-                    if item.get("type", "llm") != "llm":
+                    kind = item.get("type", "llm")
+                    if kind not in ("llm", "vlm"):
                         continue
                     mid = item.get("id", "")
                     ctx_len = item.get("loaded_context_length") or item.get("context_length")
@@ -183,6 +188,7 @@ class LMStudioAdapter(BaseProviderAdapter):
                                 dialect=ModelDialectRegistry.detect(mid),
                                 igpu_warning=self._make_warning(ctx_len),
                                 is_loaded=state == "loaded",
+                                supports_vision=kind == "vlm",
                             )
                         )
                     )

@@ -142,6 +142,8 @@ def format_turns_markdown(
 
             lines.append(role_hdr)
             body = SecretScrubber.scrub(msg.content or "").strip()
+            if msg.attachments:
+                body += f"\n[Attached: {', '.join(a.name for a in msg.attachments)}]"
             if body:
                 for b_ln in body.splitlines():
                     lines.append(b_ln)
@@ -238,6 +240,7 @@ class ChunkArchiver:
             handoff_block=handoff_block,
             project_rules=project_rules,
             project_brief=project_brief,
+            chat_instructions=self.config.chat_instructions,
             preserve_thinking=session.preserve_thinking,
             include_graph=include_graph,
             last_prompt_path=None,
@@ -260,6 +263,7 @@ class ChunkArchiver:
                     handoff_block=handoff_block,
                     project_rules=project_rules,
                     project_brief=project_brief,
+                    chat_instructions=self.config.chat_instructions,
                     preserve_thinking=session.preserve_thinking,
                     include_graph=include_graph,
                     last_prompt_path=None,

@@ -17,6 +17,11 @@ class SessionPaths:
     worklog_path: Path
     last_prompt_path: Path
 
+    @property
+    def attachments_dir(self) -> Path:
+        """Folder with copies of the files added to messages."""
+        return self.session_dir / "attachments"
+
 
 class WorkspaceLayout:
     """Creates and manages `.harness/` directories and global state paths."""
