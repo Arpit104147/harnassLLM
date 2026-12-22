@@ -1,137 +1,267 @@
-"""Tests for Phase 4.4 zero-static-token `.md` skill registry and IntentSkillRouter."""
+"""Tests for skills: choosing the right one, reading files from others, and changing them."""
 
+import json
+import re
 from pathlib import Path
 
 import httpx
 import pytest
 
+from evals.skill_messages import BY_HAND
+from evals.tuning import benchmark_skill_router
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.engine.skills import DEFAULT_SKILL_TEMPLATES, IntentSkillRouter, SkillRegistry
-from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
+from harnass.engine.skill_router import Situation, choose_skill, rank_skills
+from harnass.engine.skills import (
+    RoutedSkill,
+    SkillError,
+    SkillRegistry,
+    builtin_skills,
+    example_messages,
+    parse_skill,
+)
+from harnass.models import LoadedModelInfo, StepRecord, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
 
 
-def test_seed_seven_skills_preserves_edits_and_overrides(tmp_path: Path) -> None:
-    ws = tmp_path / "repo"
-    ws.mkdir()
-    layout = WorkspaceLayout(ws, tmp_path / ".global")
-    layout.ensure_initialized()
+@pytest.fixture
+def layout(tmp_path: Path) -> WorkspaceLayout:
+    """An empty project with its own settings folder."""
+    found = WorkspaceLayout(tmp_path / "project", tmp_path / "global")
+    found.workspace_root.mkdir()
+    found.ensure_initialized()
+    return found
 
-    # Global custom skill + global override shadowed by workspace
-    global_skills = layout.global_config_dir / "skills"
-    global_skills.mkdir(parents=True, exist_ok=True)
-    (global_skills / "deploy-check.md").write_text(
-        "---\nname: deploy-check\ndescription: Global check\ntriggers: deploy, staging\n---\n1. Run smoke tests.\n",
-        encoding="utf-8",
-    )
-    (global_skills / "repo-explore.md").write_text(
-        "---\nname: repo-explore\ndescription: Global repo override\n---\nGlobal body\n",
-        encoding="utf-8",
-    )
 
+def _chosen(text: str, **now: bool) -> str:
+    routed = choose_skill(text, builtin_skills(), Situation(**now))
+    return routed.skill.name if routed else ""
+
+
+# ---------------------------------------------------------------- built-in skills
+
+
+def test_built_in_skills_are_short_and_follow_the_open_format() -> None:
+    assert len(builtin_skills()) >= 35
+    for name, skill in builtin_skills().items():
+        assert Path(skill.path).parent.name == name
+        assert re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", name) and len(name) <= 64
+        assert 20 <= len(skill.description) <= 200
+        assert skill.group != "Your own"
+        assert len(skill.examples) >= 5 or name == "model-handoff"  # that one is not chosen by words
+        assert skill.tokens <= 115, f"{name} costs {skill.tokens} tokens"
+
+
+def test_projects_stay_clean_and_old_copies_are_ignored(layout: WorkspaceLayout) -> None:
+    SkillRegistry.load_all(layout)
+    assert list(layout.skills_dir.iterdir()) == []  # nothing is copied into the project
+    # Written by an earlier version of the app and never changed by the user
+    old = """---
+name: chat-recall
+description: Search archived chunks on disk and read tight slices.
+---
+1. Match chunk topics in `[COMPRESSED HISTORY MANIFEST]`.
+2. Grep archive dir with `fs_search`, then `fs_read` a 40-60L slice (never whole chunks).
+"""
+    (layout.skills_dir / "chat-recall.md").write_text(old, encoding="utf-8")
+    assert SkillRegistry.load_all(layout)["chat-recall"].source == "builtin"
+    (layout.skills_dir / "chat-recall.md").write_text(old + "3. My own rule.\n", encoding="utf-8")
+    changed = SkillRegistry.load_all(layout)["chat-recall"]
+    assert changed.source == "workspace" and "My own rule" in changed.procedure
+    assert changed.mode == "code" and changed.examples  # still fits the same messages
+
+
+# ---------------------------------------------------------------- choosing
+
+
+def test_most_messages_get_the_right_skill() -> None:
+    report = benchmark_skill_router()
+    wrong = [f"{m.message[:60]!r}: {m.chosen or 'none'}, not {m.right}" for m in report.mismatches]
+    assert report.accuracy >= 0.95, wrong
+    assert report.accuracy_by_model >= 0.75, wrong
+    assert report.accuracy_left_out >= 0.7
+    assert report.avg_routed_skill_tokens <= 100
+
+
+def test_every_example_gets_its_own_skill() -> None:
+    """A wrong choice can be put right for good with one more line in the examples."""
+    for name, found in example_messages().items():
+        chat = name != "-" and builtin_skills()[name].mode == "chat"
+        for text in found.messages:
+            got = _chosen(text, chat_only=chat, web_enabled=name == "web-research", has_archives=name == "chat-recall")
+            assert got == ("" if name == "-" else name), text
+
+
+@pytest.mark.parametrize("case", [c for c in BY_HAND if c.right == ("",)], ids=lambda c: c.text)
+def test_small_talk_and_general_questions_cost_nothing(case) -> None:
+    assert _chosen(case.text, chat_only=case.chat) == ""
+
+
+@pytest.mark.parametrize(
+    ("text", "now", "expected"),
+    [
+        # Typos
+        ("reveiw my chagnes", {}, "review-changes"),
+        ("teh app is realy slwo", {}, "faster"),
+        ("wirte tests for the parser", {}, "write-tests"),
+        ("undo teh last chagne", {}, "undo-change"),
+        # A word that only looks like a trigger with a typo is left alone
+        ("put the text in the last form", {}, "interface|build-feature"),
+        # "Change nothing" wins over everything that edits
+        ("fix the login bug? no, only explain it, dont change anything", {}, "repo-explore"),
+        ("review the parser without changing it", {}, "review-changes"),
+        # Pasted output shows what is wrong, but its words are not the request
+        ("why?\n```\nTypeError: x is undefined\n    at deploy (docker.js:4)\n```", {}, "debug-verify"),
+        ("2026-01-01 10:00:00 ERROR database query slow, review schema\nwhat is this", {}, "repo-explore|"),
+        # Knowledge from outside the message
+        ("search the web for the newest react", {}, "dependencies|"),
+        ("search the web for the newest react", {"web_enabled": True}, "web-research"),
+        # Long messages: the wish is only in one part of them
+        (
+            "hi, i am a student and tomorrow is the deadline for my project about bees. my friend and i "
+            "worked on the same page, and git shows a merge conflict in index.html. can you help me?",
+            {},
+            "merge-conflict",
+        ),
+        ("what does utils/retry.py do", {}, "repo-explore"),
+        ("add login, fix the header and write tests", {}, "many-tasks"),
+        ("bana do yaar ek chhota sa", {}, ""),  # a language it does not know
+        ("what port did we pick earlier?", {}, ""),
+        ("what port did we pick earlier?", {"has_archives": True}, "chat-recall"),
+        ("go on with the parser", {"model_switched": True}, "model-handoff"),
+        ("add teams", {"plan_mode": True}, "plan-task"),
+        ("the second option", {"recent_error": True}, "debug-verify"),
+        ("thanks!", {"recent_error": True}, ""),
+        # Skills for coding stay out of Chat, and the other way round
+        ("fix the error in my essay", {"chat_only": True}, ""),
+        ("summarize this", {}, ""),
+        ("summarize this", {"chat_only": True}, "summarize"),
+    ],
+)
+def test_edge_cases(text: str, now: dict[str, bool], expected: str) -> None:
+    assert _chosen(text, **now) in expected.split("|")
+
+
+def test_the_user_has_the_last_word() -> None:
+    skills = builtin_skills()
+    assert choose_skill("hi", skills, Situation(), "faster").skill.name == "faster"
+    assert choose_skill("fix this error", skills, Situation(), "none") is None
+    off = {n: s.model_copy(update={"enabled": n != "debug-verify"}) for n, s in skills.items()}
+    routed = choose_skill("there is an error", off, Situation())
+    assert routed is None or routed.skill.name != "debug-verify"
+
+
+# ---------------------------------------------------------------- the user's own skills
+
+
+def _write(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+def test_reads_skills_made_for_other_tools(layout: WorkspaceLayout) -> None:
+    root = layout.workspace_root
+    _write(
+        root / ".claude" / "skills" / "pdf-forms" / "SKILL.md",
+        "---\nname: pdf-forms\ndescription: Fill in PDF forms: use when a user has a form to fill.\n"
+        "license: MIT\nallowed-tools: Read Bash\n---\nUse the pdf tool.\n",
+    )
+    _write(root / ".agents" / "skills" / "deploy-shop" / "SKILL.md", "---\ntriggers: shop\n---\nRun make ship.\n")
+    _write(layout.skills_dir / "names.md", "Name routes in plural.")
+    _write(layout.skills_dir / "broken.md", "---\nname: [oops\n---\nStill here.")
     skills = SkillRegistry.load_all(layout)
-    for name in DEFAULT_SKILL_TEMPLATES:
-        assert name in skills
-        assert (layout.skills_dir / f"{name}.md").exists()
-    assert "deploy-check" in skills
-    assert skills["deploy-check"].source == "global"
-    # Seeded workspace skill takes precedence over global duplicate
-    assert skills["repo-explore"].source == "workspace"
-
-    # Existing edits on disk are NEVER overwritten by subsequent load_all calls
-    edit_path = layout.skills_dir / "safe-edit.md"
-    edit_path.write_text(
-        edit_path.read_text(encoding="utf-8") + "5. Custom user team rule.\n",
-        encoding="utf-8",
-    )
-    reloaded = SkillRegistry.load_all(layout)
-    assert "Custom user team rule." in reloaded["safe-edit"].procedure
-
-    with pytest.raises(ValueError, match="Invalid skill name"):
-        SkillRegistry.save_skill(layout, "../evil", "bad")
+    pdf = skills["pdf-forms"]
+    # The colon makes this header invalid YAML, which is a common mistake
+    assert pdf.description == "Fill in PDF forms: use when a user has a form to fill."
+    assert (pdf.procedure, pdf.source, pdf.read_only) == ("Use the pdf tool.", "workspace", True)
+    assert skills["deploy-shop"].triggers == ["shop"]
+    assert skills["names"].procedure == "Name routes in plural."
+    assert skills["broken"].procedure == "Still here."
+    with pytest.raises(SkillError, match="Only your own"):
+        SkillRegistry.delete_skill(layout, "pdf-forms")
 
 
-def test_intent_skill_router_precedence_and_zero_static_bloat(tmp_path: Path) -> None:
-    ws = tmp_path / "repo"
-    ws.mkdir()
-    layout = WorkspaceLayout(ws, tmp_path / ".global")
-    skills = SkillRegistry.load_all(layout)
-    SkillRegistry.save_skill(
-        layout,
-        "release-check",
-        "---\nname: release-check\ndescription: Release steps\ntriggers: bump version, changelog\n---\n1. Check tag.\n",
-        scope="global",
+def test_the_users_own_skills_come_first(layout: WorkspaceLayout) -> None:
+    _write(layout.skills_dir / "routes.md", "---\ntriggers: endpoint, route\n---\nPlural names.")
+    _write(
+        layout.skills_dir / "invoices" / "SKILL.md",
+        "---\nname: invoices\ndescription: How invoice numbers and taxes work in this shop.\n---\nAsk the ledger.",
     )
     skills = SkillRegistry.load_all(layout)
+    assert choose_skill("add an endpoint for orders", skills, Situation()).skill.name == "routes"
+    assert choose_skill("the taxes on invoices look odd", skills, Situation()).skill.name == "invoices"
+    ranked = [m.skill.name for m in rank_skills("add an endpoint for orders", skills.values(), Situation())]
+    assert ranked[:2] == ["routes", "build-feature"]
 
-    # Casual chat receives ZERO skill injection
-    assert IntentSkillRouter.route(user_text="hello, how are you?", skills=skills) is None
-    assert (
-        IntentSkillRouter.route(user_text="Write a short poem about mountains", skills=skills)
-        is None
+
+def test_long_skills_are_cut_with_a_pointer_to_the_rest(tmp_path: Path) -> None:
+    text = "\n".join(f"{i}. A rule with quite a few words in it." for i in range(200))
+    skill = parse_skill(text, fallback_name="long", path=tmp_path / "long.md", source="global")
+    block = RoutedSkill(skill=skill, reason="").injected_block
+    assert skill.tokens < 420
+    assert block.startswith("[SKILL: long]\n0. A rule") and block.endswith(f"[The rest is in {tmp_path}/long.md. Read it if you need it.]")
+
+
+def test_save_import_and_delete(layout: WorkspaceLayout, tmp_path: Path) -> None:
+    standard = builtin_skills()["faster"]
+    saved = SkillRegistry.save_skill(
+        layout, "Faster", "Use the profiler.", description="Speed: ours", triggers=["slow!", "zu langsam"]
     )
+    assert Path(saved.path) == layout.skills_dir / "faster" / "SKILL.md"
+    copy = SkillRegistry.load_all(layout)["faster"]
+    assert (copy.procedure, copy.description) == ("Use the profiler.", "Speed: ours")
+    assert copy.triggers == ["slow!", "zu langsam"]
+    assert (copy.group, copy.changes) == (standard.group, standard.changes)
+    SkillRegistry.delete_skill(layout, "faster")
+    assert SkillRegistry.load_all(layout)["faster"].source == "builtin"  # the standard one is back
 
-    # Priority order checks
-    assert IntentSkillRouter.route(
-        user_text="Refactor parser", skills=skills, forced_skill="repo-explore"
-    ).skill.name == "repo-explore"  # type: ignore[union-attr]
+    _write(tmp_path / "from" / "SKILL.md", "---\nname: charts\n---\nSee colors.md")
+    _write(tmp_path / "from" / "more" / "colors.md", "blue")
+    (tmp_path / "from" / "link").symlink_to("/etc/passwd")
+    imported = SkillRegistry.import_skill(layout, tmp_path / "from")
+    folder = Path(imported.path).parent
+    assert folder == layout.global_config_dir / "skills" / "charts"
+    assert sorted(p.name for p in folder.rglob("*")) == ["SKILL.md", "colors.md", "more"]
+    with pytest.raises(SkillError, match="already have"):
+        SkillRegistry.import_skill(layout, tmp_path / "from")
+    for name, text in (("../evil", "x"), ("ok", "   ")):
+        with pytest.raises(SkillError):
+            SkillRegistry.save_skill(layout, name, text)
+    with pytest.raises(SkillError, match="Choose a folder"):
+        SkillRegistry.import_skill(layout, tmp_path / "nothing")
 
-    assert IntentSkillRouter.route(
-        user_text="Fix parser", skills=skills, plan_mode=True
-    ).skill.name == "plan-task"  # type: ignore[union-attr]
 
-    assert IntentSkillRouter.route(
-        user_text="Continue task", skills=skills, model_switched=True
-    ).skill.name == "model-handoff"  # type: ignore[union-attr]
+def test_saving_keeps_facts_the_app_does_not_know(layout: WorkspaceLayout) -> None:
+    text = "---\nname: pdf\nlicense: MIT\ntriggers: old\nmetadata:\n  author: Mia\n---\nOld."
+    _write(layout.skills_dir / "pdf" / "SKILL.md", text)
+    SkillRegistry.save_skill(layout, "pdf", "New.", description="Forms", triggers=["form"], mode="any")
+    saved = SkillRegistry.load_all(layout)["pdf"]
+    assert (saved.procedure, saved.mode, saved.triggers) == ("New.", "any", ["form"])
+    assert "license: MIT" in saved.raw_markdown and "author: Mia" in saved.raw_markdown
 
-    assert IntentSkillRouter.route(
-        user_text="What did we set earlier for port?", skills=skills, has_archives=True
-    ).skill.name == "chat-recall"  # type: ignore[union-attr]
 
-    assert IntentSkillRouter.route(
-        user_text="Next step", skills=skills, recent_error=True
-    ).skill.name == "debug-verify"  # type: ignore[union-attr]
+def test_deleting_one_skill_never_touches_another(layout: WorkspaceLayout, tmp_path: Path) -> None:
+    _write(layout.skills_dir / "SKILL.md", "---\nname: stray\n---\nLies in the wrong place.")
+    _write(layout.skills_dir / "good" / "SKILL.md", "Stays.")
+    _write(tmp_path / "shared" / "SKILL.md", "---\nname: linked\n---\nBelongs to someone else.")
+    (layout.skills_dir / "linked").symlink_to(tmp_path / "shared")
+    SkillRegistry.delete_skill(layout, "stray")
+    SkillRegistry.delete_skill(layout, "linked")
+    assert [p.name for p in layout.skills_dir.iterdir()] == ["good"]
+    assert (tmp_path / "shared" / "SKILL.md").is_file()
 
-    assert IntentSkillRouter.route(
-        user_text="Search the web for latest pydantic flags", skills=skills, web_enabled=True
-    ).skill.name == "web-research"  # type: ignore[union-attr]
-    # Offline must NOT inject web-research
-    assert IntentSkillRouter.route(
-        user_text="Search the web for latest pydantic flags", skills=skills, web_enabled=False
-    ) is None
 
-    assert IntentSkillRouter.route(
-        user_text="Make a plan to split db layer", skills=skills
-    ).skill.name == "plan-task"  # type: ignore[union-attr]
+def test_a_refused_import_leaves_nothing_behind(layout: WorkspaceLayout, tmp_path: Path) -> None:
+    _write(tmp_path / "big" / "SKILL.md", "Fine.")
+    (tmp_path / "big" / "video.bin").write_bytes(b"0" * (3 * 1024 * 1024))
+    with pytest.raises(SkillError, match="too large"):
+        SkillRegistry.import_skill(layout, tmp_path / "big")
+    assert "big" not in SkillRegistry.load_all(layout)
 
-    assert IntentSkillRouter.route(
-        user_text="Refactor the token counter", skills=skills
-    ).skill.name == "safe-edit"  # type: ignore[union-attr]
 
-    assert IntentSkillRouter.route(
-        user_text="Trace callers of handle_route", skills=skills
-    ).skill.name == "repo-explore"  # type: ignore[union-attr]
-
-    assert IntentSkillRouter.route(
-        user_text="Please prepare changelog now", skills=skills
-    ).skill.name == "release-check"  # type: ignore[union-attr]
-
-    # Custom triggers must not be masked by broad edit verbs (`update`, `add`, `create`)
-    assert IntentSkillRouter.route(
-        user_text="Update the changelog before tagging", skills=skills
-    ).skill.name == "release-check"  # type: ignore[union-attr]
-
-    # Mixed-case manually written frontmatter name still resolves via forced_skill
-    mixed_path = layout.skills_dir / "mixed-skill.md"
-    mixed_path.write_text("---\nname: MixedSkill\ndescription: Case test\n---\n1. Run.\n", encoding="utf-8")
-    mixed_skills = SkillRegistry.load_all(layout)
-    routed_mixed = IntentSkillRouter.route(
-        user_text="anything", skills=mixed_skills, forced_skill="mixedskill"
-    )
-    assert routed_mixed is not None and routed_mixed.skill.name == "MixedSkill"
+# ---------------------------------------------------------------- in a session
 
 
 async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_path: Path) -> None:
@@ -200,8 +330,8 @@ async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_pa
         assert telem1[0]["kv_cache_status"] == "Cold"
         # Step 2 MUST stay KV Warm because skill_note stays stable on user message
         assert telem1[1]["kv_cache_status"] == "Warm"
-        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[0].messages[1]["content"]
-        assert "[SKILL CHECKLIST: plan-task]" in adapter.requests[1].messages[1]["content"]
+        assert "[SKILL: plan-task]" in adapter.requests[0].messages[1]["content"]
+        assert "[SKILL: plan-task]" in adapter.requests[1].messages[1]["content"]
 
         # Display history stored clean user content without skill checklist clutter
         all_msgs = await store.get_all_messages(sess.id)
@@ -214,14 +344,14 @@ async def test_skill_routed_turn_stays_kv_warm_across_steps_and_next_turn(tmp_pa
         telem2 = next(e.data for e in ev2 if e.type == "telemetry")
         assert telem2["kv_cache_status"] == "Warm"
 
-        # Turn 3 with same plan-task intent omits duplicate `[SKILL CHECKLIST: plan-task]`
+        # Turn 3 with same plan-task intent omits duplicate `[SKILL: plan-task]`
         sess = await store.get_session(sess.id) or sess
         ev3 = [
             ev async for ev in loop.run_turn(session=sess, user_text="Update step 2 plan cleanly", plan_mode=True)
         ]
         assert not any(e.type == "skill_routed" for e in ev3)
         latest_user_payload = adapter.requests[-1].messages[-1]["content"]
-        assert "[SKILL CHECKLIST: plan-task]" not in latest_user_payload
+        assert "[SKILL: plan-task]" not in latest_user_payload
         assert next(e.data for e in ev3 if e.type == "telemetry")["kv_cache_status"] == "Warm"
     finally:
         await store.close()
@@ -231,12 +361,14 @@ async def _ok_result(tc: ToolCall) -> ToolExecutionResult:
     return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output="1:a1| x = 1")
 
 
-async def test_fastapi_skills_endpoints_and_plan_turn(tmp_path: Path) -> None:
-    ws = tmp_path / "repo"
-    ws.mkdir()
-    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".global")
+async def test_pressing_stop_is_not_an_error(tmp_path: Path) -> None:
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "global")
+    layout = WorkspaceLayout(tmp_path, config.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
 
-    class _Adapter(BaseProviderAdapter):
+    class _Quiet(BaseProviderAdapter):
         async def list_models(self) -> list[LoadedModelInfo]:
             return []
 
@@ -244,74 +376,68 @@ async def test_fastapi_skills_endpoints_and_plan_turn(tmp_path: Path) -> None:
             return True
 
         async def stream_chat(self, request: ProviderRequest, cancel_event=None):
-            yield ProviderStreamChunk(content_delta="Planned.")
+            yield ProviderStreamChunk(content_delta="ok")
 
-    app = create_app(cfg, adapter_overrides={ProviderType.LM_STUDIO: _Adapter()})
-    async with app.router.lifespan_context(app):
-        async with httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=app), base_url="http://test"
-        ) as client:
-            listed = (await client.get("/skills")).json()
-            assert {s["name"] for s in listed} >= set(DEFAULT_SKILL_TEMPLATES)
-
-            put_ok = await client.put(
-                "/skills/my-audit",
-                json={"content": "---\nname: my-audit\ndescription: Custom\ntriggers: audit\n---\n1. Audit.", "scope": "workspace"},
+    try:
+        loop = AgentLoop(config=config, layout=layout, store=store, adapter=_Quiet())
+        for status, expected in (("ABORTED", []), ("ERROR", ["debug-verify"])):
+            session = await store.create_session(
+                workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="m"
             )
-            assert put_ok.status_code == 200 and put_ok.json()["name"] == "my-audit"
-
-            put_bad = await client.put(
-                "/skills/..bad", json={"content": "x", "scope": "workspace"}
-            )
-            assert put_bad.status_code == 400
-
-            sess = (
-                await client.post(
-                    "/sessions",
-                    json={
-                        "workspace_root": str(ws),
-                        "provider": "lmstudio",
-                        "active_model_id": "google/gemma-4-26b-a4b-qat",
-                    },
-                )
-            ).json()
-            async with client.stream(
-                "POST",
-                f"/sessions/{sess['id']}/chat",
-                json={"message": "Build auth service", "plan_mode": True},
-            ) as resp:
-                raw = (await resp.aread()).decode("utf-8")
-            assert "event: skill_routed" in raw
-            assert "plan-task" in raw
+            step = StepRecord(step_number=1, model_id="m", intent="", action="run", target="x", status=status)
+            await store.append_step(session.id, step)
+            events = [e async for e in loop.run_turn(session=session, user_text="the second option")]
+            assert [e.data["name"] for e in events if e.type == "skill_routed"] == expected
+    finally:
+        await store.close()
 
 
-def test_chat_only_skips_coding_skills_and_keeps_optional_web(tmp_path: Path) -> None:
-    ws = tmp_path / "repo"
-    ws.mkdir()
-    layout = WorkspaceLayout(ws, tmp_path / ".global")
-    skills = SkillRegistry.load_all(layout)
+class _Writer(BaseProviderAdapter):
+    def __init__(self) -> None:
+        self.requests: list[ProviderRequest] = []
 
-    # Everyday phrases containing "write a", "fix", or "how does" stay skill-free in chat_only
-    assert (
-        IntentSkillRouter.route(
-            user_text="Write a short thank-you note and fix the tone",
-            skills=skills,
-            chat_only=True,
-        )
-        is None
-    )
-    assert (
-        IntentSkillRouter.route(
-            user_text="How does photosynthesis work?",
-            skills=skills,
-            chat_only=True,
-        )
-        is None
-    )
-    routed_web = IntentSkillRouter.route(
-        user_text="Search the web for Ubuntu 24.04 release notes",
-        skills=skills,
-        web_enabled=True,
-        chat_only=True,
-    )
-    assert routed_web is not None and routed_web.skill.name == "web-research"
+    async def list_models(self) -> list[LoadedModelInfo]:
+        return []
+
+    async def health_check(self) -> bool:
+        return True
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event=None):
+        self.requests.append(request)
+        yield ProviderStreamChunk(content_delta="---\nname: new-skill\n---\n")
+        yield ProviderStreamChunk(content_delta="1. Run make check.")
+
+
+async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "global", auto_index_graph=False)
+    writer = _Writer()
+    app = create_app(config, adapter_overrides={ProviderType.LM_STUDIO: writer})
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        listed = {s["name"]: s for s in (await c.get("/skills")).json()}
+        assert listed["debug-verify"]["group"] == "Fix" and listed["debug-verify"]["tokens"] > 0
+        tried = (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()
+        assert tried["chosen"] == "debug-verify"
+        assert "crash" in tried["matches"][0]["reasons"] and "teh" not in tried["matches"][0]["reasons"]
+
+        await c.put("/skills/debug-verify/enabled", json={"enabled": False})
+        assert (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()["chosen"] != "debug-verify"
+        saved = json.loads((tmp_path / "global" / "settings.json").read_text())
+        assert saved["disabled_skills"] == ["debug-verify"]
+        await c.put("/skills/debug-verify/enabled", json={"enabled": True})
+
+        body = {"procedure": "Ask first.", "triggers": ["ledger"], "scope": "global"}
+        assert (await c.put("/skills/ledger", json=body)).json()["source"] == "global"
+        assert (await c.put("/skills/Bad Name!", json=body)).status_code == 422
+        assert (await c.delete("/skills/debug-verify")).status_code == 409
+        assert (await c.delete("/skills/ledger")).json() == {"deleted": True}
+        assert (await c.post("/skills/import", json={"path": "/nope"})).status_code == 422
+
+        session = (await c.post("/sessions", json={"active_model_id": "m"})).json()["id"]
+        assert (await c.post(f"/sessions/{session}/skill-draft")).status_code == 409
+        await c.post(f"/sessions/{session}/chat", json={"message": "use make check, not pytest"})
+        tried = await c.post("/skills/try", json={"text": "plz fix teh crash", "session_id": session})
+        assert tried.json()["chosen"] == "debug-verify"
+        draft = await c.post(f"/sessions/{session}/skill-draft")
+        assert draft.text == "---\nname: new-skill\n---\n1. Run make check."
+        assert "use make check, not pytest" in writer.requests[-1].messages[0]["content"]

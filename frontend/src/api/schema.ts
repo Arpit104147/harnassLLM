@@ -487,40 +487,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/skills": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** List Skills */
-        get: operations["list_skills_skills_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/skills/{skill_name}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        /** Upsert Skill */
-        put: operations["upsert_skill_skills__skill_name__put"];
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/sessions/{session_id}/chat": {
         parameters: {
             query?: never;
@@ -860,6 +826,130 @@ export interface paths {
          * @description Read arguments copied from a command line.
          */
         post: operations["paste_arguments_engine_arguments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Skills
+         * @description List all skills that can be used in a project.
+         */
+        get: operations["list_skills_skills_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/try": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Try Skills
+         * @description Show which skill a message would get.
+         */
+        post: operations["try_skills_skills_try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Skill
+         * @description Copy a skill made for another tool into the user's own skills.
+         */
+        post: operations["import_skill_skills_import_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save Skill
+         * @description Save a skill. A copy with the name of a built-in one is used in its place.
+         */
+        put: operations["save_skill_skills__name__put"];
+        post?: never;
+        /**
+         * Delete Skill
+         * @description Delete one of the user's own skills.
+         */
+        delete: operations["delete_skill_skills__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/skills/{name}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch Skill
+         * @description Let the app choose a skill, or keep it from being chosen.
+         */
+        put: operations["switch_skill_skills__name__enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/skill-draft": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Draft Skill
+         * @description Let the session's model write a skill from what was done. The text arrives as it is written.
+         */
+        post: operations["draft_skill_sessions__session_id__skill_draft_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1345,6 +1435,14 @@ export interface components {
              * @default false
              */
             auth_required: boolean;
+        };
+        /**
+         * ImportSkillRequest
+         * @description A folder with a SKILL.md, or a Markdown file.
+         */
+        ImportSkillRequest: {
+            /** Path */
+            path: string;
         };
         /**
          * LibraryItem
@@ -1897,11 +1995,24 @@ export interface components {
         };
         /**
          * SaveSkillRequest
-         * @description Payload to create or update an editable `.md` skill template.
+         * @description The parts of a skill, and whether it is for this project or for all of them.
          */
         SaveSkillRequest: {
-            /** Content */
-            content: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /** Triggers */
+            triggers?: string[];
+            /** Procedure */
+            procedure: string;
+            /**
+             * Mode
+             * @default code
+             * @enum {string}
+             */
+            mode: "code" | "chat" | "any";
             /**
              * Scope
              * @default workspace
@@ -2000,7 +2111,7 @@ export interface components {
         };
         /**
          * SkillDocument
-         * @description Parsed `.md` skill definition.
+         * @description One skill.
          */
         SkillDocument: {
             /** Name */
@@ -2021,9 +2132,54 @@ export interface components {
              * @default workspace
              * @enum {string}
              */
-            source: "workspace" | "global";
+            source: "builtin" | "global" | "workspace";
+            /**
+             * Group
+             * @default Your own
+             */
+            group: string;
+            /**
+             * Mode
+             * @default code
+             * @enum {string}
+             */
+            mode: "code" | "chat" | "any";
+            /**
+             * Changes
+             * @default false
+             */
+            changes: boolean;
             /** Triggers */
             triggers?: string[];
+            /** Examples */
+            examples?: string[];
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /**
+             * Read Only
+             * @default false
+             */
+            read_only: boolean;
+        };
+        /**
+         * SkillMatch
+         * @description A skill that fits a message, and which words made it fit.
+         */
+        SkillMatch: {
+            /** Name */
+            name: string;
+            /** Reasons */
+            reasons: string[];
+            /** Tokens */
+            tokens: number;
         };
         /**
          * SnapshotEntry
@@ -2106,6 +2262,14 @@ export interface components {
             pattern: string;
             /** Created At */
             created_at?: string;
+        };
+        /**
+         * SwitchSkillRequest
+         * @description Whether the app may choose the skill.
+         */
+        SwitchSkillRequest: {
+            /** Enabled */
+            enabled: boolean;
         };
         /**
          * SystemUse
@@ -2257,6 +2421,36 @@ export interface components {
             jsonl_count: number;
         };
         /**
+         * TrySkillsRequest
+         * @description A message to find the skill for. Nothing is sent to a model.
+         */
+        TrySkillsRequest: {
+            /** Text */
+            text: string;
+            /** Session Id */
+            session_id?: string | null;
+            /**
+             * Chat Only
+             * @default false
+             */
+            chat_only: boolean;
+            /**
+             * Web Enabled
+             * @default false
+             */
+            web_enabled: boolean;
+        };
+        /**
+         * TrySkillsResponse
+         * @description The skill a message would get, and the runners-up.
+         */
+        TrySkillsResponse: {
+            /** Chosen */
+            chosen: string;
+            /** Matches */
+            matches: components["schemas"]["SkillMatch"][];
+        };
+        /**
          * TuningStatus
          * @description Progress of the search for the fastest settings.
          */
@@ -2362,6 +2556,8 @@ export interface components {
             saved_workspaces?: string[] | null;
             /** Chat Instructions */
             chat_instructions?: string | null;
+            /** Disabled Skills */
+            disabled_skills?: string[] | null;
             /** Custom Url */
             custom_url?: string | null;
             /** Custom Api Key */
@@ -3530,74 +3726,6 @@ export interface operations {
             };
         };
     };
-    list_skills_skills_get: {
-        parameters: {
-            query?: {
-                workspace_root?: string | null;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillDocument"][];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    upsert_skill_skills__skill_name__put: {
-        parameters: {
-            query?: {
-                workspace_root?: string | null;
-            };
-            header?: never;
-            path: {
-                skill_name: string;
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["SaveSkillRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["SkillDocument"];
-                };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
     chat_stream_sessions__session_id__chat_post: {
         parameters: {
             query?: never;
@@ -4159,6 +4287,245 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArgumentOverride"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_skills_skills_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDocument"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_skills_skills_try_post: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TrySkillsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TrySkillsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    import_skill_skills_import_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ImportSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDocument"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_skill_skills__name__put: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SkillDocument"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_skill_skills__name__delete: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_skill_skills__name__enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchSkillRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: boolean;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    draft_skill_sessions__session_id__skill_draft_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

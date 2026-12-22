@@ -32,7 +32,6 @@ from harnass.config import (
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
-from harnass.engine.skills import SkillDocument, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
@@ -56,6 +55,7 @@ from harnass.providers import BaseProviderAdapter, ProviderError, create_provide
 from harnass.runtime.manager import EngineManager
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
+from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
@@ -128,13 +128,6 @@ class ChatTurnRequest(BaseModel):
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
     chat_only: bool | None = None
-
-
-class SaveSkillRequest(BaseModel):
-    """Payload to create or update an editable `.md` skill template."""
-
-    content: str
-    scope: Literal["workspace", "global"] = "workspace"
 
 
 class PreflightRequest(BaseModel):
@@ -310,6 +303,7 @@ class UpdateSettingsRequest(BaseModel):
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
     chat_instructions: str | None = Field(default=None, max_length=8_000)
+    disabled_skills: list[str] | None = None
     custom_url: str | None = None
     custom_api_key: str | None = None
     model_folders: list[str] | None = None
@@ -1275,35 +1269,6 @@ def create_app(
             Path(session.workspace_root), force=True
         )
 
-    @app.get("/skills", response_model=list[SkillDocument])
-    async def list_skills(
-        workspace_root: str | None = Query(default=None),
-    ) -> list[SkillDocument]:
-        ws_layout = (
-            WorkspaceLayout(Path(workspace_root).expanduser().resolve(), cfg.global_config_dir)
-            if workspace_root
-            else layout
-        )
-        return list(SkillRegistry.load_all(ws_layout).values())
-
-    @app.put("/skills/{skill_name}", response_model=SkillDocument)
-    async def upsert_skill(
-        skill_name: str,
-        body: SaveSkillRequest,
-        workspace_root: str | None = Query(default=None),
-    ) -> SkillDocument:
-        ws_layout = (
-            WorkspaceLayout(Path(workspace_root).expanduser().resolve(), cfg.global_config_dir)
-            if workspace_root
-            else layout
-        )
-        try:
-            return SkillRegistry.save_skill(
-                ws_layout, skill_name, body.content, scope=body.scope
-            )
-        except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc)) from exc
-
     async def _prepare_turn(
         turn: _LiveTurn, body: ChatTurnRequest, attachments: list[Attachment]
     ) -> AsyncIterator[StreamEvent]:
@@ -1428,4 +1393,5 @@ def create_app(
 
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_engine_router(engine_manager))
+    app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     return app

@@ -1460,121 +1460,6 @@
         }
       }
     },
-    "/skills": {
-      "get": {
-        "summary": "List Skills",
-        "operationId": "list_skills_skills_get",
-        "parameters": [
-          {
-            "name": "workspace_root",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Workspace Root"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/SkillDocument"
-                  },
-                  "title": "Response List Skills Skills Get"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/skills/{skill_name}": {
-      "put": {
-        "summary": "Upsert Skill",
-        "operationId": "upsert_skill_skills__skill_name__put",
-        "parameters": [
-          {
-            "name": "skill_name",
-            "in": "path",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Skill Name"
-            }
-          },
-          {
-            "name": "workspace_root",
-            "in": "query",
-            "required": false,
-            "schema": {
-              "anyOf": [
-                {
-                  "type": "string"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "title": "Workspace Root"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveSkillRequest"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SkillDocument"
-                }
-              }
-            }
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/sessions/{session_id}/chat": {
       "post": {
         "summary": "Chat Stream",
@@ -2305,6 +2190,369 @@
                   "type": "array",
                   "title": "Response Paste Arguments Engine Arguments Post"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills": {
+      "get": {
+        "summary": "List Skills",
+        "description": "List all skills that can be used in a project.",
+        "operationId": "list_skills_skills_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SkillDocument"
+                  },
+                  "title": "Response List Skills Skills Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/try": {
+      "post": {
+        "summary": "Try Skills",
+        "description": "Show which skill a message would get.",
+        "operationId": "try_skills_skills_try_post",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrySkillsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrySkillsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/import": {
+      "post": {
+        "summary": "Import Skill",
+        "description": "Copy a skill made for another tool into the user's own skills.",
+        "operationId": "import_skill_skills_import_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ImportSkillRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/{name}": {
+      "put": {
+        "summary": "Save Skill",
+        "description": "Save a skill. A copy with the name of a built-in one is used in its place.",
+        "operationId": "save_skill_skills__name__put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveSkillRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SkillDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Skill",
+        "description": "Delete one of the user's own skills.",
+        "operationId": "delete_skill_skills__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          },
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Delete Skill Skills  Name  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/skills/{name}/enabled": {
+      "put": {
+        "summary": "Switch Skill",
+        "description": "Let the app choose a skill, or keep it from being chosen.",
+        "operationId": "switch_skill_skills__name__enabled_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchSkillRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "boolean"
+                  },
+                  "title": "Response Switch Skill Skills  Name  Enabled Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/skill-draft": {
+      "post": {
+        "summary": "Draft Skill",
+        "description": "Let the session's model write a skill from what was done. The text arrives as it is written.",
+        "operationId": "draft_skill_sessions__session_id__skill_draft_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -3298,6 +3546,22 @@
         ],
         "title": "HealthResponse",
         "description": "Daemon liveness and auth status."
+      },
+      "ImportSkillRequest": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "title": "ImportSkillRequest",
+        "description": "A folder with a SKILL.md, or a Markdown file."
       },
       "LibraryItem": {
         "properties": {
@@ -4576,9 +4840,34 @@
       },
       "SaveSkillRequest": {
         "properties": {
-          "content": {
+          "description": {
             "type": "string",
-            "title": "Content"
+            "maxLength": 1024,
+            "title": "Description",
+            "default": ""
+          },
+          "triggers": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 300,
+            "title": "Triggers"
+          },
+          "procedure": {
+            "type": "string",
+            "maxLength": 200000,
+            "title": "Procedure"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "code",
+              "chat",
+              "any"
+            ],
+            "title": "Mode",
+            "default": "code"
           },
           "scope": {
             "type": "string",
@@ -4592,10 +4881,10 @@
         },
         "type": "object",
         "required": [
-          "content"
+          "procedure"
         ],
         "title": "SaveSkillRequest",
-        "description": "Payload to create or update an editable `.md` skill template."
+        "description": "The parts of a skill, and whether it is for this project or for all of them."
       },
       "ScratchFileEntry": {
         "properties": {
@@ -4767,11 +5056,32 @@
           "source": {
             "type": "string",
             "enum": [
-              "workspace",
-              "global"
+              "builtin",
+              "global",
+              "workspace"
             ],
             "title": "Source",
             "default": "workspace"
+          },
+          "group": {
+            "type": "string",
+            "title": "Group",
+            "default": "Your own"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "code",
+              "chat",
+              "any"
+            ],
+            "title": "Mode",
+            "default": "code"
+          },
+          "changes": {
+            "type": "boolean",
+            "title": "Changes",
+            "default": false
           },
           "triggers": {
             "items": {
@@ -4779,6 +5089,28 @@
             },
             "type": "array",
             "title": "Triggers"
+          },
+          "examples": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Examples"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens",
+            "default": 0
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled",
+            "default": true
+          },
+          "read_only": {
+            "type": "boolean",
+            "title": "Read Only",
+            "default": false
           }
         },
         "type": "object",
@@ -4789,7 +5121,34 @@
           "path"
         ],
         "title": "SkillDocument",
-        "description": "Parsed `.md` skill definition."
+        "description": "One skill."
+      },
+      "SkillMatch": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "reasons": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Reasons"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "reasons",
+          "tokens"
+        ],
+        "title": "SkillMatch",
+        "description": "A skill that fits a message, and which words made it fit."
       },
       "SnapshotEntry": {
         "properties": {
@@ -4956,6 +5315,20 @@
         ],
         "title": "StoredPermissionRule",
         "description": "Persisted `always` permission rule stored in SQLite."
+      },
+      "SwitchSkillRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "SwitchSkillRequest",
+        "description": "Whether the app may choose the skill."
       },
       "SystemUse": {
         "properties": {
@@ -5242,6 +5615,64 @@
         ],
         "title": "TranscriptResponse",
         "description": "Full lossless session transcript metadata and messages."
+      },
+      "TrySkillsRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 200000,
+            "title": "Text"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "chat_only": {
+            "type": "boolean",
+            "title": "Chat Only",
+            "default": false
+          },
+          "web_enabled": {
+            "type": "boolean",
+            "title": "Web Enabled",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "TrySkillsRequest",
+        "description": "A message to find the skill for. Nothing is sent to a model."
+      },
+      "TrySkillsResponse": {
+        "properties": {
+          "chosen": {
+            "type": "string",
+            "title": "Chosen"
+          },
+          "matches": {
+            "items": {
+              "$ref": "#/components/schemas/SkillMatch"
+            },
+            "type": "array",
+            "title": "Matches"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chosen",
+          "matches"
+        ],
+        "title": "TrySkillsResponse",
+        "description": "The skill a message would get, and the runners-up."
       },
       "TuningStatus": {
         "properties": {
@@ -5681,6 +6112,20 @@
               }
             ],
             "title": "Chat Instructions"
+          },
+          "disabled_skills": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Disabled Skills"
           },
           "custom_url": {
             "anyOf": [

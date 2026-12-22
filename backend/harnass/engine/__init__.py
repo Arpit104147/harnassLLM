@@ -10,13 +10,8 @@ from harnass.engine.prompt import (
     PromptAssembler,
     build_tool_schemas,
 )
-from harnass.engine.skills import (
-    DEFAULT_SKILL_TEMPLATES,
-    IntentSkillRouter,
-    RoutedSkill,
-    SkillDocument,
-    SkillRegistry,
-)
+from harnass.engine.skill_router import Situation, choose_skill, rank_skills
+from harnass.engine.skills import RoutedSkill, SkillDocument, SkillError, SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck, WorklogManager
 from harnass.scrubber import SecretScrubber
 
@@ -24,20 +19,22 @@ __all__ = [
     "AgentLoop",
     "CHAT_SYSTEM_PROMPT",
     "ChunkArchiver",
-    "DEFAULT_SKILL_TEMPLATES",
     "EnginePreflightCheck",
-    "IntentSkillRouter",
     "ModelDialectRegistry",
     "PromptAssembler",
     "RoutedSkill",
     "SYSTEM_PROMPT",
     "SecretScrubber",
+    "Situation",
     "SkillDocument",
+    "SkillError",
     "SkillRegistry",
     "StreamSegmenter",
     "WorklogManager",
     "build_archive_manifest",
     "build_tool_schemas",
+    "choose_skill",
     "parse_model_output",
+    "rank_skills",
     "repair_json_args",
 ]

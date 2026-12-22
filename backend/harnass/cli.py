@@ -411,9 +411,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 )
                 continue
             if line == "/skills":
-                loaded_skills = SkillRegistry.load_all(layout)
-                for sk in loaded_skills.values():
-                    print(f"- {sk.name} ({sk.source}): {sk.description}")
+                for sk in SkillRegistry.load_all(layout, cfg.disabled_skills).values():
+                    print(f"- {sk.name} ({sk.source if sk.enabled else 'off'}): {sk.description}")
                 continue
             if line.startswith("/plan "):
                 task_text = line[6:].strip()

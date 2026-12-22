@@ -15,14 +15,14 @@ import { SettingsDialog, type SettingsSection } from "./features/settings/Settin
 import { EngineCard } from "./features/sidebar/EngineCard";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
-import { SkillsDialog } from "./features/skills/SkillsDialog";
+import { SkillsScreen } from "./features/skills/SkillsScreen";
 import { type InspectorTab, useHarness } from "./state/useHarness";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
 import { workspaceDisplayName } from "./utils/workspace";
 
-type OpenDialog = { kind: "palette" | "skills" | "project" } | { kind: "settings"; section: SettingsSection };
+type OpenDialog = { kind: "palette" | "project" } | { kind: "settings"; section: SettingsSection };
 type Theme = "light" | "dark";
 
 const NARROW = "(max-width: 860px)";
@@ -57,7 +57,9 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
 
-  const [modelsPage, setModelsPage] = useState<ModelsPage | null>(null);
+  /** What is shown instead of the conversation */
+  const [page, setPage] = useState<ModelsPage | "skills" | null>(null);
+  const modelsPage = page === "skills" ? null : page;
   const [overview, askEngine] = useEngineOverview(h.client);
 
   const { mode, live, activeSession, timeline } = h;
@@ -70,7 +72,7 @@ export function App() {
   /** On a small window the sidebar covers the chat, so it closes after a choice. */
   const thenShowChat = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
     run(...args);
-    setModelsPage(null);
+    setPage(null);
     if (isNarrow()) setSidebarOpen(false);
   };
 
@@ -105,8 +107,8 @@ export function App() {
         return h.newConversation();
       case "/export":
         return exportChat();
-      case "/skill":
-        return setDialog({ kind: "skills" });
+      case "/skills":
+        return setPage("skills");
       case "/plan":
         return setDraft({ id: Date.now(), text: "/plan " });
     }
@@ -167,10 +169,10 @@ export function App() {
         ]
       : []),
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
-    { id: "models", label: "Models on this computer", run: () => setModelsPage("all") },
-    { id: "engine", label: "Choose or download an engine", run: () => setModelsPage("engine") },
+    { id: "models", label: "Models on this computer", run: () => setPage("all") },
+    { id: "engine", label: "Choose or download an engine", run: () => setPage("engine") },
     { id: "export", label: "Save this conversation as Markdown", hint: "/export", run: exportChat },
-    { id: "skills", label: "Skills", run: () => setDialog({ kind: "skills" }) },
+    { id: "skills", label: "Skills", run: () => setPage("skills") },
     { id: "settings", label: "Settings", run: () => openSettings("general") },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
   ];
@@ -188,17 +190,37 @@ export function App() {
   }
   if (!h.connected) return <main className="boot" aria-busy="true" aria-label="Starting" />;
 
+  const banner = h.banner && (
+    <div className="banner" role="alert">
+      <span>{h.banner}</span>
+      <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
+        <X size={15} />
+      </button>
+    </div>
+  );
+  const showSidebar = !sidebarOpen && (
+    <button
+      type="button"
+      className="ghost-btn"
+      aria-label="Show the sidebar"
+      title="Show the sidebar"
+      onClick={() => setSidebarOpen(true)}
+    >
+      <PanelLeft size={16} />
+    </button>
+  );
+
   return (
-    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !modelsPage ? "with-details" : ""}`}>
+    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""}`}>
       {sidebarOpen && (
         <Sidebar
           mode={mode}
           screen={modelsPage ? "models" : mode}
           onChangeScreen={(screen) => {
-            setModelsPage(screen === "models" ? (modelsPage ?? "all") : null);
+            setPage(screen === "models" ? (modelsPage ?? "all") : null);
             if (screen !== "models") h.changeMode(screen);
           }}
-          modelsNav={<ModelsNav page={modelsPage ?? "all"} onOpen={setModelsPage} />}
+          modelsNav={<ModelsNav page={modelsPage ?? "all"} onOpen={setPage} />}
           sessions={h.sessions}
           activeSessionId={activeSession?.id ?? null}
           liveStatus={h.liveStatus}
@@ -220,42 +242,42 @@ export function App() {
           onDelete={h.deleteSession}
           onOpenProject={() => void openProject()}
           onDeleteProject={h.deleteProject}
-          onOpenSkills={() => setDialog({ kind: "skills" })}
+          skillsOpen={page === "skills"}
+          onOpenSkills={() => {
+            setPage("skills");
+            if (isNarrow()) setSidebarOpen(false);
+          }}
           onOpenSettings={() => openSettings("general")}
           onToggleTheme={toggleTheme}
           onHide={() => setSidebarOpen(false)}
         />
       )}
 
-      {modelsPage ? (
+      {page ? (
         <main className="main">
-          <ErrorBoundary key={modelsPage} title="The Models screen">
-            <ModelsScreen
-              h={h}
-              page={modelsPage}
-              overview={overview}
-              onEngineChanged={askEngine}
-              onUse={(id) => {
-                setModelsPage(null);
-                void h.useBuiltIn(id);
-              }}
-            />
+          {showSidebar && <div className="page-bar">{showSidebar}</div>}
+          {banner}
+          <ErrorBoundary key={page} title={modelsPage ? "The Models screen" : "The Skills screen"}>
+            {modelsPage ? (
+              <ModelsScreen
+                h={h}
+                page={modelsPage}
+                overview={overview}
+                onEngineChanged={askEngine}
+                onUse={(id) => {
+                  setPage(null);
+                  void h.useBuiltIn(id);
+                }}
+              />
+            ) : (
+              <SkillsScreen h={h} />
+            )}
           </ErrorBoundary>
         </main>
       ) : (
           <main className="main">
             <header className="topbar">
-              {!sidebarOpen && (
-                <button
-                  type="button"
-                  className="ghost-btn"
-                  aria-label="Show the sidebar"
-                  title="Show the sidebar"
-                  onClick={() => setSidebarOpen(true)}
-                >
-                  <PanelLeft size={16} />
-                </button>
-              )}
+              {showSidebar}
               <h1 title={title}>{title}</h1>
               {mode === "code" && (
                 <span className="chip static" title={h.project}>
@@ -304,14 +326,7 @@ export function App() {
               </button>
             </header>
 
-            {h.banner && (
-              <div className="banner" role="alert">
-                <span>{h.banner}</span>
-                <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
-                  <X size={15} />
-                </button>
-              </div>
-            )}
+            {banner}
 
             <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation">
               <Conversation
@@ -351,13 +366,15 @@ export function App() {
                   onSelectModel={h.selectModel}
                   onSelectEffort={(level) => void h.setEffort(level)}
                   onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
-                  onManageModels={() => setModelsPage("all")}
+                  onManageModels={() => setPage("all")}
                 />
               }
               webEnabled={h.web}
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
               draft={draft}
+              skills={h.skills}
+              onFindSkill={h.findSkill}
               onFindFiles={h.findFiles}
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
@@ -368,16 +385,13 @@ export function App() {
           </main>
       )}
 
-      {panel && !modelsPage && (
+      {panel && !page && (
         <DetailsPanel h={h} tab={panel} onSelectTab={setPanel} onClose={() => setPanel(null)} />
       )}
 
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
       {dialog?.kind === "settings" && (
         <SettingsDialog h={h} section={dialog.section} onClose={closeDialog} />
-      )}
-      {dialog?.kind === "skills" && (
-        <SkillsDialog skills={h.skills} onSave={h.saveSkill} onClose={closeDialog} />
       )}
       {dialog?.kind === "project" && (
         <OpenProjectDialog onOpen={h.openProject} onClose={closeDialog} />

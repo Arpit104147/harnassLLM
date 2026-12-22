@@ -30,7 +30,8 @@ from harnass.engine.prompt import (
     format_handoff_block,
     workspace_has_code,
 )
-from harnass.engine.skills import IntentSkillRouter, SkillRegistry
+from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
+from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     AnswerTiming,
@@ -441,20 +442,18 @@ class AgentLoop:
         persisted_skill_note = injected_skill_note.strip()
         if not persisted_skill_note:
             existing_chunks = await self.store.list_archive_chunks(session.id)
-            skills_map = SkillRegistry.load_all(ws_layout)
-            recent_err = any(
-                s.status in ("ERROR", "BLOCKED", "ABORTED") for s in recent_steps[-3:]
-            )
-            routed = IntentSkillRouter.route(
-                user_text=user_text,
-                skills=skills_map,
-                web_enabled=session.web_enabled,
-                chat_only=session.chat_only,
-                has_archives=bool(existing_chunks),
-                model_switched=model_switched,
-                recent_error=recent_err,
-                plan_mode=plan_mode,
-                forced_skill=forced_skill,
+            routed = choose_skill(
+                user_text,
+                SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
+                Situation(
+                    chat_only=session.chat_only,
+                    web_enabled=session.web_enabled,
+                    has_archives=bool(existing_chunks),
+                    model_switched=model_switched,
+                    recent_error=last_step_failed(recent_steps),
+                    plan_mode=plan_mode,
+                ),
+                forced_skill,
             )
             if routed is not None:
                 already_active = not forced_skill and any(

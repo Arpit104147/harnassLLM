@@ -621,7 +621,7 @@ export function useHarness() {
             message: text,
             attachments: question.attachments.map((a) => a.id),
             plan_mode: opts.planMode ?? false,
-            skill: opts.forcedSkill,
+            skill: opts.skill,
             engine_context_length: model?.context_length ?? undefined,
           },
           onEvent,
@@ -795,15 +795,25 @@ export function useHarness() {
     );
   }, []);
 
-  const saveSkill = useCallback(
-    async (name: string, content: string, scope: "workspace" | "global") => {
-      const { client: api, project: path } = now.current;
-      if (!api) return;
-      await api.saveSkill(name, content, scope, path);
-      setSkills(await api.listSkills(path));
-    },
-    [],
-  );
+  const refreshSkills = useCallback(async () => {
+    const { client: api, project: path } = now.current;
+    if (api) setSkills(await api.listSkills(isProject(path) ? path : undefined));
+  }, []);
+  /** The skill a message would get if it was sent now */
+  const findSkill = useCallback(async (text: string, signal: AbortSignal) => {
+    const { client: api, activeSession: session, mode: where, drafts: next, project: path } = now.current;
+    const found = await api?.trySkills(
+      text,
+      {
+        sessionId: session?.id,
+        chatOnly: where === "chat",
+        web: next.web,
+        workspaceRoot: isProject(path) ? path : undefined,
+      },
+      signal,
+    );
+    return found?.matches.find((m) => m.name === found.chosen) ?? null;
+  }, []);
 
   const revokeRule = useCallback(async (id: number) => {
     await now.current.client?.deletePermissionRule(id);
@@ -918,7 +928,7 @@ export function useHarness() {
     send, stop, resend, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn,
-    refreshInspector, runInTerminal, saveSettings, savePrompts, saveSkill, revokeRule,
+    refreshInspector, runInTerminal, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule,
     searchChats, findFiles, loadAttachment,
   };
 }

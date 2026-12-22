@@ -49,6 +49,7 @@ export interface SidebarProps {
   onDelete: (id: string) => Promise<void> | void;
   onOpenProject: () => void;
   onDeleteProject: (path: string) => Promise<void> | void;
+  skillsOpen: boolean;
   onOpenSkills: () => void;
   onOpenSettings: () => void;
   onToggleTheme: () => void;
@@ -288,7 +289,12 @@ export function Sidebar(props: SidebarProps) {
       )}
       {props.engineCard}
       <div className="sidebar-foot">
-        <button type="button" className="btn plain" onClick={props.onOpenSkills}>
+        <button
+          type="button"
+          className="btn plain"
+          aria-current={props.skillsOpen ? "page" : undefined}
+          onClick={props.onOpenSkills}
+        >
           <BookOpen size={15} />
           Skills
         </button>

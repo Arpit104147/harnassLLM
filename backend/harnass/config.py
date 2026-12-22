@@ -62,6 +62,7 @@ USER_SETTINGS = (
     "rollover_keep_recent_turns",
     "max_output_tokens",
     "chat_instructions",
+    "disabled_skills",
     "fs_read_line_cap",
     "scratch_line_cap",
     "recall_line_cap",
@@ -140,6 +141,7 @@ class HarnessConfig(BaseModel):
     doom_loop_threshold: int = 2
     saved_workspaces: list[str] = Field(default_factory=list)
     chat_instructions: str = ""  # the user's standing instructions for Chat mode
+    disabled_skills: list[str] = Field(default_factory=list)
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     def resolve_workspace(self) -> Path:

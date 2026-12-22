@@ -1,316 +1,327 @@
-"""Zero-static-token `.md` skill loader, seeder, and deterministic intent router."""
+"""Skills: short instructions that are added to a message only when they fit it."""
 
 from __future__ import annotations
 
+import hashlib
+import json
 import re
+import shutil
+from collections.abc import Iterator, Sequence
+from functools import lru_cache
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, NamedTuple
 
+import yaml
 from pydantic import BaseModel, Field
 
+from harnass.engine.prompt import estimate_tokens
 from harnass.storage import WorkspaceLayout
 
 
-DEFAULT_SKILL_TEMPLATES: dict[str, str] = {
-    "repo-explore": """---
-name: repo-explore
-description: Explore codebase structure and trace dependencies with minimal tokens.
----
-1. Start with `graph_query` (overview/god_nodes/neighbors) or `fs_search` (`glob`/`grep`).
-2. Batch `fs_read` slices (never whole files); cite verified `file:line`.
-""",
-    "plan-task": """---
-name: plan-task
-description: Create concise, dependency-ordered execution plans.
----
-1. Locate callers (`graph_query`/`fs_search`) and `fs_read` tight slices—never guess.
-2. Reuse repo helpers; give ordered `file:line` steps, edge cases, and check command.
-3. Wait in `/plan`; otherwise execute and verify each change.
-""",
-    "safe-edit": """---
-name: safe-edit
-description: Apply modular Hashline edits and verify via exec_cmd.
----
-1. Locate callers/helpers first; `fs_read` target block for fresh `line:hash` anchors.
-2. Apply clean modular `fs_edit` (no duplication/stubs) and verify with `exec_cmd`.
-""",
-    "debug-verify": """---
-name: debug-verify
-description: Diagnose per-step failures and verify root-cause fixes.
----
-1. State `Mistake: <cause>` first.
-2. `fs_read` `.harness/scratch/` tail + +/-25 lines around traceback frames.
-3. Fix root cause cleanly (never weaken assertions); re-run checks via `exec_cmd`.
-""",
-    "web-research": """---
-name: web-research
-description: Run ddgs searches and bounded URL fetches when Web is ON.
----
-1. Call `web` when enabled; inspect search snippets before fetching 1-2 official URLs (`start_line` slices).
-2. Cite verified URLs; never invent APIs.
-""",
-    "chat-recall": """---
-name: chat-recall
-description: Search archived chunks on disk and read tight slices.
----
-1. Match chunk topics in `[COMPRESSED HISTORY MANIFEST]`.
-2. Grep archive dir with `fs_search`, then `fs_read` a 40-60L slice (never whole chunks).
-""",
-    "model-handoff": """---
-name: model-handoff
-description: Resume cleanly after another model without repeating failures.
----
-1. `fs_read` `.harness/HANDOFF.md` and `WORKLOG.md` tail.
-2. Reuse verified facts/errors; refresh `line:hash` via `fs_read` before `fs_edit`.
-""",
-}
+Mode = Literal["code", "chat", "any"]
+Source = Literal["builtin", "global", "workspace"]
+Scope = Literal["workspace", "global"]
+
+_BUILTIN_DIR = Path(__file__).resolve().parent.parent / "builtin_skills"
+_NAME_RE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
+_FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
+_LOOSE_VALUE_RE = re.compile(r"^([A-Za-z][\w-]*):[ \t]+([^\s\"'>|\[{].*?)[ \t]*$", re.MULTILINE)
+# A longer skill is cut here, and the model reads the rest itself if it needs it
+_MAX_INLINE_TOKENS = 350
+_MAX_IMPORT_FILES = 60
+_MAX_IMPORT_BYTES = 2 * 1024 * 1024
+# Earlier versions copied their skills into every project. Copies nobody changed are ignored
+_OLD_COPIES = frozenset(
+    """
+    081707c22e7ea1d1 0d57c36f72b4001e 20824c5dd905ac47 46b137b1b6dc485d 4f8b8719d423099c
+    5d444953d89bd48c 5fe3d34e42b52cd6 7c700ea65041143f 850e43f82e915993 89cc5bcd2f5639cc
+    986be402ead32c5a 9e95fceb7c896579 abd5790c67a6bf0c bb94d8f674f421d0 c1aa65d052591f54
+    c2f1e811e099a25d c3b782b63298661c ce0ededb07f76559 cedc599e0d1ad566 d81be94bf8d04eaf
+    e268a64af165f906
+    """.split()
+)
+
+
+class SkillError(ValueError):
+    """A skill cannot be used, with a reason for the user."""
 
 
 class SkillDocument(BaseModel):
-    """Parsed `.md` skill definition."""
+    """One skill."""
 
     name: str
     description: str = ""
     procedure: str
     raw_markdown: str
     path: str
-    source: Literal["workspace", "global"] = "workspace"
+    source: Source = "workspace"
+    group: str = "Your own"
+    mode: Mode = "code"
+    # It makes the model change files, so it does not fit a question
+    changes: bool = False
+    # Words the user chose for it. Built-in skills are found with example messages instead
     triggers: list[str] = Field(default_factory=list)
+    examples: list[str] = Field(default_factory=list)
+    tokens: int = 0
+    enabled: bool = True
+    # Belongs to another tool, such as `.claude/skills`, and is only read
+    read_only: bool = False
 
 
 class RoutedSkill(BaseModel):
-    """Single selected skill block for the active user turn."""
+    """The skill chosen for a message."""
 
     skill: SkillDocument
     reason: str
-    injected_block: str
+
+    @property
+    def injected_block(self) -> str:
+        """Return the text that goes to the model together with the message."""
+        return f"[SKILL: {self.skill.name}]\n{_inline_text(self.skill)}"
 
 
-_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9\-_]{0,63}$")
-_RECALL_RE = re.compile(
-    r"\b(?:earlier|remember|recall|previous turn|before|last time|archived?|chunk_\d+|task_\d+|what port|what did we)\b",
-    re.IGNORECASE,
-)
-_DEBUG_RE = re.compile(
-    r"\b(?:debug|traceback|stack ?trace|exception|failing|failed|pytest error|bug|broken|crash(?:ed|ing)?|assertionerror|error in)\b",
-    re.IGNORECASE,
-)
-_WEB_RE = re.compile(
-    r"(?:https?://|\b(?:search(?: the)? web|web search|look up|latest (?:version|release|docs)|online docs|official docs)\b)",
-    re.IGNORECASE,
-)
-_PLAN_RE = re.compile(
-    r"\b(?:make a plan|plan out|execution plan|design plan|roadmap|step[- ]by[- ]step plan|architect(?:ure)? plan|design a|migration plan|break down(?: the)? steps)\b",
-    re.IGNORECASE,
-)
-_EDIT_RE = re.compile(
-    r"\b(?:edit|modify|update|refactor|patch|implement|fix(?:\s+(?:the|this|a))?|add(?:\s+(?:a|the))?|create(?:\s+(?:a|the))?|write(?:\s+(?:a|the))?|rename|remove|replace|change(?:\s+(?:the|this))?)\b",
-    re.IGNORECASE,
-)
-_CODE_CUE_RE = re.compile(
-    r"(?:[/\\._`]|\b(?:file|code|bug|tests?|unit|fn|func|function|class|method|module|script|endpoint|route|api|db|schema|helper|parser|refactor|patch|edit|modify|rename|token|config|repo|diff|build|lint|type|syntax|line)\b)",
-    re.IGNORECASE,
-)
-_EXPLORE_RE = re.compile(
-    r"\b(?:explore|codebase|repo(?:sitory)? structure|where is|find(?: all)? callers|who calls|trace|graph|overview|how does|which file|show architecture)\b",
-    re.IGNORECASE,
-)
+def _inline_text(skill: SkillDocument) -> str:
+    text = skill.procedure.strip()
+    if estimate_tokens(text) <= _MAX_INLINE_TOKENS:
+        return text
+    kept: list[str] = []
+    for line in text.splitlines():
+        if estimate_tokens("\n".join([*kept, line])) > _MAX_INLINE_TOKENS:
+            break
+        kept.append(line)
+    return "\n".join(kept) + f"\n[The rest is in {skill.path}. Read it if you need it.]"
 
 
-def parse_skill_markdown(
-    raw_markdown: str,
-    *,
-    fallback_name: str,
-    path: Path,
-    source: Literal["workspace", "global"],
+def _read_frontmatter(block: str) -> dict[str, Any]:
+    """Read the facts at the top of a skill.
+
+    Many files have a description with a colon in it but no quotes, which is not valid YAML. So
+    the second try puts such values in quotes.
+    """
+    for text in (block, _LOOSE_VALUE_RE.sub(lambda m: f"{m[1]}: {json.dumps(m[2], ensure_ascii=False)}", block)):
+        try:
+            data = yaml.safe_load(text)
+        except yaml.YAMLError:
+            continue
+        if isinstance(data, dict):
+            return data
+    return {}
+
+
+def _words(value: Any) -> list[str]:
+    if isinstance(value, str):
+        value = value.strip("[]").split(",")
+    return [text for v in value or [] if (text := str(v).strip().strip("\"'"))]
+
+
+def parse_skill(
+    raw: str, *, fallback_name: str, path: Path, source: Source, standard: SkillDocument | None = None
 ) -> SkillDocument:
-    """Parse optional YAML frontmatter and procedure body from a `.md` skill file."""
-    text = raw_markdown.strip()
-    name = fallback_name
-    description = ""
-    triggers: list[str] = []
-    body = text
+    """Read a skill in the open SKILL.md format, or a plain Markdown file.
 
-    if text.startswith("---"):
-        lines = text.splitlines()
-        end_idx = -1
-        for i in range(1, len(lines)):
-            if lines[i].strip() == "---":
-                end_idx = i
-                break
-        if end_idx != -1:
-            for fm_line in lines[1:end_idx]:
-                if ":" not in fm_line:
-                    continue
-                k, v = fm_line.split(":", 1)
-                key = k.strip().lower()
-                val = v.strip().strip('"').strip("'")
-                if key == "name" and val:
-                    name = val
-                elif key == "description":
-                    description = val
-                elif key == "triggers" and val:
-                    triggers = [t.strip() for t in val.strip("[]").split(",") if t.strip()]
-            body = "\n".join(lines[end_idx + 1 :]).strip()
-
-    return SkillDocument(
+    What the file does not say comes from `standard`, the built-in skill of the same name.
+    """
+    found = _FRONTMATTER_RE.match(raw.lstrip("\ufeff"))
+    facts = _read_frontmatter(found[1]) if found else {}
+    body = raw.lstrip("\ufeff")[found.end() :] if found else raw
+    extra = facts.get("metadata")
+    extra = extra if isinstance(extra, dict) else {}
+    name = str(facts.get("name") or fallback_name).strip().lower().replace(" ", "-")
+    like = standard if standard is not None and standard.name == name else SkillDocument(
+        name=name, procedure="", raw_markdown="", path=""
+    )
+    mode = extra.get("mode")
+    skill = SkillDocument(
         name=name,
-        description=description,
-        procedure=body,
-        raw_markdown=raw_markdown,
+        description=" ".join(str(facts.get("description") or like.description).split()),
+        procedure=body.strip(),
+        raw_markdown=raw,
         path=str(path),
         source=source,
-        triggers=triggers,
+        group=str(extra.get("group") or like.group),
+        mode=mode if mode in ("code", "chat", "any") else like.mode,
+        changes=str(extra["changes"]).lower() in ("yes", "true") if "changes" in extra else like.changes,
+        triggers=_words(facts.get("triggers") or extra.get("triggers")),
+        examples=like.examples,
     )
+    skill.tokens = estimate_tokens(RoutedSkill(skill=skill, reason="").injected_block)
+    return skill
+
+
+@lru_cache(maxsize=1)
+def builtin_skills() -> dict[str, SkillDocument]:
+    """Return the skills that come with the app."""
+    found = {}
+    for path in sorted(_BUILTIN_DIR.glob("*/SKILL.md")):
+        skill = parse_skill(
+            path.read_text(encoding="utf-8"), fallback_name=path.parent.name, path=path, source="builtin"
+        )
+        if skill.name in example_messages():
+            skill.examples = example_messages()[skill.name].messages[:6]
+        found[skill.name] = skill
+    return found
+
+
+class Examples(NamedTuple):
+    """Messages that fit a skill, and single words and short phrases that are typical for it."""
+
+    messages: list[str]
+    words: list[str]
+
+
+@lru_cache(maxsize=1)
+def example_messages() -> dict[str, Examples]:
+    """Return what people write when a skill fits, by the name of the skill."""
+    found: dict[str, Examples] = {}
+    name = ""
+    for line in (_BUILTIN_DIR / "examples.txt").read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line.startswith("[") and line.endswith("]"):
+            name = line[1:-1]
+            found[name] = Examples([], [])
+        elif line.startswith("words: "):
+            found[name].words.extend(w.strip() for w in line[7:].split(","))
+        elif line and not line.startswith("#"):
+            found[name].messages.append(line)
+    return found
+
+
+def _files_in(folder: Path) -> Iterator[Path]:
+    """List skill files: folders with a SKILL.md, and single Markdown files."""
+    yield from sorted(folder.glob("*/SKILL.md"))
+    yield from sorted(folder.glob("*.md"))
 
 
 class SkillRegistry:
-    """Seeds default `.md` skills and loads workspace + global skill overrides."""
+    """Finds, saves and removes skills. The user's own ones replace built-in ones of the same name."""
 
     @staticmethod
-    def seed_defaults(layout: WorkspaceLayout) -> None:
-        """Create missing default `.md` skill templates without overwriting edits."""
-        layout.ensure_initialized()
-        for name, content in DEFAULT_SKILL_TEMPLATES.items():
-            fpath = layout.skills_dir / f"{name}.md"
-            if not fpath.exists():
-                fpath.write_text(content, encoding="utf-8")
+    def _places(layout: WorkspaceLayout) -> list[tuple[Path, Source, bool]]:
+        root = layout.workspace_root
+        return [
+            (layout.global_config_dir / "skills", "global", False),
+            (root / ".claude" / "skills", "workspace", True),
+            (root / ".agents" / "skills", "workspace", True),
+            (layout.skills_dir, "workspace", False),
+        ]
 
     @classmethod
-    def load_all(cls, layout: WorkspaceLayout) -> dict[str, SkillDocument]:
-        """Load global skills overridden by workspace `.harness/skills/*.md`."""
-        cls.seed_defaults(layout)
-        loaded: dict[str, SkillDocument] = {}
-
-        global_dir = layout.global_config_dir / "skills"
-        for src_label, directory in (
-            ("global", global_dir),
-            ("workspace", layout.skills_dir),
-        ):
-            if not directory.exists():
-                continue
-            for md_file in sorted(directory.glob("*.md")):
+    def load_all(
+        cls, layout: WorkspaceLayout, disabled: list[str] | tuple[str, ...] = ()
+    ) -> dict[str, SkillDocument]:
+        """Return all skills by name."""
+        loaded = {name: skill.model_copy() for name, skill in builtin_skills().items()}
+        for folder, source, read_only in cls._places(layout):
+            for path in _files_in(folder) if folder.is_dir() else ():
                 try:
-                    raw = md_file.read_text(encoding="utf-8")
-                except OSError:
+                    raw = path.read_text(encoding="utf-8")
+                except (OSError, UnicodeDecodeError):
                     continue
-                doc = parse_skill_markdown(
-                    raw,
-                    fallback_name=md_file.stem,
-                    path=md_file.resolve(),
-                    source=src_label,  # type: ignore[arg-type]
-                )
-                loaded[doc.name.strip().lower()] = doc
+                if hashlib.sha256(raw.encode()).hexdigest()[:16] in _OLD_COPIES:
+                    continue
+                name = path.parent.name if path.name == "SKILL.md" else path.stem
+                skill = parse_skill(raw, fallback_name=name, path=path, source=source)
+                if standard := builtin_skills().get(skill.name):  # it still fits the same messages
+                    skill = parse_skill(raw, fallback_name=name, path=path, source=source, standard=standard)
+                skill.read_only = read_only
+                loaded[skill.name] = skill
+        for name in disabled:
+            if name in loaded:
+                loaded[name].enabled = False
         return loaded
+
+    @staticmethod
+    def _own_folder(layout: WorkspaceLayout, scope: Scope) -> Path:
+        return layout.skills_dir if scope == "workspace" else layout.global_config_dir / "skills"
 
     @classmethod
     def save_skill(
         cls,
         layout: WorkspaceLayout,
         name: str,
-        markdown_content: str,
+        procedure: str,
         *,
-        scope: Literal["workspace", "global"] = "workspace",
+        description: str = "",
+        triggers: Sequence[str] = (),
+        mode: Mode = "code",
+        scope: Scope = "workspace",
     ) -> SkillDocument:
-        """Validate name and persist an editable `.md` skill template."""
-        clean_name = name.strip().lower()
-        if not _SKILL_NAME_RE.match(clean_name):
-            raise ValueError(
-                f"Invalid skill name `{name}`; expected lowercase alphanumeric/hyphen/underscore."
-            )
-        cls.seed_defaults(layout)
-        target_dir = (
-            layout.skills_dir
-            if scope == "workspace"
-            else (layout.global_config_dir / "skills")
-        )
-        target_dir.mkdir(parents=True, exist_ok=True)
-        target_file = target_dir / f"{clean_name}.md"
-        target_file.write_text(markdown_content.rstrip() + "\n", encoding="utf-8")
-        return parse_skill_markdown(
-            markdown_content,
-            fallback_name=clean_name,
-            path=target_file.resolve(),
-            source=scope,
-        )
+        """Save a skill for this project or for all projects.
 
-
-class IntentSkillRouter:
-    """Routes at most one matching `.md` skill inline per turn (0 static preprompt tokens)."""
-
-    @staticmethod
-    def _wrap(skill: SkillDocument) -> str:
-        body = skill.procedure.strip()
-        return f"[SKILL CHECKLIST: {skill.name}]\n{body}"
+        Facts in the file that the app does not know, such as a license, stay as they are.
+        """
+        if not procedure.strip():
+            raise SkillError("The skill has no instructions yet.")
+        name = name.strip().lower()
+        before = cls.load_all(layout).get(name)
+        found = _FRONTMATTER_RE.match(before.raw_markdown) if before else None
+        facts = _read_frontmatter(found[1]) if found else {}
+        facts.pop("triggers", None)  # they have one place, so that they cannot contradict each other
+        extra = facts.pop("metadata", None)
+        facts |= {"name": name, "description": " ".join(description.split())}
+        facts["metadata"] = (extra if isinstance(extra, dict) else {}) | {
+            "mode": mode,
+            "triggers": ", ".join(t.strip() for t in triggers if t.strip()),
+        }
+        head = yaml.safe_dump(facts, sort_keys=False, allow_unicode=True, width=100)
+        return cls._write(layout, name, f"---\n{head}---\n\n{procedure.strip()}\n", scope)
 
     @classmethod
-    def route(
-        cls,
-        *,
-        user_text: str,
-        skills: dict[str, SkillDocument],
-        web_enabled: bool = False,
-        chat_only: bool = False,
-        has_archives: bool = False,
-        model_switched: bool = False,
-        recent_error: bool = False,
-        plan_mode: bool = False,
-        forced_skill: str | None = None,
-    ) -> RoutedSkill | None:
-        """Select the highest-priority single skill matching active turn signals."""
-        def _pick(name: str, reason: str) -> RoutedSkill | None:
-            doc = skills.get(name) or skills.get(name.lower())
-            if doc is None:
-                norm = name.lower()
-                doc = next((d for k, d in skills.items() if k.lower() == norm or d.name.lower() == norm), None)
-            if doc is None:
-                return None
-            return RoutedSkill(
-                skill=doc, reason=reason, injected_block=cls._wrap(doc)
-            )
-
-        if forced_skill:
-            key = forced_skill.strip().lower()
-            picked = _pick(key, f"Explicitly requested `/skill {key}`")
-            if picked is not None:
-                return picked
-            return None
-
-        if chat_only:
-            if web_enabled and _WEB_RE.search(user_text):
-                return _pick("web-research", "Web search enabled with online lookup intent")
-            return None
-
-        if plan_mode:
-            return _pick("plan-task", "Explicit `/plan` mode requested")
-
-        if model_switched:
-            return _pick("model-handoff", "Active model changed; load prior handoff steps")
-
-        if has_archives and _RECALL_RE.search(user_text):
-            return _pick("chat-recall", "Historical recall requested with archived chunks")
-
-        if recent_error or _DEBUG_RE.search(user_text):
-            return _pick("debug-verify", "Debugging or unresolved error recovery needed")
-
-        if web_enabled and _WEB_RE.search(user_text):
-            return _pick("web-research", "Web search enabled with online lookup intent")
-
-        lower_text = user_text.lower()
-        prioritized_skills = sorted(
-            skills.values(), key=lambda d: 0 if d.source == "workspace" else 1
+    def _write(cls, layout: WorkspaceLayout, name: str, text: str, scope: Scope) -> SkillDocument:
+        if not _NAME_RE.fullmatch(name):
+            raise SkillError("A name can have small letters, numbers and dashes, up to 64 characters.")
+        folder = cls._own_folder(layout, scope)
+        single = folder / f"{name}.md"
+        path = single if single.is_file() else folder / name / "SKILL.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return parse_skill(
+            text, fallback_name=name, path=path, source=scope, standard=builtin_skills().get(name)
         )
-        for doc in prioritized_skills:
-            if doc.triggers and any(trig.lower() in lower_text for trig in doc.triggers):
-                return _pick(doc.name, f"Matched custom skill trigger for `{doc.name}`")
 
-        if _PLAN_RE.search(user_text):
-            return _pick("plan-task", "Planning/architecture task detected")
+    @classmethod
+    def delete_skill(cls, layout: WorkspaceLayout, name: str) -> None:
+        """Delete one of the user's own skills. A built-in one of the same name comes back."""
+        skill = cls.load_all(layout).get(name)
+        if skill is None or skill.source == "builtin" or skill.read_only:
+            raise SkillError("Only your own skills can be deleted. Others can be switched off.")
+        path = Path(skill.path)
+        if path.parent in (cls._own_folder(layout, "workspace"), cls._own_folder(layout, "global")):
+            path.unlink()  # a single file. The folder around it holds all the other skills
+        elif path.parent.is_symlink():
+            path.parent.unlink()  # only the link, not what it points to
+        else:
+            shutil.rmtree(path.parent)
 
-        if _EDIT_RE.search(user_text) and _CODE_CUE_RE.search(user_text):
-            return _pick("safe-edit", "Code modification/creation intent detected")
-
-        if _EXPLORE_RE.search(user_text):
-            return _pick("repo-explore", "Codebase exploration intent detected")
-
-        return None
+    @classmethod
+    def import_skill(cls, layout: WorkspaceLayout, origin: Path) -> SkillDocument:
+        """Copy a skill from a folder or file into the user's own skills."""
+        origin = origin.expanduser()
+        main = origin / "SKILL.md" if origin.is_dir() else origin
+        if not main.is_file() or main.suffix.lower() != ".md":
+            raise SkillError("Choose a folder with a SKILL.md, or a Markdown file.")
+        try:
+            skill = parse_skill(
+                main.read_text(encoding="utf-8"),
+                fallback_name=origin.name if origin.is_dir() else origin.stem,
+                path=main,
+                source="global",
+            )
+        except (OSError, UnicodeDecodeError) as exc:
+            raise SkillError("The skill cannot be read.") from exc
+        if not skill.procedure:
+            raise SkillError("This file has no instructions.")
+        old = cls.load_all(layout).get(skill.name)
+        if old is not None and old.source != "builtin":
+            raise SkillError(f"You already have a skill called {skill.name}.")
+        files = []
+        if origin.is_dir():
+            files = [f for f in sorted(origin.rglob("*")) if f.is_file() and not f.is_symlink() and f != main]
+        if len(files) > _MAX_IMPORT_FILES or sum(f.stat().st_size for f in files) > _MAX_IMPORT_BYTES:
+            raise SkillError("This skill has too many or too large files. Up to 60 files and 2 MB work.")
+        saved = cls._write(layout, skill.name, skill.raw_markdown, "global")
+        for file in files:
+            copy = Path(saved.path).parent / file.relative_to(origin)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(file, copy)
+        return saved

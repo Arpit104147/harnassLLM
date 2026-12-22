@@ -1,0 +1,2791 @@
+# Messages people write when a skill fits. The app compares new messages with them.
+# One message per line, under the name of its skill. "-" means that no skill is needed. The line
+# "words" holds typical words and short phrases.
+
+[repo-explore]
+words: where is, where are, where does, which file, what file, who calls, who uses, find where, find all, show me where, how does the, how do the, how is the, explain how, explain the, explain this, explain it, explain why, what does, what is this, what this, why do we, why does the, overview, codebase, trace what, trace how, understand, architecture of, walk me through, look at the code
+where do we save the user data
+im trying to find where the emails are sent
+can you show me which part handles the uploads
+i need to know how the session gets created
+what happens when someone presses pay
+how is the config loaded at startup
+walk me through the request from the route to the database
+i just joined the project, give me a tour
+who is using this function
+is there already something that formats dates
+what calls the cleanup job
+explain this file to me
+tell me how our cache works
+help me understand the folder structure
+what is the purpose of this class
+trace where the price comes from
+find the place where the token is checked
+i dont get what this code is doing
+how do these two modules talk to each other
+which parts of the code depend on redis
+where is the constant for the max size defined
+can you describe the data flow in this app
+look into how permissions are done here but dont edit
+what are all the entry points
+what does this repo do
+give me an overview of the codebase
+how is this project structured
+where should i start reading
+which file has the login logic
+in which folder are the tests
+show me where the api key is loaded
+follow the variable user_id through the code
+what does the main function do step by step
+who wrote to this table and when
+is this class used anywhere
+list every place that sends a request
+what is the difference between these two files
+why was this written like that
+why do we have two config files
+how does the retry logic behave
+summarize what this module does
+what is the entry point of the app
+how does data get from the form into the database
+can you find the code for the invoice pdf
+what would break if i removed this function
+which env variables does the app read
+where are the routes registered
+how is the state shared between the components
+what framework is this using
+tell me what happens after the button is clicked
+i am new to this code, help me understand it
+only tell me where the problem could be, dont change it yet
+look at parser.py and explain the regex in it
+explain the flow of a request in this server
+how are errors handled in this project
+show me all todo comments
+does the project already have a logger
+what does this decorator do in our code
+where do these numbers come from
+map out the dependencies between the packages
+what version of the api do we use here
+just read the code and tell me how it works
+i need to know what this script does before i run it
+which component renders the header
+can you trace where the order gets saved
+im trying to understand the auth flow
+show me how the player movement is calculated
+who sends the welcome mail and from where
+what is stored in the session
+how does the plugin system load its plugins
+which class is responsible for the payments
+where is the color of the sidebar defined
+grep for every use of the old helper
+locate the code that writes the pdf
+what does this regex match
+how do the tests talk to the database
+whats the job of the middleware folder
+is the price rounded before or after the tax
+what happens if the token is expired
+walk me through main.go
+where does the app keep its settings on disk
+what is this magic number for
+what does this error handler catch
+list all api endpoints of the service
+how many places use this constant
+how does the game loop work here
+tell me which files belong to the search feature
+who creates the thumbnails
+read the code and explain the algorithm
+how is the project built and deployed right now
+where do i find the translations
+what is the difference between the user and the account model here
+does anything still use the v1 api
+how do we handle time zones in this code
+what is inside the shared folder
+which test covers the login
+explain what the last commit did
+where is the ball position updated
+what triggers the nightly sync
+how is the menu filled
+find out why this file exists
+which branch is live
+give me a summary of the architecture
+how does the bot decide what to answer
+hey, i took over this project from a colleague who left. can you tell me what the scheduler does and which files it touches?
+for my presentation tomorrow i have to explain how our cache works. show me the relevant functions and describe them in simple words
+i need the exact place where the shipping cost is calculated, just the file and the line, nothing else
+my english is not so good, please explain slowly what this controller is doing with the request
+before i approve this i want to understand it: how does the new queue decide which job comes first?
+we have a folder called legacy and nobody knows what it is for. can you look around and tell me if anything still uses it?
+customer asks where his data is stored. look in the code and tell me which tables and which server
+
+[plan-task]
+words: plan, plan first, make a plan, step by step plan, before you start, before coding, how should we, how would you, design the, architecture for, break this into steps, break down, roadmap, best way to split, approach for, propose
+think this through before writing any code
+how would you approach adding multi tenancy
+outline the approach first
+what would be the steps to split this service
+give me a plan and wait for my ok
+i want to add teams, roles and invites, whats the best order
+figure out the best way to do this and send me your ideas, no code yet
+lets design the new permission system together
+propose an architecture for realtime updates
+what needs to change if we want to support plugins
+plan the move to a monorepo
+write down what you would do before you start
+how big is the job of adding a second language, list the parts
+sketch out the solution first
+i want to discuss the approach before we code
+make a roadmap for version 2
+break the project down into milestones
+come up with a strategy for the refactoring
+before coding, tell me how you would do it
+make a plan for the new billing system
+i need a design for the notification feature
+what are our options for adding search
+propose two or three ways to do this
+how should we structure the new module
+what is the best way to add offline support here
+think about the edge cases first and write them down
+dont write code, just the plan
+what do we have to consider before we switch to microservices
+estimate the work for a mobile version
+write a technical design for the import feature
+which files would you change for this, only the list
+plan how to split the big file
+we need to support 10x more users, how do we get there
+what order should i do these changes in
+lets think about the database design first
+come up with an approach and ask me questions if something is unclear
+give me a step by step plan to add tests to this old project
+how can we migrate without downtime, plan it
+draft a proposal for the new api
+what are the risks of this change
+im not sure how to start with this feature, any ideas
+help me decide on the architecture
+write the steps in a todo list and wait
+plan first then code
+what would a senior do here, make a plan
+first explain your approach, then i will say go
+i want to add dark mode, how would you approach it, dont code
+what is the cleanest way to add roles to this app
+sketch the data model for a booking system
+which steps are needed to bring this to production
+write a spec for the export feature
+lets brainstorm how to make this scale
+list the pros and cons of both approaches before we start
+think hard about this and propose a solution
+i need a concept for the offline mode
+prepare a plan for the rewrite, no changes yet
+how should the folder structure look for this feature
+what do you suggest, one service or two
+make an implementation plan with milestones
+which approach would you take and why
+before you touch anything tell me your plan
+outline the tasks for the next sprint
+plan the database changes for the new reports
+how do we split this into small pull requests
+propose a structure for the tests
+give me your thoughts on how to build this
+we want to support teams, think it through
+create a checklist for the launch
+come up with a design for the event system
+i want your plan first
+we have to deliver the reporting feature in three weeks. please write down the parts, what depends on what, and in which order we build them. no code for now
+i have a rough idea for a loyalty program with points and levels. think about what could go wrong and give me a concept first
+for my final project i need an app with a server and a client. help me plan the parts and the database before we begin
+our monolith is getting too big. how would you cut it into pieces, and what would you do first? i just want to discuss it
+please make a proposal how we can support several companies in one installation. list the options with pros and cons, i will pick one
+
+[build-feature]
+words: add, implement, build a, create a, create an, new feature, feature, endpoint, support for, let users, let admins, users to be able, allow users, i want, we need a, make it possible, page for, button that, command to, option to
+can you make the app send push notifications
+users should be able to delete their account
+let people sort the table by price
+i want to see who is online
+we need an admin page where i can approve posts
+add support for multiple languages
+make it possible to share a list with a friend
+the app should remember the last opened tab
+add a like button to every photo
+implement two factor login
+allow importing contacts from a file
+create an api route that gives the weekly numbers
+show a warning when the storage is almost full
+add filters to the search
+build a small dashboard with the sales of today
+send a mail when an order is shipped
+i would like a chat between customers and support
+give each user a public profile
+add undo to the editor
+put a counter on the inbox icon
+make a page that lists all bookings
+add an option to download everything as zip
+introduce a premium plan with limits
+let the user pick a time zone
+can it also work offline
+log every change an admin makes
+add a search box to the list page
+i need an endpoint that returns all orders of a user
+create a settings page
+add a button that copies the link
+support csv and xlsx export
+let the admin ban users
+add comments to the blog posts
+make the bot answer when someone says hello
+add a command that lists all tasks
+send a reminder one day before the event
+implement the forgot password flow
+add a flag --verbose to the tool
+allow users to upload a profile picture
+the api should return the total count too
+add pagination to the users endpoint
+users want to export their data
+we need a way to archive old projects
+add drag and drop to the board
+create a new component for the date range
+let me choose between light and dark
+add a rate limit to the api
+show how many people are watching
+add voice messages to the chat
+build the checkout page
+implement the function from the ticket
+finish the todo in payment.py
+add a cache for the images
+make a history of all changes
+add keyboard shortcuts
+i want to filter by date and status
+implement websocket updates for the prices
+add an api key system for partners
+let users follow each other
+write the missing delete method
+add sound when a message arrives
+when the stock is empty show sold out
+add auto save every 30 seconds
+make a print button for the invoice
+give admins a page with statistics
+add a second step to the signup
+make it so that the timer continues in the background
+new feature: gift cards
+extend the form with a phone number field
+the user must confirm the email before login
+add login functionality
+add a contact form to the site
+i need a dark mode switch in the settings
+the game needs a high score list
+let the robot stop when the battery is low
+show the distance between two places
+add a favorites list
+make it possible to edit a comment
+i want a weekly summary by mail
+add a password strength meter
+users need a way to report a post
+add a scoreboard for two players
+implement a coupon system
+the app should work with barcode scanners
+add support for right to left languages
+create a new endpoint for deleting a photo
+let the teacher give grades
+add a map with all shops
+send a sms code at login
+add an audit log
+give the bot a help command
+implement search with suggestions
+show similar products under each product
+add recurring events to the calendar
+add a wishlist
+display the weather on the start page
+make a page where people can book a room
+write a function that checks if a password is strong
+implement binary search in this class
+let me upload several files at once
+add an rss feed
+make the player jump
+enemies should follow the player
+add a pause menu to the game
+create a form for new customers
+add a flag to skip the confirmation
+import contacts from google
+let customers cancel their order
+write a method that returns the next free date
+notify the admin when the disk is full
+we want to show ads between the posts
+add a language selector
+the user should see a progress bar while uploading
+save the last search in the browser
+show a badge for unread messages
+make an api for the mobile app
+add tags to notes
+let users vote on ideas
+add a timer to the quiz
+support multiple currencies
+generate an invoice after the payment
+add gravity to the simulation
+let me star a project
+our customers keep asking for a way to save their cart and come back later. please add that to the shop
+hi, i am working on a small game for my nephew and i would like the enemies to get faster after each level. can you do that?
+the sales team wants to see on the dashboard which region sold the most this month, please build it in
+could you extend the bot so that it remembers the birthday of each member and congratulates them?
+i need that users can invite others by mail. the invited person gets a link, clicks it and lands in the same team
+for my homework the program must also save the results in a file and load them again at the start
+please implement the function that is only a stub right now, it should return the shortest path between two cities
+my boss wants a button in the admin area to block a customer, needed today
+can we have an option that hides finished tasks? people complain that the list is too long
+
+[new-project]
+words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app, new app, scaffold, boilerplate, starter, build me a, make me a, make a game, hello world, empty project
+make a todo app in react
+can you bootstrap a simple flask server
+i have an empty folder, set up a node project with typescript
+create a small website for my bakery
+write a telegram bot that sends me the weather
+start me off with a next js app
+i want to make a tic tac toe game
+generate a skeleton for a rest api in go
+build a calculator program
+make a simple landing page for my product
+let's create a discord bot
+begin a new android app for habit tracking
+set up the basics for a python package
+i need a quick prototype of a booking site
+create a command line tool that converts images
+make a chrome extension that hides comments
+code a password generator from zero
+first version of a budget tracker please
+start a new project with vite and react
+i want to build an app for tracking water
+make me a snake game in python
+create a blog with astro
+set up an express server with a hello route
+build a weather app
+i have an idea for an app, lets start it
+create a portfolio website
+make a small game in the browser
+scaffold a django app with login
+write a program that manages my books
+new repo for a chrome extension, set everything up
+create a fullstack app with next and postgres
+make a rest api for a library from the ground up
+i need a script project with tests and linting set up
+generate a starter for a cli in rust
+can you make a website for my school project
+make a chat app
+build me a simple todo list, html css js
+create an empty flutter project with a home screen
+start a monorepo with two packages
+i want to make a clone of twitter for learning
+develop a simple bank app in java for my homework
+please create a quiz game
+set up a new laravel project
+make a minecraft mod that adds a sword
+make me a calculator in javascript
+create a landing page from scratch
+start a react native app
+set me up with a basic flask app
+build a pomodoro timer
+write a hangman game
+make a discord music bot
+i need a simple crud app for my class
+make a website for my wedding
+create a browser game with phaser
+build a small tool to track my expenses
+write a chat server and client in python
+make a tetris clone
+create a new typescript library with tests and build
+generate a fastapi template
+let's build a recipe app together
+code me a simple website with three pages
+i want to learn go, start a small project with me
+bootstrap a nuxt app
+create an electron app that shows my notes
+make an arduino sketch that blinks a led
+program a tic tac toe with ai opponent
+build an mvp for a food delivery app
+create a node cli that generates passwords
+start a python project for a neural network
+set up the skeleton for a microservice in kotlin
+i want to surprise my girlfriend with a small website about our trip. nothing exists yet, can you make a first version with some photos and text?
+we need a tiny service that receives a webhook and stores the content. please start a new project for it with tests and a dockerfile
+for school i have to write a program that manages a library with books and readers. i have not started, can you set it up in java?
+i have a free weekend and want to try rust. create a little command line game with me from the beginning
+please generate the whole structure for a new express backend with login, users and posts, i will fill in the rest
+make a simple app for android where my father can write down his blood pressure every day
+
+[use-library]
+words: api to, use the api, sdk, integrate, integration, connect to, connect stripe, hook up, webhook, stripe, paypal, twilio, oauth, google login, openai, api key, third party, library for, call the api
+connect the app to slack
+use the github api to list my repos
+i want to send sms with twilio
+add sentry so we see the crashes
+store the files on s3
+let users log in with google
+pull the exchange rates from an online service
+integrate mailchimp for the newsletter
+how do i call the openai api from here
+use pandas for the report
+set up firebase for the messages
+add maps with leaflet
+we want to take payments with paypal
+fetch the weather from a public api
+sync the calendar with google calendar
+use this library to make pdfs
+add elasticsearch for the search
+plug in the analytics sdk
+use stripe for the payments
+add google maps to the contact page
+call the openai api and show the answer
+integrate discord notifications
+how do i use redis for the sessions here
+hook up google analytics
+add a chart with chart.js
+connect to the spotify api and get my playlists
+use the new camera api for the scanner
+implement login with github
+set up sendgrid so we can send mails
+add zod for the validation
+use axios instead of writing fetch by hand
+connect this to our salesforce
+talk to the printer through its api
+add support for s3 storage with boto3
+integrate a payment provider
+we got an api key for deepl, use it for translations
+read the docs of this sdk and add it
+use puppeteer to make a screenshot
+add push notifications with firebase
+wire up the shipping api of dhl
+play videos with video.js
+use tesseract to read text from images
+add tanstack query to the frontend
+call their webhook when an order is paid
+let it post to instagram through the api
+use langchain to talk to the documents
+add authentication with auth0
+post a message to slack when a build is done
+i want to use tailwind in this project
+get the current bitcoin price from an api
+connect to the mongodb atlas cluster
+integrate openstreetmap
+use pytorch to load the model
+add google login
+read data from the google sheets api
+use the telegram api to send me alerts
+add mapbox to the page
+connect our shop with paypal
+use socket.io for the live chat
+make a call to the chatgpt api
+integrate with jira
+how to use the stripe webhooks in our app
+use opencv to find faces
+add a datepicker library
+connect to the bluetooth device with this package
+use d3 for the graph
+call the weather service every hour
+implement oauth with microsoft
+install and configure i18next
+sync with dropbox
+store the sessions in redis
+add plausible analytics
+wire in the new sms provider
+use the notion api to save the notes
+scan qr codes with a library
+use rabbitmq for the queue
+connect the esp32 to the mqtt broker
+our app should show the current exchange rate, there is a free service for that. how do i ask it and show the value?
+i got an account for a mail service and an api key. please connect it so that the contact form really sends mails
+we want customers to pay by card. use the official package of the payment provider and show me where the key goes
+i would like to use the camera of the phone in my app, which package is good for that and how do i add it?
+please write the code that uploads the invoice to our cloud storage with their sdk, i already have the credentials in the env file
+the school uses microsoft accounts. can people sign in to my site with them?
+
+[interface]
+words: ui, ux, css, styling, layout, responsive, mobile, small screens, dark mode, looks bad, look nicer, look better, center the, spacing, padding, font, color, colour, theme, overlaps, button, header, footer, sidebar, navbar, modal, form look, search box, animation, accessibility, screen reader, icons, design, colors, align, mobile view
+the page looks ugly, make it modern
+buttons are too small on my phone
+align the cards in one row
+the text is cut off on the right
+i want a dark mode toggle
+the menu covers the content
+use our brand colors on the login page
+make the table scroll on small screens
+add some space between the fields
+the popup is not in the middle
+the font is hard to read
+improve the design of the dashboard
+the layout breaks when the name is long
+show a loading animation while it saves
+make the header stick to the top
+the images are stretched
+give the form a cleaner look
+the site is not usable with a keyboard
+round the corners and add a shadow
+the colors are too bright
+move the search bar to the left side of the page
+make it look like the picture i sent
+make the website look better
+the design is boring, make it nicer
+center the button
+the footer is not at the bottom
+make the sidebar smaller
+change the color of the header to blue
+the page does not fit on mobile
+bigger font for the title
+make it responsive
+the modal is behind the overlay
+add a hover effect to the cards
+the icons are not aligned with the text
+use a grid for the gallery
+the dropdown is cut off
+make the login page prettier
+use less colors, it looks messy
+animate the menu when it opens
+the text is not readable on the dark background
+put the image next to the text
+add a skeleton while the data loads
+the scrollbar looks ugly
+the layout jumps when the images load
+create a nicer error page
+style the table with zebra rows
+make buttons consistent on all pages
+the input field is too wide
+it should look like apple
+follow the figma design
+adjust the padding of the cards
+the logo is blurry
+show the form in two columns
+labels are missing for screen readers
+tablet view is broken
+make the chart colors match our theme
+move the save button to the top right
+sticky navbar please
+the ui feels old, refresh it
+the popup should close when i click outside
+i want the whole site in dark colors
+the button is too close to the text
+the page looks boring
+make the cards the same height
+change the font
+the text overlaps the picture on my phone
+the navbar disappears on small screens
+make the list look like a table
+the spacing is off
+add rounded corners
+put the filters on the left
+the form looks broken in safari
+make the hero image full width
+the colors do not fit together
+use icons instead of text
+the button should be green when it is active
+it looks bad on a big monitor
+make the text bigger for old people
+improve the look of the emails
+the popup is too big for the screen
+make the sidebar collapsible
+add a nice transition between the pages
+show the price in bold
+the chart is too small
+hide the banner on mobile
+modernize the design
+make the settings page easier to understand
+the placeholder text is too light
+swap the two columns
+the focus ring is missing
+line up the labels and the inputs
+make the start page more inviting
+the tooltip is hidden behind the header
+make a better empty state
+reduce the white space at the top
+on my small laptop the right column falls under the left one and there is a big empty space. can you make it fit?
+my client says the shop looks like it is from 2005. please give it a fresh and clean look, but keep the logo
+when i open the menu on the phone, the first entry is hidden by the header. please put it lower
+the table has 12 columns and nobody can read it. make the important ones bigger and hide the rest behind a button
+the green text on the yellow box is really hard to read, choose better colors please
+i want the pictures in the gallery to open large when you click on them, with a dark background
+the login form should be in the middle of the page and have a bit more air
+
+[safe-edit]
+words: refactor, rename, clean up, cleanup, dead code, unused, duplicated, duplicate code, move the, move into, own file, into their own, split up, split it, split this file, extract into, simplify, too long, restructure, reorganize, lint, type errors, tidy, variable name, change name, everywhere, refactoring, extract, readable
+this code is a mess, tidy it up but keep the behaviour
+make this neat without changing the logic
+fix all the spaghetti code
+this class does too much, split it
+pull the common part out into a function
+give these variables better names
+get rid of code we dont use anymore
+put all constants in one place
+simplify the nested ifs
+turn this into smaller functions
+make the naming consistent
+replace the copy pasted blocks with one helper
+the folder structure is chaotic, reorganize it
+remove the old commented out code
+make this file easier to read
+rename the table class and update every use
+move the types to a separate file
+fix the linter warnings
+use f strings instead of format everywhere
+reduce the nesting in this method
+refactor this file
+clean up the code
+split utils.py into several files
+rename getData to fetchOrders everywhere
+extract the validation into its own module
+remove dead code
+this function is 300 lines, break it up
+make the code more readable
+dry this up
+convert the callbacks to async await
+replace magic numbers with constants
+the code is hard to understand, restructure it
+delete the unused imports
+merge these two similar functions
+use dependency injection for the services
+add types to the functions
+fix all eslint errors
+make mypy happy
+sort the imports and format everything
+follow the style guide
+move the business logic out of the controller
+turn this class into a dataclass
+put the helper functions in one file
+simplify this without breaking it
+replace the switch with a map
+change the variable names to english
+get rid of the global variables
+use early returns here
+reorganize the components folder
+flatten this pyramid of ifs
+make the function pure
+drop support for the old format and delete its code
+rename the project
+change the name of the button component in all files
+pull the sql out of the views
+make this neat, no changes to logic
+clean this mess up please
+the code smells, improve it without changing what it does
+tidy up the imports
+i have three functions that do almost the same, unify them
+break this component into smaller ones
+move this into a hook
+rename the variable x to something meaningful
+get rid of the duplicated code
+reformat this file
+restructure the services
+use a loop instead of repeating the lines
+make this shorter
+replace the long if chain
+turn the string into an enum
+extract a base class
+convert var to let and const
+swap the custom date code for the built in one
+use the new helper in all places
+remove the console logs
+delete the old feature flag and its code
+the file is too long, divide it
+inline this function
+introduce an interface for the repositories
+make the names follow our convention
+code cleanup before the release
+use list comprehensions here
+replace print with proper logging
+make this class immutable
+organise the css, it is chaos
+standardize the error messages
+remove comments that say nothing
+change the signature and fix all callers
+this script grew over two years and now everything is in one file with 1500 lines. please split it in a sensible way, it must still do the same
+we have the same twenty lines in five controllers. put them in one place and use that everywhere
+i wrote this at 3 in the morning and the names are terrible. give the variables and functions proper names please
+the linter complains in 40 places. fix all of them but do not touch how it works
+my professor says the functions are too long. can you divide them into smaller ones with clear names?
+we do not sell tickets any more, so everything about tickets can go. please delete that code and what only it uses
+
+[migrate-code]
+words: convert from, convert this project, from javascript to, javascript to typescript, migrate from, migrate to, port this, port to, rewrite in, rewrite the backend in, rewrite this in, switch from, move us from, move from, replace flask with, to typescript, to rust, to fastapi, to vite, migrate, port, convert to, typescript
+translate the whole project to go
+please convert everything to typescript
+move the frontend from vue to react
+we want to leave jquery, change it to plain javascript
+rewrite this python script in rust
+switch the app from express to fastify
+port the mobile app to flutter
+change our rest api into graphql
+transform these class components into hooks
+migrate the tests from unittest to pytest
+go from python 2 to python 3
+replace mongodb with postgres in the whole app
+turn this bash script into python
+move from create react app to vite
+convert the css to tailwind
+bring the plugin over to the new api version
+convert this project from javascript to typescript
+rewrite the backend in go
+move from redux to zustand
+port this c++ code to rust
+change the class components to function components
+switch from mysql to postgres
+migrate to next js app router
+rewrite the bash scripts in python
+upgrade from angular 12 to the new way of doing things
+convert the jupyter notebook into a python module
+replace sass with tailwind
+move our tests from jest to vitest
+change from rest to grpc
+turn the flask app into fastapi
+convert this java class to kotlin
+port the game to the web
+replace moment with dayjs in all files
+move from webpack to vite
+translate this matlab script to python
+rewrite this using hooks
+we go from firebase to supabase
+change the orm from sequelize to prisma
+make the swift app work with swiftui
+convert the svn repo to git
+rewrite in c for the microcontroller
+convert all commonjs files to es modules
+turn my python program into c++
+rewrite everything in typescript
+the app is in php, we want it in node
+change the framework from bootstrap to tailwind
+convert the android app from java to kotlin
+translate this code from c# to java
+move the project from npm to pnpm
+switch the whole thing to svelte
+port our cli from python to go
+from sqlite to postgres please
+convert the old jquery code to react
+move from travis to github actions
+switch from tensorflow to pytorch
+rewrite the css in scss
+change xml configuration to annotations
+go from monolith to services
+make the class based views function based
+move away from firebase
+convert my scratch project to javascript
+update the code from vue 2 to vue 3
+replace enzyme with testing library in all tests
+convert the script from powershell to bash
+the company decided to use only java in the future. please bring this node service over to spring boot, step by step
+i wrote my thesis code in matlab but my supervisor only has python. can you convert it so that it gives the same numbers?
+the old site is made with plain php files. we want the same pages in laravel, please start with the login
+our team wants to stop using redux because it is too much code. replace it with the context api in the whole app
+the tests are written for mocha, but the new template comes with vitest. change them all please
+
+[dependencies]
+words: upgrade, update packages, update all packages, dependencies, dependency, outdated, bump, to version, latest version of, new version of, package updates, deprecated, lock file, update react, update numpy, 2.x, newest version, latest version, vulnerable packages
+need current versions of these libraries
+the packages are really old, bring them up to date
+update express to the newest major
+npm audit shows 14 problems, update what is needed
+remove packages we dont need
+add lodash to the project
+which of our libraries are out of date
+go to python 3.13 and update the rest
+the requirements file is from 2021, refresh it
+upgrade spring boot
+pin the versions of everything
+switch to the latest tailwind version
+our deps have security warnings, upgrade them
+renovate opened 10 pull requests, handle the updates
+is it safe to go to the next major of pandas, do it
+update all packages
+upgrade react to 19
+bump the version of django
+fix the vulnerable dependencies
+which packages are outdated
+install the newest numpy and adjust the code
+remove unused npm packages
+upgrade to node 22
+replace the abandoned package with another one
+update the lock file
+go to the latest version of next js
+our eslint is ancient, update it
+upgrade typescript and fix what breaks
+dependabot says there is a high risk problem, update it
+clean up the package.json
+add ruff as a dev dependency
+update gradle and the android sdk
+are there newer versions of our packages
+bump everything to latest
+upgrade the php version to 8.4
+move to the lts version
+can we get rid of some dependencies
+my packages are from 2019, renew them
+upgrade everything to the current version
+get the project ready for python 3.14
+npm outdated shows a long list, fix that
+there is a critical cve in one of our libraries
+update flask and see what breaks
+switch lodash for native functions and drop the package
+install pandas and add it to the requirements
+use the newest version of the sdk
+renew the lockfile
+downgrade numpy to version 1
+upgrade the docker base image
+our jquery version has a security hole
+pin the dependencies
+update the rust crates
+update rails to 8
+move to java 21
+remove packages nobody imports
+the library is deprecated, update to its successor
+get us off node 16
+update my outdated libraries
+which version of this package should we use, update to it
+i have not touched this project for two years. please bring all libraries to a current version and make sure it still starts
+the security scanner reports three packages with known holes. raise them to a safe version, but only those
+there are 60 packages in this project and i think half of them is not needed. find out which and throw them out
+the framework gets no updates after march. move us to the next major version and change what is needed for it
+please install the date library everybody uses now and take out the old one
+
+[debug-verify]
+words: error, exception, traceback, stack trace, crash, crashes, throws, segfault, exit code, fix the bug, debug, fix the error, undefined, null pointer, panic, 500 error, bug
+why is this error happening
+it crashes right after the start
+i get a null pointer exception
+the console shows cannot read property of null
+the server returns 500 when i post the form
+there is a red message in my terminal, make it go away
+it says permission denied when saving
+program stops with index out of range
+the app closes itself when i open the settings
+getting connection refused from the api
+fix this bug please, here is the output
+undefined is not a function
+i see a stack trace every time i log in
+the script ends with an error at line 20
+division by zero in the report
+exception in thread main
+it fails with invalid json
+what does this error mean and how do i fix it
+i keep getting a type error
+the worker dies without a word
+fix this error
+i get an error when i click save
+TypeError: cannot read properties of undefined
+the app crashes on startup
+why do i get a 404 here
+getting this exception, what now
+keyerror in line 42
+the program crashes when the file is empty
+login gives error 403
+segmentation fault when i run it
+it shows a white screen and an error in the console
+internal server error after the last step
+error: expected ; before }
+the api call fails with 401
+there is an exception in the logs
+valueerror when parsing the date
+fix the bug in the cart
+the request times out
+the bot dies when it gets a picture
+unhandled promise rejection
+cors error when i call the backend
+stack overflow in the recursive function
+it says module has no attribute
+the script throws an error for big numbers
+syntax error but i dont see it
+the page crashes when i scroll down
+i broke something and now there is an error
+attributeerror nonetype object
+ios app crashes when rotating
+the console is full of red
+help this keeps throwing
+got this in production, please look
+the upload fails with 413
+null reference exception in the controller
+my discord bot goes offline with an error
+can you fix this error for me
+i keep getting errors
+fix it please
+something throws in the login
+why am i getting null here
+crash when i open the camera
+my code has an error on line 10
+nullpointerexception
+i get errno 13
+the terminal prints a long red text
+runtime error in the loop
+the server crashed last night, here are the logs
+fatal error: all goroutines are asleep
+i see 502 bad gateway
+this exception makes no sense to me
+index out of bounds
+the migration throws an error
+app not responding after login
+typeerror: foo is not a function
+cannot connect to the database
+connection refused on port 5432
+access denied for user root
+parse error near else
+what is wrong with my code
+my program doesnt run
+unity shows an error in the console
+the emulator crashes
+json decode error
+ssl certificate error when calling the api
+the page shows undefined
+why does it say undefined
+blue screen when the driver loads
+fix the null pointer errors
+the process exits with code 1
+i pressed the button and everything crashed
+stack trace attached, please fix
+error 500
+maximum call stack size exceeded
+invalid token error
+the import raises an exception
+fix the warning in the console
+the app freezes and then closes
+when i press the save button the whole window closes and in the console i see something about a null value. can you find out why?
+i followed the tutorial exactly, but on my computer it stops with an exception in the second step. what did i do wrong?
+the server does not answer any more. in the log is a line with permission denied, i dont know what it means
+hello, my program has a problem. it says list index out of range, but my list has 5 elements. please help
+production is down, users get a 503 since ten minutes. here is the output of the service, please find the cause
+every time i open the settings page the app quits. the log says something about a missing key
+please help me fast, i have to give this to my teacher in one hour and it shows a red error when i start it
+
+[wrong-result]
+words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing, no results, shows the wrong, too early, too late, off by one, missing from, empty even though, redirects to, not saved, doesn't work, not updating, unexpected, even though
+why is the output wrong if there are no errors
+the sum is off by a few cents
+it saves but the old value comes back
+the list is empty although there are items
+the filter shows items that dont match
+the time is one hour off
+the counter goes up twice for one click
+it sorts numbers like text
+the wrong user name is displayed
+the percentage is over 100
+the last row is missing in the export
+the email goes to the wrong person
+the calculation gives a different number than excel
+special characters come out as question marks
+the search finds nothing when i use capital letters
+it always takes the first option
+duplicates appear in the list
+nothing happens after pressing submit
+the picture is upside down
+the discount is applied two times
+it looks fine but the result is not correct
+the total is wrong
+it returns none but it should return a list
+the discount is not calculated correctly
+dates are shown one day too early
+the wrong image is shown
+the button does nothing
+the output is not what i expect
+it says 0 results but there are many
+the average is always zero
+users see the orders of somebody else
+sorting by date gives a strange order
+the cache shows old data
+after saving the page shows the old name
+numbers are rounded wrong
+the loop runs one time too often
+it sends the mail two times
+the checkbox is always unchecked after reload
+umlauts look broken in the pdf
+the timer counts too fast
+the function returns the same value every time
+it adds the tax twice
+the position on the map is wrong
+the if is never true
+expected 10 but i get 9
+the language does not change when i select german
+my recursion gives the wrong number
+the report leaves out the first of the month
+selected items are lost when i change the page
+the player moves in the wrong direction
+the login works but it shows the wrong account
+the csv has the columns mixed up
+form is submitted but nothing is saved
+why is it showing the wrong price
+the numbers dont add up
+my sorting algorithm returns the list unsorted
+the search shows old results
+clicking delete removes the wrong row
+the function gives back undefined instead of the name
+the clock is off by an hour
+the percentages do not sum up to 100
+no error but the file is empty
+the filter does nothing
+it prints the same line again and again
+the image is stretched after the upload
+the character walks through walls
+the score resets after every level
+the message appears twice
+the button is disabled but should be enabled
+i get a different answer than in the book
+the login says success but i am not logged in
+my loop never ends
+the dropdown always picks the first value
+decimal places are lost
+the invoice shows yesterday as date
+it converts celsius wrong
+only the first item is saved
+the test data shows up in production
+the notification goes to everyone instead of one person
+the page number does not change
+the array is in the wrong order
+the average is off
+the result is negative but it cannot be
+nothing is displayed but there is data
+my if statement is always true
+the ball bounces in the wrong direction
+values are swapped
+the undo button deletes too much
+it counts empty lines too
+the program runs without problems, but the interest for the second year is much too high. i calculated it by hand and get 120
+i changed my address in the profile and it says saved, but when i come back the old address is there again
+my function should give back the biggest number, but for negative numbers it always says 0. i dont see the mistake
+the report for march contains bookings from april too. there must be something wrong with the dates
+when two players join, the second one sees the cards of the first one. that should not be possible
+the export looks good in the preview, but in the real file two columns have switched places
+
+[still-broken]
+words: still not, still broken, still wrong, still the same, still fails, same error, same problem, same issue, didn't fix, did not fix, didn't work, didnt help, not fixed, made it worse, it's worse, nope, tried it, doesn't work, does not work, again the same, no change
+its not working yet
+why is this still happening
+i did what you said and nothing changed
+the problem is back
+that was not the solution
+again the same message
+no, it does the same thing as before
+your fix changed nothing
+now there is another error instead
+its even worse now
+it didnt help
+the bug is still there
+i restarted it, same result
+try something else, this is not it
+hmm no difference
+not solved
+still not working
+same error again
+it still crashes
+nope, still the same
+that did not fix it
+the error is still there
+didnt work
+tried it, no change
+still wrong
+now i get a different error
+that made it worse
+its still showing the old value
+no luck
+doesnt help, any other idea
+you said its fixed but its not
+still getting the same message after your change
+it is not fixed
+hmm it still fails
+nothing changed
+the same thing happens again after restart
+wrong again
+still red
+it came back
+ok but the problem is still the same
+i tried that already
+its still broken
+the bug is not gone
+still fails with the same message
+again
+that did nothing
+same problem as before
+still doesnt compile
+no it is not working
+your last change did not help
+the page is still white
+didnt fix it
+still getting the error
+i ran it again and it fails again
+the fix does not work
+hm same result
+not working yet
+it still says undefined
+why is it still slow
+okay but it still crashes on my side
+you broke it even more
+i did exactly that, same error
+it is still happening
+that wasnt it
+still not right
+now something else is broken
+the test is still failing
+thanks, but i tried it and the message is exactly the same as before. any other idea?
+i restarted the server and cleared the cache like you said, the page is still empty
+you wrote that it is fixed, but when i open the form i get the same problem again
+hmm, now the first error is gone but there is a new one in the same file
+your solution works for small files, but with my real file it still breaks
+
+[works-sometimes]
+words: sometimes, flaky, randomly, random timeouts, race condition, deadlock, intermittent, now and then, passes on retry, at the same time, not always, once in a while, hangs sometimes, two workers, concurrency, thread safe, nondeterministic
+the test only fails sometimes and i dont know why
+it is intermittent
+every tenth request fails
+it works on the second try
+the bug comes and goes
+it hangs once in a while
+on my machine it works most of the time
+the order of the results changes each run
+under load we lose some messages
+two users click at once and both get the last ticket
+now and then the file is empty
+the job runs twice from time to time
+it freezes randomly
+cant reproduce it reliably
+the threads block each other
+sometimes it works sometimes it doesnt
+the test is flaky
+random crashes
+it fails once in ten runs
+race condition when two requests come at once
+passes locally but fails in ci sometimes
+occasionally the data is missing
+the app hangs from time to time
+intermittent timeouts
+deadlock under load
+it works in the debugger but not without it
+only happens when many users are online
+the websocket disconnects randomly
+hard to reproduce bug
+every few hours the process stops
+the order of the events is different each time
+it crashes only sometimes
+the job gets stuck now and then
+if i click fast it breaks
+nondeterministic output
+the first request always fails, the next ones work
+unpredictable behaviour with threads
+sometimes i get an error, sometimes not
+why is this flaky
+it only happens every now and then
+one out of five times it fails
+the upload breaks randomly
+the app freezes at random
+works fine alone but not when two people use it
+sometimes the order is wrong
+the message is sometimes sent twice
+it fails on slow connections only
+the test passes when i run it alone
+from time to time the screen stays black
+the sensor sometimes returns nothing
+random disconnects in the lobby
+the bug disappears when i add a print
+the build fails randomly
+occasionally users are logged out
+timing problem between the two threads
+it worked three times and then crashed
+some requests get lost
+data race in the counter
+some days it works, some days not
+rarely the payment is booked twice
+it depends on luck if it works
+the animation sometimes stops
+not every time but often it hangs
+most of the time the upload is fine, but about once a day a file arrives empty. nobody can say when it happens
+on monday the import took all orders, on tuesday two were missing, today it was fine again. i dont understand it
+when i start the program ten times, it gets stuck in two of them. always at another place
+if two people save at the same moment, one of the changes is lost. alone i can never reproduce it
+the test is green on my computer, but on the build server it is red in maybe one of four runs
+
+[worked-before]
+words: worked yesterday, worked before, used to work, it worked, worked last, broke after, stopped working, since the merge, since the update, since the last, after the last update, after updating, regression, bisect, with the old version, anymore
+this was fine until last week
+yesterday everything was ok, today the login is dead
+after your change the tests are red
+since we updated node nothing starts
+it broke with the last commit
+the old release did not have this problem
+the feature stopped working after the refactoring
+last month this report was correct
+somebody changed something and now the images are gone
+it was working before i pulled
+which commit broke this
+since the upgrade the menu is empty
+it ran perfectly before the merge
+it worked yesterday
+this used to work
+since the last update it is broken
+after the merge the build fails
+the login stopped working after your change
+it was fine before the refactor
+broke after upgrading react
+last week the import still worked
+find the commit that broke it
+regression in version 2.1
+suddenly the page is empty, it was ok before
+since i changed the config nothing works anymore
+worked until i updated python
+it worked on friday
+what changed since the last release that could cause this
+the export was correct in the old version
+after pulling main the tests fail
+since today morning the api returns nothing
+the feature disappeared after the deploy
+it ran fine until we added the cache
+yesterday it still worked
+everything was fine last month
+since i renamed the folder it does not start
+the update killed the search
+it stopped working today
+after the last pull the page is blank
+since the new release customers complain
+in version 3 this was correct
+i changed nothing and now it fails
+the button worked before your edit
+since we moved the server mails are not sent
+broken since monday
+after installing the package nothing runs
+the old commit works, the new one doesnt
+all good until the migration
+which change made this slower
+bisect this
+it was working until i cleaned up the code
+the feature got lost after the merge
+ever since the redesign the form does not submit
+last version was fine
+i did not touch anything for a week and today the login does not work any more. what could have changed?
+until version 2.3 the print looked right. since the update the margins are gone
+last night we merged three branches and this morning the search finds nothing. find out which one did it
+the script worked on my old computer, on the new one it does not. it is the same code
+since we changed the config on friday, the nightly job does not run
+
+[fix-tests]
+words: failing tests, tests are failing, tests fail, test fails, failed tests, 2 failed, tests failing, test suite pass, make tests pass, tests pass, fix the tests, red, pytest shows, jest fails, test is red, broken tests
+some tests dont pass
+two unit tests are red after my change
+get the tests green again
+the suite has 5 failures
+jest says expected 3 received 2
+make the failing spec work
+the snapshot tests fail
+repair the broken tests
+pytest gives assertion errors
+the integration tests are not passing
+test_total fails, fix the test or the code
+my tests fail and i dont know which side is wrong
+all tests should pass before we merge, fix the rest
+fix the failing tests
+the tests fail
+3 tests are failing, please fix them
+make all tests pass
+the unit tests broke
+ci is red because of the tests
+test_login is failing
+some assertions are wrong, check them
+the e2e tests time out
+update the snapshots, they are outdated
+fix the broken spec files
+tests are red
+the mock is not working in the test
+npm test gives errors
+pytest fails with 4 errors
+the test expects the old text
+why does this test fail
+cypress cannot find the button anymore
+repair the test suite
+the tests dont run
+cargo test fails
+my tests are broken
+the test for the parser fails
+fix test_checkout
+tests fail after the refactoring
+unit tests are red again, repair them
+one spec is failing in the user module
+why are the tests failing
+junit shows 2 failures
+the test suite does not pass
+get the suite green
+the snapshot does not match
+expected true to be false
+tests are outdated, they fail since the change
+rspec errors, fix them
+the test cannot find the fixture
+make vitest pass
+the tests complain about the mock
+fix the assertion in the invoice test
+go test fails in the storage package
+i changed the function and now 6 tests fail
+the coverage job says tests failed
+i renamed a field in the order class and now eleven tests complain. please bring them back to green
+the pipeline does not let me merge because two specs are failing. can you look which side is wrong?
+i ran the tests like the readme says and got 4 failures, all about the date format. is it the test or the code?
+my homework is graded by automatic tests and three of them do not pass. help me find out why
+someone changed the text of a button and now the end to end test cannot find it
+
+[fix-build]
+words: build fails, build error, build failed, build gives, compile, compiler, linker, cannot install, cant install, can't install, install fails, installation, npm install, pip install, install the requirements, ci is red, actions is red, pipeline fails, ci fails, in ci, environment, version mismatch, path not found, no module named, cannot find module, compilation, does not build, dependency conflict
+why wont it install
+compilation errors after cloning
+it does not compile
+the setup fails on windows
+getting errors when i run make
+pip says no matching distribution found
+the pipeline is failing on the lint step
+webpack cannot resolve the module
+gradle sync failed
+node version is not supported
+missing header file when building
+the virtual environment is broken
+command not found after the installation
+the ci job stops at npm ci
+xcode build fails with signing errors
+docker cant find the file during build
+the installer stops halfway
+i cannot start the project on my new laptop
+the build fails
+npm install fails
+i cant install the requirements
+docker build stops with an error
+module not found when starting
+the ci pipeline fails
+cannot find module react
+make gives a linker error
+typescript does not compile anymore
+github actions is red
+the project does not start after cloning
+pip install gives an error about wheels
+wrong python version
+my environment is messed up
+port already in use when i start it
+gradle build failed
+cmake cannot find opencv
+peer dependency conflict
+the deploy job fails in the build step
+permission denied when running npm install -g
+vite build error
+i get command not found
+cannot build the apk
+cocoapods problems again
+the devcontainer does not start
+the linter step blocks the pipeline
+how do i get this running on windows, it does not start
+cuda version mismatch when installing torch
+i cant get it to run
+it wont compile
+the installation does not work
+npm run dev fails
+i get errors when building
+npm ci exits with an error
+pip cannot install psycopg2
+the import cannot be resolved
+no module named flask
+compiler errors everywhere
+build is broken on the ci server
+the bundler complains about the config
+java version problem
+cannot start the docker container
+the setup script stops
+unresolved external symbol
+my venv does not find the package
+tsc shows 30 errors
+the workflow fails at the checkout step
+eslint config is broken
+yarn says integrity check failed
+i cloned the repo and it doesnt start
+the makefile does not work on mac
+maven cannot download the dependencies
+node-gyp error
+rustc says the crate was not found
+android studio cannot sync
+the release build fails but debug works
+expo does not start
+conda environment has conflicts
+i cloned the project on a fresh ubuntu and the first command from the readme already stops with an error about a compiler
+on my colleague's mac it builds, on my windows pc it says the module cannot be found. how do i get it running?
+the image builds locally but on the server it stops at the step where the packages are installed
+after i installed the new java version nothing compiles any more, there are hundreds of errors
+i am a beginner and i dont know how to start this project. when i type npm start it says missing script
+the release pipeline stops in the second job, something with a missing token. please repair it
+
+[faster]
+words: slow, faster, speed up, performance, optimize, optimise, takes forever, takes too long, takes seconds, seconds, memory usage, memory leak, memory keeps growing, out of memory, reduce memory, latency, bottleneck, profile, laggy, high cpu, lagging
+why is my ram usage through the roof
+the page takes 10 seconds to load
+this loop is too slow for big files
+the app eats all my memory
+make the startup quicker
+the query runs forever
+cpu is at 100 percent all the time
+loading the list takes ages
+reduce the bundle size
+the tests take 20 minutes, make them quicker
+improve the response time of the api
+it gets slower and slower
+the report needs half an hour
+can this be done more efficiently
+scrolling is not smooth
+the program uses 8 gb for a small file
+make it faster
+the app is slow
+speed up the import
+it takes too long
+optimize this function
+the query is slow
+reduce memory usage
+memory leak in the worker
+the page loads slowly
+the animation stutters
+improve performance
+the website has a bad lighthouse score
+the loop over the orders is very slow
+the server uses too much cpu
+too many database requests on this page
+startup takes 40 seconds
+the build is slow
+it needs 10 gb of ram
+lagging when i type
+make the search instant
+processing 1 million rows takes hours
+the images make the page heavy
+optimize the sql
+this is o(n^2), do it better
+the app drains the battery
+profile this and find the bottleneck
+use less memory for big files
+cut the loading time
+why is this so slow
+my program needs a lot of ram
+the list lags with 1000 items
+make the algorithm more efficient
+page load is terrible
+the game runs at 15 fps
+it uses 100 percent cpu
+the export takes 5 minutes
+search takes forever
+cut down the api calls
+the container needs too much memory
+improve the speed of the image processing
+lazy load the images
+the function is too slow for the online judge
+time limit exceeded
+my laptop gets hot when it runs
+first paint takes 6 seconds
+add caching so it gets faster
+the memory grows until it is killed
+parallelize this
+the query does a full table scan
+use fewer resources
+opening the file takes a minute
+the lambda has long cold starts
+reduce the size of the docker image
+training takes too long
+too many re renders
+rendering the table is slow
+it takes ages to start
+the overview needs 14 seconds to open when a customer has many orders. that is far too long, please do something
+my solution is correct but the judge says time limit. how can i make it quicker for big inputs?
+after some hours the service needs 6 gigabytes and then the server kills it. find out where the memory goes
+the game was smooth at the beginning, but with 200 enemies on the screen it only has 12 frames
+we pay a lot for the database because every page makes 80 queries. bring that down
+the script reads a file with 4 million lines and needs the whole night. can it be done in minutes?
+
+[merge-conflict]
+words: merge conflict, merge conflicts, conflicts, conflict, after rebase, both modified, conflict markers, rebase, cherry pick
+pulled and now both sides changed the same lines
+i cannot merge, git complains
+there are arrows and equal signs in my files after the merge
+help me combine my branch with main
+the rebase stopped in the middle
+git wants me to choose between ours and theirs
+main and my feature changed the same file
+stuck in a merge
+fix the files that git marked
+automatic merge failed
+fix the merge conflict
+i have conflicts after git pull
+resolve the conflicts in package.json
+rebase onto main and solve the conflicts
+git says both modified
+cherry pick gives a conflict
+cant merge my pr because of conflicts
+which version should i keep, mine or theirs
+merge main into my branch
+conflict in the lock file
+the merge is stuck
+git stash pop created a conflict
+<<<<<<< HEAD is everywhere in the file
+combine both versions
+finish the rebase
+git merge conflict in main.py
+there are conflicts, help
+i pulled and got a conflict
+both changed the same function, combine it
+how do i solve this conflict
+the pull request has conflicts
+rebase conflict in three files
+accept their version of the config
+keep both changes
+merge develop into feature
+conflict markers in the code
+git pull does not work because of local changes
+help me with this merge
+abort the merge
+my branch is 40 commits behind main, bring it up to date
+the merge went wrong
+my colleague and i worked on the same file all week and now git does not know what to do. help me bring both versions together
+i wanted to update my branch with the newest main and now three files are full of strange lines with arrows
+the pull request can not be merged because the lock file is different on both sides. what do i do?
+i am in the middle of a rebase and dont know how to go on. please solve what is open and finish it
+
+[write-tests]
+words: write tests, write a test, write unit tests, add tests, add a test, add unit tests, unit test, test for, tests for, test coverage, coverage, no tests, integration test, e2e test, test cases, unit tests, integration tests
+i want automatic checks for this module
+nothing here is tested, change that
+cover the edge cases of the date parser
+make sure this never breaks again, add a test
+add end to end tests for the checkout
+write some specs for the service
+how can we test this, please do it
+test the upload with wrong files
+we need tests before the refactoring
+create test data and check the results
+write a test that proves the bug
+the new endpoint has no tests yet
+get the coverage above 80 percent
+write tests for this
+add unit tests
+add tests for the new function
+we need more tests
+increase the test coverage
+write a test for the login
+test this function
+cover this with tests
+add integration tests for the api
+create tests for the edge cases
+write pytest tests for utils
+add a regression test for this bug
+set up jest and write the first test
+this module has no tests
+write playwright tests for the signup
+mock the api and test the client
+test if it handles empty input
+property based tests for the parser
+make a test file for this class
+please also test the error cases
+can you check automatically that this keeps working
+load test the endpoint
+write testcases for my homework function
+i need tests
+my teacher wants unit tests
+no tests at all in this repo, start with the most important ones
+create automated tests
+write a unit test for calculate_total
+make tests for the shopping cart
+set up checks that run automatically
+set up testing for this project
+put tests around this before i change it
+tests for invalid input please
+test the api with fake data
+add a smoke test
+add component tests for the form
+write tests with junit
+write a test that checks the permissions
+can you verify this function with some tests
+more edge cases in the tests
+test the timezone handling
+add checks for the money calculation
+fuzz test the decoder
+snapshot tests for the components
+i want to be sure that this works, add tests
+nobody dares to change the price calculation because there is not a single test for it. please write some, also for strange inputs
+my teacher gives extra points when the program has automatic tests. can you add a few that make sense?
+we had the same bug three times now. make a test that catches it before i fix it
+please make sure with tests that nobody without rights can open the admin pages
+the parser has many special cases. go through them and write one test for each
+
+[review-changes]
+words: review, code review, review my, look over my, check my code, check the diff, is this code good, any problems, whats wrong with it, what do you think of, feedback on, before i commit, before i merge, is this ok, find bugs, improve this code, feedback, critique, second opinion, look over
+what do you think of this logic
+can you glance at my code and give feedback
+this code looks messy, whats your take
+is there anything i should improve here
+please check what i did today
+find problems in this pull request
+be honest, is this good
+rate my solution
+did i forget something in this change
+have a look at my last commit
+are there bugs in here
+second opinion on this function please
+does this make sense or is it bad style
+critique the design of this class
+review my code
+code review please
+look over my changes
+review this pr
+check my code for mistakes
+what do you think about this code
+any problems with this
+is this code good
+review the diff before i commit
+did i miss anything
+can this be improved
+please review the last commit
+feedback on my implementation
+is this the right way to do it
+check the code quality
+look for bugs in this file
+check my homework code before i hand it in
+does this look ok to you
+what would you change here
+roast my code
+review the branch against main
+is my solution ok
+tell me whats bad about this code
+proofread this function
+sanity check this before the release
+can you check my code
+is there something wrong with my code style
+please give feedback on my project
+how can i make this code better
+go over my pull request
+what are the weak points of this implementation
+do you see any bugs
+quality check please
+are these changes safe to merge
+check if i forgot edge cases
+compare my change with the ticket
+rate this code from 1 to 10
+is there a better way to write this
+honest opinion on this
+review what you just wrote
+double check your last change
+look at the diff
+would you approve this
+check this before i send it to my boss
+is my approach okay
+tell me what i did wrong
+i just finished the function, have a look
+code quality of this file
+any issues with my last commits
+look at my solution for the exercise
+i am done with the first version of my function, but i am not sure about it. please look at it with critical eyes and tell me what to improve
+before my colleague sees this pull request i would like to know what you would criticise
+i am new in the team and want to write code like the others. tell me what is unusual in my last commit
+i have to hand this in tonight. can you check if there are mistakes left? dont fix them, just list them
+is it a good idea to do it with inheritance here, or would you solve it differently?
+
+[security-check]
+words: security review, security check, security audit, security, secure, vulnerability, vulnerable, injection, xss, csrf, hack, hacked, safe against, exploit, attacker, leak secrets, secrets in, permissions check, sanitize, password storage, vulnerabilities
+stop strangers from abusing my app
+can someone see data of other users
+are the passwords stored safely
+is it dangerous to put this online
+check if the login can be tricked
+i found my api key in the repo, what now
+could a user upload something harmful
+make the admin area secure
+do we protect against too many login attempts
+is our token handling ok
+someone tried to break in, close the holes
+are the cookies set correctly for safety
+validate everything that comes from outside
+is this secure
+check for security problems
+find vulnerabilities
+is there sql injection here
+can this be hacked
+security audit please
+make the login safe
+protect the api against abuse
+are we safe against xss
+check the permissions of the endpoints
+did i commit any secrets
+remove the password from the git history
+is it ok to store the token in localstorage
+the api is open to everyone, close it
+hash the passwords correctly
+how can i protect my app from bots
+check the file upload for security holes
+does this leak private data
+add protection against csrf
+who can access the admin page
+the pentest found problems, fix them
+harden the server config
+is the jwt check correct
+sanitize the user input
+people try to guess passwords, stop them
+someone is spamming my form
+can users see each others files
+add rate limiting, i get attacked
+my site got hacked
+prevent brute force attacks
+make sure only the owner can delete it
+is my api key visible to visitors
+validate the uploaded files
+lock down the admin api
+how safe is this code
+could someone steal the session
+protect the endpoint with a login
+scan the code for leaked passwords
+the token never expires, is that bad
+encrypt the personal data
+block sql injection
+check the authentication
+are there holes in the payment flow
+secure the websocket
+bots create fake accounts
+remove secrets from the code
+check if the docker image is safe
+do the permissions work correctly for guests
+prevent users from changing the price
+is this input dangerous
+we go live next week and the app stores health data. please check what an attacker could do and close the worst holes
+i found out that you can open the invoice of another customer if you change the number in the address. please stop that
+somebody tries thousands of passwords on our login every night. what can we do in the code?
+i think i pushed a password to github by accident. what do i have to do now?
+the students upload their own files. make sure nobody can upload something that runs on the server
+
+[commit-and-release]
+words: commit, commit message, commit this, pull request, pr description, changelog, release notes, release, tag a version, push this, squash, git message, push, tag, publish
+help me commit it with a good summary
+save this to git with a clean message
+im done, put it in git
+write a title and text for my pr
+push my work to a new branch
+split this into sensible commits
+prepare version 1.4
+summarize the changes since the last release
+give me a message for these changes
+open a pull request for this
+make a tag for the release
+what should i write in the commit
+commit this
+commit and push
+write a commit message
+make a pull request
+create a release
+push it to github
+write the changelog
+make a new branch and commit
+prepare the release notes
+tag version 2.0
+git commit please
+open a pr with a good description
+squash my commits
+bump the version and release it
+commit my changes with a nice message
+what changed since v1.2, write it down
+save my work in git
+publish the package to npm
+upload my changes to the repo
+stage only the parser files and commit
+push the changes
+describe this pr
+finish this branch
+make a commit
+commit all my changes
+push to main
+git add and commit
+name for this commit
+write a good commit message for the diff
+create a pull request against develop
+release notes for version 3
+update the changelog
+publish a new version
+commit only the css files
+commit the fix separately
+make a tag
+save my progress to git
+amend the last commit
+write the pr text
+send my changes to github
+merge my pull request
+bump to 1.5.0 and push
+im done for today, commit everything
+summarize my changes for the team
+create a branch for this work
+finish the feature branch
+i want to publish this on pypi
+close the issue with this commit
+everything works now, thank you. please put it into git with a message that explains what we did
+i have many changed files from two different topics. make two clean commits out of them
+the version for the customers should go out today. raise the number, write down what is new and make the tag
+please open a pull request for this branch and describe the change so that my boss understands it
+i am finished with the ticket, save my work and push it to the server
+
+[write-docs]
+words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to, add comments, tutorial, how to install this, usage guide, wiki, api docs, document, manual, guide
+explain in the readme how to start it
+write a guide for new developers
+describe the api for other people
+add comments so others understand it
+the documentation is outdated, fix it
+create a help page for users
+write down how the deployment works
+add examples to the docs
+document all environment variables
+make a getting started section
+others will use this project, write something for them
+describe each function shortly
+write an faq
+write a readme
+update the readme
+add docstrings
+document this function
+write documentation for the api
+add comments to the code
+the readme is outdated
+document how to set it up
+write a tutorial for this library
+create a wiki page
+explain the config options in the docs
+generate api docs
+write the installation guide
+add jsdoc to all exported functions
+make an architecture diagram in the docs
+a contributing guide would be good
+describe the parameters in the header comment
+add usage examples to the readme
+nobody understands this module, document it
+write a user manual
+make the documentation better
+quick doc for the auth flow
+write something about the setup for the new team members
+explain in the docs how the data model works
+i need a readme for github
+make a cheat sheet for the commands
+write docs for my teacher
+help text for the cli
+docstrings for all public methods
+describe our api in openapi
+document the database tables
+a short intro for new contributors
+write a page about the architecture
+add an example for each function
+the docs are wrong, correct them
+how to guide for the backup
+write comments in this code
+changelog and docs are missing, write the docs
+make a manual with screenshots
+translate the docs to english
+explain the parameters in the readme
+write the documentation for the module
+describe how to run the tests in the readme
+documentation for the config file
+make the readme prettier
+next month a new colleague starts. write down how to install the project, how to start it and where the important parts are
+our partners will use the api from their own programs. they need a page that shows every address with an example
+i have to hand in the project with a description. please write one page about what it does and how it is built
+the functions in this file have no explanation at all. add short comments that say what goes in and what comes out
+the instructions still talk about the old command, please correct them
+
+[ship-it]
+words: dockerfile, docker, docker compose, kubernetes, deploy, deployment, ci pipeline, github actions to, set up github actions, gitlab, nginx, systemd, server, hosting, env variables, environment variables, terraform, publish to, production, containerize, dockerize, put online, on a server
+put this in a container
+how do i get this online
+run it on my raspberry pi as a service
+host the site on vercel
+i want it to start automatically on the server
+set up https with nginx
+make a compose file with the database and the app
+build and publish the image on every push
+get it running on aws
+create a pipeline that tests and deploys
+configure the domain for the app
+run the app in the background after logout
+make a release build and upload it
+add a health check for the container
+deploy this
+write a dockerfile
+deploy to vercel
+set up docker compose
+put the app on my server
+set up github actions
+make it run on aws
+host this for free somewhere
+how do i publish my app
+add a ci pipeline
+configure nginx for this
+create a systemd service
+put it on kubernetes
+get a certificate for the domain
+publish the app in the play store
+deploy the backend to fly io
+make a docker image that is small
+automatic deploy when i push to main
+set up a staging environment
+run it with pm2 on the vps
+terraform for the infrastructure
+make an installer for windows
+the site should be online by tomorrow, set it up
+build an exe from this script
+release the app to testflight
+run this in the cloud every night
+put my website online
+how can my friends use this app
+make a docker container for this
+deploy to heroku
+i want this to run on a server
+set up the server
+github action that runs the tests on every push
+publish on github pages
+upload it to my webspace
+make it start after reboot
+configure caddy
+add a deploy job
+put the bot online 24/7
+host the api on render
+make an apk
+package this as a deb
+blue green deployment
+setup cloudflare for the domain
+move the server to hetzner
+build a production version
+make the app available in my home network
+use traefik as a proxy
+create helm charts
+run the containers with podman
+ci should build the docker image
+put it on the raspberry pi
+ship it
+make an exe file so others can use it
+the app runs on my computer. now my friends should be able to open it from their homes, what do i have to do?
+i rented a small server and want the bot to run there day and night, also after a restart
+please pack the program so that my parents can just double click it on windows
+every time somebody pushes to main, the site should be updated by itself. set that up
+we have a database, a backend and a frontend. i want to start all three with one command on any computer
+put this in a small image, the one we have now is 2 gigabytes
+
+[database]
+words: sql, query for, write a query, select all, migration that, create a migration, database migration, schema, add a column, column for, table for, index on, foreign key, join, grouped by, group by, database, postgres, sqlite, mysql, orm, query, table, column, migration
+get all users who never ordered anything
+i need the sum per month from the orders table
+add an index to make the lookup possible
+new table for the messages with the right relations
+change the type of the price column
+how do i join these two tables
+delete duplicate rows but keep the newest
+write the sql for the report
+the email should be unique in the database
+fill the new column for old rows
+create the models for books and authors
+back up the tables before we change them
+show the top products of each category
+split the address into its own table
+write a sql query
+add a column to the users table
+create a migration
+design the database schema
+join orders and customers
+create a table for the comments
+write a query that finds duplicates
+add a foreign key
+which index do i need for this query
+group the sales by month
+make the email column unique
+select the last 10 logins of each user
+create the prisma models
+seed the database with test data
+rename the column without losing data
+sql for the top 5 customers
+convert this query to sqlalchemy
+one to many relation between teams and players
+delete all rows older than a year
+write a view for the report
+store the settings as json in postgres
+count the users per country
+backup and restore the database
+update all prices by 10 percent in the table
+normalize these tables
+mongodb aggregation that sums the amounts
+query to get the newest order per customer
+how many users signed up last week, write the sql
+create tables for a school
+make an er diagram and the tables
+add an is_active column
+change varchar to text
+left join or inner join here
+write the migration for the new table
+sum the amounts per category
+the query needs a where clause for the date
+find users without an email
+insert test rows
+add a unique constraint
+update the status of all old orders
+set up the database for the app
+store pictures in the database
+write an sql statement for the highest salary
+delete the test users from the table
+many to many between students and courses
+drop the unused column
+count rows per day
+prisma schema for a blog
+view with the monthly revenue
+import the csv into postgres
+select all products cheaper than 10
+mongoose model for the user
+create an index on created_at
+copy the data from one table to another
+rewrite this sql so it works in mysql
+i have a table with customers and one with orders. how do i get the customers who bought more than three times this year?
+please add a field for the birthday to the members, old members should have it empty
+in our list are many people two or three times because they registered again. keep the newest and delete the others
+i need a good structure for a school: classes, teachers, pupils and grades. create the tables for it
+the shop needs a statistic: income per month and product group, for the last two years
+i am learning sql and do not understand how to connect three tables. please write the query for me and explain it
+
+[script-and-data]
+words: regex, regular expression, bash script, shell script, python script, script that, one liner, parse this log, log file, logs, csv file, excel file, json file, extract all, extract the, from these files, rename all photos, files by date, count the, scrape, cron, text files, batch, all files in
+go through all files in the folder and convert them to utf 8
+i have a big text file and want only the lines with errors
+rename 500 pictures automatically
+clean this csv and remove empty rows
+merge all excel sheets into one
+find all links in these html pages
+make a script that backs up my folder every night
+count how often each word appears
+turn this json into a table
+download all pdfs from the list
+a pattern that matches dates like 2024-01-31
+sort my downloads into folders by type
+compare two lists and show whats missing
+pull the numbers out of this log
+automate this boring task with python
+resize all images to 800 pixels
+split the file every 1000 lines
+write a script that renames files
+parse this log file
+convert csv to json
+write a regex for emails
+clean up the data
+extract the names from this text file
+a python script to download images
+merge these csv files
+scrape the prices from this site
+remove duplicates from the list
+make a bash script for the backup
+read the excel file and sum the column
+one liner to find large files
+process all images in a folder
+convert all wav to mp3
+analyse this csv and tell me the trends
+plot the data
+regex that finds phone numbers
+split the pdf into pages
+replace text in 200 files
+write a cron job that cleans the temp folder
+transform this xml
+count the errors per hour in the log
+script that checks if my website is up
+turn these notes into a csv
+fill this template for every row
+batch rename my photos by date
+sort the lines and remove the double ones
+loop over all files and add a header
+find and replace in many files
+remove the first line of every csv
+combine 30 text files
+extract all emails from this text
+convert the excel to json
+get all titles from the web page
+sort the photos by year
+script to rename my music files
+count words in a text file
+pull the dates out of these file names
+delete empty folders
+check which links are dead
+turn this list into sql inserts
+make a script that sends me the disk usage
+clean up this dataset
+fix the encoding of these files
+filter the log for errors of today
+download the attachments
+calculate statistics for this csv
+regex for german zip codes
+rename the columns in all csv files
+generate 1000 fake users
+unzip all archives in the folder
+create a bar chart from the data
+summarize the log file by hour
+watch a folder and copy new files
+convert heic to jpg
+automate my weekly report
+split this file by chapter
+remove html tags from the text
+find duplicates in my downloads
+i have 800 photos with names like IMG_1234 and want them named by the date they were taken. can you write something for that?
+every friday i copy numbers from ten excel files into one. can we automate this?
+in this folder are the logs from last week. i need a list with all addresses that got a 404, and how often
+my grandmother's recipes are in one huge text file. please make one file per recipe out of it
+the supplier sends a csv with commas in the numbers and strange letters. clean it so that we can import it
+take the names from this page and put them in a table with first name and last name
+
+[undo-change]
+words: undo, revert, roll back, rollback, take it back, take that back, go back to, how it was before, restore the, put it back, as it was, take back, go back, restore the old, uncommit, discard
+i dont like what you did, take it back
+put the file back like it was
+that was wrong, reverse it
+bring back the old version of the function
+cancel the last edit
+remove what you just added
+restore my code
+i liked it better before
+no, go back
+please revert the changes in main.py
+get rid of your last changes
+undo
+undo that
+revert it
+go back to the previous version
+undo your last change
+revert the last commit
+take that back
+restore the deleted file
+i want the old version back
+put it back
+rollback please
+no that was better before, undo it
+discard my changes
+reset the file
+delete the code you added
+undo everything you did today
+cancel that
+bring back the old design
+you deleted something important, restore it
+go back one step
+undo please
+i dont want this change
+reset everything to how it was
+give me back my old code
+revert that edit
+can you undo the last thing you did
+restore the previous state
+remove your change in the header
+bring the button back
+change it back
+the old one was better
+no no, put it back
+roll this back
+i want to go back to yesterday
+throw away the changes
+undo the rename
+reverse the last commit
+uncommit
+sorry, that is not what i wanted. please bring the file back to how it was before you started
+the new version of the page is worse than the old one. go back to the old one please
+i deleted the wrong folder in the last commit, can we get it back?
+the last deploy broke the payment, we have to go back to the previous version right now
+i dont understand what you did there. please remove all of it, i will do it by hand
+
+[many-tasks]
+words: my todos, following tasks, all of these, these tasks, this list, my list, several things, one by one, one after another
+work through this list for me
+do all of these things: dark mode, export, search
+here is my list, do one after another
+work on the open tickets one by one
+do everything on this list
+go through my todo file
+these are my tasks for today
+here is a list of bugs, fix all of them
+all of the following please
+i have a few small tasks for you
+handle these issues one after the other
+do the rest of the list too
+
+[web-research]
+words: search the web, web search, search online, look up, google it, latest release, newest version, newest, official docs, online docs, on the internet, current version, news, http://, https://
+what is the newest version of node
+find out online how others solve this
+is there a known issue with this library, search for it
+check the official documentation for the right option
+look on the internet for a good package
+whats new in python 3.14
+read this page and tell me what it says https://example.com
+find the changelog of react 19 online
+what do people recommend for auth right now
+google the error message
+search the web for this error
+look up the latest version of react
+google it
+find a tutorial online
+what is the current price of the api
+check online if this is supported
+search for alternatives to redis
+what are people using for state management in 2026
+look at this url
+find the documentation for this function
+is this library still maintained, look it up
+search stack overflow
+what do the release notes say
+browse the web and compare the hosting prices
+who is the current maintainer of this project
+what happened in the news about openai today
+weather in paris tomorrow
+look online for the newest version
+search the internet
+what is the latest news about python
+find the official docs
+google how to do this
+open this link and read it
+is there a newer way to do this, search the web
+find examples on github
+check the website of the library
+what does the documentation online say
+find out who made this
+look up this error online
+search for a free api for football results
+which model is the best right now, check online
+find the price of a hetzner server
+when is the next ubuntu release
+
+[explain-simply]
+words: explain, eli5, like i am five, like im five, simple words, simply, easily, dont get, don't get, dont understand, don't understand, what does it mean, how does it work, for beginners, teach me
+what is photosynthesis, i dont get it
+can you explain recursion with an example from daily life
+my teacher talked about entropy, what is that
+help me understand fractions
+what does this word mean
+why is the sky blue, simple please
+i have no idea what blockchain is
+break down how a bill becomes a law
+explain the rules of chess to a beginner
+whats the idea behind interest rates
+how do vaccines work
+im confused about commas
+explain like im five
+what is quantum computing
+explain gravity simply
+how does a car engine work
+why do we dream
+what is inflation
+explain this to me again but easier
+i dont understand this topic
+what does metaphor mean
+how does the stock market work
+tell me about the french revolution in simple words
+what is the difference between weather and climate
+explain machine learning to my grandma
+why is the sea salty
+can you explain this step
+what is dna
+how do airplanes stay in the air
+i need to understand photosynthesis for school
+teach me the basics of music theory
+whats the meaning of this sentence
+give me an example for irony
+what does this acronym mean
+i dont understand my homework
+why is this answer wrong
+how does a fridge work
+explain the difference between mass and weight
+what is an atom
+explain it with a story
+can you explain that in easier words
+what is supply and demand
+how does the heart work
+what is a noun
+i dont get percentages
+tell me how rain is made
+why do cats purr
+what does gdp stand for
+explain the water cycle to a child
+what is the big bang
+explain my electricity bill
+how do elections work
+what does this medical word mean
+what is a black hole
+why was the wall built in berlin
+how do computers store pictures
+explain the rules of football
+in class we talked about supply and demand and i did not get it. could you explain it with something from daily life?
+my doctor said i have high cholesterol. what does that mean and is it bad?
+my son asks why the moon changes its shape. how can i explain it to a six year old?
+i keep reading about interest rates in the news. what are they and why should i care?
+i have to give a talk about volcanoes and do not know anything about them yet. start with the basics
+
+[rewrite]
+words: rewrite, rephrase, reword, grammar, proofread, spelling, sound more, more polite, more formal, more friendly, shorten, make this shorter, make it shorter, improve this text, improve my text, fix this text, make this email, better wording, correct this, paraphrase, awkward phrasing, wording, grammar mistakes
+make my text sound better
+can you improve this paragraph
+my cover letter sounds boring, make it stronger
+correct my english
+is this sentence right
+say this in a nicer way
+make it sound more professional
+remove the repetition in this text
+this is too long, make it shorter but keep everything important
+polish my essay
+write this again in simple words
+fix my spelling
+the tone is too harsh, soften it
+rewrite this
+make this sound natural
+improve my text
+make it more formal
+fix the grammar
+rephrase this sentence
+make it friendlier
+is my english ok here
+correct this email
+make my essay better
+paraphrase this
+change the tone
+write this better
+make it more convincing
+check my spelling
+simplify this text
+make this paragraph flow better
+remove the filler words
+sounds too much like ai, make it human
+improve my linkedin bio
+proofread this for me
+something feels off in this sentence, fix it
+make my application sound confident
+check my text for mistakes
+this email sounds rude, change that
+make it easier to read
+write it in a more polite way
+correct the commas
+use simpler words
+my report reads badly, improve it
+make the ending stronger
+edit my story
+make this text sound like a native speaker
+polish this message to my boss
+less formal please
+can you make this shorter and clearer
+turn my notes into full sentences
+this paragraph is confusing, fix it
+make my intro more interesting
+correct the spelling and grammar
+here is my cover letter. it sounds a bit stiff, can you make it warmer without making it longer?
+english is not my first language. please correct this mail so that my customer takes me seriously
+this is the introduction of my thesis, my supervisor says it is too wordy. please tighten it
+i wrote a complaint but i was angry. make it polite but clear
+
+[summarize]
+words: summarize, summarise, summary, key points, main points, tldr, tl;dr, in short, short version, sum up, most important points
+i have no time to read this, what does it say
+give me the short version
+whats important in here
+boil this down to three sentences
+what are the main ideas of this chapter
+make notes from this text
+long article, give me the gist
+pull out the facts from this report
+what did they decide in this meeting
+condense this for my boss
+summarize this
+tldr
+give me a summary
+what are the key points
+short summary please
+summarize the article
+what is this text about
+list the most important facts
+give me the main points in bullets
+summarize this chapter for me
+shorten this to the essentials
+what does the contract say in short
+make a one paragraph summary
+sum it up
+key takeaways from this meeting
+read this long thing for me and tell me the main point
+i dont have time, what is in this document
+what happens in this story in short
+give me an overview of this paper
+three sentences about this text
+list the arguments of the author
+short version of this email thread
+what is the conclusion
+make this into five bullet points
+what do i need to know from this letter
+abstract for this paper
+the most important numbers from this report
+cut this down to the basics
+summary for my presentation
+this is a contract with 14 pages. tell me the things i have to know before i sign it
+i missed the meeting, here are the notes. what was decided and what do i have to do?
+my teacher gave us this chapter to read. what is it about, in five sentences?
+please read this long discussion and tell me what the two sides want
+
+[quiz-me]
+words: quiz, quiz me, test me, test my knowledge, ask me questions, practice questions, flashcards, exam questions, help me study, mock interview
+i have an exam tomorrow, ask me things about cells
+check if i know my vocabulary
+give me practice questions for the driving test
+lets do a little test about history
+can you examine me on this topic
+ask me something about fractions and tell me if im right
+i want to practice for my biology test
+train me for the interview with questions
+make flash cards from this
+quiz me
+test me on this
+ask me questions about ww2
+make a quiz about biology
+give me ten vocabulary questions
+practice questions for math please
+help me study for the exam
+ask me one question at a time
+i want to learn these words, test me
+mock interview for a developer job
+make a multiple choice test
+i want to practice vocabulary
+ask me about the periodic table
+test my knowledge about europe
+do a quiz with me
+check if i understood this
+give me an exam question
+let me answer first, then tell me if it is right
+prepare me for the oral exam
+ten questions about this text
+flashcards for these words
+practice english with me
+on friday i have an exam about the human body. ask me one question after another and tell me if i am right
+i want to learn the capitals of africa. give me ten at a time and correct me
+tomorrow is my job interview. pretend you are the boss and ask me typical questions
+
+[translate]
+words: translate, translation, to french, to english, to german, to spanish, to hindi, in english please, into english, into hindi, how do you say, in spanish, in german, in french, in english, in hindi
+how do i say this in spanish
+what does this mean in english
+put this into german for me
+i need this sentence in japanese
+say good luck in french
+can you write that in hindi
+english version of this please
+turn this menu into italian
+translate this to german
+translate to english
+what is this in french
+how do you say thank you in japanese
+translate the text below
+in spanish please
+hindi translation of this
+translate this letter for my landlord
+what does bonjour mean
+say this in italian
+turkish please
+translate the menu
+how is this called in english
+what does danke mean
+german to english please
+i got this message in polish, what does it say
+write this in arabic
+how would a spaniard say this
+is this translation right
+translate my cv into english
+into french please
+my landlord only speaks turkish. can you write this message to him in turkish?
+i got this letter from the french tax office, what does it say in english?
+how do i order a coffee without sugar in portuguese?
+
+[compare-options]
+words: or a, which is better, better for, versus, vs, compare, comparison, pros and cons, should i buy, should i choose, should i use, which one, recommend, difference between
+i cannot decide between two laptops
+which phone should i get
+is it better to rent or to buy
+python or java for a beginner
+what speaks for and against homeoffice
+help me choose a bike
+whats the difference between these two plans
+train or car for a trip to rome
+is it worth paying more for the big one
+gym or swimming to lose weight
+which is better, a or b
+compare iphone and samsung
+pros and cons of moving abroad
+what should i choose
+is a mac worth it
+netflix or disney plus
+which language should i learn first
+should i buy or lease a car
+compare these two offers
+advantages and disadvantages of nuclear power
+which university is better for me
+what laptop do you recommend for students
+electric or petrol car
+which one would you take
+should i learn react or vue
+dog or cat for a small flat
+is it smarter to repair or to buy new
+bus or bike to work
+what is better for my back, swimming or yoga
+help me decide between two jobs
+which bank account is best for a student
+compare the prices of these plans
+android or iphone for my mother
+is a tablet enough or do i need a laptop
+what are the downsides of solar panels
+i have 600 euros for a laptop for university. better a new cheap one or a used good one?
+we want to go on holiday in march with two children. mallorca or egypt, what speaks for which?
+i can start a training as an electrician or go to university. help me think about both
+
+[write-for-me]
+words: write an email, write a letter, write a message, write an application, email to, letter to, message to, reply to, cover letter, write a post, invitation, birthday message, apology, draft an email
+i need a mail to my professor because i am sick
+write a message to cancel the appointment
+help me ask my boss for a raise
+short thank you note for my aunt
+complain to the airline about my lost bag
+reply politely that i cannot come
+letter to end my gym contract
+a nice text for a wedding card
+invite my friends to a barbecue
+apply for an internship at a bank
+write a speech for my sisters birthday
+write an email to my teacher
+write a letter
+write a poem for my girlfriend
+write a birthday message
+write a cover letter
+draft a reply to this mail
+write a short story about a dragon
+write a linkedin post
+write an excuse for being late
+write a product description
+write an essay about climate change
+write a complaint
+write a resignation letter
+write an invitation
+a caption for my instagram photo
+write a speech
+write a message to my neighbour about the noise
+write a review for this restaurant
+write a text for my friend who is sad
+i need a message for my landlord
+write an apology to my colleague
+make a poem about the sea
+write a toast for the wedding
+write a bio for my profile
+an email to ask for a refund
+write a job advert
+help me write a letter to the school
+write a story for my daughter
+a funny message for the group chat
+write a thank you mail after the interview
+write a slogan for my cafe
+write the introduction of my thesis
+a post about our new product
+my neighbour is always loud at night. write a short friendly note that i can put on his door
+i need a text for the invitation to my mother's 60th birthday, a bit funny please
+please write a mail to my professor, i need two more weeks for my paper because i was ill
+write a short text about our bakery for the website, we exist since 1954
+
+[solve-steps]
+words: calculate, solve, equation, how many, how much is, what percent, percentage of, probability, when does it arrive, km/h, math problem, puzzle, word problem, integral, derivative
+how much do i pay per month for a loan of 12000 over 3 years
+three friends split a bill of 87, how much each
+what is 15 percent of 240
+if a recipe is for 4 people, how much do i need for 7
+solve x squared minus 5x plus 6
+how long does it take to fill the pool
+i drive 340 km and use 6 liters per 100 km, what does it cost
+what is the average of these numbers
+how many tiles do i need for 12 square meters
+chance to roll two sixes
+solve this equation
+calculate the interest
+what is 23 times 47
+how many days until christmas
+solve this math problem
+what is the probability of this
+a train leaves at 8, when does it arrive
+convert 5 miles to kilometers
+how much tip should i give
+find the derivative of x squared
+if i save 200 a month how much do i have after 5 years
+work out the area of the triangle
+percentage increase from 80 to 100
+this riddle: what has keys but no locks
+physics problem about a falling ball
+is this proof correct
+how many calories are in this meal
+split 250 euros between 4 people
+what is the square root of 144
+how old will i be in 2050
+calculate my average grade
+how much paint do i need for this room
+what is 20 percent off 59
+solve for x
+how long do i have to save for a car
+what time is it when i land in new york
+how many weeks are 100 days
+mix water and syrup 1 to 7, how much for 2 liters
+simplify the fraction
+integral of x squared
+how much electricity does my pc use in a year
+a jacket costs 80 euros, first 20 percent off and then 10 percent more off. what do i pay in the end?
+i drive 25 kilometers to work and back, five days a week. what do i pay for fuel per month?
+two pipes fill a tank in 3 and 6 hours. how long do they need together? please show the way
+
+[chat-recall]
+words: earlier, before, last time, we decided, we agreed, remember, you said, as discussed, already told you
+what did we decide about the database
+which port did we pick earlier
+you told me something about the cache before, what was it
+do you remember the name i gave you
+what was the command from this morning
+we talked about this already, look it up
+what did i say about the colors
+find the part where we discussed the api
+as we agreed at the beginning
+what was the reason we did not use redis
+go back to what you said about the tests
+remember the error from yesterday
+what have we done so far
+list everything we changed in this chat
+how did we solve this last time
+
+[-]
+hello
+hey there
+good morning
+thanks a lot
+that works, thank you
+perfect
+great job
+ok go
+yes please
+no
+sounds good
+lets go
+continue please
+keep going
+next
+stop
+wait
+are you there
+what can you do
+how are you
+who are you
+nice
+looks good to me
+i agree
+do that
+what is a closure in javascript
+difference between tcp and udp
+what does async mean in python
+is rust hard to learn
+explain big o notation
+what is dependency injection
+how do i write a for loop in bash
+who invented the internet
+how tall is mount everest
+tell me something funny
+what time is it in tokyo
+recommend a good movie
+what should i cook today
+hi
+hey
+ok
+thanks
+thank you so much
+cool
+yes
+yep do it
+no thanks
+sure
+great
+awesome work
+go ahead
+do it
+continue
+carry on
+more
+test
+hello are you working
+what model are you
+who made you
+good night
+lol
+haha
+never mind
+forget it
+wait a second
+ok i will try it
+let me check
+i will do that later
+yes the first one
+the second option
+option b
+both
+use the simple one
+that is fine
+ok sounds good to me
+what is an api
+what is recursion
+what does git rebase do
+how do generators work in python
+difference between let and const
+what is a monad
+how does garbage collection work in java
+what is the use of docker
+when should i use a set instead of a list
+what are the solid principles
+explain async and await in javascript
+is python faster than ruby
+what is the best programming language
+how long have you been running
+what is your context size
+tell me a joke
+what day is it
+capital of australia
+who won the world cup 2022
+give me ideas for dinner
+name five animals
+what can i do this weekend
+i am bored
+i love you
+happy new year
+ok thanks that helped
+that is exactly what i wanted
+works now
+it works
+yes that is correct
+no that is wrong
+why
+what do you mean
+i see
+understood
+one moment
+lets take a break
+bye
+see you tomorrow
+are you a robot
+can you see my files
+which languages do you speak
+can you help me
+i need help
+i have a question
+what is javascript
+what is a pointer
+explain closures
+difference between a class and an object
+what does http mean
+what is the difference between git merge and git rebase in general
+how do promises work
+what is tdd
+why is haskell called functional
+what is the time complexity of quicksort
+which editor do you like
+is php dead
+how do i become a developer
+how do i center a div in general
+what is unit testing
+what does ci mean
+when was python invented
+best way to learn programming
+what is a good laptop for coding
+how is the weather
+tell me a story
+what is 2 plus 2
+who is the president of france
+do you like music
+i am tired
+that was fast
+nice work, it looks good
+ok next one
+lets start
+start
+i am back
+where were we
+good morning, i hope you are fine. today we will do a lot together
+ok that is fine for me, thanks for the explanation
+i will test it later and tell you if it works
+wow that was quick, thank you very much for your help
+i am new here, what can this app do for me?
+can you tell me in general when people use a queue and when a stack?
+how do other companies usually organise their code reviews?
+what should i learn first if i want to become a web developer?

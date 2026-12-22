@@ -100,7 +100,9 @@ python-dateutil==4.0.0
 pytz==2026.6
     # via dateparser
 pyyaml==6.0.4
-    # via graphifyy
+    # via
+    #   graphifyy
+    #   harnassllm
 rapidfuzz==3.14.7
     # via graphifyy
 regex==2026.12.8

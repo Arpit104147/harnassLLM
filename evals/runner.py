@@ -918,10 +918,11 @@ def format_markdown_report(
         lines.extend(
             [
                 "",
-                "## Phase 6.2 — Intent Skill Router Precision",
-                f"- **Router Accuracy:** **{skills.passed_cases}/{skills.total_cases}** ({skills.accuracy * 100:.1f}%)",
-                f"- **Static Prompt Token Overhead:** `{skills.static_prompt_tokens}` tokens",
-                f"- **Average Active Routed Skill Size:** `{skills.avg_routed_skill_tokens}` tokens",
+                "## Phase 6.2 — How Well Skills Are Chosen",
+                f"- **Short messages:** {skills.accuracy:.0%} get the right skill",
+                f"- **Long messages written by a model:** {skills.accuracy_by_model:.0%}",
+                f"- **Examples the app does not know:** {skills.accuracy_left_out:.0%}",
+                f"- **Average size of a chosen skill:** {skills.avg_routed_skill_tokens} tokens",
             ]
         )
 

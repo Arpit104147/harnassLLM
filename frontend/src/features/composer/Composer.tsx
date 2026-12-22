@@ -1,13 +1,15 @@
 import { type ReactNode, useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
-import type { TerminalMode } from "../../api/client";
+import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
+import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import type { AppMode } from "../../state/useHarness";
 
 export interface SendOptions {
   files?: File[];
   planMode?: boolean;
-  forcedSkill?: string;
+  /** A skill by name, or "none" to send the message without one */
+  skill?: string;
 }
+type SkillMatch = SkillTry["matches"][number];
 
 interface SlashCommand {
   cmd: string;
@@ -19,13 +21,13 @@ interface SlashCommand {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/plan", desc: "Make a plan first, then wait for your OK", modes: ["code"], takesText: true },
-  { cmd: "/skill", desc: "Use a certain skill: /skill name task", modes: ["code"], takesText: true },
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "code"] },
   { cmd: "/compress", desc: "Archive older messages to save space", modes: ["chat", "code"] },
   { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "code"] },
   { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "code"] },
+  { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "code"] },
 ];
 
 const TERMINAL_MODES: [TerminalMode, string][] = [
@@ -33,6 +35,31 @@ const TERMINAL_MODES: [TerminalMode, string][] = [
   ["basic", "Only read and test"],
   ["bypass", "Full access"],
 ];
+
+/** Find the skill that fits while a message is being written. */
+function useFittingSkill(
+  text: string,
+  find: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>,
+): SkillMatch | null {
+  const [fits, setFits] = useState<SkillMatch | null>(null);
+  useEffect(() => {
+    if (text.trim().length < 4 || text.startsWith("/")) {
+      setFits(null);
+      return;
+    }
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void find(text, controller.signal)
+        .then(setFits)
+        .catch(() => {});
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [text, find]);
+  return fits;
+}
 
 export function Composer({
   mode,
@@ -43,6 +70,8 @@ export function Composer({
   terminalMode,
   canSeeImages,
   draft,
+  skills,
+  onFindSkill,
   onFindFiles,
   onToggleWeb,
   onChangeTerminalMode,
@@ -60,6 +89,8 @@ export function Composer({
   canSeeImages: boolean | null;
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
+  skills: SkillDocument[];
+  onFindSkill: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>;
   onFindFiles: (query: string) => Promise<string[]>;
   onToggleWeb: () => void;
   onChangeTerminalMode: (mode: TerminalMode) => void;
@@ -73,13 +104,24 @@ export function Composer({
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
   const [dragging, setDragging] = useState(false);
+  /** What the user decided about the skill: a name, "none", or null for the one that fits */
+  const [skillChoice, setSkillChoice] = useState<string | null>(null);
+  const fits = useFittingSkill(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
 
   const slashOpen = !slashClosed && text.startsWith("/") && !/\s/.test(text);
+  const typed = text.slice(1).toLowerCase();
+  const usable = skills.filter((s) => s.mode === "any" || s.mode === mode);
   const slashMatches = slashOpen
-    ? SLASH_COMMANDS.filter((c) => c.modes.includes(mode) && c.cmd.startsWith(text.toLowerCase()))
+    ? [
+        ...SLASH_COMMANDS.filter((c) => c.modes.includes(mode) && c.cmd.startsWith(`/${typed}`)),
+        ...usable
+          .filter((s) => s.name.startsWith(typed) || (typed.length > 1 && s.name.includes(typed)))
+          .map((s) => ({ cmd: `/${s.name}`, desc: s.description ?? "", skill: s.name })),
+      ]
     : [];
+  const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
   const canSend = !busy && (text.trim().length > 0 || files.length > 0);
   const hasPicture = files.some((f) => f.type.startsWith("image/"));
 
@@ -100,6 +142,7 @@ export function Composer({
   const change = (value: string) => {
     setText(value);
     setSlashClosed(false);
+    if (!value && skillChoice === "none") setSkillChoice(null);
     const match = mode === "code" ? value.match(/(?:^|\s)@(\S*)$/) : null;
     if (!match) {
       setAt(null);
@@ -120,8 +163,12 @@ export function Composer({
     areaRef.current?.focus();
   };
 
-  const pickCommand = (command: SlashCommand) => {
-    if (command.takesText) {
+  const pickCommand = (command: SlashCommand | { cmd: string; skill: string }) => {
+    if ("skill" in command) {
+      setText("");
+      setSkillChoice(command.skill);
+      areaRef.current?.focus();
+    } else if (command.takesText) {
       setText(`${command.cmd} `);
       areaRef.current?.focus();
     } else {
@@ -132,22 +179,24 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
-    const value = text.trim();
-    const [, cmd, rest = ""] = value.match(/^(\/[a-z]+)(?:\s+([\s\S]*))?$/i) ?? [];
+    const value = text.trim().replace(/^\/skill\s+(?=\S)/i, "/");
+    const [, cmd, rest = ""] = value.match(/^(\/[a-z0-9_-]+)(?:\s+([\s\S]*))?$/i) ?? [];
     const known = SLASH_COMMANDS.find((c) => c.cmd === cmd?.toLowerCase() && c.modes.includes(mode));
-    if (known) {
-      const [, skill, task] = rest.match(/^(\S+)\s+([\s\S]+)$/) ?? [];
-      if (known.cmd === "/plan" && rest) onSend(rest, { files, planMode: true });
-      else if (known.cmd === "/skill" && task) onSend(task, { files, forcedSkill: skill });
-      else {
-        setText("");
-        onSlash(known.cmd, rest);
-        return;
-      }
-    } else {
-      onSend(value, { files });
+    const named = usable.find((s) => `/${s.name}` === cmd?.toLowerCase());
+    if (known && !(known.cmd === "/plan" && rest)) {
+      setText("");
+      onSlash(known.cmd, rest);
+      return;
     }
+    if (named && !rest) {
+      pickCommand({ cmd, skill: named.name });
+      return;
+    }
+    if (known) onSend(rest, { files, planMode: true });
+    else if (named) onSend(rest, { files, skill: named.name });
+    else onSend(value, { files, ...(skillChoice && { skill: skillChoice }) });
     setText("");
+    setSkillChoice(null);
     setFiles([]);
     setAt(null);
   };
@@ -290,6 +339,26 @@ export function Composer({
           <Globe size={14} />
           <span>Web</span>
         </button>
+        {skillShown && (
+          <span
+            className="chip skill-chip"
+            title={
+              skillChoice
+                ? "You chose this skill for your next message"
+                : `This skill fits: ${fits?.reasons.join(", ")}. It adds ${fits?.tokens} tokens.`
+            }
+          >
+            <BookOpen size={14} />
+            <span>{skillShown}</span>
+            <button
+              type="button"
+              aria-label={`Send without the skill ${skillShown}`}
+              onClick={() => setSkillChoice("none")}
+            >
+              <X size={13} />
+            </button>
+          </span>
+        )}
         <span className="grow" />
         {modelMenu}
         {busy ? (

@@ -13,6 +13,7 @@ import { Sidebar } from "../features/sidebar/Sidebar";
 import type { LiveTurn } from "../state/liveTurn";
 import type { TimelineEntry } from "../state/timeline";
 import type { Harness } from "../state/useHarness";
+import { aSkill } from "./samples";
 
 const model = (id: string, is_loaded = false) => ({ model_id: id, is_loaded }) as LoadedModelInfo;
 
@@ -86,6 +87,10 @@ describe("message box", () => {
       terminalMode: "advanced" as const,
       canSeeImages: null,
       draft: null,
+      skills: [aSkill("safe-edit"), aSkill("fix-tests"), aSkill("translate", { mode: "chat" })],
+      onFindSkill: vi.fn(async (text: string) =>
+        text.includes("tests") ? { name: "fix-tests", reasons: ["tests"], tokens: 71 } : null,
+      ),
       onFindFiles: vi.fn(async () => ["src/app.py"]),
       onToggleWeb: vi.fn(),
       onChangeTerminalMode: vi.fn(),
@@ -130,9 +135,11 @@ describe("message box", () => {
     type("/plan add dark mode");
     enter();
     expect(props.onSend).toHaveBeenLastCalledWith("add dark mode", { files: [], planMode: true });
-    type("/skill safe-edit rename x");
-    enter();
-    expect(props.onSend).toHaveBeenLastCalledWith("rename x", { files: [], forcedSkill: "safe-edit" });
+    for (const text of ["/safe-edit rename x", "/skill safe-edit rename x"]) {
+      type(text);
+      enter();
+      expect(props.onSend).toHaveBeenLastCalledWith("rename x", { files: [], skill: "safe-edit" });
+    }
     type("/home/me/file.txt is broken");
     enter();
     expect(props.onSend).toHaveBeenLastCalledWith("/home/me/file.txt is broken", { files: [] });
@@ -145,6 +152,37 @@ describe("message box", () => {
     expect(within(menu).getByText("/web")).toBeInTheDocument();
     expect(within(menu).queryByText("/graph")).toBeNull();
     expect(screen.queryByRole("combobox", { name: "Permissions" })).toBeNull();
+  });
+
+  it("shows the skill that fits, and sends the message without it when it is removed", async () => {
+    const { props, type, enter } = setup();
+    type("fix the tests");
+    const remove = await screen.findByRole("button", { name: "Send without the skill fix-tests" });
+    enter();
+    // The server chooses it the same way, so nothing has to be said
+    expect(props.onSend).toHaveBeenLastCalledWith("fix the tests", { files: [] });
+    expect(remove).not.toBeInTheDocument();
+    type("fix the tests again");
+    fireEvent.click(await screen.findByRole("button", { name: /without the skill/ }));
+    expect(screen.queryByText("fix-tests")).toBeNull();
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("fix the tests again", { files: [], skill: "none" });
+    type("more tests"); // the next message starts fresh
+    expect(await screen.findByText("fix-tests")).toBeInTheDocument();
+  });
+
+  it("lets you choose a skill with a slash", async () => {
+    const { props, box, type, enter } = setup();
+    type("/edit");
+    fireEvent.click(screen.getByRole("button", { name: /^\/safe-edit/ }));
+    expect(box).toHaveValue("");
+    expect(screen.getByText("safe-edit")).toBeInTheDocument();
+    type("the tests too"); // another one would fit, but the choice stays
+    await waitFor(() => expect(props.onFindSkill).toHaveBeenCalled());
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("the tests too", { files: [], skill: "safe-edit" });
+    type("/translate"); // only in Chat
+    expect(screen.queryByRole("listbox")).toBeNull();
   });
 
   it("puts a project file into the message", async () => {
@@ -417,6 +455,7 @@ describe("sidebar", () => {
       projects: ["/w/shop", "/w/site"],
       project: "/w/shop",
       engineCard: null,
+      skillsOpen: false,
       theme: "light" as const,
       onSearch: vi.fn(async () => [{ session_id: "4", snippet: "…two eggs" }]),
       onOpen: vi.fn(),

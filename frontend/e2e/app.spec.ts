@@ -215,12 +215,42 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await page.getByRole("button", { name: "Confirm delete project workspace_two from this list" }).click();
   await expect(second).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Skills" }).click();
-  await expect(page.getByRole("textbox", { name: "Skill text" })).toHaveValue(/\w+/);
-  await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await page.reload();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+});
+
+test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Code" }).click();
+  await page.getByRole("button", { name: "Skills" }).click();
+  await page.getByLabel("Message to try").fill("plz fix teh crash");
+  await expect(page.getByTitle(/^Would be used/)).toHaveText("debug-verify");
+
+  await page.getByRole("button", { name: "New skill" }).click();
+  await page.getByLabel("Name", { exact: true }).fill("ledger-rules");
+  await page.getByLabel("Words that call it").fill("ledger!, booking");
+  await page.getByLabel("What to tell the model").fill("1. Amounts are in cents.");
+  await page.getByRole("button", { name: "Save" }).click();
+  const own = page.getByRole("region", { name: "Your own" });
+  await expect(own.getByRole("button", { name: /^ledger-rules/ })).toBeVisible();
+
+  await page.getByRole("tab", { name: "Code" }).click();
+  await box.fill("add a ledger page");
+  const remove = page.getByRole("button", { name: "Send without the skill ledger-rules" });
+  await expect(remove).toBeVisible();
+  const sent = page.waitForRequest((r) => r.url().endsWith("/chat") && r.method() === "POST");
+  await remove.click();
+  await box.press("Enter");
+  expect((await sent).postDataJSON().skill).toBe("none");
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Skills" }).click();
+  await own.getByRole("button", { name: /^ledger-rules/ }).click();
+  await page.getByRole("button", { name: "Delete ledger-rules" }).click();
+  await page.getByRole("button", { name: "Confirm delete ledger-rules" }).click();
+  await expect(own).toHaveCount(0);
 });
 
 test("a model can be set up, loaded, used in a chat and unloaded", async ({ page }) => {

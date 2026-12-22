@@ -26,6 +26,9 @@ export type MemoryEstimate = Schema["MemoryEstimate"];
 export type RolloverOutcome = Schema["RolloverOutcome"];
 export type SnapshotEntry = Schema["SnapshotEntry"];
 export type SkillDocument = Schema["SkillDocument"];
+/** The parts of a skill that can be changed */
+export type SkillParts = Schema["SaveSkillRequest"];
+export type SkillTry = Schema["TrySkillsResponse"];
 export type StoredMessage = Schema["StoredMessage"];
 export type StoredPermissionRule = Schema["StoredPermissionRule"];
 export type WorklogResponse = Schema["WorklogResponse"];
@@ -255,16 +258,17 @@ export class HarnassClient {
     return out;
   }
 
-  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+  private async fetchRaw(path: string, init?: RequestInit): Promise<Response> {
     const resp = await fetch(`${this.baseUrl}${path}`, {
       ...init,
       headers: this.headers(init?.headers as Record<string, string> | undefined),
     });
-    if (!resp.ok) {
-      const txt = await resp.text();
-      throw new Error(readableError(resp.status, txt));
-    }
-    return (await resp.json()) as T;
+    if (!resp.ok) throw new Error(readableError(resp.status, await resp.text()));
+    return resp;
+  }
+
+  private async req<T>(path: string, init?: RequestInit): Promise<T> {
+    return (await (await this.fetchRaw(path, init)).json()) as T;
   }
 
   /** Store a file for the next message of a chat. */
@@ -278,11 +282,7 @@ export class HarnassClient {
   }
 
   async readAttachment(sessionId: string, id: string): Promise<Blob> {
-    const resp = await fetch(`${this.baseUrl}/sessions/${sessionId}/attachments/${id}`, {
-      headers: this.headers(),
-    });
-    if (!resp.ok) throw new Error(readableError(resp.status, await resp.text()));
-    return resp.blob();
+    return (await this.fetchRaw(`/sessions/${sessionId}/attachments/${id}`)).blob();
   }
 
   /** Remove a user message and everything after it. */
@@ -516,26 +516,73 @@ export class HarnassClient {
     );
   }
 
-  listSkills(workspaceRoot?: string) {
-    const q = workspaceRoot
-      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
-      : "";
-    return this.req<SkillDocument[]>(`/skills${q}`);
+  private skillUrl(path: string, workspaceRoot?: string) {
+    return `/skills${path}${workspaceRoot ? `?workspace_root=${encodeURIComponent(workspaceRoot)}` : ""}`;
   }
 
-  saveSkill(
-    name: string,
-    content: string,
-    scope: "workspace" | "global",
-    workspaceRoot?: string,
+  listSkills(workspaceRoot?: string) {
+    return this.req<SkillDocument[]>(this.skillUrl("", workspaceRoot));
+  }
+
+  /** Which skill a message would get. Nothing is sent to a model. */
+  trySkills(
+    text: string,
+    where: { sessionId?: string; chatOnly: boolean; web: boolean; workspaceRoot?: string },
+    signal?: AbortSignal,
   ) {
-    const q = workspaceRoot
-      ? `?workspace_root=${encodeURIComponent(workspaceRoot)}`
-      : "";
-    return this.req<SkillDocument>(`/skills/${encodeURIComponent(name)}${q}`, {
-      method: "PUT",
-      body: JSON.stringify({ content, scope }),
+    return this.req<SkillTry>(this.skillUrl("/try", where.workspaceRoot), {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        text,
+        session_id: where.sessionId,
+        chat_only: where.chatOnly,
+        web_enabled: where.web,
+      }),
     });
+  }
+
+  saveSkill(name: string, parts: SkillParts, workspaceRoot?: string) {
+    return this.req<SkillDocument>(this.skillUrl(`/${encodeURIComponent(name)}`, workspaceRoot), {
+      method: "PUT",
+      body: JSON.stringify(parts),
+    });
+  }
+
+  deleteSkill(name: string, workspaceRoot?: string) {
+    return this.req<{ deleted: boolean }>(
+      this.skillUrl(`/${encodeURIComponent(name)}`, workspaceRoot),
+      { method: "DELETE" },
+    );
+  }
+
+  switchSkill(name: string, enabled: boolean) {
+    return this.req<{ enabled: boolean }>(this.skillUrl(`/${encodeURIComponent(name)}/enabled`), {
+      method: "PUT",
+      body: JSON.stringify({ enabled }),
+    });
+  }
+
+  importSkill(path: string) {
+    return this.req<SkillDocument>(this.skillUrl("/import"), {
+      method: "POST",
+      body: JSON.stringify({ path }),
+    });
+  }
+
+  /** Let the model write a skill from a session. `onText` gets everything written so far. */
+  async draftSkill(sessionId: string, onText: (text: string) => void, signal: AbortSignal) {
+    const res = await this.fetchRaw(`/sessions/${sessionId}/skill-draft`, { method: "POST", signal });
+    const reader = res.body?.getReader();
+    const decoder = new TextDecoder();
+    let text = "";
+    while (reader) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      text += decoder.decode(value, { stream: true });
+      onText(text);
+    }
+    return text;
   }
 
   checkpoint(sessionId: string, note = "") {

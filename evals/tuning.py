@@ -1,128 +1,81 @@
-"""Phase 6.2 intent skill router precision audit and iGPU threshold tuning."""
+"""How well skills are chosen, and which context limits suit a laptop."""
 
 from __future__ import annotations
 
 from pathlib import Path
 from pydantic import BaseModel, Field
 
-from harnass.engine.prompt import estimate_tokens
-from harnass.engine.skills import IntentSkillRouter, SkillRegistry
-from harnass.storage import WorkspaceLayout
+from evals.skill_messages import BY_HAND, BY_MODEL, Case
+from harnass.engine.skill_router import NO_SKILL, Situation, choose_skill, rank_skills
+from harnass.engine.skills import builtin_skills, example_messages
 
 
 class SkillProbeCase(BaseModel):
-    """Single prompt expectation against IntentSkillRouter."""
+    """A message that got the wrong skill."""
 
-    prompt: str
-    expected_skill: str | None
-    actual_skill: str | None = None
-    matched: bool = False
-    web_enabled: bool = False
-    has_archives: bool = False
-    model_switched: bool = False
-    recent_error: bool = False
-    plan_mode: bool = False
-    skill_tokens: int = 0
+    message: str
+    right: list[str]
+    chosen: str
 
 
 class SkillRouterBenchmarkReport(BaseModel):
-    """Accuracy and per-turn token overhead report for IntentSkillRouter."""
+    """How often messages get the right skill, and what the skills cost."""
 
     total_cases: int
     passed_cases: int
+    # Short messages, as people type them
     accuracy: float
-    static_prompt_tokens: int = 0
+    # Longer ones, written by a language model and labelled by hand
+    accuracy_by_model: float
+    # Every example message, chosen without knowing this one. The hardest of the three
+    accuracy_left_out: float
     avg_routed_skill_tokens: float = 0.0
     mismatches: list[SkillProbeCase] = Field(default_factory=list)
 
 
-_SKILL_BENCHMARK_CASES: list[dict[str, object]] = [
-    {"prompt": "hi, ready to code?", "expected": None},
-    {"prompt": "thanks, that helps", "expected": None},
-    {"prompt": "What exact REDIS_PORT did we pick earlier?", "expected": "chat-recall", "has_archives": True},
-    {"prompt": "Recall chunk_001 line details before compression", "expected": "chat-recall", "has_archives": True},
-    {"prompt": "Debug the AssertionError traceback in tests/test_auth.py", "expected": "debug-verify"},
-    {"prompt": "Fix the failing pytest error in parser", "expected": "debug-verify"},
-    {"prompt": "Continue on remaining error", "expected": "debug-verify", "recent_error": True},
-    {"prompt": "Resume fixing after model handoff", "expected": "model-handoff", "model_switched": True},
-    {"prompt": "Search the web for latest trafilatura flags", "expected": "web-research", "web_enabled": True},
-    {"prompt": "Look up https://docs.pytest.org CLI flags", "expected": "web-research", "web_enabled": True},
-    {"prompt": "Search the web for flags", "expected": None, "web_enabled": False},
-    {"prompt": "Design a migration plan for auth module", "expected": "plan-task"},
-    {"prompt": "Break down steps before editing billing", "expected": "plan-task"},
-    {"prompt": "Refactor calc.py", "expected": "plan-task", "plan_mode": True},
-    {"prompt": "Fix auth.py return type", "expected": "safe-edit"},
-    {"prompt": "Add unit tests for rollover boundary", "expected": "safe-edit"},
-    {"prompt": "Create helper.py for token formatting", "expected": "safe-edit"},
-    {"prompt": "Update rate threshold to 0.15 in billing.py", "expected": "safe-edit"},
-    {"prompt": "Find all callers of verify_token across the codebase", "expected": "repo-explore"},
-    {"prompt": "Which file defines handle_route and how does it work?", "expected": "repo-explore"},
-    {"prompt": "Show architecture overview of backend modules", "expected": "repo-explore"},
-    {"prompt": "Check who calls save_before_write", "expected": "repo-explore"},
-]
-
-
-def benchmark_skill_router(workspace_root: Path | None = None) -> SkillRouterBenchmarkReport:
-    """Measure IntentSkillRouter accuracy across diverse developer phrasings."""
-    import tempfile
-
-    cleanup = None
-    if workspace_root is None:
-        cleanup = tempfile.TemporaryDirectory(prefix="harnass_skill_bench_")
-        ws = Path(cleanup.name)
-    else:
-        ws = workspace_root
-    try:
-        layout = WorkspaceLayout(ws, ws / ".global")
-        skills = SkillRegistry.load_all(layout)
-
-        mismatches: list[SkillProbeCase] = []
-        routed_tokens: list[int] = []
-        passed = 0
-
-        for raw in _SKILL_BENCHMARK_CASES:
-            routed = IntentSkillRouter.route(
-                user_text=str(raw["prompt"]),
-                skills=skills,
-                web_enabled=bool(raw.get("web_enabled", False)),
-                has_archives=bool(raw.get("has_archives", False)),
-                model_switched=bool(raw.get("model_switched", False)),
-                recent_error=bool(raw.get("recent_error", False)),
-                plan_mode=bool(raw.get("plan_mode", False)),
-            )
-            actual = routed.skill.name if routed else None
-            toks = estimate_tokens(routed.injected_block) if routed else 0
-            if toks > 0:
-                routed_tokens.append(toks)
-            expected = raw["expected"]
-            ok = actual == expected
-            if ok:
-                passed += 1
-            else:
-                mismatches.append(
-                    SkillProbeCase(
-                        prompt=str(raw["prompt"]),
-                        expected_skill=expected,  # type: ignore[arg-type]
-                        actual_skill=actual,
-                        matched=False,
-                        skill_tokens=toks,
-                    )
-                )
-
-        total = len(_SKILL_BENCHMARK_CASES)
-        return SkillRouterBenchmarkReport(
-            total_cases=total,
-            passed_cases=passed,
-            accuracy=round(passed / max(1, total), 4),
-            static_prompt_tokens=0,
-            avg_routed_skill_tokens=round(
-                sum(routed_tokens) / max(1, len(routed_tokens)), 1
-            ),
-            mismatches=mismatches,
+def _left_out_accuracy() -> float:
+    skills = builtin_skills()
+    messages = [(name, text) for name, found in example_messages().items() for text in found.messages]
+    right = 0
+    for number, (name, text) in enumerate(messages):
+        now = Situation(
+            chat_only=name != NO_SKILL and skills[name].mode == "chat",
+            web_enabled=name == "web-research",
+            has_archives=name == "chat-recall",
         )
-    finally:
-        if cleanup is not None:
-            cleanup.cleanup()
+        best = next(iter(rank_skills(text, skills.values(), now, leave_out=number)), None)
+        right += (best.skill.name if best else NO_SKILL) == name
+    return right / len(messages)
+
+
+def benchmark_skill_router() -> SkillRouterBenchmarkReport:
+    """Choose a skill for many realistic messages and compare with the right one."""
+    skills = builtin_skills()
+    tokens: list[int] = []
+
+    def wrong(cases: list[Case]) -> list[SkillProbeCase]:
+        found = []
+        for case in cases:
+            now = Situation(chat_only=case.chat, web_enabled=case.web)
+            routed = choose_skill(case.text, skills, now)
+            chosen = routed.skill.name if routed else ""
+            if routed:
+                tokens.append(routed.skill.tokens)
+            if chosen not in case.right:
+                found.append(SkillProbeCase(message=case.text, right=list(case.right), chosen=chosen))
+        return found
+
+    by_hand, by_model = wrong(BY_HAND), wrong(BY_MODEL)
+    total = len(BY_HAND) + len(BY_MODEL)
+    return SkillRouterBenchmarkReport(
+        total_cases=total,
+        passed_cases=total - len(by_hand) - len(by_model),
+        accuracy=round(1 - len(by_hand) / len(BY_HAND), 4),
+        accuracy_by_model=round(1 - len(by_model) / len(BY_MODEL), 4),
+        accuracy_left_out=round(_left_out_accuracy(), 4),
+        avg_routed_skill_tokens=round(sum(tokens) / max(1, len(tokens)), 1),
+        mismatches=[*by_hand, *by_model],
+    )
 
 
 class ThresholdBenchmarkRow(BaseModel):
