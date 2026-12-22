@@ -34,6 +34,7 @@ export type ChatFsmEvent =
   | { type: "USER_ABORT" }
   | { type: "SSE_ABORTED" }
   | { type: "SSE_ERROR"; message: string }
+  | { type: "RESTORE"; state: ChatFsmState }
   | { type: "RESET" };
 
 export const initialChatFsmState: ChatFsmState = {
@@ -142,6 +143,11 @@ export function chatFsmReducer(
         pendingPermission: null,
         activeToolName: null,
       };
+    }
+
+    // Opening a chat whose answer kept running in the background
+    case "RESTORE": {
+      return event.state;
     }
 
     case "RESET": {

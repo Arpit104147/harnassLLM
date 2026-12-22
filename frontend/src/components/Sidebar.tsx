@@ -22,6 +22,14 @@ import {
   workspaceDisplayName,
 } from "../utils/workspace";
 
+/** What a chat is doing while its answer is in progress */
+export type LiveStatus = "running" | "approval";
+
+const LIVE_STATUS_LABELS: Record<LiveStatus, string> = {
+  running: "Answering",
+  approval: "Waiting for your approval",
+};
+
 interface SidebarProps {
   workspaces: string[];
   workspaceRoot: string;
@@ -29,6 +37,7 @@ interface SidebarProps {
   onDeleteWorkspace?: (ws: string) => Promise<void> | void;
   sessions: SessionInfo[];
   activeSessionId: string | null;
+  liveStatus?: Record<string, LiveStatus>;
   onSelectSession: (s: SessionInfo) => void;
   onNewSession: (ws?: string) => void;
   onDeleteSession: (sessionId: string) => Promise<void> | void;
@@ -46,6 +55,7 @@ export function Sidebar({
   onDeleteWorkspace,
   sessions,
   activeSessionId,
+  liveStatus = {},
   onSelectSession,
   onNewSession,
   onDeleteSession,
@@ -315,6 +325,7 @@ export function Sidebar({
                         const isConfirming = confirmDeleteId === s.id;
                         const isDeleting = deletingId === s.id;
                         const title = s.title || "Untitled";
+                        const live = liveStatus[s.id];
                         return (
                           <div
                             key={s.id}
@@ -332,6 +343,14 @@ export function Sidebar({
                               <div className="session-title-row">
                                 <MessageSquare size={12} className="session-row-icon" />
                                 <span className="session-title">{title}</span>
+                                {live && (
+                                  <span
+                                    className={`session-live-dot ${live}`}
+                                    role="img"
+                                    aria-label={LIVE_STATUS_LABELS[live]}
+                                    title={LIVE_STATUS_LABELS[live]}
+                                  />
+                                )}
                               </div>
                               <span className="session-sub mono">
                                 {s.active_model_id.split("/").pop()}

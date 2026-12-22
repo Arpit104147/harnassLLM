@@ -240,4 +240,70 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     expect(consoleErrors, `Unexpected console.error: ${consoleErrors.join(" | ")}`).toEqual([]);
     expect(pageErrors, `Unexpected uncaught pageerror: ${pageErrors.join(" | ")}`).toEqual([]);
   });
+
+  test("each answer stays in its own chat, survives Stop, and never freezes the app", async ({
+    page,
+  }) => {
+    const composer = page.getByPlaceholder(/Message local model/i);
+    const chat = page.locator(".chat-scroll");
+    const row = (title: string) => page.locator(".session-row-main", { hasText: title });
+    const ask = async (text: string) => {
+      await page.getByRole("button", { name: "New Chat", exact: true }).click();
+      await expect(page.locator(".session-row-wrap.active")).toContainText("New Session");
+      await composer.fill(text);
+      await composer.press("Enter");
+      await expect(chat.getByText(text, { exact: true })).toBeVisible();
+    };
+
+    await page.goto("/");
+    await expect(page.locator(".topbar").getByText(/Loaded/i)).toBeVisible();
+
+    // A label like "c#" used to freeze the tab, and again on every start after that
+    await ask("csharp please");
+    await expect(chat.getByText("int x = 1;")).toBeVisible();
+    await expect(chat.getByRole("heading", { name: "Next steps" })).toBeVisible();
+    await page.reload();
+    await expect(chat.getByText("int x = 1;")).toBeVisible();
+
+    // An answer keeps running in the background without leaking into the open chat
+    await ask("slow stream background");
+    await expect(chat.getByText(/chunk2/)).toBeVisible();
+    await row("csharp please").click();
+    await expect(chat.getByText("int x = 1;")).toBeVisible();
+    await expect(page.getByRole("img", { name: "Answering" })).toBeVisible();
+    await expect(page.getByRole("button", { name: /^Send$/ })).toBeVisible();
+    await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
+
+    // Coming back shows the question once and the answer still growing
+    await row("slow stream background").click();
+    await expect(chat.getByText("slow stream background", { exact: true })).toHaveCount(1);
+    await expect(page.getByRole("button", { name: /^Stop$/ })).toBeVisible();
+    await row("csharp please").click();
+    await expect(page.getByRole("img", { name: "Answering" })).toHaveCount(0);
+    await expect(page.locator(".session-row-wrap.active")).toContainText("csharp please");
+    await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
+    await row("slow stream background").click();
+    await expect(chat.getByText(/chunk29/)).toBeVisible();
+
+    // An approval waits in its own chat and is flagged in the sidebar
+    await ask("edit app in the background");
+    const approval = page.getByRole("dialog", { name: "Permission Required" });
+    await expect(approval).toBeVisible();
+    await row("csharp please").click();
+    await expect(approval).toHaveCount(0);
+    await expect(page.getByRole("img", { name: "Waiting for your approval" })).toBeVisible();
+    await row("edit app in the background").click();
+    await approval.getByRole("button", { name: "Deny" }).click();
+    await expect(chat.getByText(/Edit cancelled as requested/)).toBeVisible();
+
+    // Stop keeps what was already written, also after a restart
+    await ask("slow stream stopped");
+    await expect(chat.getByText(/chunk2/)).toBeVisible();
+    await page.getByRole("button", { name: /^Stop$/ }).click();
+    await expect(chat.getByText("Aborted by user")).toBeVisible();
+    await page.reload();
+    await expect(chat.getByText("slow stream stopped", { exact: true })).toBeVisible();
+    await expect(chat.getByText(/chunk2/)).toBeVisible();
+    await expect(chat.getByText("Aborted by user")).toBeVisible();
+  });
 });

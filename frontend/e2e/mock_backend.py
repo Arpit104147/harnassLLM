@@ -151,6 +151,13 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 )
             )
 
+        if "csharp" in user_text.lower():
+            for token in ["Run ```dotnet run``` after this:\n\n", "```c#\n", "int x = 1;\n", "```\n\n## "]:
+                yield ProviderStreamChunk(content_delta=token)
+                await asyncio.sleep(0.02)
+            yield ProviderStreamChunk(content_delta="Next steps", finish_reason="stop")
+            return
+
         if "slow stream" in user_text.lower():
             yield ProviderStreamChunk(thinking_delta="Thinking before slow output...")
             for idx in range(30):

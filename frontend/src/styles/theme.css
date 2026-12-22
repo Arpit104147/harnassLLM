@@ -605,6 +605,18 @@ select.input-line option,
   flex-shrink: 0;
 }
 
+.session-live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ok);
+  flex-shrink: 0;
+}
+
+.session-live-dot.approval {
+  background: var(--warn);
+}
+
 .session-row-wrap.active .session-row-icon {
   color: var(--accent);
 }

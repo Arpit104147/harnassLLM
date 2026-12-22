@@ -56,7 +56,7 @@ import {
   SettingsModal,
   SkillsModal,
 } from "./components/Modals";
-import { Sidebar } from "./components/Sidebar";
+import { type LiveStatus, Sidebar } from "./components/Sidebar";
 import {
   PermissionBar,
   ThoughtAccordion,
@@ -66,6 +66,8 @@ import {
   type TurnActivityStage,
 } from "./components/ToolEventRow";
 import {
+  type ChatFsmEvent,
+  type ChatFsmState,
   chatFsmReducer,
   initialChatFsmState,
   isTurnActive,
@@ -118,6 +120,16 @@ interface StreamingTurnState {
   statusStep?: number;
   statusKvStatus?: string;
   statusPromptTokens?: number;
+}
+
+/** An answer in progress. Kept per chat, so it carries on while another chat is open. */
+interface LiveTurn {
+  controller: AbortController;
+  /** The chat up to and including the message being answered */
+  timeline: TimelineEntry[];
+  draft: StreamingTurnState;
+  fsm: ChatFsmState;
+  permissionPrompt: PermissionPrompt | null;
 }
 
 function buildDefaultTelemetry(
@@ -359,11 +371,42 @@ export function App() {
   const [sessions, setSessions] = useState<SessionInfo[]>([]);
   const [activeSession, setActiveSession] = useState<SessionInfo | null>(null);
 
-  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
+  const [timeline, setTimelineState] = useState<TimelineEntry[]>([]);
+  // Mirrors the state so sending a message can read it without waiting for a render
+  const timelineRef = useRef<TimelineEntry[]>([]);
+  const setTimeline = useCallback(
+    (next: TimelineEntry[] | ((prev: TimelineEntry[]) => TimelineEntry[])) => {
+      timelineRef.current = typeof next === "function" ? next(timelineRef.current) : next;
+      setTimelineState(timelineRef.current);
+    },
+    [],
+  );
   const [streamingTurn, setStreamingTurn] = useState<StreamingTurnState | null>(null);
   const [fsm, dispatchFsm] = useReducer(chatFsmReducer, initialChatFsmState);
   const [permissionPrompt, setPermissionPrompt] = useState<PermissionPrompt | null>(null);
   const [bannerError, setBannerError] = useState<string | null>(null);
+
+  // Everything above shows one chat. Answers belong to the chat they were asked in, so
+  // stream events only touch that state while their chat is the one on screen.
+  const liveTurnsRef = useRef(new Map<string, LiveTurn>());
+  const viewedSessionIdRef = useRef<string | null>(null);
+  const sessionLoadRef = useRef<Promise<void> | null>(null);
+  const [liveStatus, setLiveStatus] = useState<Record<string, LiveStatus>>({});
+
+  /** Wrap a setter so a late response for a chat that is no longer open is dropped. */
+  const ifViewed = useCallback(
+    <T,>(sessionId: string, apply: (value: T) => void) =>
+      (value: T) => {
+        if (viewedSessionIdRef.current === sessionId) apply(value);
+      },
+    [],
+  );
+
+  const markLive = useCallback((sessionId: string, status: LiveStatus | null) => {
+    setLiveStatus(({ [sessionId]: _old, ...others }) =>
+      status ? { ...others, [sessionId]: status } : others,
+    );
+  }, []);
 
   const [telemetry, setTelemetry] = useState<TelemetryEventData | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
@@ -392,6 +435,7 @@ export function App() {
   }, []);
 
   const resetActiveChatView = useCallback(() => {
+    viewedSessionIdRef.current = null;
     setActiveSession(null);
     userPickedModelRef.current = false;
     setPreflight(null);
@@ -410,7 +454,6 @@ export function App() {
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const stickyScrollRef = useRef(true);
-  const abortControllerRef = useRef<AbortController | null>(null);
   const activeModelIdRef = useRef(activeModelId);
   activeModelIdRef.current = activeModelId;
   const activeSessionRef = useRef(activeSession);
@@ -510,7 +553,7 @@ export function App() {
           void c
             .updateSession(curSess.id, { active_model_id: loadedFirst.model_id })
             .then((updated) => {
-              setActiveSession(updated);
+              setActiveSession((prev) => (prev?.id === updated.id ? updated : prev));
               setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
             })
             .catch(() => {});
@@ -527,6 +570,8 @@ export function App() {
 
   const loadSessionDetails = useCallback(
     async (c: HarnassClient, sess: SessionInfo) => {
+      const live = liveTurnsRef.current.get(sess.id);
+      viewedSessionIdRef.current = sess.id;
       setActiveSession(sess);
       setWorkspaceRoot(sess.workspace_root);
       window.localStorage.setItem("harnass_workspace", sess.workspace_root);
@@ -549,40 +594,46 @@ export function App() {
       setDraftTerminalMode(sess.terminal_mode ?? "advanced");
       setBannerError(null);
       setPreflight(null);
-      setStreamingTurn(null);
-      setPermissionPrompt(null);
+      setStreamingTurn(live?.draft ?? null);
+      setPermissionPrompt(live?.permissionPrompt ?? null);
       setWorklogData(null);
       setGraphData(null);
       setTerminalHistory([]);
-      dispatchFsm({ type: "RESET" });
+      dispatchFsm(live ? { type: "RESTORE", state: live.fsm } : { type: "RESET" });
+      if (live) setTimeline(live.timeline);
 
       if (providerChanged) {
         void refreshModels(c, sess.provider, { preferredModelId: sess.active_model_id });
       }
 
-      try {
-        const [tr, snaps, arch, scr, pr, wl] = await Promise.all([
-          c.getTranscript(sess.id),
-          c.listSnapshots(sess.id),
-          c.getArchives(sess.id),
-          c.listScratch(sess.id),
-          c.getProjectPrompts(sess.workspace_root).catch(() => null),
-          c.getWorklog(sess.id).catch(() => null),
-        ]);
-        setTimeline(buildTimelineFromMessages(tr.messages));
-        setSnapshots(snaps);
-        setArchivesData(arch);
-        setScratchData(scr);
-        if (pr) setProjectPrompts(pr);
-        if (wl) setWorklogData(wl);
-        const sessModelMeta =
-          findMatchingModel(modelsRef.current, effectiveSessModel) ?? activeModelMeta;
-        setTelemetry(
-          buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, sessModelMeta),
-        );
-      } catch (err) {
-        setBannerError(err instanceof Error ? err.message : String(err));
-      }
+      const load = async () => {
+        try {
+          const [tr, snaps, arch, scr, pr, wl] = await Promise.all([
+            c.getTranscript(sess.id),
+            c.listSnapshots(sess.id),
+            c.getArchives(sess.id),
+            c.listScratch(sess.id),
+            c.getProjectPrompts(sess.workspace_root).catch(() => null),
+            c.getWorklog(sess.id).catch(() => null),
+          ]);
+          if (viewedSessionIdRef.current !== sess.id) return;
+          if (!live) setTimeline(buildTimelineFromMessages(tr.messages));
+          setSnapshots(snaps);
+          setArchivesData(arch);
+          setScratchData(scr);
+          if (pr) setProjectPrompts(pr);
+          if (wl) setWorklogData(wl);
+          const sessModelMeta =
+            findMatchingModel(modelsRef.current, effectiveSessModel) ?? activeModelMeta;
+          setTelemetry(
+            buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, sessModelMeta),
+          );
+        } catch (err) {
+          ifViewed(sess.id, setBannerError)(err instanceof Error ? err.message : String(err));
+        }
+      };
+      sessionLoadRef.current = load();
+      await sessionLoadRef.current;
     },
     [provider, models, activeModelMeta, settings?.soft_token_cap, refreshModels],
   );
@@ -816,16 +867,17 @@ export function App() {
   }, [activeSession, handleCreateSession]);
 
   const handleStopStream = useCallback(async () => {
-    abortControllerRef.current?.abort();
+    const sessionId = viewedSessionIdRef.current;
+    const live = sessionId ? liveTurnsRef.current.get(sessionId) : undefined;
+    if (!client || !sessionId || !live) return;
+    live.controller.abort();
     dispatchFsm({ type: "USER_ABORT" });
-    if (client && activeSession) {
-      try {
-        await client.abortSession(activeSession.id);
-      } catch {
-        // Ignore abort race if already completed
-      }
+    try {
+      await client.abortSession(sessionId);
+    } catch {
+      // Ignore abort race if already completed
     }
-  }, [client, activeSession]);
+  }, [client]);
 
   useEffect(() => {
     if (!settingsOpen || !client) return;
@@ -840,7 +892,7 @@ export function App() {
   useEffect(() => {
     if (!client) return;
     const syncModels = () => {
-      if (isTurnActive(fsm.phase) || document.visibilityState === "hidden") return;
+      if (liveTurnsRef.current.size > 0 || document.visibilityState === "hidden") return;
       void refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
     };
     const timer = window.setInterval(syncModels, 15000);
@@ -855,7 +907,7 @@ export function App() {
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisible);
     };
-  }, [client, fsm.phase, refreshModels]);
+  }, [client, refreshModels]);
 
   // Global keyboard shortcuts: Esc abort / modal close, Ctrl+K Command Palette
   useEffect(() => {
@@ -894,6 +946,12 @@ export function App() {
       if (modelsRef.current.length === 0) {
         await refreshModels(client, providerRef.current, { syncSessionPlaceholder: true });
       }
+      // The chat's history has to be on screen before a message is added below it
+      await sessionLoadRef.current;
+      const history =
+        activeSession && viewedSessionIdRef.current === activeSession.id
+          ? timelineRef.current
+          : [];
       let sess = await ensureSession();
       if (!sess) return;
       const preferredLoaded = pickPreferredModel(modelsRef.current);
@@ -903,19 +961,12 @@ export function App() {
             active_model_id: preferredLoaded.model_id,
           });
           sess = synced;
-          setActiveSession(synced);
+          setActiveSession((prev) => (prev?.id === synced.id ? synced : prev));
           setSessions((prev) => prev.map((s) => (s.id === synced.id ? synced : s)));
         } catch {
           // Keep existing session on transient error
         }
       }
-
-      setBannerError(null);
-      stickyScrollRef.current = true;
-      dispatchFsm({ type: "SEND_MESSAGE" });
-
-      const userEntryId = `u_${Date.now()}`;
-      setTimeline((prev) => [...prev, { kind: "user", id: userEntryId, text }]);
 
       const targetModel =
         sess.active_model_id && sess.active_model_id !== "local-model"
@@ -934,45 +985,73 @@ export function App() {
         statusLabel: `Sending prompt to ${modelShort}...`,
         statusStep: 1,
       };
-      setStreamingTurn(draftTurn);
 
       const controller = new AbortController();
-      abortControllerRef.current = controller;
+      const live: LiveTurn = {
+        controller,
+        timeline: [...history, { kind: "user", id: `u_${Date.now()}`, text }],
+        draft: draftTurn,
+        fsm: chatFsmReducer(initialChatFsmState, { type: "SEND_MESSAGE" }),
+        permissionPrompt: null,
+      };
+      const sessionId = sess.id;
+      liveTurnsRef.current.set(sessionId, live);
+      markLive(sessionId, "running");
+      const isViewed = () => viewedSessionIdRef.current === sessionId;
+      if (isViewed()) {
+        setBannerError(null);
+        stickyScrollRef.current = true;
+        setTimeline(live.timeline);
+        setStreamingTurn(live.draft);
+        dispatchFsm({ type: "SEND_MESSAGE" });
+      }
 
-      let localDraft = draftTurn;
+      const dispatchTurn = (event: ChatFsmEvent) => {
+        live.fsm = chatFsmReducer(live.fsm, event);
+        if (isViewed()) dispatchFsm(event);
+      };
       const commitDraft = (updater: (cur: StreamingTurnState) => StreamingTurnState) => {
-        localDraft = updater(localDraft);
-        setStreamingTurn(localDraft);
+        live.draft = updater(live.draft);
+        if (isViewed()) setStreamingTurn(live.draft);
+      };
+      const appendEntry = (entry: TimelineEntry) => {
+        live.timeline = [...live.timeline, entry];
+        if (isViewed()) setTimeline((prev) => [...prev, entry]);
       };
 
-      const flushDraftToTimeline = (extraNotice?: string, streamError?: string) => {
-        const finalNotices = extraNotice
-          ? [...localDraft.notices, extraNotice]
-          : localDraft.notices;
+      /** File the answer in its chat. After this, opening the chat loads it from the server. */
+      const finishTurn = (event: ChatFsmEvent, extraNotice?: string, streamError?: string) => {
+        if (liveTurnsRef.current.get(sessionId) !== live) return;
+        liveTurnsRef.current.delete(sessionId);
+        markLive(sessionId, null);
+        const { draft } = live;
+        const notices = extraNotice ? [...draft.notices, extraNotice] : draft.notices;
         if (
-          localDraft.thinking ||
-          localDraft.content ||
-          localDraft.toolItems.length > 0 ||
-          finalNotices.length > 0 ||
+          draft.thinking ||
+          draft.content ||
+          draft.toolItems.length > 0 ||
+          notices.length > 0 ||
           streamError
         ) {
-          setTimeline((prev) => [
-            ...prev,
-            {
-              kind: "assistant",
-              id: localDraft.id,
-              modelId: localDraft.modelId,
-              thinking: localDraft.thinking,
-              thinkingTokens: localDraft.thinkingTokens,
-              durationSec: localDraft.durationSec,
-              content: localDraft.content,
-              toolItems: localDraft.toolItems,
-              notices: finalNotices,
-              error: streamError,
-            },
-          ]);
+          appendEntry({
+            kind: "assistant",
+            id: draft.id,
+            modelId: draft.modelId,
+            thinking: draft.thinking,
+            thinkingTokens: draft.thinkingTokens,
+            durationSec: draft.durationSec,
+            content: draft.content,
+            toolItems: draft.toolItems,
+            notices,
+            error: streamError,
+          });
         }
-        setStreamingTurn(null);
+        dispatchTurn(event);
+        if (isViewed()) {
+          setStreamingTurn(null);
+          setPermissionPrompt(null);
+          if (streamError) setBannerError(streamError);
+        }
       };
 
       const handleEvent = (ev: SseEvent) => {
@@ -1010,7 +1089,7 @@ export function App() {
             break;
           }
           case "thinking_delta": {
-            dispatchFsm({ type: "SSE_TOKEN" });
+            dispatchTurn({ type: "SSE_TOKEN" });
             const rawDelta = ev.data.delta || "";
             commitDraft((cur) => {
               const sep =
@@ -1030,7 +1109,7 @@ export function App() {
             break;
           }
           case "content_delta": {
-            dispatchFsm({ type: "SSE_TOKEN" });
+            dispatchTurn({ type: "SSE_TOKEN" });
             const rawDelta = ev.data.delta || "";
             commitDraft((cur) => {
               const sep =
@@ -1053,7 +1132,7 @@ export function App() {
           }
           case "tool_call": {
             const call: ToolCallEventData = ev.data;
-            dispatchFsm({ type: "SSE_TOOL_CALL", toolName: call.name });
+            dispatchTurn({ type: "SSE_TOOL_CALL", toolName: call.name });
             commitDraft((cur) => {
               const thinkStart = cur.thinkingStartedAtMs ?? cur.startedAtMs;
               return {
@@ -1080,8 +1159,10 @@ export function App() {
               risk_level: ev.data.risk_level,
               diff_preview: ev.data.diff_preview ?? undefined,
             };
-            setPermissionPrompt(prompt);
-            dispatchFsm({ type: "SSE_PERMISSION_REQUEST", prompt });
+            live.permissionPrompt = prompt;
+            if (isViewed()) setPermissionPrompt(prompt);
+            markLive(sessionId, "approval");
+            dispatchTurn({ type: "SSE_PERMISSION_REQUEST", prompt });
             commitDraft((cur) => ({
               ...cur,
               statusStage: "approval",
@@ -1090,7 +1171,14 @@ export function App() {
             break;
           }
           case "tool_result": {
-            dispatchFsm({ type: "SSE_TOOL_RESULT" });
+            // Results arrive once every tool has finished, so no approval can still be open.
+            // It may have been answered by a timeout rather than by the user.
+            if (live.permissionPrompt) {
+              live.permissionPrompt = null;
+              if (isViewed()) setPermissionPrompt(null);
+              markLive(sessionId, "running");
+            }
+            dispatchTurn({ type: "SSE_TOOL_RESULT" });
             const res = ev.data;
             let wasFsEdit = res.tool_name === "fs_edit";
             commitDraft((cur) => {
@@ -1120,12 +1208,15 @@ export function App() {
               return { ...cur, toolItems: updated };
             });
             if (res.ok && (wasFsEdit || res.output?.includes("snapshot=step_"))) {
-              void client.listSnapshots(sess.id).then(setSnapshots).catch(() => {});
+              void client
+                .listSnapshots(sessionId)
+                .then(ifViewed(sessionId, setSnapshots))
+                .catch(() => {});
             }
             break;
           }
           case "terminal_delta": {
-            if (ev.data.delta) {
+            if (ev.data.delta && isViewed()) {
               setTerminalHistory((prev) => [...prev, ev.data.delta]);
             }
             break;
@@ -1133,15 +1224,15 @@ export function App() {
           case "rollover": {
             const out = ev.data;
             if (out.triggered) {
-              setTimeline((prev) => [
-                ...prev,
-                {
-                  kind: "divider",
-                  id: `roll_${Date.now()}`,
-                  text: `Context rollover (${out.kind}): ${out.before_tokens} -> ${out.after_tokens} tok (${out.chunk?.chunk_name || "archived"})`,
-                },
-              ]);
-              void client.getArchives(sess.id).then(setArchivesData).catch(() => {});
+              appendEntry({
+                kind: "divider",
+                id: `roll_${Date.now()}`,
+                text: `Context rollover (${out.kind}): ${out.before_tokens} -> ${out.after_tokens} tok (${out.chunk?.chunk_name || "archived"})`,
+              });
+              void client
+                .getArchives(sessionId)
+                .then(ifViewed(sessionId, setArchivesData))
+                .catch(() => {});
             } else if (out.kind === "suggested") {
               commitDraft((cur) => ({
                 ...cur,
@@ -1178,11 +1269,14 @@ export function App() {
             break;
           }
           case "worklog_appended": {
-            void client.getWorklog(sess.id).then(setWorklogData).catch(() => {});
+            void client
+              .getWorklog(sessionId)
+              .then(ifViewed(sessionId, setWorklogData))
+              .catch(() => {});
             break;
           }
           case "telemetry": {
-            setTelemetry(ev.data);
+            if (isViewed()) setTelemetry(ev.data);
             const stepThink = ev.data.thinking_tokens;
             if (typeof stepThink === "number" && stepThink > 0) {
               commitDraft((cur) => {
@@ -1197,33 +1291,26 @@ export function App() {
             break;
           }
           case "done": {
-            dispatchFsm({ type: "SSE_DONE" });
-            setPermissionPrompt(null);
-            flushDraftToTimeline();
+            finishTurn({ type: "SSE_DONE" });
             void Promise.all([
-              client.listSnapshots(sess.id).then(setSnapshots),
+              client.listSnapshots(sessionId).then(ifViewed(sessionId, setSnapshots)),
               refreshSessionsList(client).then((fresh) => {
-                const updated = fresh.find((item) => item.id === sess.id);
-                if (updated) {
+                const updated = fresh.find((item) => item.id === sessionId);
+                if (updated && isViewed()) {
                   setActiveSession(updated);
                 }
               }),
-              client.listScratch(sess.id).then(setScratchData),
+              client.listScratch(sessionId).then(ifViewed(sessionId, setScratchData)),
             ]).catch(() => {});
             break;
           }
           case "aborted": {
-            dispatchFsm({ type: "SSE_ABORTED" });
-            setPermissionPrompt(null);
-            flushDraftToTimeline("Aborted by user");
+            finishTurn({ type: "SSE_ABORTED" }, "Aborted by user");
             break;
           }
           case "error": {
             const msg = ev.data.message || "Stream error";
-            dispatchFsm({ type: "SSE_ERROR", message: msg });
-            setPermissionPrompt(null);
-            setBannerError(msg);
-            flushDraftToTimeline(undefined, msg);
+            finishTurn({ type: "SSE_ERROR", message: msg }, undefined, msg);
             break;
           }
         }
@@ -1231,7 +1318,7 @@ export function App() {
 
       try {
         await client.streamChat(
-          sess.id,
+          sessionId,
           {
             message: text,
             engine_context_length: activeModelMeta?.context_length ?? undefined,
@@ -1245,37 +1332,38 @@ export function App() {
           handleEvent,
           controller.signal,
         );
+        // Does nothing when the stream ended properly, with a done, aborted or error event
+        const cutOff = "The connection closed before the answer was finished.";
+        finishTurn({ type: "SSE_ERROR", message: cutOff }, undefined, cutOff);
       } catch (err) {
         if (controller.signal.aborted) {
-          dispatchFsm({ type: "SSE_ABORTED" });
-          setPermissionPrompt(null);
-          flushDraftToTimeline("Aborted by user");
+          finishTurn({ type: "SSE_ABORTED" }, "Aborted by user");
         } else {
           const msg = err instanceof Error ? err.message : String(err);
-          dispatchFsm({ type: "SSE_ERROR", message: msg });
-          setPermissionPrompt(null);
-          setBannerError(msg);
-          flushDraftToTimeline(undefined, msg);
+          finishTurn({ type: "SSE_ERROR", message: msg }, undefined, msg);
         }
-      } finally {
-        abortControllerRef.current = null;
       }
     },
-    [client, fsm.phase, ensureSession, activeModelMeta?.context_length, draftReasoningLevel, draftPreserveThinking, draftChatOnly, refreshSessionsList],
+    [client, fsm.phase, activeSession, ensureSession, activeModelMeta?.context_length, draftReasoningLevel, draftPreserveThinking, draftChatOnly, refreshSessionsList],
   );
 
   const handleResolvePermission = useCallback(
     async (scope: ApprovalScope, note?: string) => {
-      if (!client || !activeSession || !permissionPrompt) return;
+      if (!client || !permissionPrompt) return;
+      const { session_id: sessionId, request_id: requestId } = permissionPrompt;
       try {
-        await client.resolvePermission(
-          activeSession.id,
-          permissionPrompt.request_id,
-          scope,
-          note,
-        );
-        setPermissionPrompt(null);
-        dispatchFsm({ type: "PERMISSION_RESOLVED" });
+        await client.resolvePermission(sessionId, requestId, scope, note);
+        // The answer may already have moved on to its next request, which must stay open
+        const live = liveTurnsRef.current.get(sessionId);
+        if (live?.permissionPrompt?.request_id === requestId) {
+          live.permissionPrompt = null;
+          live.fsm = chatFsmReducer(live.fsm, { type: "PERMISSION_RESOLVED" });
+          markLive(sessionId, "running");
+          if (viewedSessionIdRef.current === sessionId) {
+            setPermissionPrompt(null);
+            dispatchFsm({ type: "PERMISSION_RESOLVED" });
+          }
+        }
         if (scope === "always") {
           void client.listPermissionRules().then(setRules).catch(() => {});
         }
@@ -1283,7 +1371,7 @@ export function App() {
         setBannerError(err instanceof Error ? err.message : String(err));
       }
     },
-    [client, activeSession, permissionPrompt],
+    [client, permissionPrompt, markLive],
   );
 
   const handleRestoreSnapshot = useCallback(
@@ -1291,6 +1379,7 @@ export function App() {
       if (!client || !activeSession) return;
       try {
         const res = await client.restoreSnapshot(activeSession.id, stepId);
+        if (viewedSessionIdRef.current !== activeSession.id) return;
         setTimeline((prev) => [
           ...prev,
           {
@@ -1300,7 +1389,7 @@ export function App() {
           },
         ]);
         const snaps = await client.listSnapshots(activeSession.id);
-        setSnapshots(snaps);
+        ifViewed(activeSession.id, setSnapshots)(snaps);
       } catch (err) {
         setBannerError(err instanceof Error ? err.message : String(err));
       }
@@ -1341,13 +1430,14 @@ export function App() {
       const prevModel = sess.active_model_id;
       try {
         const updated = await client.updateSession(sess.id, patch);
+        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
+        if (viewedSessionIdRef.current !== sess.id) return;
         setActiveSession(updated);
         setDraftReasoningLevel(updated.reasoning_level || "");
         setDraftPreserveThinking(Boolean(updated.preserve_thinking));
         setDraftChatOnly(Boolean(updated.chat_only));
         setDraftWebEnabled(Boolean(updated.web_enabled));
         setDraftTerminalMode(updated.terminal_mode ?? "advanced");
-        setSessions((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
         if (patch.active_model_id && patch.active_model_id !== prevModel) {
           setTimeline((prev) => [
             ...prev,
@@ -1372,6 +1462,7 @@ export function App() {
       if (!sess) return;
       try {
         const res = await client.checkpoint(sess.id, note);
+        if (viewedSessionIdRef.current !== sess.id) return;
         setTimeline((prev) => [
           ...prev,
           {
@@ -1384,8 +1475,8 @@ export function App() {
           client.getArchives(sess.id),
           client.getWorklog(sess.id),
         ]);
-        setArchivesData(arch);
-        setWorklogData(wl);
+        ifViewed(sess.id, setArchivesData)(arch);
+        ifViewed(sess.id, setWorklogData)(wl);
         setTelemetry((t) => ({
           ...(t ?? buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta)),
           hot_tokens_estimate: res.after_tokens,
@@ -1403,6 +1494,7 @@ export function App() {
     if (!sess) return;
     try {
       const res = await client.compress(sess.id);
+      if (viewedSessionIdRef.current !== sess.id) return;
       setTimeline((prev) => [
         ...prev,
         {
@@ -1412,7 +1504,7 @@ export function App() {
         },
       ]);
       const arch = await client.getArchives(sess.id);
-      setArchivesData(arch);
+      ifViewed(sess.id, setArchivesData)(arch);
       setTelemetry((t) => ({
         ...(t ?? buildDefaultTelemetry(sess, settings?.soft_token_cap ?? 10000, activeModelMeta)),
         hot_tokens_estimate: res.after_tokens,
@@ -1427,14 +1519,15 @@ export function App() {
       setDrawerOpen(true);
       setDrawerTab(tab);
       if (!client || !activeSession) return;
+      const { id } = activeSession;
       if (tab === "worklog") {
-        void client.getWorklog(activeSession.id).then(setWorklogData).catch(() => {});
+        void client.getWorklog(id).then(ifViewed(id, setWorklogData)).catch(() => {});
       } else if (tab === "graph") {
-        void client.getGraph(activeSession.id).then(setGraphData).catch(() => {});
+        void client.getGraph(id).then(ifViewed(id, setGraphData)).catch(() => {});
       } else if (tab === "archives") {
         void Promise.all([
-          client.getArchives(activeSession.id).then(setArchivesData),
-          client.listScratch(activeSession.id).then(setScratchData),
+          client.getArchives(id).then(ifViewed(id, setArchivesData)),
+          client.listScratch(id).then(ifViewed(id, setScratchData)),
         ]).catch(() => {});
       }
     },
@@ -1691,6 +1784,7 @@ export function App() {
         onDeleteWorkspace={handleRemoveWorkspace}
         sessions={sessions}
         activeSessionId={activeSession?.id ?? null}
+        liveStatus={liveStatus}
         onSelectSession={(s) => {
           if (client) void loadSessionDetails(client, s);
         }}
