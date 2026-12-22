@@ -428,6 +428,8 @@ create a command that deletes old logs
 we need a cli command for the export
 make the retry count configurable
 the output folder should be configurable
+make the limit configurable
+the timeout should be a setting
 
 [new-project]
 words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
@@ -2349,6 +2351,8 @@ sab commit kar do acche message ke saath
 put the project under git
 make the first commit
 init a git repo and commit everything
+add an entry to the changelog
+put the fix into the changelog too
 
 [write-docs]
 words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to
@@ -2647,6 +2651,8 @@ I have to show how many goals each player scored, can you write the sql for that
 Set the status to inactive for everybody who hasn't logged in for a year.
 users table me phone ka column add karo
 get me the number of new users per week
+add a column for the birthday to the customers
+add a status column to orders
 
 [script-and-data]
 words: regex, regular expression, bash script, shell script, python script, script that, one liner

@@ -73,6 +73,31 @@ _POLITE_RE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|so|now|and|also|pls|plz|please|then|next|just|again|bro|bhai)[, ]+)*"
     r"(?:(?:can|could|would|will) (?:you|u) (?:please |pls |plz )?|i (?:want|need)(?: you)? to |lets |let's |help me )?"
 )
+# Something does not work, whatever it is
+_BROKEN_RE = re.compile(
+    r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ures?)?|crash\w*|broken?|breaks|bugs?|buggy|wrong|weird|stuck"
+    r"|hang(?:s|ing)?|fr(?:ee|o)z\w*|null|undefined|nan|issues?|problems?|trouble|tim(?:es?|ed|ing) ?out|timeouts?"
+    r"|reject(?:s|ed|ing)|block(?:s|ed|ing)|lag(?:s|gy|ging)|slow\w*|leak\w*|missing|invalid|incorrect\w*"
+    r"|unexpected\w*|mess(?:ed|ing)? up|struggling|instead of|accidentally|glitch\w*|throw(?:s|ing)"
+    r"|not (?:work|show|start|load|updat|match|sav|respond|open|connect)\w*"
+    r"|(?:is|are|do|does|did|was|wo|ca|can)n'?t (?!you\b|we\b|i\b)\w+)\b"
+)
+# "Can you add ...", "how do I prevent ...". The verbs of the second group are also used for texts and queries
+_ASK = (
+    r"(?:(?:can|could|would|will) (?:you|u|we)(?: please| pls| also| maybe| just| quickly)*(?: help me)?(?: to)?"
+    r"|help me(?: to)?|i(?:'?d like| want| need| have)(?: help)?(?: to)?|i'?m trying to|we (?:want|need|have) to"
+    r"|how (?:do|can|could|should|would) (?:i|we)(?: properly| best| easily)?|let'?s(?: try)?|please"
+    r"|is there a way to)"
+)
+_ADDS = (
+    r"(?:add|allow|attach|detect|disable|enable|expose|extend|handle|hide|implement|include|limit|let|prevent"
+    r"|remember|save|store|support|track|validate)"
+)
+_MAKES = r"(?:build|calculate|create|display|draft|export|format|generate|make|play|scaffold|send|show|sort|write)"
+_ADDS_RE = re.compile(rf"\b{_ASK} {_ADDS}(?:ing)?\b|^{_ADDS}\b")
+_MAKES_RE = re.compile(
+    rf"\b{_ASK} {_MAKES}(?:ing)?\b|\bi (?:need|want) (?:a|an|some) (?:new|quick|simple|small|custom)?\b"
+)
 _ACTIONS = frozenset(
     """add build change check clean commit convert connect copy create delete deploy document draft edit
     extract fix format generate get give implement improve increase install integrate let link make
@@ -92,6 +117,11 @@ _MAX_LIST = 6_000
 # Scores only mean something compared with each other. A typical good match gets 2 to 6
 _SETUP_ERROR, _ERROR, _SEVERAL_TASKS, _ONE_TASK, _ONLY_LOOK = 8.0, 5.0, 16.0, 1.5, 1.5
 _GENERAL_QUESTION, _QUESTION, _NOT_HERE = 2.0, 0.5, 0.5
+# Points for skills that fix when something is broken, and for skills that make something when that is asked
+_FIXES, _NOT_BROKEN = 0.8, 0.4
+_ADDS_SOMETHING, _MAKES_SOMETHING, _NOT_TALK = 1.0, 0.5, 1.0
+# Most new things are features, so without better signs it is one
+_A_FEATURE = 0.5
 # Long messages have much background: only so many words count, the others not at all
 _STRONGEST = 8
 # How much words count that hardly ever appear with a skill
@@ -340,6 +370,10 @@ class _Message:
     failed: bool
     setup_failed: bool
     leave_alone: bool
+    # Something does not work, something is to be added, something is to be made
+    broken: bool
+    adds: bool
+    makes: bool
     asks: bool
     in_general: bool
     about_project: bool
@@ -390,6 +424,9 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         failed=failed,
         setup_failed=setup_failed,
         leave_alone=bool(_LEAVE_ALONE_RE.search(plain)),
+        broken=bool(_BROKEN_RE.search(plain)),
+        adds=bool(_ADDS_RE.search(plain)),
+        makes=bool(_MAKES_RE.search(plain)),
         asks=asks,
         in_general=in_general,
         about_project=bool(_HERE_RE.search(plain)) and not in_general,
@@ -498,7 +535,7 @@ def rank_skills(
             score, added = scores[skill.name]
             helped = sorted((p for p, v in added.items() if v > 0 and p in typed), key=lambda p: -added[p])
             match = Match(skill, score, [typed[p] for p in helped[:3]])
-        _add_signals(match, message)
+        _add_signals(match, message, now.chat_only)
         if not usable:
             none = max(none, match.score - _NOT_HERE)
         elif match.reasons:  # words like "what is this" alone say nothing
@@ -506,7 +543,7 @@ def rank_skills(
     return sorted((m for m in matches if m.score > none), key=lambda m: -m.score)
 
 
-def _add_signals(match: Match, message: _Message) -> None:
+def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
     """Take into account what is not in single words: pasted errors, questions, several tasks."""
     name = match.skill.name
     if message.setup_failed and name == "fix-build":
@@ -520,6 +557,18 @@ def _add_signals(match: Match, message: _Message) -> None:
         match.reasons.insert(0, f"{message.tasks} tasks")
     elif name == "many-tasks" and message.tasks < 2:
         match.score -= _ONE_TASK
+    if not chat_only:
+        if message.broken:
+            if match.skill.group == "Fix":
+                match.score += _FIXES
+            elif name in ("repo-explore", "plan-task", "build-feature", "new-project"):
+                match.score -= _NOT_BROKEN
+        if message.adds or message.makes:
+            if match.skill.group in ("Build", "Data", "Ship") or name == "write-tests":
+                match.score += _ADDS_SOMETHING if message.adds else _MAKES_SOMETHING
+                match.score += _A_FEATURE if name == "build-feature" else 0
+            elif name in ("repo-explore", "plan-task"):
+                match.score -= _NOT_TALK
     if message.leave_alone:
         if match.skill.changes:
             match.score -= _NEVER
