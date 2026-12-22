@@ -1556,6 +1556,9 @@ On some phones the first tap is ignored, but not every time.
 My threads finish in a different order every time and the output is mixed up.
 i suspect a race between two workers
 looks like a race, the second save wins
+our tests are flaky
+flakey tests again, they fail for no reason
+this test fails every second run
 
 [worked-before]
 words: worked yesterday, worked before, used to work, it worked, worked last, broke after

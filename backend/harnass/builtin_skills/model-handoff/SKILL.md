@@ -6,6 +6,6 @@ metadata:
   mode: code
 ---
 
-1. Read `.harness/HANDOFF.md` and the end of `WORKLOG.md`.
+1. Read `.harness/HANDOFF.md`. If that is not enough, read the end of the newest `.harness/sessions/*/WORKLOG.md`.
 2. Continue from there. Do not repeat what failed.
 3. Read files again before you edit them.
