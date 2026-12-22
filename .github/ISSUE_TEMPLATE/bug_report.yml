@@ -1,0 +1,58 @@
+name: Something does not work
+description: Report a bug, or something that keeps you from using the app
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for taking the time. **Found a security hole?** Please [report it privately](https://github.com/Arpit104147/harnassLLM/security) instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      placeholder: I clicked "Load model" and it stopped at 40%. I expected it to load.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it ourselves?
+      placeholder: |
+        1. Open Models
+        2. Choose ...
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - Chat
+        - Code
+        - Models and engine
+        - Skills
+        - Settings
+        - Terminal commands (harnassllm)
+        - Installation
+        - Somewhere else
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and engine
+      description: If it has to do with a model
+      placeholder: SmolSwarm 9B Q5, built-in engine
+  - type: input
+    id: system
+    attributes:
+      label: System
+      placeholder: Ubuntu 24.04, 32 GB memory, Intel Iris Xe
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Error message or log
+      description: Please remove passwords, keys and private text first.
+      render: text
