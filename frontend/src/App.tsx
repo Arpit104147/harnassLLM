@@ -93,6 +93,7 @@ type TimelineEntry =
       toolItems: TimelineToolItem[];
       notices: string[];
       error?: string;
+      cutOff?: boolean;
       archived?: boolean;
     }
   | {
@@ -169,7 +170,7 @@ function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
       entries.push({
         kind: "divider",
         id: `seam_${row.id}`,
-        text: "Context rollover seam · Older turns archived & searchable via grep_archive",
+        text: "Older messages were moved to the archive. The model can still look them up.",
       });
     }
 
@@ -253,6 +254,7 @@ function buildTimelineFromMessages(messages: StoredMessage[]): TimelineEntry[] {
         toolItems,
         notices,
         error: errorText,
+        cutOff: msg.name === "cut_off",
         archived: row.is_archived,
       });
       continue;
@@ -288,10 +290,12 @@ const HistoryEntryRow = memo(function HistoryEntryRow({
   entry,
   snapshotsByStep,
   onRestoreSnapshot,
+  onContinue,
 }: {
   entry: TimelineEntry;
   snapshotsByStep: Map<number, SnapshotEntry>;
   onRestoreSnapshot: (stepId: number) => void;
+  onContinue?: () => void;
 }) {
   if (entry.kind === "divider") {
     return <div className="divider-pill">{entry.text}</div>;
@@ -337,6 +341,16 @@ const HistoryEntryRow = memo(function HistoryEntryRow({
         <div className="stream-error-card" role="alert">
           <AlertTriangle size={15} className="stream-error-icon" />
           <div className="stream-error-text mono">{entry.error}</div>
+        </div>
+      )}
+      {entry.cutOff && (
+        <div className="cut-off-row">
+          <span>This answer reached the length limit.</span>
+          {onContinue && (
+            <button type="button" className="icon-btn" onClick={onContinue}>
+              Continue
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1020,7 +1034,12 @@ export function App() {
       };
 
       /** File the answer in its chat. After this, opening the chat loads it from the server. */
-      const finishTurn = (event: ChatFsmEvent, extraNotice?: string, streamError?: string) => {
+      const finishTurn = (
+        event: ChatFsmEvent,
+        extraNotice?: string,
+        streamError?: string,
+        cutOff = false,
+      ) => {
         if (liveTurnsRef.current.get(sessionId) !== live) return;
         liveTurnsRef.current.delete(sessionId);
         markLive(sessionId, null);
@@ -1031,7 +1050,8 @@ export function App() {
           draft.content ||
           draft.toolItems.length > 0 ||
           notices.length > 0 ||
-          streamError
+          streamError ||
+          cutOff
         ) {
           appendEntry({
             kind: "assistant",
@@ -1044,6 +1064,7 @@ export function App() {
             toolItems: draft.toolItems,
             notices,
             error: streamError,
+            cutOff,
           });
         }
         dispatchTurn(event);
@@ -1128,6 +1149,17 @@ export function App() {
                 statusLabel: `Generating response (${modelShort})...`,
               };
             });
+            break;
+          }
+          case "content_recalled": {
+            // The model was still thinking; the same text arrives again as thinking
+            const { text: thought } = ev.data;
+            commitDraft((cur) => ({
+              ...cur,
+              content: cur.content.endsWith(thought)
+                ? cur.content.slice(0, cur.content.length - thought.length)
+                : cur.content,
+            }));
             break;
           }
           case "tool_call": {
@@ -1291,7 +1323,7 @@ export function App() {
             break;
           }
           case "done": {
-            finishTurn({ type: "SSE_DONE" });
+            finishTurn({ type: "SSE_DONE" }, undefined, undefined, ev.data.cut_off);
             void Promise.all([
               client.listSnapshots(sessionId).then(ifViewed(sessionId, setSnapshots)),
               refreshSessionsList(client).then((fresh) => {
@@ -2035,12 +2067,17 @@ export function App() {
                 </div>
               )}
 
-              {timeline.map((entry) => (
+              {timeline.map((entry, idx) => (
                 <HistoryEntryRow
                   key={entry.id}
                   entry={entry}
                   snapshotsByStep={snapshotsByStep}
                   onRestoreSnapshot={(stepId) => void handleRestoreSnapshot(stepId)}
+                  onContinue={
+                    idx === timeline.length - 1 && !streamingTurn
+                      ? () => void handleSendMessage("Continue exactly where you stopped.")
+                      : undefined
+                  }
                 />
               ))}
 

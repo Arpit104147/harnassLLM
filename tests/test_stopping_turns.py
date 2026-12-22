@@ -269,6 +269,41 @@ async def test_engine_ids_are_kept_unless_they_repeat(tmp_path: Path) -> None:
         await store.close()
 
 
+async def test_an_answer_that_hits_the_length_limit_says_so(tmp_path: Path) -> None:
+    loop, store, session = await _loop(
+        tmp_path, _Engine([ProviderStreamChunk(content_delta="Half", finish_reason="length")])
+    )
+    try:
+        events = [e async for e in loop.run_turn(session=session, user_text="go")]
+        assert events[-1].type == "done" and events[-1].data["cut_off"] is True
+        saved = await store.get_active_messages(session.id)
+        assert (saved[-1].name, saved[-1].content) == ("cut_off", "Half")
+    finally:
+        await store.close()
+
+
+async def test_a_tool_call_cut_off_by_the_length_limit_is_not_run(tmp_path: Path) -> None:
+    half = _tool_call("fs_edit", "e1")
+    half.tool_call_deltas[0]["function"]["arguments"] = '{"path": "a.py", "content": "first half'
+    half.finish_reason = "length"
+    engine = _Engine([half])
+    loop, store, session = await _loop(tmp_path, engine)
+    ran: list[ToolCall] = []
+
+    async def _edit(tc: ToolCall) -> ToolExecutionResult:
+        ran.append(tc)
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output="")
+
+    loop.register_tool("fs_edit", _edit)
+    try:
+        events = [e async for e in loop.run_turn(session=session, user_text="go")]
+        assert ran == []
+        assert events[-1].type == "done"
+        assert "smaller parts" in engine.requests[1].messages[-1]["content"]
+    finally:
+        await store.close()
+
+
 def test_saved_chats_with_an_open_tool_call_are_repaired(tmp_path: Path) -> None:
     calls = [ToolCall(id="a", name="fs_read"), ToolCall(id="b", name="exec_cmd")]
     prompt = PromptAssembler.assemble(

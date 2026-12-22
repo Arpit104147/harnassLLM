@@ -265,6 +265,14 @@ test.describe("harnassLLM Desktop App E2E Gate", () => {
     await page.reload();
     await expect(chat.getByText("int x = 1;")).toBeVisible();
 
+    // An answer that hit the length limit says so and can be continued
+    await ask("long answer please");
+    await expect(chat.getByText("This answer reached the length limit.")).toBeVisible();
+    await page.reload();
+    await chat.getByRole("button", { name: "Continue" }).click();
+    await expect(chat.getByText("Continue exactly where you stopped.")).toBeVisible();
+    await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+
     // An answer keeps running in the background without leaking into the open chat
     await ask("slow stream background");
     await expect(chat.getByText(/chunk2/)).toBeVisible();

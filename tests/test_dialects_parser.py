@@ -1,5 +1,7 @@
 """Tests for the 5-model dialect registry, stream tag segmenter, and tool repair."""
 
+import pytest
+
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output, repair_json_args
@@ -253,6 +255,31 @@ def test_per_model_reasoning_slider_toggle_and_preserve_thinking(tmp_path) -> No
         "type": "thinking",
         "thinking": "Verify line 10 tax rate",
     }
+
+
+@pytest.mark.parametrize("size", [1, 3, 7, 500])
+def test_thinking_without_an_opening_tag_is_not_shown_as_the_answer(size: int) -> None:
+    raw = "The user says hi.\nI will greet them.\n</think>\n\nHello `</think>` there"
+    seg = StreamSegmenter(dialect=ModelDialect.QWEN_MOE)
+    visible = thinking = ""
+    for start in range(0, len(raw), size):
+        shown, thought = seg.feed(raw[start : start + size])
+        if recalled := seg.take_recalled():
+            assert visible.endswith(recalled)
+            visible = visible.removesuffix(recalled)
+        visible += shown
+        thinking += thought
+    shown, thought = seg.flush()
+    assert (visible + shown).strip() == "Hello `</think>` there"
+    assert thinking + thought == "The user says hi.\nI will greet them.\n"
+    parsed = parse_model_output(raw, dialect=ModelDialect.QWEN_MOE)
+    assert parsed.content == "Hello `</think>` there"
+    assert "I will greet them." in parsed.thinking
+
+
+def test_an_answer_that_mentions_the_closing_tag_is_kept() -> None:
+    for text in ("Close it with `</think>` please", "```html\n</think>\n```\nDone", "a </think> b"):
+        assert parse_model_output(text).content == text
 
 
 async def test_session_patch_clamps_reasoning_level_and_preserve_thinking(tmp_path) -> None:

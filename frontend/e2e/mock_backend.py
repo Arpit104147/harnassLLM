@@ -158,6 +158,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
             yield ProviderStreamChunk(content_delta="Next steps", finish_reason="stop")
             return
 
+        if "long answer" in user_text.lower():
+            yield ProviderStreamChunk(content_delta="First half", finish_reason="length")
+            return
+
         if "slow stream" in user_text.lower():
             yield ProviderStreamChunk(thinking_delta="Thinking before slow output...")
             for idx in range(30):

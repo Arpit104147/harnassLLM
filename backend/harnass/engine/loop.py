@@ -659,6 +659,8 @@ class AgentLoop:
             usage_completion: int | None = None
             usage_thinking: int | None = None
 
+            finish_reason: str | None = None
+
             t_start = time.perf_counter()
             t_first_token: float | None = None
             approx_out_chars = 0
@@ -692,6 +694,7 @@ class AgentLoop:
                             usage_completion = chunk.completion_tokens
                         if chunk.thinking_tokens is not None:
                             usage_thinking = chunk.thinking_tokens
+                        finish_reason = chunk.finish_reason or finish_reason
                         if chunk.tool_call_deltas:
                             tool_deltas.extend(chunk.tool_call_deltas)
                             if t_first_token is None:
@@ -711,6 +714,10 @@ class AgentLoop:
                             raw_content_parts.append(chunk.content_delta)
                             approx_out_chars += len(chunk.content_delta)
                             vis_delta, tag_think = segmenter.feed(chunk.content_delta)
+                            if recalled := segmenter.take_recalled():
+                                yield StreamEvent(
+                                    type="content_recalled", data={"text": recalled}
+                                )
                             if tag_think:
                                 yield StreamEvent(
                                     type="thinking_delta", data={"delta": tag_think}
@@ -804,10 +811,12 @@ class AgentLoop:
                 api_tool_call_deltas=tool_deltas,
                 dialect=dialect,
             )
+            cut_off = finish_reason in ("length", "max_tokens")
             if (
                 not parsed.content.strip()
                 and not parsed.thinking.strip()
                 and not parsed.tool_calls
+                and not cut_off
             ):
                 provider_label = {
                     ProviderType.LM_STUDIO: "LM Studio",
@@ -843,6 +852,7 @@ class AgentLoop:
                 thinking_tokens=think_toks if think_toks > 0 else None,
                 tool_calls=parsed.tool_calls,
                 model_id=session.active_model_id,
+                name="cut_off" if cut_off and not parsed.tool_calls else None,
             )
             await self._persist_message(paths.transcript_path, session.id, assistant_msg, turn_idx)
 
@@ -905,6 +915,7 @@ class AgentLoop:
                         "content": parsed.content,
                         "thinking": parsed.thinking,
                         "steps_executed": loop_idx - 1,
+                        "cut_off": cut_off,
                     },
                 )
                 return
@@ -932,8 +943,24 @@ class AgentLoop:
                 tc for tc in parsed.tool_calls if tc.name not in READ_ONLY_TOOLS
             ]
 
-            # Check Doom-Loop breaker BEFORE executing repeated identical failures
             blocked_calls: set[str] = set()
+            if cut_off:
+                # The repair step can make half a call look complete, for example half a file
+                last = parsed.tool_calls[-1]
+                blocked_calls.add(last.id)
+                results_by_id[last.id] = ToolExecutionResult(
+                    tool_call_id=last.id,
+                    tool_name=last.name,
+                    ok=False,
+                    output="",
+                    error=(
+                        f"Your reply hit the {eff_max_tokens}-token limit, so this call was cut "
+                        "off and not run. Send it again in smaller parts."
+                    ),
+                    is_mutating=last.name in MUTATING_TOOLS,
+                )
+
+            # Check Doom-Loop breaker BEFORE executing repeated identical failures
             for tc in parsed.tool_calls:
                 sig = _tool_signature(tc)
                 if failure_counts.get(sig, 0) >= self.config.doom_loop_threshold:
@@ -1057,7 +1084,7 @@ class AgentLoop:
                     )
 
                 # Cyclic 3-error check (`A -> B -> A` or `A -> A -> A`)
-                if tc.id in blocked_calls or (
+                if (tc.id in blocked_calls and not cut_off) or (
                     len(recent_err_cycle) >= 3
                     and (
                         recent_err_cycle[-1] == recent_err_cycle[-2]

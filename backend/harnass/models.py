@@ -212,6 +212,7 @@ class StreamEvent(BaseModel):
         "status",
         "thinking_delta",
         "content_delta",
+        "content_recalled",
         "tool_call",
         "tool_result",
         "permission_request",

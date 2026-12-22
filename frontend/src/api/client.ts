@@ -78,18 +78,36 @@ declare global {
   }
 }
 
+const SAVED_CONNECTION_KEY = "harnass_connection";
+
+/**
+ * Read the link that `harnassllm serve` prints. The password sits after the "#", so the
+ * browser never sends it anywhere, and it leaves the address bar right away.
+ */
+function connectionFromLink(): BackendConnection | null {
+  const params = new URLSearchParams(window.location.hash.slice(1));
+  const token = params.get("token");
+  const port = params.get("port") ?? "8765";
+  if (token && /^\d{1,5}$/.test(port)) {
+    const conn = { url: `http://127.0.0.1:${port}`, token };
+    window.sessionStorage.setItem(SAVED_CONNECTION_KEY, JSON.stringify(conn));
+    window.history.replaceState(null, "", window.location.pathname);
+  }
+  const saved = window.sessionStorage.getItem(SAVED_CONNECTION_KEY);
+  return saved ? (JSON.parse(saved) as BackendConnection) : null;
+}
+
 export async function resolveBackendConnection(): Promise<BackendConnection> {
   if (window.__HARNASS_CONN__) {
     return window.__HARNASS_CONN__;
   }
   if (window.__TAURI_INTERNALS__) {
-    try {
-      const { invoke } = await import("@tauri-apps/api/core");
-      return await invoke<BackendConnection>("get_backend_connection");
-    } catch {
-      // Fallback if running without sidecar command in pure browser test
-    }
+    // A failure here carries the reason the backend did not start, so it must reach the user
+    const { invoke } = await import("@tauri-apps/api/core");
+    return invoke<BackendConnection>("get_backend_connection");
   }
+  const linked = connectionFromLink();
+  if (linked) return linked;
   const envUrl = (import.meta.env?.VITE_DAEMON_URL as string | undefined) || "";
   const envTok = (import.meta.env?.VITE_DAEMON_TOKEN as string | undefined) || "";
   return {
@@ -123,6 +141,7 @@ export type SseEvent =
     }
   | { type: "thinking_delta"; data: { delta: string } }
   | { type: "content_delta"; data: { delta: string } }
+  | { type: "content_recalled"; data: { text: string } }
   | { type: "tool_call"; data: ToolCallEventData }
   | { type: "tool_result"; data: ToolResultEventData }
   | { type: "permission_request"; data: PermissionPrompt }
@@ -133,7 +152,10 @@ export type SseEvent =
   | { type: "doom_loop"; data: { message: string; recent_errors: string[] } }
   | { type: "worklog_appended"; data: { step_number: number; status: string } }
   | { type: "telemetry"; data: TelemetryEventData }
-  | { type: "done"; data: { content?: string; thinking?: string; stopped_by?: string } }
+  | {
+      type: "done";
+      data: { content?: string; thinking?: string; stopped_by?: string; cut_off?: boolean };
+    }
   | { type: "aborted"; data: { reason: string } }
   | { type: "error"; data: { message: string } };
 

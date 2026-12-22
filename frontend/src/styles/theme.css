@@ -1074,6 +1074,14 @@ select.input-line option,
   color: var(--err);
 }
 
+.cut-off-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
 .stream-error-icon {
   flex-shrink: 0;
   margin-top: 2px;

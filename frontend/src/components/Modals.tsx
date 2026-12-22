@@ -199,6 +199,7 @@ export function SettingsModal({
         prefer_anthropic_endpoint: settings.prefer_anthropic_endpoint,
         soft_token_cap: settings.soft_token_cap,
         rollover_floor_tokens: settings.rollover_floor_tokens,
+        max_output_tokens: settings.max_output_tokens,
         rollover_mode: settings.rollover_mode,
         terminal_mode: settings.terminal_mode,
         auto_index_graph: settings.auto_index_graph,
@@ -850,6 +851,18 @@ export function SettingsModal({
                     ...draft,
                     rollover_floor_tokens: Number(e.target.value),
                   })
+                }
+              />
+            </label>
+            <label style={{ fontSize: 12 }}>
+              <span className="section-label">Longest answer (tokens)</span>
+              <input
+                type="number"
+                min={256}
+                className="input-line mono"
+                value={draft.max_output_tokens ?? 3072}
+                onChange={(e) =>
+                  setDraft({ ...draft, max_output_tokens: Number(e.target.value) })
                 }
               />
             </label>

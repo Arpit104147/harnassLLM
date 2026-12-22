@@ -29,6 +29,8 @@ _ALL_TAG_PREFIXES = tuple(
     [o for o, _, _ in _ALL_OPEN_TAGS] + [c for _, c, _ in _ALL_OPEN_TAGS]
 )
 _MAX_TAG_LEN = max(len(t) for t in _ALL_TAG_PREFIXES)
+_THINK_CLOSE_TAGS = tuple(dict.fromkeys(c for _, c in _THINK_OPEN_TAGS))
+_VISIBLE_MODE_TAGS = (*(o for o, _, _ in _ALL_OPEN_TAGS), *_THINK_CLOSE_TAGS)
 
 _GEMMA_CALL_RE = re.compile(
     r"<\|tool_call>call:([A-Za-z0-9_.\-]+)\s*(\{.*?\}|\(.*?\))\s*<tool_call\|>",
@@ -86,6 +88,35 @@ class StreamSegmenter:
         self._buf = ""
         self._mode: str = "visible"  # "visible" | "think" | "think_para" | "tool"
         self._close_tag = ""
+        self._shown = ""  # visible text handed out so far
+        self._thought = False
+        self._recalled = ""
+
+    def take_recalled(self) -> str:
+        """Return visible text that turned out to be thinking and must be taken back.
+
+        Some chat templates write the opening tag themselves, so the model only sends the
+        closing one. Until it arrives, its thinking looks like a normal answer.
+        """
+        recalled, self._recalled = self._recalled, ""
+        return recalled
+
+    def _lone_close_tag(self) -> tuple[int, str] | None:
+        """Find a closing think tag that ends thinking which was never opened."""
+        if self._thought:
+            return None
+        opened = [pos for tag, _, _ in _ALL_OPEN_TAGS if (pos := self._buf.find(tag)) != -1]
+        found = [(self._buf.find(tag), tag) for tag in _THINK_CLOSE_TAGS]
+        for idx, tag in sorted(f for f in found if f[0] != -1):
+            if opened and min(opened) < idx:
+                return None
+            before = self._shown + self._buf[:idx]
+            after = self._buf[idx + len(tag) :]
+            quoted = before.endswith("`") or before.count("```") % 2 == 1
+            alone = before.endswith("\n") or not before or after[:1] in ("", "\n")
+            if alone and not quoted:
+                return idx, tag
+        return None
 
     def feed(self, text: str) -> tuple[str, str]:
         """Consume a content delta and emit `(visible_content_delta, thinking_delta)`."""
@@ -96,6 +127,16 @@ class StreamSegmenter:
         out_think: list[str] = []
 
         while self._buf:
+            if self._mode == "visible" and (lone := self._lone_close_tag()):
+                idx, tag = lone
+                self._recalled = self._shown
+                out_think.append(self._shown + "".join(out_content) + self._buf[:idx])
+                out_content.clear()
+                self._shown = ""
+                self._buf = self._buf[idx + len(tag) :].lstrip("\n")
+                self._thought = True
+                continue
+
             if self._mode in ("think", "tool"):
                 idx = self._buf.find(self._close_tag)
                 if idx != -1:
@@ -205,9 +246,7 @@ class StreamSegmenter:
                 self._close_tag = matched_close
                 continue
 
-            hold_tag = _trailing_partial_tag_len(
-                self._buf, tuple(o for o, _, _ in _ALL_OPEN_TAGS)
-            )
+            hold_tag = _trailing_partial_tag_len(self._buf, _VISIBLE_MODE_TAGS)
             hold_thought = _trailing_thought_prefix_len(self._buf)
             hold = max(hold_tag, hold_thought)
             if hold:
@@ -221,7 +260,10 @@ class StreamSegmenter:
             self._buf = ""
             break
 
-        return "".join(out_content), "".join(out_think)
+        visible = "".join(out_content)
+        self._shown += visible
+        self._thought |= bool(out_think)
+        return visible, "".join(out_think)
 
     def flush(self) -> tuple[str, str]:
         """Flush any buffered trailing characters at end of stream."""

@@ -1017,6 +1017,8 @@ export interface components {
             rollover_mode: components["schemas"]["RolloverMode"];
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns: number;
+            /** Max Output Tokens */
+            max_output_tokens: number;
             /** Fs Read Line Cap */
             fs_read_line_cap: number;
             /** Scratch Line Cap */
@@ -1372,6 +1374,8 @@ export interface components {
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns?: number | null;
+            /** Max Output Tokens */
+            max_output_tokens?: number | null;
             /** Fs Read Line Cap */
             fs_read_line_cap?: number | null;
             /** Scratch Line Cap */
