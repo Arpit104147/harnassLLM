@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import aclosing
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine.archive import (
@@ -29,7 +31,7 @@ from harnass.engine.prompt import (
     workspace_has_code,
 )
 from harnass.engine.skills import IntentSkillRouter, SkillRegistry
-from harnass.engine.worklog import SecretScrubber, WorklogManager
+from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     ChatMessage,
     SessionInfo,
@@ -40,10 +42,69 @@ from harnass.models import (
     ToolExecutionResult,
 )
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 
 ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
+_T = TypeVar("_T")
+
+# IDs made up by the inline tool-call parsers, which count from zero on every step
+_PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
+
+
+def _with_unique_ids(
+    calls: list[ToolCall], *, turn: int, step: int, seen: set[str]
+) -> list[ToolCall]:
+    """Give every call an ID that is unique in the chat, adding them to `seen`.
+
+    Results, pruned-output stubs and the UI all look calls up by ID. When two steps share
+    one, the model gets an old result in place of the new one.
+    """
+    unique: list[ToolCall] = []
+    for idx, tc in enumerate(calls):
+        if not tc.id or tc.id in seen or _PARSER_CALL_ID_RE.fullmatch(tc.id):
+            tc = tc.model_copy(update={"id": f"call_t{turn}_s{step}_{idx}"})
+        seen.add(tc.id)
+        unique.append(tc)
+    return unique
+
+
+async def _until_cancelled(
+    stream: AsyncIterator[_T], cancel_event: asyncio.Event | None
+) -> AsyncIterator[_T]:
+    """Relay `stream`, but end as soon as the user presses Stop.
+
+    An engine can stay silent for minutes while it reads a long prompt, so checking the
+    event only when a chunk arrives would leave Stop hanging until the first token.
+    """
+    items: asyncio.Queue[_T | Exception | None] = asyncio.Queue()
+
+    async def _pump() -> None:
+        try:
+            async for item in stream:
+                items.put_nowait(item)
+        except Exception as exc:
+            items.put_nowait(exc)
+        else:
+            items.put_nowait(None)
+
+    async def _watch_for_stop() -> None:
+        if cancel_event is not None:
+            await cancel_event.wait()
+            items.put_nowait(None)
+
+    tasks = [asyncio.create_task(_pump()), asyncio.create_task(_watch_for_stop())]
+    try:
+        while (item := await items.get()) is not None:
+            if isinstance(item, Exception):
+                raise item
+            yield item
+    finally:
+        # Cancelling the pump also closes the engine connection, which stops generation there
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
 
 def _tool_signature(tc: ToolCall) -> str:
@@ -65,7 +126,7 @@ def _error_signature(res: ToolExecutionResult) -> str:
 def _targeted_recovery_hint(res: ToolExecutionResult) -> str:
     """Return a concise actionable hint alongside mistake reflection (0 extra turns)."""
     err = res.error or ""
-    if "Stale Hashline anchor mismatch" in err:
+    if "Re-read anchors:\n" in err:
         return " Use the fresh `line:hash` anchors shown above."
     if "has not been read yet" in err or "changed on disk" in err:
         return " Call `fs_read` on the target lines before editing."
@@ -242,6 +303,38 @@ class AgentLoop:
             res.error = SecretScrubber.scrub(res.error)
         return res
 
+    async def _run_tool(
+        self, tc: ToolCall, session: SessionInfo, cancel_event: asyncio.Event | None
+    ) -> ToolExecutionResult:
+        """Execute one call, honouring Stop while always returning a result for the history.
+
+        Calls that have not started are skipped and read-only ones are abandoned. Edits and
+        commands are left to finish: `exec_cmd` watches the event itself to clean up first.
+        """
+        stopped = ToolExecutionResult(
+            tool_call_id=tc.id,
+            tool_name=tc.name,
+            ok=False,
+            output="",
+            error="Stopped by the user before this tool finished.",
+            is_mutating=tc.name in MUTATING_TOOLS,
+        )
+        if cancel_event is not None and cancel_event.is_set():
+            return stopped
+        work = self._execute_tool(tc, session.web_enabled, chat_only=session.chat_only)
+        if cancel_event is None or tc.name in MUTATING_TOOLS:
+            return await work
+
+        tool_task = asyncio.create_task(work)
+        stop_task = asyncio.create_task(cancel_event.wait())
+        try:
+            await asyncio.wait({tool_task, stop_task}, return_when=asyncio.FIRST_COMPLETED)
+            return tool_task.result() if tool_task.done() else stopped
+        finally:
+            tool_task.cancel()
+            stop_task.cancel()
+            await asyncio.gather(tool_task, stop_task, return_exceptions=True)
+
     async def run_turn(
         self,
         *,
@@ -384,6 +477,7 @@ class AgentLoop:
         pending_skill_note = ""
         pending_handoff = handoff_block
         pruned_tool_stubs: dict[str, str] = {}
+        seen_call_ids = {tc.id for m in prior_messages for tc in m.tool_calls}
 
         for loop_idx in range(1, self.config.max_steps_per_turn + 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -586,43 +680,45 @@ class AgentLoop:
                 },
             )
 
+            engine_stream = self.adapter.stream_chat(request, cancel_event)
             try:
-                async for chunk in self.adapter.stream_chat(request, cancel_event):
-                    if cancel_event is not None and cancel_event.is_set():
-                        break
-                    if chunk.prompt_tokens is not None:
-                        usage_prompt = chunk.prompt_tokens
-                    if chunk.completion_tokens is not None:
-                        usage_completion = chunk.completion_tokens
-                    if chunk.thinking_tokens is not None:
-                        usage_thinking = chunk.thinking_tokens
-                    if chunk.tool_call_deltas:
-                        tool_deltas.extend(chunk.tool_call_deltas)
-                        if t_first_token is None:
-                            t_first_token = time.perf_counter()
-                    if chunk.thinking_delta:
-                        if t_first_token is None:
-                            t_first_token = time.perf_counter()
-                        api_thinking_parts.append(chunk.thinking_delta)
-                        approx_out_chars += len(chunk.thinking_delta)
-                        yield StreamEvent(
-                            type="thinking_delta",
-                            data={"delta": chunk.thinking_delta},
-                        )
-                    if chunk.content_delta:
-                        if t_first_token is None:
-                            t_first_token = time.perf_counter()
-                        raw_content_parts.append(chunk.content_delta)
-                        approx_out_chars += len(chunk.content_delta)
-                        vis_delta, tag_think = segmenter.feed(chunk.content_delta)
-                        if tag_think:
+                async with aclosing(_until_cancelled(engine_stream, cancel_event)) as chunks:
+                    async for chunk in chunks:
+                        if cancel_event is not None and cancel_event.is_set():
+                            break
+                        if chunk.prompt_tokens is not None:
+                            usage_prompt = chunk.prompt_tokens
+                        if chunk.completion_tokens is not None:
+                            usage_completion = chunk.completion_tokens
+                        if chunk.thinking_tokens is not None:
+                            usage_thinking = chunk.thinking_tokens
+                        if chunk.tool_call_deltas:
+                            tool_deltas.extend(chunk.tool_call_deltas)
+                            if t_first_token is None:
+                                t_first_token = time.perf_counter()
+                        if chunk.thinking_delta:
+                            if t_first_token is None:
+                                t_first_token = time.perf_counter()
+                            api_thinking_parts.append(chunk.thinking_delta)
+                            approx_out_chars += len(chunk.thinking_delta)
                             yield StreamEvent(
-                                type="thinking_delta", data={"delta": tag_think}
+                                type="thinking_delta",
+                                data={"delta": chunk.thinking_delta},
                             )
-                        if vis_delta:
-                            yield StreamEvent(
-                                type="content_delta", data={"delta": vis_delta}
-                            )
+                        if chunk.content_delta:
+                            if t_first_token is None:
+                                t_first_token = time.perf_counter()
+                            raw_content_parts.append(chunk.content_delta)
+                            approx_out_chars += len(chunk.content_delta)
+                            vis_delta, tag_think = segmenter.feed(chunk.content_delta)
+                            if tag_think:
+                                yield StreamEvent(
+                                    type="thinking_delta", data={"delta": tag_think}
+                                )
+                            if vis_delta:
+                                yield StreamEvent(
+                                    type="content_delta", data={"delta": vis_delta}
+                                )
             except ProviderError as exc:
                 partial_parsed = parse_model_output(
                     raw_content="".join(raw_content_parts),
@@ -731,6 +827,9 @@ class AgentLoop:
                     turn_index=turn_idx,
                 )
                 return
+            parsed.tool_calls = _with_unique_ids(
+                parsed.tool_calls, turn=turn_idx, step=loop_idx, seen=seen_call_ids
+            )
             think_toks = (
                 usage_thinking
                 if usage_thinking is not None
@@ -856,12 +955,7 @@ class AgentLoop:
             run_reads = [tc for tc in read_batch if tc.id not in blocked_calls]
             if run_reads:
                 read_results = await asyncio.gather(
-                    *(
-                        self._execute_tool(
-                            tc, session.web_enabled, chat_only=session.chat_only
-                        )
-                        for tc in run_reads
-                    )
+                    *(self._run_tool(tc, session, cancel_event) for tc in run_reads)
                 )
                 for tc, res in zip(run_reads, read_results):
                     results_by_id[tc.id] = res
@@ -881,14 +975,13 @@ class AgentLoop:
                         is_mutating=True,
                     )
                     continue
-                res = await self._execute_tool(
-                    tc, session.web_enabled, chat_only=session.chat_only
-                )
+                res = await self._run_tool(tc, session, cancel_event)
                 results_by_id[tc.id] = res
                 if not res.ok:
                     mut_failed = True
 
             # Record worklog, check error cycles, persist tool results, inject mistake hook
+            stopped = cancel_event is not None and cancel_event.is_set()
             doom_tripped = False
             for tc in parsed.tool_calls:
                 res = results_by_id[tc.id]
@@ -909,11 +1002,12 @@ class AgentLoop:
                     or tc.arguments.get("pattern")
                     or ""
                 )[:160]
-                status = (
-                    "BLOCKED"
-                    if tc.id in blocked_calls
-                    else ("OK" if res.ok else "ERROR")
-                )
+                if tc.id in blocked_calls:
+                    status = "BLOCKED"
+                elif res.ok:
+                    status = "OK"
+                else:
+                    status = "ABORTED" if stopped else "ERROR"
                 err_snip = res.error
                 if not res.ok and res.output:
                     tail = " | ".join(
@@ -952,7 +1046,7 @@ class AgentLoop:
                     tool_payload = f"ERROR: {res.error}"
                     if res.output and res.output not in (res.error or ""):
                         tool_payload += f"\n{res.output}"
-                if not res.ok and tc.id not in blocked_calls:
+                if not res.ok and not stopped and tc.id not in blocked_calls:
                     hint = _targeted_recovery_hint(res)
                     tool_payload += (
                         f"\n[Step failed — diagnose the exact mistake before retrying.]{hint}"

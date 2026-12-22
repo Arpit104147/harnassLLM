@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harnass.models import ChatMessage, StepRecord
+from harnass.models import ChatMessage, StepRecord, ToolCall
 
 
 _IGNORED_SCAN_DIRS = frozenset(
@@ -304,6 +304,39 @@ def format_handoff_block(steps: list[StepRecord], previous_model: str) -> str:
     return "\n".join(lines)
 
 
+def _answer_open_tool_calls(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Add a placeholder result after any tool call that never got one.
+
+    A crash in the middle of a tool can leave a call open in the saved chat, and strict
+    engines then reject every later request in that chat.
+    """
+    out: list[ChatMessage] = []
+    open_calls: dict[str, ToolCall] = {}
+
+    def _close_open_calls() -> None:
+        for call_id, tc in open_calls.items():
+            out.append(
+                ChatMessage(
+                    role="tool",
+                    name=tc.name,
+                    tool_call_id=call_id,
+                    content="ERROR: No result was saved; the turn ended before this tool finished.",
+                )
+            )
+        open_calls.clear()
+
+    for msg in messages:
+        if msg.role == "tool":
+            open_calls.pop(msg.tool_call_id or "", None)
+        else:
+            _close_open_calls()
+        out.append(msg)
+        if msg.role == "assistant":
+            open_calls.update({tc.id: tc for tc in msg.tool_calls})
+    _close_open_calls()
+    return out
+
+
 _LAST_PROMPT_HASH_CACHE: dict[Path, str] = {}
 
 
@@ -418,6 +451,8 @@ class PromptAssembler:
         outbound: list[dict[str, Any]] = [
             {"role": "system", "content": full_system},
         ]
+
+        active_messages = _answer_open_tool_calls(active_messages)
 
         # Append active messages deterministically; attach one-turn skill note only
         # to the latest user message if supplied so earlier turns remain byte-identical.

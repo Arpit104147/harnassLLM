@@ -10,7 +10,8 @@ import shutil
 import time
 import uuid
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
 
@@ -336,6 +337,20 @@ class UpdateProjectPromptsRequest(BaseModel):
     project_brief: str | None = None
 
 
+# How long a stopped turn may take to save its partial answer and clean up
+_STOP_GRACE_S = 8.0
+
+
+@dataclass
+class _LiveTurn:
+    """A chat turn that is being answered, and the events waiting to reach the client."""
+
+    session_id: str
+    events: asyncio.Queue[StreamEvent | None] = field(default_factory=asyncio.Queue)
+    cancel: asyncio.Event = field(default_factory=asyncio.Event)
+    task: asyncio.Task[None] = field(init=False)
+
+
 def create_app(
     config: HarnessConfig | None = None,
     adapter_overrides: dict[ProviderType, BaseProviderAdapter] | None = None,
@@ -352,8 +367,8 @@ def create_app(
     store = SessionStore(layout.sessions_db_path)
     override_map = dict(adapter_overrides or {})
     adapters: dict[ProviderType, BaseProviderAdapter] = dict(override_map)
-    active_cancels: dict[str, asyncio.Event] = {}
-    session_event_queues: dict[str, asyncio.Queue[StreamEvent | None]] = {}
+    live_turns: dict[str, _LiveTurn] = {}
+    stopping_tasks: set[asyncio.Task[None]] = set()
     workspace_file_cache: dict[Path, tuple[float, list[str]]] = {}
     pending_approvals: dict[
         str, tuple[str, dict[str, Any], asyncio.Future[PermissionDecision]]
@@ -362,8 +377,8 @@ def create_app(
     async def _http_approval_callback(
         req: PermissionPromptRequest,
     ) -> PermissionDecision:
-        queue = session_event_queues.get(req.session_id)
-        if queue is None:
+        turn = live_turns.get(req.session_id)
+        if turn is None or turn.cancel.is_set():
             return PermissionDecision(
                 allowed=False,
                 scope=ApprovalScope.DENY,
@@ -373,7 +388,7 @@ def create_app(
         fut: asyncio.Future[PermissionDecision] = asyncio.get_running_loop().create_future()
         payload = {"request_id": req_id, **req.model_dump()}
         pending_approvals[req_id] = (req.session_id, payload, fut)
-        await queue.put(StreamEvent(type="permission_request", data=payload))
+        await turn.events.put(StreamEvent(type="permission_request", data=payload))
         try:
             return await asyncio.wait_for(fut, timeout=300.0)
         except asyncio.TimeoutError:
@@ -406,6 +421,41 @@ def create_app(
                         )
                     )
 
+    async def _finish_stopped_turn(turn: _LiveTurn) -> None:
+        """Wait for a stopped turn to save its partial answer; end it by force if it is stuck."""
+        _, unfinished = await asyncio.wait({turn.task}, timeout=_STOP_GRACE_S)
+        if unfinished:
+            turn.task.cancel()
+            await asyncio.wait({turn.task}, timeout=_STOP_GRACE_S)
+
+    def _stop_turn(turn: _LiveTurn, reason: str) -> None:
+        """Ask a turn to stop. Does not wait, so it is safe while a request is being torn down."""
+        if turn.cancel.is_set():
+            return
+        turn.cancel.set()
+        if live_turns.get(turn.session_id) is turn:
+            _cancel_session_approvals(turn.session_id, reason)
+        task = asyncio.create_task(_finish_stopped_turn(turn))
+        stopping_tasks.add(task)
+        task.add_done_callback(stopping_tasks.discard)
+
+    async def _start_turn(session_id: str, body: ChatTurnRequest) -> _LiveTurn:
+        """Start answering, first letting a turn that was just stopped finish saving."""
+        while (previous := live_turns.get(session_id)) is not None:
+            if not previous.cancel.is_set():
+                raise HTTPException(
+                    status_code=409,
+                    detail="This chat is still answering. Stop it or wait for it to finish.",
+                )
+            await _finish_stopped_turn(previous)
+            if live_turns.get(session_id) is previous:
+                live_turns.pop(session_id)
+        # No await from the check above to here, so two requests cannot both get through
+        turn = _LiveTurn(session_id=session_id)
+        turn.task = asyncio.create_task(_drive_turn(turn, body))
+        live_turns[session_id] = turn
+        return turn
+
     def get_adapter(provider: ProviderType) -> BaseProviderAdapter:
         if provider not in adapters:
             adapters[provider] = create_provider_adapter(provider, cfg)
@@ -419,16 +469,9 @@ def create_app(
         try:
             yield
         finally:
-            for req_id, (_, _, fut) in list(pending_approvals.items()):
-                pending_approvals.pop(req_id, None)
-                if not fut.done():
-                    fut.set_result(
-                        PermissionDecision(
-                            allowed=False,
-                            scope=ApprovalScope.DENY,
-                            reason="Server shutting down.",
-                        )
-                    )
+            for turn in list(live_turns.values()):
+                _stop_turn(turn, "Server shutting down.")
+            await asyncio.gather(*stopping_tasks, return_exceptions=True)
             await bundle.close()
             await store.close()
             for adapter in adapters.values():
@@ -628,11 +671,12 @@ def create_app(
             workspaces=await _all_known_workspaces(),
         )
 
-    def _abort_session_runtime(session_id: str, reason: str) -> None:
-        ev = active_cancels.get(session_id)
-        if ev is not None:
-            ev.set()
-        _cancel_session_approvals(session_id, reason)
+    async def _abort_session_runtime(session_id: str, reason: str) -> None:
+        """Stop a running turn and wait for it, so nothing is written after a delete."""
+        turn = live_turns.get(session_id)
+        if turn is not None:
+            _stop_turn(turn, reason)
+            await _finish_stopped_turn(turn)
 
     def _remove_session_dir(ws_root: Path | str, session_id: str) -> None:
         ws_layout = WorkspaceLayout(Path(ws_root), cfg.global_config_dir)
@@ -651,7 +695,7 @@ def create_app(
         if delete_sessions:
             ws_sessions = await store.list_sessions(workspace_root=target_path)
             for s in ws_sessions:
-                _abort_session_runtime(s.id, "Workspace deleted.")
+                await _abort_session_runtime(s.id, "Workspace deleted.")
             deleted_sessions = await store.delete_sessions_for_workspace(target_path)
             for s in deleted_sessions:
                 _remove_session_dir(s.workspace_root, s.id)
@@ -837,7 +881,7 @@ def create_app(
 
     @app.delete("/sessions/{session_id}", response_model=DeleteSessionResponse)
     async def delete_session(session_id: str) -> DeleteSessionResponse:
-        _abort_session_runtime(session_id, "Session deleted.")
+        await _abort_session_runtime(session_id, "Session deleted.")
         deleted = await store.delete_session(session_id)
         if deleted is None:
             raise HTTPException(status_code=404, detail="Session not found")
@@ -1078,12 +1122,10 @@ def create_app(
 
     @app.post("/sessions/{session_id}/abort")
     async def abort_session(session_id: str) -> dict[str, Any]:
-        ev = active_cancels.get(session_id)
-        _cancel_session_approvals(session_id, "Session aborted by user.")
-        if ev is not None:
-            ev.set()
-            return {"session_id": session_id, "aborted": True}
-        return {"session_id": session_id, "aborted": False}
+        turn = live_turns.get(session_id)
+        if turn is not None:
+            _stop_turn(turn, "Session aborted by user.")
+        return {"session_id": session_id, "aborted": turn is not None}
 
     @app.get("/sessions/{session_id}/permissions")
     async def list_pending_permissions(session_id: str) -> list[dict[str, Any]]:
@@ -1236,11 +1278,13 @@ def create_app(
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    @app.post("/sessions/{session_id}/chat")
-    async def chat_stream(session_id: str, body: ChatTurnRequest) -> StreamingResponse:
-        session = await store.get_session(session_id)
+    async def _prepare_turn(
+        turn: _LiveTurn, body: ChatTurnRequest
+    ) -> AsyncIterator[StreamEvent]:
+        """Apply per-message settings and return the turn's event stream, ready to run."""
+        session = await store.get_session(turn.session_id)
         if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+            raise LookupError("This chat was deleted.")
         next_mode = body.reasoning_mode
         next_level = body.reasoning_level
         if next_level is not None:
@@ -1264,29 +1308,22 @@ def create_app(
             )
         ):
             session = await store.update_session_settings(
-                session_id,
+                session.id,
                 reasoning_mode=next_mode,
                 reasoning_level=next_level,
                 preserve_thinking=body.preserve_thinking,
                 chat_only=body.chat_only,
             )
 
-        ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
-        adapter = get_adapter(session.provider)
-        cancel_ev = asyncio.Event()
-        active_cancels[session_id] = cancel_ev
-        event_queue: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
-        session_event_queues[session_id] = event_queue
-
         loop = AgentLoop(
             config=cfg,
-            layout=ws_layout,
+            layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
             store=store,
-            adapter=adapter,
+            adapter=get_adapter(session.provider),
         )
 
         async def _on_terminal_output(delta: str) -> None:
-            await event_queue.put(
+            await turn.events.put(
                 StreamEvent(type="terminal_delta", data={"delta": delta})
             )
 
@@ -1295,55 +1332,65 @@ def create_app(
             lambda: session,
             bundle,
             store,
-            cancel_event=cancel_ev,
+            cancel_event=turn.cancel,
             on_terminal_output=_on_terminal_output,
         )
+        return loop.run_turn(
+            session=session,
+            user_text=body.message,
+            cancel_event=turn.cancel,
+            forced_skill=body.skill,
+            plan_mode=body.plan_mode,
+            engine_context_length=body.engine_context_length,
+        )
 
-        async def _drive_turn() -> None:
-            try:
-                async for ev in loop.run_turn(
-                    session=session,
-                    user_text=body.message,
-                    cancel_event=cancel_ev,
-                    forced_skill=body.skill,
-                    plan_mode=body.plan_mode,
-                    engine_context_length=body.engine_context_length,
-                ):
-                    await event_queue.put(ev)
-            except Exception as exc:  # pragma: no cover - defensive SSE error boundary
-                await event_queue.put(
-                    StreamEvent(
-                        type="error",
-                        data={"message": f"{type(exc).__name__}: {exc}"},
-                    )
+    async def _drive_turn(turn: _LiveTurn, body: ChatTurnRequest) -> None:
+        """Run a turn to its end, independent of whether the client is still connected."""
+        try:
+            async for ev in await _prepare_turn(turn, body):
+                turn.events.put_nowait(ev)
+        except asyncio.CancelledError:
+            turn.events.put_nowait(
+                StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+            )
+            raise
+        except Exception as exc:  # pragma: no cover - defensive SSE error boundary
+            turn.events.put_nowait(
+                StreamEvent(
+                    type="error",
+                    data={"message": f"{type(exc).__name__}: {exc}"},
                 )
-            finally:
-                await event_queue.put(None)
+            )
+        finally:
+            if live_turns.get(turn.session_id) is turn:
+                live_turns.pop(turn.session_id)
+            turn.events.put_nowait(None)
+
+    @app.post("/sessions/{session_id}/chat")
+    async def chat_stream(session_id: str, body: ChatTurnRequest) -> StreamingResponse:
+        if await store.get_session(session_id) is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        turn = await _start_turn(session_id, body)
 
         async def event_generator() -> AsyncIterator[str]:
-            driver = asyncio.create_task(_drive_turn())
+            finished = False
             try:
                 while True:
                     try:
                         ev = await asyncio.wait_for(
-                            event_queue.get(), timeout=sse_keepalive_s
+                            turn.events.get(), timeout=sse_keepalive_s
                         )
                     except asyncio.TimeoutError:
                         yield ": keepalive\n\n"
                         continue
                     if ev is None:
+                        finished = True
                         break
                     payload = json.dumps(ev.data, ensure_ascii=False)
                     yield f"event: {ev.type}\ndata: {payload}\n\n"
             finally:
-                cancel_ev.set()
-                _cancel_session_approvals(session_id, "Stream disconnected.")
-                if not driver.done():
-                    driver.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await driver
-                active_cancels.pop(session_id, None)
-                session_event_queues.pop(session_id, None)
+                if not finished:
+                    _stop_turn(turn, "Stream disconnected.")
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
