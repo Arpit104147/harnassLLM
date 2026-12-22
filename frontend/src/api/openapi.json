@@ -3490,6 +3490,11 @@
           "model_id": {
             "type": "string",
             "title": "Model Id"
+          },
+          "force": {
+            "type": "boolean",
+            "title": "Force",
+            "default": false
           }
         },
         "type": "object",

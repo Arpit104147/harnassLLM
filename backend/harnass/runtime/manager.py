@@ -176,10 +176,11 @@ class EngineManager:
         self._changed.set()
         self._changed = asyncio.Event()
 
-    async def load(self, model_id: str, *, again: bool = True) -> None:
+    async def load(self, model_id: str, *, again: bool = True, force: bool = False) -> None:
         """Start loading a model with its saved settings. The one loaded before is replaced.
 
-        With `again=False`, nothing happens if the model is already there or on its way.
+        With `again=False`, nothing happens if the model is already there or on its way. A model
+        that does not fit into the free memory is refused unless `force` is set.
         """
         await self.scanned()
         model = self.model(model_id)
@@ -190,6 +191,8 @@ class EngineManager:
             current = self._status
             if not again and current.model_id == model.id and current.state not in ("empty", "failed"):
                 return
+            if not force:
+                self._check_memory(model, settings)
             await self._stop_current()
             process = EngineProcess(engine, plan.command_line(), self.data_dir / "engine.log")
             self._process = process
@@ -313,6 +316,19 @@ class EngineManager:
             available=min(available, memory.total),
             fits=total <= available,
         )
+
+    def _check_memory(self, model: LibraryModel, settings: LoadSettings) -> None:
+        """Refuse a model whose files alone are larger than the free memory."""
+        need = model.size_bytes
+        if model.vision_path and settings.use_vision:
+            need += Path(model.vision_path).stat().st_size
+        memory = read_memory()
+        free = min(memory.total, memory.available + self._held_by_loaded_model())
+        if memory.total and need > free:
+            raise EngineError(
+                f"{model.name} needs at least {need / 1e9:.1f} GB, but only {free / 1e9:.1f} GB are free. "
+                "Close other programs or choose a smaller model. You can still load it on the Models screen."
+            )
 
     def _held_by_loaded_model(self) -> int:
         loaded = self.library.find(self._status.model_id) if self.process else None

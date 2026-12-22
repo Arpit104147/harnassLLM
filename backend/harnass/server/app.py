@@ -804,13 +804,28 @@ def create_app(
         )
         return WorkspaceFilesResponse(workspace_root=str(ws_root), files=found)
 
+    def _with_exact_levels(info: LoadedModelInfo) -> LoadedModelInfo:
+        """Use the thinking levels in the model file when a server does not report any."""
+        known = engine_manager.library.find(info.model_id)
+        if info.capability_source == "api" or known is None:
+            return info
+        return info.model_copy(
+            update={
+                "capability_source": "api",
+                "reasoning_levels": list(known.thinking.levels),
+                "default_reasoning_level": known.thinking.quick,
+                "level_variables": known.thinking.levels,
+                "supports_preserve_thinking": known.thinking.can_keep,
+            }
+        )
+
     @app.get("/models", response_model=list[LoadedModelInfo])
     async def list_models(
         provider: ProviderType = Query(default=ProviderType.LM_STUDIO),
     ) -> list[LoadedModelInfo]:
         adapter = get_adapter(provider)
         try:
-            raw_models = await adapter.list_models()
+            raw_models = [_with_exact_levels(m) for m in await adapter.list_models()]
             enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
             enriched.sort(key=lambda m: (not m.is_loaded, m.context_length is None, m.model_id.lower()))
             return enriched

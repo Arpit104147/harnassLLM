@@ -98,6 +98,7 @@ class LoadRequest(BaseModel):
     """Which model to load."""
 
     model_id: str
+    force: bool = False  # even if it does not fit into the free memory
 
 
 class PasteRequest(BaseModel):
@@ -157,7 +158,7 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
     async def load(body: LoadRequest) -> EngineStatus:
         """Start loading a model with its saved settings. Progress is in the engine's state."""
         try:
-            await manager.load(body.model_id)
+            await manager.load(body.model_id, force=body.force)
         except EngineError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return manager.status()

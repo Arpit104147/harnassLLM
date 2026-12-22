@@ -1458,6 +1458,11 @@ export interface components {
         LoadRequest: {
             /** Model Id */
             model_id: string;
+            /**
+             * Force
+             * @default false
+             */
+            force: boolean;
         };
         /**
          * LoadSettings

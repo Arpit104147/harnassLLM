@@ -151,8 +151,8 @@ describe("one model", () => {
     fireEvent.blur(context);
     expect(context).toHaveValue(32768); // no more than the model can hold
     expect(await screen.findByText(/does not fit/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Save and load" }));
-    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny"));
+    fireEvent.click(screen.getByRole("button", { name: "Load anyway" }));
+    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", true));
     const [, saved] = client.saveModelSettings.mock.calls[0];
     expect(saved.load.context_length).toBe(32768);
   });

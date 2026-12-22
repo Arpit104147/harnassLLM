@@ -59,8 +59,10 @@ export function ModelsScreen({
   // The fastest settings were saved by the server
   const { reload } = draftState;
   useEffect(() => {
-    if (tuningDone !== null) reload();
-  }, [tuningDone, reload]);
+    if (tuningDone === null) return;
+    reload();
+    void refresh();
+  }, [tuningDone, reload, refresh]);
 
   const act = (work: Promise<unknown> | undefined) => {
     void work?.catch((err) => h.setBanner(err instanceof Error ? err.message : String(err))).finally(() => {
@@ -71,7 +73,7 @@ export function ModelsScreen({
   const load = async () => {
     if (!selected || !h.client) return;
     if (draft?.changed) await draft.save();
-    await h.client.loadIntoEngine(selected.id);
+    await h.client.loadIntoEngine(selected.id, draft?.memory?.fits === false);
   };
   const engineChoices = (engines?.engines ?? [])
     .filter((e) => !e.problem)

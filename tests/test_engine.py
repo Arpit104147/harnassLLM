@@ -18,6 +18,7 @@ import httpx
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.models import LoadedModelInfo
 from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.providers.llamacpp import LlamaCppAdapter
 from harnass.providers.openai_compat import OpenAICompatAdapter
@@ -433,6 +434,22 @@ async def test_does_not_start_what_would_fill_the_memory(
     assert not manager.tuning.running
 
 
+async def test_a_model_that_is_too_big_is_only_loaded_on_purpose(
+    manager: EngineManager, config: HarnessConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("harnass.runtime.manager.read_memory", lambda: Memory(total=10**4, available=10**3))
+    adapter = LlamaCppAdapter(config, manager)
+    with pytest.raises(ProviderError, match="needs at least .* are free"):
+        await _ask(adapter, "maker/tiny")
+    assert manager.status().state == "empty"
+    await manager.load("maker/tiny", force=True)
+    assert "Hello" in "".join(c.content_delta for c in await _ask(adapter, "maker/tiny"))
+    # Loading another one would give this memory back, so it counts as free
+    monkeypatch.setattr("harnass.runtime.manager.read_memory", lambda: Memory(total=10**6, available=10**3))
+    assert "Hello" in "".join(c.content_delta for c in await _ask(adapter, "maker/other"))
+    await adapter.close()
+
+
 async def test_the_search_for_speed_can_be_stopped(manager: EngineManager) -> None:
     await manager.scanned()
     await manager.start_tuning("maker/slow-load")
@@ -649,6 +666,21 @@ def _children() -> list[int]:
             if FAKE.name.encode() in command and parent == os.getpid():
                 found.append(int(entry.name))
     return found
+
+
+async def test_other_servers_get_the_levels_from_the_model_file(config: HarnessConfig) -> None:
+    class Silent(LlamaCppAdapter):
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return [LoadedModelInfo(model_id="maker/tiny", provider=ProviderType.UNSLOTH_STUDIO)]
+
+    silent = Silent(config)
+    app = create_app(config, adapter_overrides={ProviderType.UNSLOTH_STUDIO: silent})
+    transport = httpx.ASGITransport(app=app)
+    async with app.router.lifespan_context(app), httpx.AsyncClient(transport=transport, base_url="http://t") as c:
+        await c.get("/library")
+        [found] = (await c.get("/models", params={"provider": "unsloth"})).json()
+    assert (found["reasoning_levels"], found["default_reasoning_level"]) == (["off", "on"], "off")
+    assert found["supports_preserve_thinking"] is False
 
 
 async def test_a_custom_server_gets_its_own_address_and_key() -> None:

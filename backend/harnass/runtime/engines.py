@@ -110,8 +110,11 @@ async def _output_of(engine: Engine, *arguments: str) -> str:
 def _candidates(app_dir: Path, custom: list[str], home: Path) -> list[Engine]:
     """List programs that could be an engine, best first."""
     found = [Engine(path=p, name=Path(p).parent.name, source="custom") for p in custom]
-    for path in sorted(app_dir.glob(f"*/{PROGRAM}"), reverse=True):
-        found.append(Engine(path=str(path), name="llama.cpp", source="official", gpu="vulkan" in path.parent.name))
+    downloaded = app_dir.glob(f"*/{PROGRAM}")
+    for path in sorted(downloaded, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)], reverse=True):
+        build = re.search(r"-(b\d+)-", path.parent.name)
+        name = f"llama.cpp {build[1]}" if build else "llama.cpp"
+        found.append(Engine(path=str(path), name=name, source="official", gpu="vulkan" in path.parent.name))
 
     def version_of(path: Path) -> list[int]:
         return [int(n) for n in re.findall(r"\d+", path.parent.name.rpartition("-")[2])]

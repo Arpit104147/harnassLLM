@@ -61,7 +61,7 @@ export function LoadSettingsPage({
           </button>
         )}
         <button type="button" className="btn primary" disabled={Boolean(plan.problem)} onClick={onLoad}>
-          {loaded ? "Load again" : "Load model"}
+          {memory?.fits === false ? "Load anyway" : loaded ? "Load again" : "Load model"}
         </button>
       </header>
       {(plan.problem || draft.memoryError) && (

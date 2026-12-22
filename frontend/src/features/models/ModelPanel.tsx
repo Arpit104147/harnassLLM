@@ -126,6 +126,7 @@ export function ModelPanel({
   const loaded = mine && (status.state === "ready" || status.state === "sleeping");
   const loading = mine && status.state === "loading";
   const percent = Math.round((status?.progress ?? 0) * 100);
+  const tooBig = draft?.memory?.fits === false;
 
   return (
     <aside className="model-panel" aria-label={model.name}>
@@ -195,6 +196,9 @@ export function ModelPanel({
       {chat && (
         <footer>
           {mine && status.state === "failed" && <p className="error-text">{status.error}</p>}
+          {tooBig && !loading && (
+            <p className="hint">Loading it anyway can make your computer very slow, or end other programs.</p>
+          )}
           {draft?.changed && loaded && tab === "load" && (
             <p className="hint">Changes work after loading the model again.</p>
           )}
@@ -216,11 +220,17 @@ export function ModelPanel({
             ) : (
               <button
                 type="button"
-                className="btn primary wide"
+                className={`btn wide ${tooBig ? "" : "primary"}`}
                 disabled={!draft || Boolean(draft.plan.problem) || tuning?.running}
                 onClick={onLoad}
               >
-                {loaded ? "Save and load again" : draft?.changed ? "Save and load" : "Load model"}
+                {tooBig
+                  ? "Load anyway"
+                  : loaded
+                    ? "Save and load again"
+                    : draft?.changed
+                      ? "Save and load"
+                      : "Load model"}
               </button>
             )}
           </div>

@@ -303,8 +303,9 @@ export class HarnassClient {
     return this.req<EngineOverview>("/engine");
   }
 
-  loadIntoEngine(modelId: string) {
-    return this.send<EngineStatus>("POST", "/engine/load", { model_id: modelId });
+  /** With `force`, even a model that does not fit into the free memory */
+  loadIntoEngine(modelId: string, force = false) {
+    return this.send<EngineStatus>("POST", "/engine/load", { model_id: modelId, force });
   }
 
   unloadEngine() {
