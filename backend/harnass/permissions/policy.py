@@ -1,23 +1,42 @@
-"""Sensitive path classification and 3-mode deterministic terminal isolation."""
+"""Sensitive path classification and 3-mode deterministic terminal rules.
+
+The rules judge what a command does, using `shell_parse`, not how it is written. They are a
+seat belt against mistakes and obvious harm. A script the user allows can still do anything,
+so commands that are not clearly harmless always ask first.
+"""
 
 from __future__ import annotations
 
+import fnmatch
+import glob
+import itertools
+import os
 import re
-import shlex
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
 from harnass.config import TerminalMode
+from harnass.permissions.shell_parse import ShellCommand, ShellWord, parse_shell
 
+
+# --------------------------------------------------------------------------- protected files
 
 _SENSITIVE_FILENAMES = frozenset(
     {
-        ".env",
+        ".envrc",
         ".netrc",
         ".npmrc",
         ".pypirc",
+        ".pgpass",
+        ".my.cnf",
+        ".htpasswd",
+        ".dockercfg",
+        ".vault-token",
+        ".git-credentials",
         "id_rsa",
+        "id_dsa",
         "id_ed25519",
         "id_ecdsa",
         "shadow",
@@ -26,57 +45,533 @@ _SENSITIVE_FILENAMES = frozenset(
         "credentials",
     }
 )
-_SENSITIVE_DIR_MARKERS = (".ssh", ".gnupg", ".aws", ".kube")
-_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+_SENSITIVE_DIR_MARKERS = (".ssh", ".gnupg", ".aws", ".kube", ".azure", ".password-store")
+_SENSITIVE_PATH_ENDINGS = ((".docker", "config.json"), (".config", "gcloud"), (".config", "gh"))
+_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
+_ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
-_SUBSHELL_RE = re.compile(r"(`|\$\()")
 
-_HARMFUL_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (
-        re.compile(r"(?:^|\s)rm\s+[^\n]*--no-preserve-root"),
-        "Blocked catastrophic `rm --no-preserve-root`.",
-    ),
-    (
-        re.compile(
-            r"(?:^|\s)(?:sudo\s+)?rm\s+-[a-zA-Z]*[rR][a-zA-Z]*[fF]?[a-zA-Z]*\s+(?:/\s*$|/\*|/(?:etc|usr|var|bin|sbin|lib|boot|dev|proc|sys|home)\b(?:/|\s|$)|~(?:/|\s|$)|\$HOME(?:/|\s|$)|\"/\")"
-        ),
-        "Blocked destructive recursive `rm` on system or home directory.",
-    ),
-    (
-        re.compile(
-            r"(?:^|\s)(?:sudo\s+)?rm\s+-[a-zA-Z]*[fF][a-zA-Z]*[rR][a-zA-Z]*\s+(?:/\s*$|/\*|/(?:etc|usr|var|bin|sbin|lib|boot|dev|proc|sys|home)\b(?:/|\s|$)|~(?:/|\s|$)|\$HOME(?:/|\s|$))"
-        ),
-        "Blocked destructive recursive `rm` on system or home directory.",
-    ),
-    (
-        re.compile(r"(?:^|\s)(?:sudo\s+)?(?:mkfs(?:\.[a-z0-9]+)?|wipefs|shred\s+/dev/)"),
-        "Blocked raw disk/filesystem wipe utility.",
-    ),
-    (
-        re.compile(r"(?:^|\s)(?:sudo\s+)?dd\b[^\n]*\bof=/dev/"),
-        "Blocked raw block-device `dd` write.",
-    ),
-    (
-        re.compile(r"(?:^|\s)(?:fdisk|parted|gdisk|cfdisk)\s+/dev/"),
-        "Blocked raw disk partition modification.",
-    ),
-    (
-        re.compile(r":\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:"),
-        "Blocked fork bomb pattern.",
-    ),
-    (
-        re.compile(r">\s*/(?:boot|sys/firmware|proc/sysrq-trigger)\b"),
-        "Blocked destructive kernel/boot write.",
-    ),
-    (
-        re.compile(r"\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:sh|bash|zsh|dash)\b"),
-        "Blocked blind remote pipe-to-shell execution (`curl|sh` / `wget|bash`).",
-    ),
-    (
-        re.compile(r"\bchmod\s+-R\s+777\s+/\s*$"),
-        "Blocked recursive root permission wipe.",
-    ),
+def is_within_workspace(path: Path, workspace_root: Path) -> bool:
+    """Return True if resolved `path` is inside or equal to `workspace_root`."""
+    try:
+        resolved_ws = workspace_root.expanduser().resolve()
+        resolved_target = path.expanduser().resolve()
+        return resolved_target == resolved_ws or resolved_ws in resolved_target.parents
+    except OSError:
+        return False
+
+
+def _is_env_file(name: str) -> bool:
+    if name.endswith(_ENV_EXAMPLE_SUFFIXES):
+        return False
+    return name.startswith((".env.", ".env-", ".env_")) or name.endswith(".env")
+
+
+def is_sensitive_path(path: Path) -> bool:
+    """Return True if `path` points to credentials, keys, `.env*`, or system secrets."""
+    raw = str(path)
+    expanded = str(path.expanduser())
+    name = path.name.lower()
+
+    if name in _SENSITIVE_FILENAMES or _is_env_file(name):
+        return True
+    if name.endswith(_SENSITIVE_SUFFIXES):
+        return True
+    if ("credentials" in name or name.startswith("secrets.")) and name.endswith(
+        (".json", ".yaml", ".yml", ".toml")
+    ):
+        return True
+
+    parts = [p.lower() for p in Path(expanded).parts]
+    if any(marker in parts for marker in _SENSITIVE_DIR_MARKERS):
+        return True
+    if any(pair in _SENSITIVE_PATH_ENDINGS for pair in itertools.pairwise(parts)):
+        return True
+
+    for sys_secret in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers"):
+        if expanded == sys_secret or raw == sys_secret or expanded.startswith("/etc/sudoers.d/"):
+            return True
+    return False
+
+
+# Also finds `.env` inside a script argument such as `open('.env')`, or in `HEAD:.env`
+_DOTENV_TOKEN_RE = re.compile(
+    r"(?:^|[/'\"=\s,(:])(\.env(?:[.\-_][A-Za-z0-9_\-.]+)?)(?=$|[\s'\",;):])",
+    re.IGNORECASE,
 )
+
+
+def _extract_path_candidates(tok: str) -> list[str]:
+    """Return raw token plus embedded path values from `flag=path` or `-fpath` arguments."""
+    candidates = [tok]
+    if "=" in tok:
+        val = tok.split("=", 1)[1]
+        if val:
+            candidates.append(val)
+    if len(tok) > 2 and tok.startswith("-") and not tok.startswith("--"):
+        tail = tok[2:]
+        if tail.startswith(("/", "~")) or ".." in Path(tail).parts:
+            candidates.append(tail)
+    return candidates
+
+
+def _token_looks_sensitive(tok: str) -> bool:
+    """Check if a command argument token (or embedded `flag=path`) references a sensitive path."""
+    if tok.startswith(("--exclude", "--ignore", "!", ":!", ":(exclude)")):
+        return False  # names what to leave out
+    for cand in _extract_path_candidates(tok):
+        lower = cand.lower()
+        if any(
+            marker in lower
+            for marker in (
+                "/.ssh",
+                "~/.ssh",
+                "/.gnupg",
+                "~/.gnupg",
+                "/.aws",
+                "~/.aws",
+                "/etc/shadow",
+                "/etc/sudoers",
+                "id_rsa",
+                "id_ed25519",
+            )
+        ):
+            return True
+        if any(_is_env_file(m.lower()) for m in _DOTENV_TOKEN_RE.findall(cand)):
+            return True
+        if not cand.startswith("-") and is_sensitive_path(Path(cand)):
+            return True
+    return False
+
+
+# ------------------------------------------------------------- what a command really runs
+
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "ksh", "ash", "fish"})
+_INTERPRETER_RE = re.compile(r"(?:python|perl|ruby|node|php|deno|bun|lua)[\d.]*")
+_INLINE_CODE_OPTIONS = frozenset({"-c", "-e", "-m", "-p", "-r", "-E", "--eval", "--print"})
+_ELEVATORS = frozenset({"sudo", "doas", "pkexec"})
+_RESERVED_WORDS = frozenset(
+    {"if", "then", "else", "elif", "do", "while", "until", "!", "{", "}", "time", "coproc"}
+)
+_ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*\+?=")
+
+# Programs that only start another one, with their options that take a separate value
+_WRAPPERS: dict[str, frozenset[str]] = {
+    "sudo": frozenset("-u -g -h -p -C -r -t -T -U -D -R --user --group --host --chdir".split()),
+    "doas": frozenset({"-u", "-C"}),
+    "pkexec": frozenset({"--user"}),
+    "env": frozenset({"-u", "-C", "--unset", "--chdir"}),
+    "nice": frozenset({"-n", "--adjustment"}),
+    "ionice": frozenset({"-c", "-n"}),
+    "stdbuf": frozenset({"-i", "-o", "-e"}),
+    "timeout": frozenset({"-s", "-k", "--signal", "--kill-after"}),
+    "xargs": frozenset("-n -P -I -d -L -s -a -E".split()),
+    "exec": frozenset({"-a"}),
+    "command": frozenset(),
+    "builtin": frozenset(),
+    "nohup": frozenset(),
+    "setsid": frozenset(),
+    "time": frozenset({"-f", "-o"}),
+}
+
+
+def _unwrap(words: list[ShellWord], *, through_sudo: bool) -> list[ShellWord]:
+    """Peel `env`, `timeout`, `xargs`, assignments and similar off the command they start."""
+    cur = list(words)
+    while cur:
+        text = cur[0].text
+        if text in _RESERVED_WORDS or _ASSIGNMENT_RE.match(text):
+            cur = cur[1:]
+            continue
+        head = Path(text).name
+        if head not in _WRAPPERS or (head in _ELEVATORS and not through_sudo):
+            return cur
+        if head == "command" and any(w.text in ("-v", "-V") for w in cur[1:]):
+            return cur
+        value_options = _WRAPPERS[head]
+        idx = 1
+        while idx < len(cur):
+            option = cur[idx].text
+            if option in value_options:
+                idx += 2
+            elif option.startswith("-") or (head == "env" and _ASSIGNMENT_RE.match(option)):
+                idx += 1
+            else:
+                break
+        if head == "timeout":
+            idx += 1  # the duration
+        if idx >= len(cur):
+            return cur[:1]  # the wrapper on its own, such as a bare `env`
+        cur = cur[idx:]
+    return cur
+
+
+def _split_options(args: list[str]) -> tuple[list[str], list[str]]:
+    """Split arguments into options and operands; everything after `--` is an operand."""
+    options: list[str] = []
+    operands: list[str] = []
+    for idx, arg in enumerate(args):
+        if arg == "--":
+            operands.extend(args[idx + 1 :])
+            break
+        (options if arg.startswith("-") and arg != "-" else operands).append(arg)
+    return options, operands
+
+
+def _has_short_flag(options: list[str], letters: str) -> bool:
+    return any(not o.startswith("--") and set(o[1:]) & set(letters) for o in options)
+
+
+def _code_word(head: str, args: list[ShellWord]) -> ShellWord | None:
+    """The argument an interpreter runs as code: a `-c` script, or else the script file."""
+    inline = {"-c"} if head in _SHELLS else _INLINE_CODE_OPTIONS
+    for idx, word in enumerate(args):
+        text = word.text
+        clustered = head in _SHELLS and re.fullmatch(r"-[a-z]*c", text)
+        if (text in inline or clustered) and text != "-m":
+            return args[idx + 1] if idx + 1 < len(args) else None
+        if not text.startswith("-"):
+            return word
+    return None
+
+
+def _shell_scripts(command: ShellCommand, words: list[ShellWord]) -> Iterator[str]:
+    """Yield shell code this command runs from its arguments or a here-document."""
+    if not words:
+        return
+    head, args = Path(words[0].text).name, words[1:]
+    if head == "eval":
+        yield " ".join(w.text for w in args)
+    elif head in _SHELLS:
+        code = _code_word(head, args)
+        if code is not None and any(re.fullmatch(r"-[a-z]*c", w.text) for w in args):
+            yield code.text
+        yield from command.heredocs
+
+
+# ----------------------------------------------------------------- never allowed, in any mode
+
+_FORK_BOMB_RE = re.compile(r"([\w:.]+)\s*\(\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}")
+_RAW_DISK_RE = re.compile(
+    r"/dev/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|md\d|dm-\d|disk/|mapper/)"
+)
+_DISK_TOOLS_RE = re.compile(
+    r"mkfs(?:\..+)?|wipefs|mkswap|blkdiscard|shred|[cs]?fdisk|s?gdisk|parted|dd|tee|cp|mv"
+)
+_BOOT_PATH_RE = re.compile(r"/(?:boot|sys/firmware|proc/sysrq-trigger)(?:/|$)")
+_SYSTEM_TREES = frozenset(
+    "/bin /boot /dev /etc /lib /lib32 /lib64 /proc /sbin /sys /usr /var".split()
+)
+_DOWNLOADERS = frozenset({"curl", "wget", "aria2c"})
+_WIPE_REASON = "Blocked: this would delete or take over a system folder or a home folder."
+_PIPE_REASON = "Blocked: this runs code from the internet without anyone reading it first."
+
+
+def _known_folder(text: str, here: str | None) -> str | None:
+    """The folder or file a path argument certainly reaches, before the shell fills in the rest.
+
+    `/etc/*` gives `/etc`, `$HOME/$X` gives the home folder because `$X` may be empty, and
+    `$OTHER/x` gives None.
+    """
+    home = str(Path.home())
+    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text)
+    if here is not None:
+        text = re.sub(r"\$PWD\b|\$\{PWD\}", lambda _m: here, text)
+    unknown = re.search(r"[*?\[{$`]", text)
+    if unknown:
+        cut = text.rfind("/", 0, unknown.start()) + 1
+        part = text[cut:].split("/", 1)[0]
+        certain = re.sub(r"\$\{[^}]*\}|\$\w+|\$\(.*|`.*|[*?.\[\]!{},]", "", part)
+        if cut == 0 and part[:1] in "$`":
+            return None
+        text = text[:cut] + certain
+    if not text.startswith("/"):
+        if here is None:
+            return None
+        text = f"{here}/{text}"
+    return os.path.normpath("/" + text.lstrip("/"))
+
+
+def _is_vital(path: str, workspace: str, *, inside_system: bool = True) -> bool:
+    """True for folders whose loss breaks the computer or wipes someone's files."""
+    home = str(Path.home())
+    if path in ("/", home) or home.startswith(f"{path}/"):
+        return True
+    if path.startswith(f"{workspace}/"):
+        return False
+    top = "/" + path.split("/")[1]
+    if path == top:
+        return path != "/tmp"
+    if os.path.dirname(path) == "/home":
+        return True
+    return inside_system and top in _SYSTEM_TREES and not path.startswith("/var/tmp/")
+
+
+def _wipes_vital_folder(head: str, args: list[str], here: str | None, workspace: str) -> bool:
+    options, operands = _split_options(args)
+
+    def _vital(paths: list[str], *, inside_system: bool = True) -> bool:
+        known = (_known_folder(p, here) for p in paths)
+        return any(k and _is_vital(k, workspace, inside_system=inside_system) for k in known)
+
+    if head == "rm":
+        if "--no-preserve-root" in options:
+            return True
+        recursive = _has_short_flag(options, "rR") or any(o.startswith("--r") for o in options)
+        return recursive and _vital(operands)
+    if head in ("chmod", "chown", "chgrp"):
+        recursive = _has_short_flag(options, "R") or any(o.startswith("--rec") for o in options)
+        return recursive and _vital(operands[1:])
+    if head == "mv":
+        return _vital(operands[:-1], inside_system=False)
+    if head == "find":
+        roots = list(itertools.takewhile(lambda a: a[:1] not in "-(!", args)) or ["."]
+        deletes = "-delete" in args or any(
+            args[i].startswith(("-exec", "-ok")) and Path(args[i + 1]).name in ("rm", "shred")
+            for i in range(len(args) - 1)
+        )
+        filtered = any(a in ("-name", "-iname", "-path", "-ipath", "-regex") for a in args)
+        home = str(Path.home())
+        if filtered:  # cleaning up *.pyc files under home is normal
+            roots = [r for r in roots if _known_folder(r, here) != home]
+        return deletes and _vital(roots)
+    return False
+
+
+def _reads_code_from_stdin(head: str, args: list[str]) -> bool:
+    options, operands = _split_options(args)
+    if head in _SHELLS:
+        if _has_short_flag(options, "s"):
+            return True
+        return not _has_short_flag(options, "c") and not [o for o in operands if o != "-"]
+    if _INTERPRETER_RE.fullmatch(head):
+        inline = any(o in _INLINE_CODE_OPTIONS for o in options) or _has_short_flag(options, "ce")
+        return not inline and not [o for o in operands if o != "-"]
+    return False
+
+
+def _downloads(commands: list[ShellCommand]) -> bool:
+    heads = (_unwrap(c.words, through_sudo=True)[:1] for c in commands)
+    return any(Path(h[0].text).name in _DOWNLOADERS for h in heads if h)
+
+
+def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str) -> str | None:
+    """Return why these commands must never run, or None."""
+    downloaded = listed_vital = False
+    for command in commands:
+        if command.joined_by not in ("|", "|&"):
+            downloaded = listed_vital = False
+        for operator, target in command.redirects:
+            if ">" in operator and (_RAW_DISK_RE.match(target) or _BOOT_PATH_RE.match(target)):
+                return "Blocked: this would overwrite a disk or the boot files."
+        for nested in command.nested:
+            if harm := _find_harm(nested, here, workspace):
+                return harm
+
+        words = _unwrap(command.words, through_sudo=True)
+        if not words:
+            continue
+        head, args = Path(words[0].text).name, [w.text for w in words[1:]]
+        if head == "cd":
+            here = _known_folder(args[0] if args else "~", here)
+            continue
+        if _DISK_TOOLS_RE.fullmatch(head) and any(
+            _RAW_DISK_RE.match(a.removeprefix("of=")) for a in args if not a.startswith("if=")
+        ):
+            if not (head == "dd" and not any(a.startswith("of=/dev/") for a in args)):
+                return "Blocked: this would overwrite or erase a disk."
+        if _wipes_vital_folder(head, args, here, workspace):
+            return _WIPE_REASON
+        if listed_vital and head == "rm" and any(w.text == "xargs" for w in command.words):
+            return _WIPE_REASON
+        if head == "find" and _wipes_vital_folder("find", [*args, "-delete"], here, workspace):
+            listed_vital = True
+
+        if downloaded and _reads_code_from_stdin(head, args):
+            return _PIPE_REASON
+        downloaded |= head in _DOWNLOADERS
+        if head in ("eval", "source", ".") or head in _SHELLS or _INTERPRETER_RE.fullmatch(head):
+            code = [_code_word(head, words[1:])] if head not in ("eval", ".", "source") else words[1:]
+            if any(w and w.expands for w in code) and any(_downloads(n) for n in command.nested):
+                return _PIPE_REASON
+        for script in _shell_scripts(command, words):
+            try:
+                inner = parse_shell(script)
+            except ValueError:
+                continue
+            if harm := _find_harm(inner, here, workspace):
+                return harm
+    return None
+
+
+# ---------------------------------------------------------- runs by itself, without asking
+
+_READERS = frozenset(
+    "ls pwd head tail wc rg grep cat stat file which echo find".split()
+)
+_READ_ONLY_GIT = frozenset({"status", "diff", "log", "show"})
+# Options that make a reading command write files or start other programs
+_ACTIVE_OPTIONS: dict[str, tuple[str, ...]] = {
+    "rg": ("--pre", "--hostname-bin"),
+    "find": ("-exec", "-ok", "-delete", "-fprint", "-fls"),
+    "file": ("-C", "--compile"),
+    "git": ("--ou", "--ext-diff"),  # git accepts shortened options such as --outpu=x
+}
+_TOOL_IN_PROJECT_RE = re.compile(
+    r"(?:.*/)?(?:\.?venv/bin/(?:pytest|python3?|ruff)|node_modules/\.bin/tsc)"
+)
+_SYSTEM_BIN_DIRS = frozenset({"/bin", "/usr/bin", "/usr/local/bin"})
+_SEARCH_VALUE_OPTIONS = frozenset(
+    "-A -B -C -m -d -D -g -t -T -j -M --glob --iglob --type --max-count --context".split()
+)
+_MAX_SEARCH_ENTRIES = 40_000
+
+
+@dataclass(frozen=True)
+class _Problem:
+    """Why a command does not simply run."""
+
+    reason: str
+    protected: bool = False  # it would touch secrets or files outside the project
+
+
+def _protected_in_search(head: str, args: list[str], cwd: Path) -> str | None:
+    """Name a protected file that a recursive grep or rg would read, if there is one."""
+    options, operands = [], []
+    includes: list[str] = []
+    excludes: list[str] = []
+    pattern_given = False
+    idx = 0
+    while idx < len(args):
+        arg = args[idx]
+        name, _, value = arg.partition("=")
+        if name in ("--include", "--exclude", "--exclude-dir", "-g", "--glob", "--iglob"):
+            if not value:
+                idx += 1
+                value = args[idx] if idx < len(args) else ""
+            negated = name.startswith("--exclude") or value.startswith("!")
+            (excludes if negated else includes).append(value.lstrip("!").rstrip("/"))
+        elif name in ("-e", "-f", "--regexp", "--file"):
+            pattern_given = True
+            idx += 0 if value else 1
+        elif arg in _SEARCH_VALUE_OPTIONS:
+            idx += 1
+        elif arg.startswith("-") and arg != "-":
+            options.append(arg)
+        else:
+            operands.append(arg)
+        idx += 1
+
+    hidden = True
+    if head == "grep":
+        recursive = _has_short_flag(options, "rR") or any("recursive" in o for o in options)
+        if not recursive:
+            return None
+    else:
+        hidden = "--hidden" in options or any(o.startswith("-") and "uu" in o for o in options)
+        hidden = hidden or "-." in options
+
+    def _matches(name: str, patterns: list[str]) -> bool:
+        return any(fnmatch.fnmatch(name, p) for p in patterns)
+
+    seen = 0
+    for root in operands[0 if pattern_given else 1 :] or ["."]:
+        for folder, dirs, files in os.walk(cwd / root):
+            dirs[:] = [
+                d for d in dirs if not _matches(d, excludes) and (hidden or not d.startswith("."))
+            ]
+            seen += len(files) + len(dirs)
+            if seen > _MAX_SEARCH_ENTRIES:
+                return "a very large folder"
+            for name in files:
+                if not hidden and name.startswith("."):
+                    continue
+                if _matches(name, excludes) or (includes and not _matches(name, includes)):
+                    continue
+                if is_sensitive_path(Path(folder) / name):
+                    return f"`{os.path.relpath(os.path.join(folder, name), cwd)}`"
+    return None
+
+
+def _check_auto_run(
+    command: ShellCommand, cwd: Path, workspace_root: Path, *, in_shell: bool
+) -> _Problem | None:
+    """Return None if a command only reads the project or runs its tests, else the problem.
+
+    `in_shell` is True when bash will run it and therefore fill in variables and wildcards.
+    """
+    argv = command.argv
+    if not argv:
+        return _Problem("Empty command.")
+    program, args = argv[0], argv[1:]
+    head = Path(program).name
+
+    for word in command.words[1:]:
+        tok = word.text
+        if _token_looks_sensitive(tok):
+            return _Problem(f"Sensitive path reference `{tok}` is blocked.", protected=True)
+        for cand in _extract_path_candidates(tok):
+            if cand.startswith(("/", "~")) or ".." in Path(cand).parts:
+                candidate = Path(cand).expanduser()
+                if not candidate.is_absolute():
+                    candidate = cwd / candidate
+                if cand != "/dev/null" and not is_within_workspace(candidate, workspace_root):
+                    return _Problem(f"Path `{tok}` escapes workspace `{workspace_root}`.")
+        if tok.startswith("-"):
+            continue
+        if in_shell and word.expands:
+            return _Problem(f"`{tok}` is only known once the command runs.")
+        found = [tok]
+        if in_shell and word.globs:
+            found = list(itertools.islice(glob.iglob(tok, root_dir=cwd), _MAX_SEARCH_ENTRIES))
+        for name in found:
+            target = cwd / name
+            if is_sensitive_path(target) or (target.is_symlink() and is_sensitive_path(target.resolve())):
+                return _Problem(f"`{tok}` includes the protected file `{name}`.", protected=True)
+            if target.is_symlink() and not is_within_workspace(target, workspace_root):
+                return _Problem(f"`{name}` is a link to a place outside the workspace.", protected=True)
+
+    for operator, target in command.redirects:
+        if operator.endswith(">&") and target.isdigit():
+            continue  # 2>&1
+        if target != "/dev/null":
+            return _Problem("Writing to a file needs approval.")
+
+    if "/" in program and not (
+        os.path.dirname(program) in _SYSTEM_BIN_DIRS
+        or (_TOOL_IN_PROJECT_RE.fullmatch(program) and is_within_workspace(cwd / program, workspace_root))
+    ):
+        return _Problem(f"`{program}` is a program outside the usual system folders.")
+    if active := next((a for a in args if a.startswith(_ACTIVE_OPTIONS.get(head, ("\0",)))), None):
+        return _Problem(f"`{head} {active}` can write files or start other programs.")
+
+    if head in _READERS:
+        if head in ("grep", "rg") and (secret := _protected_in_search(head, args, cwd)):
+            return _Problem(
+                f"This search would also read {secret}. Limit it with `--include`, or use the "
+                "file search tool, which skips protected files.",
+                protected=True,
+            )
+        return None
+    if head == "git":
+        if args and args[0] in _READ_ONLY_GIT:
+            return None
+        return _Problem("Only `git status|diff|log|show` are allowed in Basic mode.")
+    if (
+        head == "pytest"
+        or (head in ("python", "python3") and args[:2] == ["-m", "pytest"])
+        or (head == "uv" and args[:2] == ["run", "pytest"])
+        or (head == "cargo" and args[:1] in (["check"], ["test"]))
+        or (head == "ruff" and args[:1] == ["check"] and "--fix" not in args)
+        or (head == "node" and args[:1] == ["--check"])
+        or (head == "tsc" and "--noEmit" in args)
+        or (head == "npx" and args[:2] == ["tsc", "--noEmit"])
+    ):
+        return None
+    return _Problem(f"`{head}` is outside Basic allowlist.")
+
+
+# ---------------------------------------------------------------- blocked in Advanced mode
 
 _ADVANCED_BLOCKED_CMDS = frozenset(
     {
@@ -118,166 +613,6 @@ _ADVANCED_BLOCKED_CMDS = frozenset(
         "printenv",
     }
 )
-
-_BASIC_SAFE_HEADS = frozenset(
-    {
-        "ls",
-        "pwd",
-        "head",
-        "tail",
-        "wc",
-        "rg",
-        "grep",
-        "cat",
-        "stat",
-        "file",
-        "which",
-        "echo",
-        "pytest",
-        "tsc",
-        "find",
-    }
-)
-_BASIC_GIT_SUBCMDS = frozenset({"status", "diff", "log", "show"})
-_BASIC_FIND_FORBIDDEN = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint"})
-
-
-@dataclass(frozen=True)
-class CommandDecision:
-    """Result of evaluating a shell command against TerminalMode policy."""
-
-    allowed: bool
-    requires_approval: bool
-    risk: Literal["safe", "mutating", "sensitive", "harmful"]
-    reason: str
-
-
-def is_within_workspace(path: Path, workspace_root: Path) -> bool:
-    """Return True if resolved `path` is inside or equal to `workspace_root`."""
-    try:
-        resolved_ws = workspace_root.expanduser().resolve()
-        resolved_target = path.expanduser().resolve()
-        return resolved_target == resolved_ws or resolved_ws in resolved_target.parents
-    except OSError:
-        return False
-
-
-def is_sensitive_path(path: Path) -> bool:
-    """Return True if `path` points to credentials, keys, `.env*`, or system secrets."""
-    raw = str(path)
-    expanded = str(path.expanduser())
-    name = path.name.lower()
-
-    if name in _SENSITIVE_FILENAMES or name.startswith(".env."):
-        return True
-    if name.endswith(_SENSITIVE_SUFFIXES):
-        return True
-    if "credentials" in name and name.endswith((".json", ".yaml", ".yml", ".toml")):
-        return True
-
-    parts_lower = {p.lower() for p in Path(expanded).parts}
-    if any(marker in parts_lower for marker in _SENSITIVE_DIR_MARKERS):
-        return True
-
-    for sys_secret in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers"):
-        if expanded == sys_secret or raw == sys_secret or expanded.startswith("/etc/sudoers.d/"):
-            return True
-    return False
-
-
-_DOTENV_TOKEN_RE = re.compile(
-    r"(?:^|[/'\"=\s,(])\.env(?:\.[A-Za-z0-9_\-]+)?(?=$|[\s'\",;)])",
-    re.IGNORECASE,
-)
-
-
-def _extract_path_candidates(tok: str) -> list[str]:
-    """Return raw token plus embedded path values from `flag=path` or `-fpath` arguments."""
-    candidates = [tok]
-    if "=" in tok:
-        val = tok.split("=", 1)[1]
-        if val:
-            candidates.append(val)
-    if len(tok) > 2 and tok.startswith("-") and not tok.startswith("--"):
-        tail = tok[2:]
-        if tail.startswith(("/", "~")) or ".." in Path(tail).parts:
-            candidates.append(tail)
-    return candidates
-
-
-def _token_looks_sensitive(tok: str) -> bool:
-    """Check if a command argument token (or embedded `flag=path`) references a sensitive path."""
-    for cand in _extract_path_candidates(tok):
-        lower = cand.lower()
-        if any(
-            marker in lower
-            for marker in (
-                "/.ssh",
-                "~/.ssh",
-                "/.gnupg",
-                "~/.gnupg",
-                "/.aws",
-                "~/.aws",
-                "/etc/shadow",
-                "/etc/sudoers",
-                "id_rsa",
-                "id_ed25519",
-            )
-        ):
-            return True
-        if _DOTENV_TOKEN_RE.search(cand):
-            return True
-        if not cand.startswith("-") and is_sensitive_path(Path(cand)):
-            return True
-    return False
-
-
-def _is_basic_safe_command(
-    tokens: list[str], cwd: Path, workspace_root: Path
-) -> tuple[bool, str]:
-    """Validate whether parsed `tokens` match strict Basic read/test allowlist."""
-    if not tokens:
-        return False, "Empty command."
-    head = Path(tokens[0]).name
-
-    # Check all arguments (including `flag=path` / `-fpath`) stay inside workspace and aren't sensitive
-    for tok in tokens[1:]:
-        if _token_looks_sensitive(tok):
-            return False, f"Sensitive path reference `{tok}` is blocked."
-        for cand in _extract_path_candidates(tok):
-            if cand.startswith("/") or cand.startswith("~") or ".." in Path(cand).parts:
-                candidate = Path(cand).expanduser()
-                if not candidate.is_absolute():
-                    candidate = cwd / candidate
-                if not is_within_workspace(candidate, workspace_root):
-                    return False, f"Path `{tok}` escapes workspace `{workspace_root}`."
-
-    if head in _BASIC_SAFE_HEADS:
-        if head == "find" and any(t in _BASIC_FIND_FORBIDDEN for t in tokens[1:]):
-            return False, "`find` execution/deletion flags are blocked in Basic mode."
-        return True, "Allowed by Basic read/test allowlist."
-
-    if head == "git":
-        if len(tokens) >= 2 and tokens[1] in _BASIC_GIT_SUBCMDS:
-            return True, "Read-only git inspection allowed."
-        return False, "Only `git status|diff|log|show` are allowed in Basic mode."
-
-    if head in ("python", "python3") and tokens[1:3] == ["-m", "pytest"]:
-        return True, "Safe pytest invocation allowed."
-    if head == "node" and tokens[1:2] == ["--check"]:
-        return True, "Safe JS syntax check allowed."
-    if head == "uv" and tokens[1:3] == ["run", "pytest"]:
-        return True, "Safe pytest invocation allowed."
-    if head == "cargo" and tokens[1:2] in (["check"], ["test"]):
-        return True, "Safe cargo check/test allowed."
-    if head == "ruff" and tokens[1:2] == ["check"]:
-        return True, "Safe ruff lint check allowed."
-    if head == "npx" and tokens[1:3] == ["tsc", "--noEmit"]:
-        return True, "Safe TypeScript check allowed."
-
-    return False, f"`{head}` is outside Basic allowlist."
-
-
 _INLINE_SCRIPT_BLOCKED_CMDS = frozenset(
     {
         "sudo",
@@ -298,128 +633,70 @@ _INLINE_SCRIPT_BLOCKED_CMDS = frozenset(
         "passwd",
     }
 )
+_INLINE_SCRIPT_BLOCKED_RE = re.compile(
+    rf"\b(?:{'|'.join(sorted(_INLINE_SCRIPT_BLOCKED_CMDS))})\b"
+)
+_CHANGES_FILES = frozenset({"rm", "mv", "cp", "chmod", "truncate", "tee"})
 
 
-def _lex_subcommands(command: str) -> tuple[list[list[str]], bool]:
-    """Lex command cleanly while detecting unquoted chaining/pipes/redirections/newlines."""
-    lex = shlex.shlex(command, posix=True, punctuation_chars=";&|><\n")
-    lex.whitespace = " \t\r"
-    lex.whitespace_split = True
-    split_chars = set(";&|\n")
-    redir_chars = set("><")
-    has_unquoted_meta = bool(_SUBSHELL_RE.search(command))
-    parsed: list[list[str]] = []
-    cur: list[str] = []
-    for tok in lex:
-        if tok and set(tok) <= split_chars:
-            has_unquoted_meta = True
-            if cur:
-                parsed.append(cur)
-                cur = []
-        elif tok and set(tok) <= redir_chars:
-            has_unquoted_meta = True
-        else:
-            cur.append(tok)
-    if cur:
-        parsed.append(cur)
-    return parsed, has_unquoted_meta
+def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -> str | None:
+    """Return why Advanced mode refuses these commands outright, or None."""
+    for command in commands:
+        for nested in command.nested:
+            if reason := _advanced_block_reason(nested, workspace_root):
+                return reason
+        words = _unwrap(command.words, through_sudo=False)
+        if not words:
+            continue
+        head, args = Path(words[0].text).name, [w.text for w in words[1:]]
+        if head in _ADVANCED_BLOCKED_CMDS:
+            return f"Sensitive/privileged command `{head}` is blocked."
+        if head == "env" and not args:
+            return "Bare `env` secret dump is blocked."
+        if head == "chmod" and any("+s" in t or re.fullmatch(r"[2-7]\d{3}", t) for t in args):
+            return "Setuid `chmod` is blocked."
+        runs_script = head == "node" or bool(_INTERPRETER_RE.fullmatch(head))
+        for tok in [*args, *(target for _, target in command.redirects)]:
+            if _token_looks_sensitive(tok):
+                return f"Sensitive path `{tok}` cannot be accessed via terminal."
+            if runs_script and _INLINE_SCRIPT_BLOCKED_RE.search(tok):
+                return "Privileged/sensitive command inside inline script is blocked."
+            if head in _CHANGES_FILES and any(
+                cand.startswith(("/", "~"))
+                and cand != "/dev/null"
+                and not is_within_workspace(Path(cand), workspace_root)
+                for cand in _extract_path_candidates(tok)
+            ):
+                return f"Mutating outside-workspace path `{tok}` is blocked."
+        for script in _shell_scripts(command, words):
+            try:
+                inner = parse_shell(script)
+            except ValueError:
+                return "The shell script inside this command could not be read."
+            if reason := _advanced_block_reason(inner, workspace_root):
+                return reason
+    return None
 
 
-def _extract_subcommands(command: str) -> list[list[str]]:
-    """Lex chained/piped command segments into argv lists for Advanced checking."""
-    parsed, _ = _lex_subcommands(command)
-    return parsed
+# --------------------------------------------------------------------------- the three modes
 
 
-def _unwrap_effective_tokens(tokens: list[str]) -> list[str]:
-    """Peel transparent execution wrappers (`env`, `command`, `timeout`, `xargs`, ...) cleanly."""
-    cur = list(tokens)
-    while cur:
-        head = Path(cur[0]).name
-        rest = cur[1:]
-        if head in ("exec", "nohup", "time", "builtin", "setsid"):
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            if not rest:
-                return cur
-            cur = rest
-            continue
-        if head == "command":
-            if any(t in ("-v", "-V") for t in rest):
-                return cur
-            while rest and rest[0].startswith("-"):
-                rest = rest[1:]
-            if not rest:
-                return cur
-            cur = rest
-            continue
-        if head == "env":
-            idx = 0
-            while idx < len(rest):
-                t = rest[idx]
-                if t in ("-u", "-C", "--unset", "--chdir"):
-                    idx += 2
-                    continue
-                if t.startswith("-") or ("=" in t and not t.startswith("/")):
-                    idx += 1
-                    continue
-                break
-            if idx >= len(rest):
-                return ["env"]
-            cur = rest[idx:]
-            continue
-        if head in ("nice", "stdbuf"):
-            idx = 0
-            while idx < len(rest):
-                t = rest[idx]
-                if t in ("-n", "-i", "-o", "-e", "--adjustment"):
-                    idx += 2
-                    continue
-                if t.startswith("-"):
-                    idx += 1
-                    continue
-                break
-            if idx >= len(rest):
-                return cur
-            cur = rest[idx:]
-            continue
-        if head == "timeout":
-            idx = 0
-            while idx < len(rest):
-                t = rest[idx]
-                if t in ("-s", "-k", "--signal", "--kill-after"):
-                    idx += 2
-                    continue
-                if t.startswith("-"):
-                    idx += 1
-                    continue
-                idx += 1  # skip duration operand
-                break
-            if idx >= len(rest):
-                return cur
-            cur = rest[idx:]
-            continue
-        if head == "xargs":
-            idx = 0
-            while idx < len(rest):
-                t = rest[idx]
-                if t in ("-n", "-P", "-I", "-d", "-L", "-s", "-a", "-E"):
-                    idx += 2
-                    continue
-                if t.startswith("-"):
-                    idx += 1
-                    continue
-                break
-            if idx >= len(rest):
-                return cur
-            cur = rest[idx:]
-            continue
-        break
-    return cur
+@dataclass(frozen=True)
+class CommandDecision:
+    """Result of evaluating a shell command against TerminalMode policy."""
+
+    allowed: bool
+    requires_approval: bool
+    risk: Literal["safe", "mutating", "sensitive", "harmful"]
+    reason: str
+
+
+def _refuse(reason: str, risk: Literal["sensitive", "harmful"] = "sensitive") -> CommandDecision:
+    return CommandDecision(allowed=False, requires_approval=False, risk=risk, reason=reason)
 
 
 class TerminalPolicyEngine:
-    """Deterministic validator enforcing Basic / Advanced / Bypass command isolation."""
+    """Deterministic validator enforcing Basic / Advanced / Bypass command rules."""
 
     @staticmethod
     def evaluate(
@@ -431,24 +708,22 @@ class TerminalPolicyEngine:
         """Classify a shell command under the active TerminalMode."""
         cmd = command.strip()
         if not cmd:
-            return CommandDecision(
-                allowed=False,
-                requires_approval=False,
-                risk="sensitive",
-                reason="Empty command rejected.",
-            )
+            return _refuse("Empty command rejected.")
+        try:
+            commands = parse_shell(cmd)
+        except ValueError as exc:
+            # Bash runs the lines before a broken one, so this is refused in every mode
+            return _refuse(f"Unparseable command syntax: {exc}")
 
-        # 1. Non-bypassable catastrophic harmful guardrail (ALL modes, including BYPASS)
-        for pattern, msg in _HARMFUL_PATTERNS:
-            if pattern.search(cmd):
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="harmful",
-                    reason=msg,
-                )
+        # 1. Never allowed, not even in Bypass mode
+        workspace = os.path.normpath(workspace_root.expanduser())
+        here = os.path.normpath(cwd.expanduser())
+        if _FORK_BOMB_RE.search(cmd):
+            return _refuse("Blocked fork bomb pattern.", "harmful")
+        if harm := _find_harm(commands, here, workspace):
+            return _refuse(harm, "harmful")
 
-        # 2. BYPASS mode allows everything not caught by catastrophic guardrail
+        # 2. BYPASS mode allows everything else
         if mode == TerminalMode.BYPASS:
             return CommandDecision(
                 allowed=True,
@@ -459,137 +734,43 @@ class TerminalPolicyEngine:
 
         # Basic and Advanced both enforce workspace-scoped CWD
         if not is_within_workspace(cwd, workspace_root):
-            return CommandDecision(
-                allowed=False,
-                requires_approval=False,
-                risk="sensitive",
-                reason=f"[{mode.value}] Working directory `{cwd}` is outside workspace `{workspace_root}`.",
+            return _refuse(
+                f"[{mode.value}] Working directory `{cwd}` is outside workspace `{workspace_root}`."
             )
+        single = commands[0] if len(commands) == 1 and not commands[0].nested else None
 
-        # 3. BASIC mode: strict safe allowlist with zero shell chaining/pipes
+        # 3. BASIC mode: only commands that need no question, started without a shell
         if mode == TerminalMode.BASIC:
-            try:
-                basic_subcmds, has_meta = _lex_subcommands(cmd)
-            except ValueError as exc:
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason=f"[Basic mode] Unparseable command syntax: {exc}",
+            if single is None or single.redirects or single.joined_by:
+                return _refuse(
+                    "[Basic mode] Shell chaining, pipes, redirections, and subshells are blocked."
                 )
-            if has_meta or len(basic_subcmds) != 1:
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason="[Basic mode] Shell chaining, pipes, redirections, and subshells are blocked.",
-                )
-            ok, reason = _is_basic_safe_command(basic_subcmds[0], cwd, workspace_root)
+            problem = _check_auto_run(single, cwd, workspace_root, in_shell=False)
+            if problem is not None:
+                return _refuse(f"[Basic mode] {problem.reason}")
             return CommandDecision(
-                allowed=ok,
+                allowed=True,
                 requires_approval=False,
-                risk="safe" if ok else "sensitive",
-                reason=reason if ok else f"[Basic mode] {reason}",
+                risk="safe",
+                reason="Allowed by Basic read/test allowlist.",
             )
 
-        # 4. ADVANCED mode: block sensitive commands/paths & gate mutating workspace commands
-        try:
-            subcmds, has_meta = _lex_subcommands(cmd)
-        except ValueError as exc:
-            return CommandDecision(
-                allowed=False,
-                requires_approval=False,
-                risk="sensitive",
-                reason=f"[Advanced mode] Unparseable command syntax: {exc}",
-            )
-
-        for raw_toks in subcmds:
-            eff_toks = _unwrap_effective_tokens(raw_toks)
-            head = Path(eff_toks[0]).name
-            if head in _ADVANCED_BLOCKED_CMDS:
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason=f"[Advanced mode] Sensitive/privileged command `{head}` is blocked.",
-                )
-            if head == "env" and len(eff_toks) == 1:
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason="[Advanced mode] Bare `env` secret dump is blocked.",
-                )
-            if head == "chmod" and any("+s" in t or "4755" in t for t in eff_toks[1:]):
-                return CommandDecision(
-                    allowed=False,
-                    requires_approval=False,
-                    risk="sensitive",
-                    reason="[Advanced mode] Setuid `chmod` is blocked.",
-                )
-            is_shell = head in ("sh", "bash", "zsh", "dash")
-            is_script = head == "node" or head.startswith(("python", "perl", "ruby", "php"))
-            for tok in eff_toks[1:]:
-                if _token_looks_sensitive(tok):
-                    return CommandDecision(
-                        allowed=False,
-                        requires_approval=False,
-                        risk="sensitive",
-                        reason=f"[Advanced mode] Sensitive path `{tok}` cannot be accessed via terminal.",
-                    )
-                if is_shell and any(
-                    re.search(rf"\b{re.escape(b)}\b", tok) for b in _ADVANCED_BLOCKED_CMDS
-                ):
-                    return CommandDecision(
-                        allowed=False,
-                        requires_approval=False,
-                        risk="sensitive",
-                        reason="[Advanced mode] Privileged/sensitive command inside shell `-c` is blocked.",
-                    )
-                if is_script and any(
-                    re.search(rf"\b{re.escape(b)}\b", tok) for b in _INLINE_SCRIPT_BLOCKED_CMDS
-                ):
-                    return CommandDecision(
-                        allowed=False,
-                        requires_approval=False,
-                        risk="sensitive",
-                        reason="[Advanced mode] Privileged/sensitive command inside inline script is blocked.",
-                    )
-                for cand in _extract_path_candidates(tok):
-                    if (cand.startswith("/") or cand.startswith("~")) and not is_within_workspace(
-                        Path(cand), workspace_root
-                    ):
-                        # Allow common read-only binaries/dev null, block mutating system paths
-                        if cand not in ("/dev/null",) and head in (
-                            "rm",
-                            "mv",
-                            "cp",
-                            "chmod",
-                            "truncate",
-                            "tee",
-                        ):
-                            return CommandDecision(
-                                allowed=False,
-                                requires_approval=False,
-                                risk="sensitive",
-                                reason=f"[Advanced mode] Mutating outside-workspace path `{tok}` is blocked.",
-                            )
-
-        if not has_meta and len(subcmds) == 1:
-            is_safe, safe_reason = _is_basic_safe_command(
-                subcmds[0], cwd, workspace_root
-            )
-            if is_safe:
+        # 4. ADVANCED mode: refuse privileged commands, ask for everything that is not harmless
+        if reason := _advanced_block_reason(commands, workspace_root):
+            return _refuse(f"[Advanced mode] {reason}")
+        problem = _Problem("Workspace command requires user approval.")
+        if single is not None:
+            problem = _check_auto_run(single, cwd, workspace_root, in_shell=True)
+            if problem is None:
                 return CommandDecision(
                     allowed=True,
                     requires_approval=False,
                     risk="safe",
-                    reason=safe_reason,
+                    reason="Allowed by Basic read/test allowlist.",
                 )
-
         return CommandDecision(
             allowed=True,
             requires_approval=True,
-            risk="mutating",
-            reason="[Advanced mode] Workspace command requires user approval.",
+            risk="sensitive" if problem.protected else "mutating",
+            reason=problem.reason,
         )

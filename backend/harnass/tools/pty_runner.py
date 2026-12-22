@@ -203,6 +203,7 @@ class PtyTerminalRunner:
         *,
         cancel_event: asyncio.Event | None = None,
         on_output: Callable[[str], Awaitable[None]] | None = None,
+        typed_by_user: bool = False,
     ) -> ToolExecutionResult:
         """Authorize and execute `exec_cmd` inside a dedicated PTY process group."""
         command = str(tc.arguments.get("command", "")).strip()
@@ -243,6 +244,7 @@ class PtyTerminalRunner:
             cwd,
             command,
             session.terminal_mode,
+            typed_by_user=typed_by_user,
         )
         if not perm.allowed:
             note = f" (User note: {perm.user_note})" if perm.user_note else ""

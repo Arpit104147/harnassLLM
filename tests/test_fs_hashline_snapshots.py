@@ -1,5 +1,8 @@
 """Tests for Hashline FS tools, Read-Before-Edit, AST pre-check, and Shadow Snapshots."""
 
+import json
+import os
+import sys
 from pathlib import Path
 
 import pytest
@@ -422,6 +425,49 @@ async def test_fs_edit_refuses_text_it_cannot_save_and_hidden_secrets(tmp_path: 
         )
         assert res.ok is True
         assert conf.read_text(encoding="utf-8") == original.replace("True", "False")
+    finally:
+        await perms.close()
+
+
+_FAKE_RIPGREP = """#!{python}
+import json, re, sys
+args = sys.argv[1:]
+with open({log!r}, "a") as log:
+    log.write(json.dumps(args) + "\\n")
+pattern, target = args[args.index("-e") + 1], args[args.index("--") + 1]
+if "--fixed-strings" in args:
+    pattern = re.escape(pattern)
+try:
+    found = [f"./a.py:{{n}}:{{line}}" for n, line in enumerate(open("a.py").read().splitlines(), 1) if re.search(pattern, line)]
+except re.error as exc:
+    sys.stderr.write(f"regex parse error: {{exc}}")
+    sys.exit(2)
+print("\\n".join(found), end="")
+sys.exit(0 if found else 1)
+"""
+
+
+async def test_grep_passes_any_pattern_safely_to_ripgrep(tmp_path: Path, monkeypatch) -> None:
+    fs, perms, _, session = await _make_fs(tmp_path)
+    ws = Path(session.workspace_root)
+    (ws / "a.py").write_text("def foo(x) -> None:\n    pass\n", encoding="utf-8")
+    log = tmp_path / "calls.log"
+    fake = tmp_path / "bin" / "rg"
+    fake.parent.mkdir()
+    fake.write_text(_FAKE_RIPGREP.format(python=sys.executable, log=str(log)), encoding="utf-8")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{fake.parent}{os.pathsep}{os.environ['PATH']}")
+    try:
+        # An invalid regex and a leading dash used to come back as "(no matches)"
+        for pattern in ("def foo", "def foo(", "-> None"):
+            res = await _call(fs, session, "fs_search", mode="grep", pattern=pattern)
+            assert res.ok is True and "a.py:1:def foo" in res.output, pattern
+        # An option must stay a pattern: `--pre` would start a program for every file
+        res = await _call(fs, session, "fs_search", mode="grep", pattern="--pre=python3")
+        assert res.output == "(no matches)"
+        for line in log.read_text().splitlines():
+            args = json.loads(line)
+            assert not any(a.startswith("--pre") for a in args if a != args[args.index("-e") + 1])
     finally:
         await perms.close()
 

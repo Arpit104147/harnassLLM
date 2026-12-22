@@ -997,16 +997,40 @@ class FileSystemTools:
                 rg_args.extend(["--glob", "!**/.harness/**"])
             rg_target = "." if search_root.is_dir() else search_root.name
             rg_cwd = str(search_root if search_root.is_dir() else search_root.parent)
-            rg_args.extend([pattern, rg_target])
 
-            proc = await asyncio.create_subprocess_exec(
-                *rg_args,
-                cwd=rg_cwd,
-                stdout=asyncio.subprocess.PIPE,
-                stderr=asyncio.subprocess.PIPE,
-            )
-            stdout, _ = await proc.communicate()
-            raw_lines = stdout.decode("utf-8", errors="replace").splitlines()
+            async def _ripgrep(*extra: str) -> tuple[int, str, str]:
+                # `-e` and `--` keep a pattern such as "-> None" or "--pre=x" from being an option
+                proc = await asyncio.create_subprocess_exec(
+                    *rg_args,
+                    *extra,
+                    "-e",
+                    pattern,
+                    "--",
+                    rg_target,
+                    cwd=rg_cwd,
+                    stdout=asyncio.subprocess.PIPE,
+                    stderr=asyncio.subprocess.PIPE,
+                )
+                out, err = await proc.communicate()
+                return (
+                    proc.returncode or 0,
+                    out.decode("utf-8", errors="replace"),
+                    err.decode("utf-8", errors="replace").strip(),
+                )
+
+            code, stdout, stderr = await _ripgrep()
+            if code == 2 and not stdout:
+                # Not a valid pattern, such as "def foo(": look for that exact text instead
+                code, stdout, stderr = await _ripgrep("--fixed-strings")
+            if code == 2 and not stdout:
+                return ToolExecutionResult(
+                    tool_call_id=tc.id,
+                    tool_name=tc.name,
+                    ok=False,
+                    output="",
+                    error=f"Search failed: {stderr[:200] or 'ripgrep reported an error'}",
+                )
+            raw_lines = stdout.splitlines()
             out_lines: list[str] = []
             for ln in raw_lines:
                 clean_ln = ln[2:] if ln.startswith("./") else ln

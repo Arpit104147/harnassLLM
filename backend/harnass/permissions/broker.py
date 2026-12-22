@@ -316,8 +316,13 @@ class PermissionManager:
         cwd: Path,
         command: str,
         terminal_mode: TerminalMode,
+        *,
+        typed_by_user: bool = False,
     ) -> PermissionDecision:
-        """Authorize shell execution under Basic / Advanced / Bypass isolation policy."""
+        """Authorize shell execution under Basic / Advanced / Bypass isolation policy.
+
+        A command the user typed needs no second confirmation, but the mode's blocks still apply.
+        """
         pol = TerminalPolicyEngine.evaluate(command, cwd, workspace_root, terminal_mode)
         if not pol.allowed:
             return PermissionDecision(
@@ -325,7 +330,7 @@ class PermissionManager:
                 scope=ApprovalScope.DENY,
                 reason=pol.reason,
             )
-        if not pol.requires_approval:
+        if typed_by_user or not pol.requires_approval:
             return PermissionDecision(allowed=True, reason=pol.reason)
 
         if await self._is_granted(
@@ -338,7 +343,8 @@ class PermissionManager:
                 session_id=session_id,
                 action=ActionKind.CMD_EXEC,
                 target=command.strip(),
-                summary=f"Run in `{cwd}` ({terminal_mode.value}): {command.strip()}",
+                summary=f"Run in `{cwd}` ({terminal_mode.value}): {command.strip()}"
+                + (f" ({pol.reason})" if pol.risk == "sensitive" else ""),
                 risk_level=pol.risk,
             ),
             workspace_root,
