@@ -1,7 +1,9 @@
 """Tests for Hashline FS tools, Read-Before-Edit, AST pre-check, and Shadow Snapshots."""
 
+import asyncio
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -279,6 +281,28 @@ async def test_read_before_edit_hashline_patch_ast_check_and_snapshots(tmp_path:
         )
         assert res_crlf.ok is True
         assert crlf_file.read_bytes() == b"alpha=1\r\nbeta=22\r\ngamma=3\r\n"
+    finally:
+        await perms.close()
+
+
+async def test_a_busy_computer_does_not_stop_an_edit(tmp_path: Path, monkeypatch) -> None:
+    """The first start of node can take seconds. The app waits, stays usable, and does not crash."""
+    fs, perms, _, session = await _make_fs(tmp_path, auto_approve_edits=True)
+    waited: list[float] = []
+
+    def never_ready(command: list[str], *, timeout: float, **_: object) -> None:
+        with pytest.raises(RuntimeError):  # not in the thread that also answers the interface
+            asyncio.get_running_loop()
+        waited.append(timeout)
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    monkeypatch.setattr("harnass.tools.fs.shutil.which", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr("harnass.tools.fs.subprocess.run", never_ready)
+    try:
+        result = await _call(fs, session, "fs_edit", path="app.js", content="let a = 1;\n")
+        assert result.ok, result.error
+        assert (Path(session.workspace_root) / "app.js").read_text() == "let a = 1;\n"
+        assert waited and waited[0] >= 10
     finally:
         await perms.close()
 

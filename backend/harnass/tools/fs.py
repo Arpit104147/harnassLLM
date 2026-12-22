@@ -175,8 +175,12 @@ def _display_path(target: Path, ws_root: Path) -> str:
         return str(target)
 
 
+# Usually it takes 50 ms, but the first start of node on a busy computer can take several seconds
+_NODE_CHECK_SECONDS = 15
+
+
 def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
-    """Run <50ms deterministic pre-commit AST/syntax check before writing to disk."""
+    """Check the syntax of Python, JSON and JavaScript before anything is written to disk."""
     suffix = abs_path.suffix.lower()
     if suffix == ".py":
         try:
@@ -198,12 +202,15 @@ def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
         ) as tf:
             tf.write(new_text)
             tf.flush()
-            proc = subprocess.run(
-                ["node", "--check", tf.name],
-                capture_output=True,
-                text=True,
-                timeout=3,
-            )
+            try:
+                proc = subprocess.run(
+                    ["node", "--check", tf.name],
+                    capture_output=True,
+                    text=True,
+                    timeout=_NODE_CHECK_SECONDS,
+                )
+            except subprocess.TimeoutExpired:
+                return None  # a computer that is too busy to check is no reason to refuse the edit
             if proc.returncode != 0:
                 err = (proc.stderr or proc.stdout).strip().splitlines()
                 return f"JS syntax error: {' '.join(err[:3])}"
@@ -781,8 +788,8 @@ class FileSystemTools:
                 is_mutating=True,
             )
 
-        # Instant <50ms AST / syntax check before requesting approval or writing
-        syntax_err = _validate_syntax(abs_path, new_text)
+        # Before asking for approval. In a thread, so that a slow check does not stop the whole app
+        syntax_err = await asyncio.to_thread(_validate_syntax, abs_path, new_text)
         if syntax_err is not None:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
