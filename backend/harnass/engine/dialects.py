@@ -43,7 +43,7 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
         approx_ram_gb=36.5,
         supports_reasoning_effort=True,
         reasoning_ui_mode="slider",
-        reasoning_levels=["off", "low", "medium", "high", "xhigh"],
+        reasoning_levels=["off", "low", "high", "xhigh"],  # its template refuses "medium"
         default_reasoning_level="low",
         supports_preserve_thinking=True,
         igpu_note="High RAM footprint (~36-37 GB); supports effort up to xhigh + preserve_thinking; load at 16k ctx.",
@@ -87,6 +87,11 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
 }
 
 
+# What the servers said about each model's thinking levels. It beats the table above, which
+# only guesses from the name; some chat templates refuse a level they do not know.
+_reported: dict[str, dict[str, Any]] = {}
+
+
 class ModelDialectRegistry:
     """Detects model dialects from model identifiers and builds reasoning kwargs."""
 
@@ -111,8 +116,8 @@ class ModelDialectRegistry:
         """Return full ModelProfile for either a ModelDialect or a model ID string."""
         if isinstance(model_id_or_dialect, ModelDialect):
             return _PROFILES[model_id_or_dialect]
-        dialect = cls.detect(model_id_or_dialect)
-        return _PROFILES[dialect]
+        profile = _PROFILES[cls.detect(model_id_or_dialect)]
+        return profile.model_copy(update=_reported.get(model_id_or_dialect, {}))
 
     @classmethod
     def enrich_loaded_model(cls, info: LoadedModelInfo) -> LoadedModelInfo:
@@ -121,6 +126,12 @@ class ModelDialectRegistry:
             info.dialect if info.dialect != ModelDialect.GENERIC_OPENAI else info.model_id
         )
         from_api = info.capability_source == "api" and len(info.reasoning_levels) > 0
+        if from_api:
+            _reported[info.model_id] = {
+                "reasoning_levels": list(info.reasoning_levels),
+                "default_reasoning_level": info.default_reasoning_level
+                or profile.default_reasoning_level,
+            }
         return info.model_copy(
             update={
                 "dialect": profile.dialect,
@@ -171,9 +182,9 @@ class ModelDialectRegistry:
             return "off" if "off" in levels else levels[0]
         if raw == "on":
             return "on" if "on" in levels else ("high" if "high" in levels else levels[-1])
-        if raw in ("xhigh", "max") and raw not in levels:
+        if raw in ("xhigh", "max"):
             return "xhigh" if "xhigh" in levels else levels[-1]
-        if raw in ("low", "medium", "high", "xhigh", "max") and "on" in levels:
+        if "on" in levels:
             return "on"
         return profile.default_reasoning_level
 
@@ -196,55 +207,16 @@ class ModelDialectRegistry:
         reasoning_level: str | None = None,
         preserve_thinking: bool = False,
     ) -> dict[str, Any]:
-        """Build dialect-specific effort/thinking request hints without altering prompt prefix."""
-        dialect = cls.detect(model_id)
-        clean_level = (reasoning_level or "").strip().lower()
-
-        # Legacy fast/think defaults when neither explicit slider level nor preserve_thinking is set
-        if not clean_level and not preserve_thinking:
-            if dialect == ModelDialect.K2_HORIZON:
-                effort = "low" if reasoning_mode == ReasoningMode.FAST else "high"
-                return {"chat_template_kwargs": {"reasoning_effort": effort}}
-            if dialect in (ModelDialect.QWEN_MOE, ModelDialect.QWEN4_HYBRID, ModelDialect.GEMMA4):
-                return {
-                    "chat_template_kwargs": {
-                        "enable_thinking": reasoning_mode == ReasoningMode.THINK
-                    }
-                }
-            return {}
-
-        effective = cls.resolve_reasoning_level(model_id, reasoning_mode, clean_level)
-        body: dict[str, Any] = {}
-        kwargs: dict[str, Any] = {}
-
-        if dialect == ModelDialect.INKLING_LOOP:
-            mapped_effort = "none" if effective == "off" else effective
-            body["reasoning_effort"] = mapped_effort
-            kwargs["reasoning_effort"] = mapped_effort
-            if effective == "off":
-                kwargs["enable_thinking"] = False
-        elif dialect in (
-            ModelDialect.QWEN_MOE,
-            ModelDialect.QWEN4_HYBRID,
-            ModelDialect.K2_HORIZON,
-        ):
-            if effective == "off":
-                kwargs["enable_thinking"] = False
-            else:
-                body["reasoning_effort"] = effective
-                kwargs["enable_thinking"] = True
-                kwargs["reasoning_effort"] = effective
-        elif dialect == ModelDialect.GEMMA4:
-            kwargs["enable_thinking"] = effective != "off"
-        else:
-            if effective in ("on", "low", "medium", "high", "xhigh", "max"):
-                kwargs["enable_thinking"] = True
-            elif effective == "off":
-                kwargs["enable_thinking"] = False
-
+        """Build the request fields that tell the chat template how much to think."""
+        effective = cls.resolve_reasoning_level(model_id, reasoning_mode, reasoning_level)
+        kwargs: dict[str, Any] = {"enable_thinking": effective != "off"}
+        body: dict[str, Any] = {"chat_template_kwargs": kwargs}
+        effort = "" if effective in ("on", "off") else effective
+        if effective == "off" and cls.detect(model_id) == ModelDialect.INKLING_LOOP:
+            effort = "none"
+        if effort:
+            body["reasoning_effort"] = effort
+            kwargs["reasoning_effort"] = effort
         if preserve_thinking:
             kwargs["preserve_thinking"] = True
-
-        if kwargs:
-            body["chat_template_kwargs"] = kwargs
         return body

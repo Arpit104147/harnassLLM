@@ -6,7 +6,7 @@ from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output, repair_json_args
 from harnass.engine.prompt import PromptAssembler
-from harnass.models import ChatMessage, ModelDialect
+from harnass.models import ChatMessage, LoadedModelInfo, ModelDialect
 from harnass.providers._streaming import build_anthropic_payload
 from harnass.providers.base import ProviderRequest
 from harnass.server import create_app
@@ -50,8 +50,11 @@ def test_reasoning_kwargs_per_dialect() -> None:
     k2_think = ModelDialectRegistry.build_reasoning_extra_body(
         "IFM/k2-horizon-mova-36b-a4b", ReasoningMode.THINK
     )
-    assert k2_fast == {"chat_template_kwargs": {"reasoning_effort": "low"}}
-    assert k2_think == {"chat_template_kwargs": {"reasoning_effort": "high"}}
+    for body, effort in ((k2_fast, "low"), (k2_think, "high")):
+        assert body == {
+            "reasoning_effort": effort,
+            "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": effort},
+        }
 
     gemma_fast = ModelDialectRegistry.build_reasoning_extra_body(
         "google/gemma-4-26b-a4b-qat", ReasoningMode.FAST
@@ -169,15 +172,16 @@ def test_per_model_reasoning_slider_toggle_and_preserve_thinking(tmp_path) -> No
     assert ink_body == {
         "reasoning_effort": "max",
         "chat_template_kwargs": {
+            "enable_thinking": True,
             "reasoning_effort": "max",
             "preserve_thinking": True,
         },
     }
 
-    # Qwen4 & Ornith support effort slider up to `xhigh` + preserve_thinking
+    # Qwen4 goes up to `xhigh`; its chat template refuses `medium`
     q4_prof = ModelDialectRegistry.get_profile("qwen/qwen4-35b-a3b")
     assert q4_prof.reasoning_ui_mode == "slider"
-    assert q4_prof.reasoning_levels == ["off", "low", "medium", "high", "xhigh"]
+    assert q4_prof.reasoning_levels == ["off", "low", "high", "xhigh"]
     q4_body = ModelDialectRegistry.build_reasoning_extra_body(
         "qwen/qwen4-35b-a3b",
         ReasoningMode.THINK,
@@ -255,6 +259,32 @@ def test_per_model_reasoning_slider_toggle_and_preserve_thinking(tmp_path) -> No
         "type": "thinking",
         "thinking": "Verify line 10 tax rate",
     }
+
+
+def test_levels_reported_by_the_server_are_sent_unchanged() -> None:
+    model_id = "test/reports-its-own-levels"
+    ModelDialectRegistry.enrich_loaded_model(
+        LoadedModelInfo(
+            model_id=model_id,
+            provider=ProviderType.LM_STUDIO,
+            capability_source="api",
+            reasoning_levels=["low", "high", "max"],
+            default_reasoning_level="high",
+        )
+    )
+
+    def sent(level: str) -> str:
+        body = ModelDialectRegistry.build_reasoning_extra_body(
+            model_id, ReasoningMode.FAST, reasoning_level=level
+        )
+        assert body["chat_template_kwargs"]["reasoning_effort"] == body["reasoning_effort"]
+        return body["reasoning_effort"]
+
+    assert sent("max") == "max"
+    assert sent("low") == "low"
+    # Left over from another model: use the closest level this one has
+    assert sent("off") == "low"
+    assert sent("medium") == "high"
 
 
 @pytest.mark.parametrize("size", [1, 3, 7, 500])

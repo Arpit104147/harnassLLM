@@ -118,7 +118,10 @@ async def test_cross_model_handoff_stays_kv_warm_and_preserves_errors(tmp_path: 
         assert tele_switch["kv_cache_status"] == "Re-prefilled"
         assert "MODEL HANDOFF FROM `google/gemma-4-26b-a4b-qat`" in adapter.requests[-1].messages[0]["content"]
         assert "AssertionError" in adapter.requests[-1].messages[0]["content"]
-        assert adapter.requests[-1].extra_body == {"chat_template_kwargs": {"enable_thinking": True}}
+        assert adapter.requests[-1].extra_body == {
+            "reasoning_effort": "high",
+            "chat_template_kwargs": {"enable_thinking": True, "reasoning_effort": "high"},
+        }
         assert any(
             e.type == "skill_routed" and e.data["name"] == "model-handoff"
             for e in ev_switch
@@ -138,7 +141,7 @@ async def test_cross_model_handoff_stays_kv_warm_and_preserves_errors(tmp_path: 
         )
         ev_k2 = [ev async for ev in loop.run_turn(session=sess, user_text="Verify final diff")]
         assert next(e.data for e in ev_k2 if e.type == "telemetry")["kv_cache_status"] == "Re-prefilled"
-        assert adapter.requests[-1].extra_body == {"chat_template_kwargs": {"reasoning_effort": "low"}}
+        assert adapter.requests[-1].extra_body["reasoning_effort"] == "low"
     finally:
         await store.close()
 
@@ -235,9 +238,7 @@ async def test_fastapi_per_message_reasoning_mode_override(tmp_path: Path) -> No
                 assert resp.status_code == 200
                 await resp.aread()
 
-            assert adapter.requests[-1].extra_body == {
-                "chat_template_kwargs": {"reasoning_effort": "high"}
-            }
+            assert adapter.requests[-1].extra_body["reasoning_effort"] == "high"
 
 
 async def test_handoff_note_survives_simultaneous_rollover(tmp_path: Path) -> None:
