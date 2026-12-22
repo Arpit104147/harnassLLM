@@ -87,6 +87,7 @@ describe("message box", () => {
       terminalMode: "advanced" as const,
       canSeeImages: null,
       draft: null,
+      unsent: { current: { text: "", draftId: 0 } },
       skills: [aSkill("safe-edit"), aSkill("fix-tests"), aSkill("translate", { mode: "chat" })],
       onFindSkill: vi.fn(async (text: string) =>
         text.includes("tests") ? { name: "fix-tests", reasons: ["tests"], tokens: 71 } : null,

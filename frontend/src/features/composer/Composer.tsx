@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
 import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import type { AppMode } from "../../state/useHarness";
@@ -10,6 +10,12 @@ export interface SendOptions {
   skill?: string;
 }
 type SkillMatch = SkillTry["matches"][number];
+
+/** What was typed but not sent yet, and the last text that was put in from outside */
+export interface Unsent {
+  text: string;
+  draftId: number;
+}
 
 interface SlashCommand {
   cmd: string;
@@ -70,6 +76,7 @@ export function Composer({
   terminalMode,
   canSeeImages,
   draft,
+  unsent,
   skills,
   onFindSkill,
   onFindFiles,
@@ -89,6 +96,8 @@ export function Composer({
   canSeeImages: boolean | null;
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
+  /** Kept by the app, because the message box is gone while another page is open */
+  unsent: RefObject<Unsent>;
   skills: SkillDocument[];
   onFindSkill: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>;
   onFindFiles: (query: string) => Promise<string[]>;
@@ -98,7 +107,7 @@ export function Composer({
   onStop: () => void;
   onSlash: (cmd: string, arg: string) => void;
 }) {
-  const [text, setText] = useState("");
+  const [text, setText] = useState(() => unsent.current.text);
   const [files, setFiles] = useState<File[]>([]);
   const [slashClosed, setSlashClosed] = useState(false);
   const [found, setFound] = useState<string[]>([]);
@@ -129,11 +138,15 @@ export function Composer({
   useEffect(() => setSkillChoice(null), [mode]);
 
   useEffect(() => {
-    if (!draft) return;
+    if (!draft || draft.id === unsent.current.draftId) return;
+    unsent.current.draftId = draft.id;
     setText(draft.text);
     setAt(null);
     areaRef.current?.focus();
-  }, [draft]);
+  }, [draft, unsent]);
+  useEffect(() => {
+    unsent.current.text = text;
+  }, [text, unsent]);
 
   useEffect(() => {
     const el = areaRef.current;

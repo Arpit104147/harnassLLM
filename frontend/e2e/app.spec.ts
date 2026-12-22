@@ -227,6 +227,13 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   await page.getByRole("button", { name: "Skills" }).click();
   await page.getByLabel("Message to try").fill("plz fix teh crash");
   await expect(page.getByTitle(/^Would be used/)).toHaveText("debug-verify");
+  // What is typed but not sent yet is still there after a look at another page
+  await page.getByRole("tab", { name: "Code" }).click();
+  await box.fill("half a message");
+  await page.getByRole("button", { name: "Skills" }).click();
+  await page.getByRole("tab", { name: "Code" }).click();
+  await expect(box).toHaveValue("half a message");
+  await page.getByRole("button", { name: "Skills" }).click();
 
   await page.getByRole("button", { name: "New skill" }).click();
   await page.getByLabel("Name", { exact: true }).fill("ledger-rules");

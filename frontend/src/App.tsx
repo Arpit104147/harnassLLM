@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FilePen, Folder, Gauge, PanelLeft, PanelRight, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -56,6 +56,8 @@ export function App() {
   const [panel, setPanel] = useState<InspectorTab | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
+
+  const unsent = useRef({ text: "", draftId: 0 });
 
   /** What is shown instead of the conversation */
   const [page, setPage] = useState<ModelsPage | "skills" | null>(null);
@@ -373,6 +375,7 @@ export function App() {
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
               draft={draft}
+              unsent={unsent}
               skills={h.skills}
               onFindSkill={h.findSkill}
               onFindFiles={h.findFiles}
