@@ -471,6 +471,12 @@ please extend the scheduler so that lessons can also take place every second wee
 Add a small api for the kiosk, it only needs to read today's menu.
 I need an extra step in the checkout where people can leave a tip.
 Can you help me put the players into a waiting room until everybody is ready?
+Can you let the player choose between three characters before the game starts?
+I want customers to see how many pieces are left, and a hint when it is the last one.
+How do I let the user undo the last step in the drawing app?
+Can you write a small service class that books a table and sends the confirmation?
+The extension should remember which pages I have already read.
+I need a search that also finds words with small spelling mistakes.
 
 [new-project]
 words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
@@ -567,6 +573,10 @@ I want to make a quiz game for my kids that runs in the browser, can you build t
 please set up a new spring boot service with one health endpoint, we will add the rest later
 ek naya project banao react me
 build an express api with login, docker and a pipeline
+I'd like to try rust with something small, maybe a tool that counts words. Can you set it up?
+We have an idea for a browser game with ships, can you make a first playable version?
+I need a tiny web server for my home that shows the temperature. There is no code yet.
+Please start a new repository for the shared components, with a build and an example.
 
 [use-library]
 words: api to, use the api, sdk, integrate, integration, connect to, connect stripe, hook up, webhook
@@ -954,6 +964,16 @@ is function ka naam badal do sab jagah
 replace the deprecated call with the modern one, the result stays the same
 remove unused styles
 delete unused files and functions
+The booking service knows everything about everybody, can you pull it apart without changing how it behaves?
+I have five almost identical test helpers, please turn them into one.
+Can you bring some order into the styles? Half of the classes are never used.
+This component does the loading, the filtering and the drawing. I'd rather have three small ones.
+Could you replace the string constants with an enum in the whole project?
+The names are half german and half english, please make them all english.
+My loop has six levels of indentation, how can I flatten that?
+Please pull the texts out of the code and put them into one file.
+I'd like to get this script into a shape where somebody else can work on it.
+The two clients share 80 percent of their code, can we give them a common base?
 
 [migrate-code]
 words: convert from, convert this project, from javascript to, javascript to typescript, migrate from
@@ -1043,6 +1063,10 @@ Our tests still use unittest, can you change all of them to pytest?
 I'd like to replace redux with zustand in the whole app.
 Please turn this matlab script into python with numpy.
 We need to move from rest to graphql for the mobile clients, can you convert the endpoints?
+The company wants everything in c# in future, can you move this vb tool over?
+I want to get my game from unity to godot, how do we start? Please move the player first.
+Can you move our scripts from bash to python, one after the other?
+We switch from travis to github actions, please move the configuration.
 
 [dependencies]
 words: upgrade, update packages, update all packages, dependencies, dependency, outdated, bump
@@ -1126,6 +1150,10 @@ please pin the versions in the requirements file so everybody gets the same ones
 Dependabot opened ten pull requests, can you check which ones we can take and update them together?
 gradle says a newer version of the android plugin is available, can you upgrade it?
 We need at least version 5 of the sdk for the new feature, please upgrade and fix the calls that changed
+The charts library has a new major version, is it safe to take it? Please try it.
+We use two libraries for dates, can you remove one of them?
+The security scan complains about an old version of the image library.
+Can you check which of our packages have not been updated for years and replace them?
 
 [debug-verify]
 words: error, exception, traceback, stack trace, crash, crashes, throws, segfault, exit code, fix the bug
@@ -1302,6 +1330,12 @@ There is an endless redirect between the login and the start page, please help.
 The parser gives up at the second line and says unexpected token.
 Our queue is stuck since the last message has a broken format, how do I get past it?
 The mail is not sent, the log shows that the connection was refused.
+The scanner app closes itself when it is pointed at an empty page.
+When I select a date in the past I only see "something went wrong". Where does that come from?
+My arduino prints random characters and then restarts, is that a memory problem?
+The command ends with "killed" after a few minutes and there is no result.
+I get a warning about a failed assertion in the physics engine and then nothing moves.
+Node prints an unhandled promise rejection when the file does not exist.
 
 [wrong-result]
 words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
@@ -1463,6 +1497,12 @@ The search also finds articles that were deleted long ago.
 The average is wrong when somebody has no grades yet.
 My classifier says 98 percent but on my own photos it is almost always wrong.
 The countdown jumps from 10 to 8 now and never shows 9.
+The guest is asked for his address although he said that he picks it up himself.
+Every second row of my table is missing after the conversion.
+The robot turns 80 degrees when I tell it to turn 90.
+The filter for vegetarian dishes also shows some with fish.
+The plus button adds two items to the cart on some pages, always the same ones.
+My translation shows the key and not the text for a few entries.
 
 [still-broken]
 words: still not, still broken, still wrong, still the same, still fails, same error, same problem
@@ -1564,6 +1604,12 @@ I already tried that yesterday, it did not help. Any other idea?
 abhi bhi nahi chal raha
 fir se wahi error aa raha hai
 isse bhi theek nahi hua
+I replaced the line as you said, the window is still too small.
+Now it fails with the same text, only at another line.
+That was not the reason, the numbers are as wrong as before.
+I tried both of your ideas and the page stays white.
+It did help on my computer, but my colleague still has the problem.
+You already changed this twice and the menu is still in the wrong place.
 
 [works-sometimes]
 words: sometimes, flaky, randomly, random timeouts, race condition, deadlock, intermittent, now and then
@@ -1660,6 +1706,12 @@ looks like a race, the second save wins
 our tests are flaky
 flakey tests again, they fail for no reason
 this test fails every second run
+Once in a while the first message of a chat is missing, I can't see a pattern.
+If I click very fast, two windows open instead of one.
+The measurement is off every now and then, mostly when the wifi is busy.
+The export works for most customers, but for some of them it stops halfway at random.
+On the build machine the browser test hangs from time to time, locally never.
+Two people edited the same page and one text was gone.
 
 [worked-before]
 words: worked yesterday, worked before, used to work, it worked, worked last, broke after
@@ -1740,6 +1792,11 @@ After the refactoring the export has no header line any more. Can you find out w
 The old version of the page loaded the pictures, the new one doesn't. What is different?
 Since the system update the script can't find the serial port.
 It was working before I renamed the folder, what did I break?
+The app opened files with a double click before the update, now only an empty window appears.
+Until last week the sync took a minute, now it never finishes. What have we changed?
+I only moved a few files and now the pictures are not found any more.
+Printing worked in version 2.3, in 2.4 the button does nothing.
+Our partner says that they get wrong prices since our release on Tuesday.
 
 [fix-tests]
 words: failing tests, tests are failing, tests fail, test fails, failed tests, 2 failed, tests failing
@@ -1823,6 +1880,11 @@ The test waits for an event that never comes, is the test wrong or the code?
 tests fail ho rahe hai theek karo
 test_parse_date is red
 why is this test red?
+Since the redesign the screenshot comparison fails on every page, please bring it up to date.
+The spec expects three calls but gets four, can you find out which side is right?
+My unit tests pass alone but the summary says one failed, can you look at the output?
+Three tests in the billing module fail after I changed the rounding.
+The test cannot find the fixture file on the build machine.
 
 [fix-build]
 words: build fails, build error, build failed, build gives, compile, compiler, linker, cannot install
@@ -2127,6 +2189,9 @@ the pull request says this branch has conflicts that must be resolved, can you h
 I'm in the middle of a rebase and it stopped at the second commit. Both versions look important to me.
 We both edited package.json and the lock file, how do we bring that together?
 I accidentally committed the conflict markers, can you sort out which lines should stay?
+Git stopped in the middle of the merge and lists six files, how do I go on?
+My colleague renamed the file while I was changing it, now git does not know what to do.
+Both of us added a line at the same place, we need both of them.
 
 [write-tests]
 words: write tests, write a test, write unit tests, add tests, add a test, add unit tests, unit test
@@ -2210,6 +2275,12 @@ Could you create some mock data and test the import with it?
 Are there cases that my tests don't cover yet? Add the missing ones.
 hey can u make a few simple junit tests for my bank account class
 iske liye tests likho
+I need a test that fails when somebody removes the check for the age.
+How can I test code that depends on the current time? Please write one for the reminder.
+Can you add tests for the case that the server does not answer?
+We changed a lot in the price rules, so I want tests for every kind of discount.
+Please write a few tests for the drag and drop, with the mouse and with the keyboard.
+The helper for time zones has no tests at all, could you take care of that?
 
 [review-changes]
 words: review, code review, review my, look over my, check my code, check the diff, is this code good
@@ -2307,6 +2378,13 @@ I think it's finished now. Can you check it once more for mistakes?
 mera code check karo koi galti to nahi hai
 review this hook and look for race conditions
 review the service, is any error handling missing?
+Before I merge this I'd like a second pair of eyes on the way I lock the files.
+Is my approach for the login okay, or am I missing something important?
+I changed the tax calculation, can you check that I didn't forget a case?
+My mentor says the solution is not clean. Can you tell me what he could mean?
+Would you accept this pull request? Please be honest.
+Can you go over the migration I wrote and look for mistakes before we run it?
+I tested it by hand and it seems fine, but please look at the edge cases again.
 
 [security-check]
 words: security review, security check, security audit, security, secure, vulnerability, vulnerable
@@ -2395,6 +2473,12 @@ I committed a password by accident. What do I have to do now?
 Does our login protect against people who try thousands of passwords?
 Can you go through the permissions and see if a normal user can reach admin functions?
 Are the cookies set up in a safe way? I've read something about http only.
+Everybody with the link can open the invoice of any customer, how bad is that?
+Is it a problem that the admin page has no password when I open it at home?
+Can visitors run their own code if they upload an svg file?
+We send the password by email after the registration, is that okay?
+How do I make sure that nobody can read the messages of other users through the api?
+The key for the map service is visible in the page, can somebody misuse it?
 
 [commit-and-release]
 words: commit, commit message, commit this, pull request, pr description, changelog, release notes
@@ -2485,6 +2569,9 @@ make the first commit
 init a git repo and commit everything
 add an entry to the changelog
 put the fix into the changelog too
+Please describe the changes of this branch in three sentences for my team lead.
+I want to publish the package on npm, can you prepare the version and the notes?
+Can you turn my ten small commits into one with a proper message?
 
 [write-docs]
 words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to
@@ -2569,6 +2656,10 @@ The help text of the command is empty, please fill it in.
 Write a how-to for adding a new language to the app.
 can you put the installation steps for windows into the readme too
 iska readme bana do
+The new colleague starts on Monday, can you write down how to set up the project?
+People keep asking how the import file has to look, please describe the format.
+I need a page that explains the error codes of our api to customers.
+Can you explain in a comment why this strange workaround is needed?
 
 [ship-it]
 words: dockerfile, docker, docker compose, kubernetes, deploy, deployment, ci pipeline, github actions to
@@ -3016,6 +3107,11 @@ pehle jaisa kar do
 jo kiya wo wapas lo
 roll back to the last good commit, the build is broken
 rollback now, production is failing
+I'd rather keep the old colors, please take the last design change back.
+You removed a function that I still need, put it back please.
+Can you restore the config the way it was this morning?
+Please throw away the changes in the checkout, but keep the ones in the cart.
+That was the wrong branch, how do I take my last commit off it again?
 
 [many-tasks]
 words: my todos, following tasks, all of these, these tasks, this list, my list, several things
