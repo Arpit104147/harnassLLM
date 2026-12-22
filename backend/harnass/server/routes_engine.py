@@ -1,0 +1,260 @@
+"""Routes for the built-in engine: models on disk, their settings, loading and downloading."""
+
+from __future__ import annotations
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel, Field
+
+from harnass.runtime.engines import EngineError
+from harnass.runtime.library import LibraryModel, chat_template_of
+from harnass.runtime.load_settings import (
+    ArgumentOverride,
+    LoadSettings,
+    ModelSettings,
+    SettingsProblem,
+    parse_arguments,
+)
+from harnass.runtime.manager import (
+    EngineDownloadStatus,
+    EngineManager,
+    EngineStatus,
+    MemoryEstimate,
+)
+from harnass.runtime.system import process_memory, read_memory
+from harnass.runtime.tuning import TuningStatus
+
+
+class EngineInfo(BaseModel):
+    """One copy of llama.cpp on this computer."""
+
+    path: str
+    name: str
+    source: str
+    version: str
+    gpu: bool
+    problem: str
+
+
+class SystemUse(BaseModel):
+    """Memory in bytes and processor use in percent."""
+
+    memory_total: int
+    memory_used: int
+    cpu_percent: float
+    engine_memory: int = 0
+    engine_cpu_percent: float = 0
+
+
+class EngineOverview(BaseModel):
+    """What the engine is doing and how busy the computer is."""
+
+    status: EngineStatus
+    system: SystemUse
+    download: EngineDownloadStatus
+    tuning: TuningStatus
+
+
+class EnginesResponse(BaseModel):
+    """All engines, and the one used unless a model has its own."""
+
+    engines: list[EngineInfo]
+    active: str
+
+
+class LibraryItem(LibraryModel):
+    """A model on disk, with whether its load settings were changed."""
+
+    changed: bool = False
+
+
+class LibraryResponse(BaseModel):
+    """All models in the chosen folders."""
+
+    folders: list[str]
+    models: list[LibraryItem]
+
+
+class PlannedArgument(BaseModel):
+    """An argument the engine will be started with."""
+
+    flag: str
+    value: str
+    by_hand: bool
+
+
+class ModelSettingsResponse(BaseModel):
+    """The settings of a model and what they mean for the engine."""
+
+    settings: ModelSettings
+    standard: ModelSettings
+    arguments: list[PlannedArgument] = Field(default_factory=list)
+    # Flags this engine version does not know
+    unknown: list[str] = Field(default_factory=list)
+    context_length: int | None = None
+    problem: str = ""
+
+
+class LoadRequest(BaseModel):
+    """Which model to load."""
+
+    model_id: str
+
+
+class PasteRequest(BaseModel):
+    """Arguments copied from a command line."""
+
+    model_id: str
+    text: str = Field(max_length=20_000)
+
+
+class TemplateResponse(BaseModel):
+    """The chat template a model file comes with."""
+
+    template: str
+
+
+def build_engine_router(manager: EngineManager) -> APIRouter:
+    """Create the routes for one engine manager."""
+    router = APIRouter()
+
+    def _find(model_id: str) -> LibraryModel:
+        model = manager.library.find(model_id)
+        if model is None:
+            raise HTTPException(status_code=404, detail="This model is not in your model folders.")
+        return model
+
+    def _describe(model: LibraryModel, settings: ModelSettings) -> ModelSettingsResponse:
+        response = ModelSettingsResponse(settings=settings, standard=ModelSettings())
+        try:
+            plan = manager.plan(model, settings.load)
+        except EngineError as exc:
+            response.problem = str(exc)
+            return response
+        response.arguments = [
+            PlannedArgument(flag=a.flag, value=a.value, by_hand=a.by_hand) for a in plan.arguments
+        ]
+        response.unknown = plan.unknown
+        response.context_length = plan.context_length
+        return response
+
+    @router.get("/engine", response_model=EngineOverview)
+    async def engine_overview() -> EngineOverview:
+        """Return the state of the engine. Cheap enough to ask every second."""
+        memory = read_memory()
+        use = SystemUse(
+            memory_total=memory.total,
+            memory_used=memory.total - memory.available,
+            cpu_percent=manager.cpu.percent(),
+        )
+        if manager.process and (pid := manager.process.pid):
+            use.engine_memory = process_memory(pid)
+            use.engine_cpu_percent = manager.cpu.percent(pid)
+        return EngineOverview(
+            status=manager.status(), system=use, download=manager.download, tuning=manager.tuning
+        )
+
+    @router.post("/engine/load", response_model=EngineStatus)
+    async def load(body: LoadRequest) -> EngineStatus:
+        """Start loading a model with its saved settings. Progress is in the engine's state."""
+        try:
+            await manager.load(body.model_id)
+        except EngineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return manager.status()
+
+    @router.post("/engine/unload", response_model=EngineStatus)
+    async def unload() -> EngineStatus:
+        """Free the memory of the loaded model."""
+        await manager.unload()
+        return manager.status()
+
+    @router.post("/engine/tune", response_model=TuningStatus)
+    async def tune(body: LoadRequest) -> TuningStatus:
+        """Look for the fastest settings. Progress is in the engine's state."""
+        try:
+            await manager.start_tuning(body.model_id)
+        except EngineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return manager.tuning
+
+    @router.delete("/engine/tune", response_model=TuningStatus)
+    async def stop_tuning() -> TuningStatus:
+        """Stop looking for the fastest settings."""
+        await manager.stop_tuning()
+        return manager.tuning
+
+    @router.get("/engine/engines", response_model=EnginesResponse)
+    async def engines() -> EnginesResponse:
+        """List the copies of llama.cpp on this computer."""
+        await manager.scanned()
+        try:
+            active = manager.engine_for(LoadSettings()).path
+        except EngineError:
+            active = ""
+        shown = [EngineInfo(**e.model_dump(include=EngineInfo.model_fields.keys())) for e in manager.registry.engines]
+        return EnginesResponse(engines=shown, active=active)
+
+    @router.post("/engine/download", response_model=EngineDownloadStatus)
+    async def download(gpu: bool = Query(default=True)) -> EngineDownloadStatus:
+        """Download the newest official build. Progress is in the engine's state."""
+        manager.start_download(gpu=gpu)
+        return manager.download
+
+    @router.get("/library", response_model=LibraryResponse)
+    async def library(refresh: bool = Query(default=False)) -> LibraryResponse:
+        """List the models on disk."""
+        await (manager.rescan() if refresh else manager.scanned())
+        changed = manager.settings.changed_models()
+        return LibraryResponse(
+            folders=[str(f) for f in manager.folders()],
+            models=[
+                LibraryItem(**m.model_dump(), changed=m.key in changed) for m in manager.library.models
+            ],
+        )
+
+    @router.get("/library/settings", response_model=ModelSettingsResponse)
+    async def read_settings(model_id: str = Query(...)) -> ModelSettingsResponse:
+        """Return how a model is loaded and how it answers."""
+        await manager.scanned()
+        model = _find(model_id)
+        return _describe(model, manager.settings.get(model.key))
+
+    @router.put("/library/settings", response_model=ModelSettingsResponse)
+    async def save_settings(body: ModelSettings, model_id: str = Query(...)) -> ModelSettingsResponse:
+        """Remember how a model is loaded and how it answers."""
+        await manager.scanned()
+        model = _find(model_id)
+        manager.settings.save(model.key, body)
+        return _describe(model, body)
+
+    @router.post("/library/preview", response_model=ModelSettingsResponse)
+    async def preview_settings(body: ModelSettings, model_id: str = Query(...)) -> ModelSettingsResponse:
+        """Show what settings would do, without saving them."""
+        await manager.scanned()
+        return _describe(_find(model_id), body)
+
+    @router.post("/library/estimate", response_model=MemoryEstimate)
+    async def estimate(body: LoadSettings, model_id: str = Query(...)) -> MemoryEstimate:
+        """Ask the engine how much memory a model needs with these settings."""
+        try:
+            return await manager.estimate(model_id, body)
+        except EngineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @router.get("/library/template", response_model=TemplateResponse)
+    async def template(model_id: str = Query(...)) -> TemplateResponse:
+        """Return the chat template that is stored in the model file."""
+        await manager.scanned()
+        return TemplateResponse(template=chat_template_of(_find(model_id)))
+
+    @router.post("/engine/arguments", response_model=list[ArgumentOverride])
+    async def paste_arguments(body: PasteRequest) -> list[ArgumentOverride]:
+        """Read arguments copied from a command line."""
+        await manager.scanned()
+        settings = manager.settings.get(_find(body.model_id).key)
+        try:
+            return parse_arguments(body.text, manager.engine_for(settings.load))
+        except (SettingsProblem, EngineError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    return router

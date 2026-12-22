@@ -9,7 +9,11 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import loop as loop_module
-from harnass.providers._streaming import build_anthropic_payload, stream_openai_chat
+from harnass.providers._streaming import (
+    build_anthropic_payload,
+    build_openai_payload,
+    stream_openai_chat,
+)
 from harnass.providers.base import (
     BaseProviderAdapter,
     PromptProgress,
@@ -93,6 +97,16 @@ async def test_standing_instructions_reach_chats_only(tmp_path: Path) -> None:
         assert "Hindi" not in json.dumps(app.engine.requests[1].messages)
         await app.http.patch("/settings", json={"chat_instructions": ""})
         assert (await app.http.get("/settings")).json()["chat_instructions"] == ""
+
+
+async def test_chats_leave_the_answer_settings_to_the_model(tmp_path: Path) -> None:
+    async with _App(tmp_path) as app:
+        await app.say("hi")
+        payload = build_openai_payload(app.engine.requests[-1])
+        assert "temperature" not in payload and "top_p" not in payload
+        await app.http.patch(app.url, json={"chat_only": False})
+        await app.say("fix it")
+        assert build_openai_payload(app.engine.requests[-1])["temperature"] == 0.2
 
 
 async def test_attached_files_are_sent_with_every_request(tmp_path: Path) -> None:

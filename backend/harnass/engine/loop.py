@@ -33,6 +33,7 @@ from harnass.engine.prompt import (
 from harnass.engine.skills import IntentSkillRouter, SkillRegistry
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
+    AnswerTiming,
     Attachment,
     ChatMessage,
     SessionInfo,
@@ -42,7 +43,12 @@ from harnass.models import (
     ToolCall,
     ToolExecutionResult,
 )
-from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.providers.base import (
+    BaseProviderAdapter,
+    EngineTiming,
+    ProviderError,
+    ProviderRequest,
+)
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
@@ -633,7 +639,10 @@ class AgentLoop:
                 use_anthropic_endpoint=self.config.prefer_anthropic_endpoint,
                 cache_prompt=self.config.cache_prompt,
                 extra_body=extra_body,
+                chat_id=session.id,
             )
+            if session.chat_only:
+                request.temperature = request.top_p = None
 
             segmenter = StreamSegmenter(dialect=dialect)
             raw_content_parts: list[str] = []
@@ -642,6 +651,8 @@ class AgentLoop:
             usage_prompt: int | None = None
             usage_completion: int | None = None
             usage_thinking: int | None = None
+            usage_cached: int | None = None
+            engine_timing: EngineTiming | None = None
 
             finish_reason: str | None = None
 
@@ -655,6 +666,32 @@ class AgentLoop:
                 if kv_status == "Warm"
                 else assembled.estimated_tokens
             )
+
+            def _measure() -> AnswerTiming:
+                """Sum up how long this reply took, from the engine's numbers if it sent any."""
+                now = time.perf_counter()
+                first_ms = (t_first_token - t_start) * 1000 if t_first_token else None
+                timing = AnswerTiming(first_token_ms=first_ms)
+                if engine_timing is not None:
+                    timing.read_tokens = engine_timing.read_tokens
+                    timing.read_ms = engine_timing.read_ms
+                    timing.written_tokens = engine_timing.written_tokens
+                    timing.write_ms = engine_timing.write_ms
+                    timing.guessed_tokens = engine_timing.guessed_tokens
+                    timing.estimated = False
+                    return timing
+                if usage_prompt and usage_cached is not None:
+                    timing.read_tokens = usage_prompt - usage_cached
+                else:  # correct the app's own count by how far off it was for the whole prompt
+                    whole = usage_prompt or assembled.estimated_tokens
+                    timing.read_tokens = round(
+                        unread_tokens * whole / max(1, assembled.estimated_tokens)
+                    )
+                timing.read_ms = first_ms
+                timing.written_tokens = usage_completion or approx_out_chars // 4
+                timing.write_ms = (now - t_first_token) * 1000 if t_first_token else None
+                return timing
+
             read_speed = _READ_SPEED.get(session.active_model_id)
             prefill_label = (
                 f"Processing prompt (~{assembled.estimated_tokens:,} tok · KV {kv_status}) · waiting for model"
@@ -687,7 +724,16 @@ class AgentLoop:
                             usage_completion = chunk.completion_tokens
                         if chunk.thinking_tokens is not None:
                             usage_thinking = chunk.thinking_tokens
+                        if chunk.cached_tokens is not None:
+                            usage_cached = chunk.cached_tokens
+                        engine_timing = chunk.timing or engine_timing
                         finish_reason = chunk.finish_reason or finish_reason
+                        if loading := chunk.load_progress:
+                            yield StreamEvent(
+                                type="model_loading",
+                                data={"model": loading.model, "fraction": loading.fraction},
+                            )
+                            t_start = time.perf_counter()  # loading is not part of the answer
                         if progress := chunk.prompt_progress:
                             yield StreamEvent(
                                 type="prompt_progress",
@@ -787,6 +833,7 @@ class AgentLoop:
                     thinking=partial_parsed.thinking,
                     thinking_tokens=abort_think_toks,
                     model_id=session.active_model_id,
+                    timing=_measure() if approx_out_chars else None,
                 )
                 await self._persist_message(
                     paths.transcript_path, session.id, abort_msg, turn_idx
@@ -794,19 +841,11 @@ class AgentLoop:
                 yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                 return
 
-            t_end = time.perf_counter()
-            ttft_ms = ((t_first_token - t_start) * 1000.0) if t_first_token else None
+            timing = _measure()
             prompt_toks = usage_prompt or assembled.estimated_tokens
-            comp_toks = usage_completion or max(1, approx_out_chars // 4)
-            prefill_tok_s = (
-                round(prompt_toks / (ttft_ms / 1000.0), 1)
-                if ttft_ms and ttft_ms > 5
-                else None
-            )
-            if ttft_ms and ttft_ms > 200 and unread_tokens >= 100:
-                _READ_SPEED[session.active_model_id] = unread_tokens / (ttft_ms / 1000.0)
-            decode_dur = (t_end - t_first_token) if t_first_token else 0.0
-            gen_tok_s = round(comp_toks / decode_dur, 2) if decode_dur > 0.05 else None
+            if (timing.read_ms or 0) > 200 and unread_tokens >= 100:
+                # In the app's own token count, because the next wait is estimated in it
+                _READ_SPEED[session.active_model_id] = unread_tokens / timing.read_ms * 1000
 
             parsed = parse_model_output(
                 raw_content="".join(raw_content_parts),
@@ -824,7 +863,8 @@ class AgentLoop:
                 provider_label = {
                     ProviderType.LM_STUDIO: "LM Studio",
                     ProviderType.UNSLOTH_STUDIO: "Unsloth Studio",
-                    ProviderType.OPENAI_COMPAT: "OpenAI-compatible engine",
+                    ProviderType.OPENAI_COMPAT: "server",
+                    ProviderType.LLAMA_CPP: "built-in engine",
                 }.get(session.provider, str(session.provider))
                 yield await self._record_stream_error(
                     session=session,
@@ -856,6 +896,7 @@ class AgentLoop:
                 tool_calls=parsed.tool_calls,
                 model_id=session.active_model_id,
                 name="cut_off" if cut_off and not parsed.tool_calls else None,
+                timing=timing,
             )
             await self._persist_message(paths.transcript_path, session.id, assistant_msg, turn_idx)
 
@@ -896,11 +937,9 @@ class AgentLoop:
                 provider=session.provider,
                 active_model_id=session.active_model_id,
                 dialect=dialect,
-                ttft_ms=round(ttft_ms, 1) if ttft_ms is not None else None,
-                prefill_tok_s=prefill_tok_s,
-                gen_tok_s=gen_tok_s,
+                timing=timing,
                 prompt_tokens=prompt_toks,
-                completion_tokens=comp_toks,
+                completion_tokens=timing.written_tokens,
                 thinking_tokens=think_toks,
                 hot_tokens_estimate=assembled.estimated_tokens,
                 soft_token_cap=self.config.soft_token_cap,

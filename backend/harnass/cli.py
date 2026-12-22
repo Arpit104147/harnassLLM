@@ -27,6 +27,7 @@ from harnass.engine.archive import ChunkArchiver
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
+from harnass.models import AnswerTiming
 from harnass.permissions.broker import (
     ApprovalScope,
     PermissionDecision,
@@ -62,14 +63,14 @@ def _build_parser() -> argparse.ArgumentParser:
     p_models.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
-        default=ProviderType.LM_STUDIO.value,
+        help="Where the model runs. Default: your choice in Settings",
     )
 
     p_pre = sub.add_parser("preflight", help="Run iGPU preflight check for a model")
     p_pre.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
-        default=ProviderType.LM_STUDIO.value,
+        help="Where the model runs. Default: your choice in Settings",
     )
     p_pre.add_argument("--model", required=True, help="Model ID to check")
 
@@ -77,7 +78,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_chat.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
-        default=ProviderType.LM_STUDIO.value,
+        help="Where the model runs. Default: your choice in Settings",
     )
     p_chat.add_argument("--model", default="", help="Model ID (auto-picks loaded if empty)")
     p_chat.add_argument("--workspace", default=".", help="Workspace path")
@@ -132,7 +133,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_eval.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
-        default=ProviderType.LM_STUDIO.value,
+        help="Where the model runs. Default: your choice in Settings",
     )
     p_eval.add_argument("--model", default="google/gemma-4-26b-a4b-qat")
     p_eval.add_argument(
@@ -196,7 +197,7 @@ async def _cmd_preflight(
 
 
 async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
-    provider = ProviderType(args.provider)
+    provider = ProviderType(args.provider or cfg.default_provider)
     adapter = create_provider_adapter(provider, cfg)
     layout = WorkspaceLayout(cfg.resolve_workspace(), cfg.global_config_dir)
     layout.ensure_initialized()
@@ -363,12 +364,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                             f"({ev.data.get('before_tokens')} -> {ev.data.get('after_tokens')} tok)"
                         )
                     elif ev.type == "telemetry":
-                        d = ev.data
-                        print(
-                            f"\n[telemetry] Hot~{d.get('hot_tokens_estimate')}/{d.get('soft_token_cap')} | "
-                            f"KV={d.get('kv_cache_status')} | TTFT={d.get('ttft_ms')}ms | "
-                            f"Prefill={d.get('prefill_tok_s')} tok/s | Gen={d.get('gen_tok_s')} tok/s"
-                        )
+                        print(f"\n[{AnswerTiming.model_validate(ev.data['timing']).summary()}]")
                     elif ev.type == "content_recalled":
                         print("\n[the text above was the model thinking]\n")
                     elif ev.type == "done" and ev.data.get("cut_off"):
@@ -631,7 +627,7 @@ async def _cmd_eval(args: argparse.Namespace, cfg: HarnessConfig) -> int:
 
     categories = [EvalCategory(c) for c in args.category] if args.category else None
     mode = EvalMode(args.mode)
-    provider = ProviderType(args.provider)
+    provider = ProviderType(args.provider or cfg.default_provider)
 
     suite_rep = await run_eval_suite(
         mode=mode,
@@ -711,10 +707,12 @@ def _run_command(
         )
         return
     if args.command == "models":
-        raise SystemExit(asyncio.run(_cmd_models(ProviderType(args.provider), cfg)))
+        raise SystemExit(asyncio.run(_cmd_models(ProviderType(args.provider or cfg.default_provider), cfg)))
     if args.command == "preflight":
         raise SystemExit(
-            asyncio.run(_cmd_preflight(ProviderType(args.provider), args.model, cfg))
+            asyncio.run(
+                _cmd_preflight(ProviderType(args.provider or cfg.default_provider), args.model, cfg)
+            )
         )
     if args.command == "chat":
         raise SystemExit(asyncio.run(_cmd_chat(args, cfg)))

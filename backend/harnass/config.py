@@ -16,6 +16,7 @@ class ProviderType(StrEnum):
     LM_STUDIO = "lmstudio"
     UNSLOTH_STUDIO = "unsloth"
     OPENAI_COMPAT = "openai_compat"
+    LLAMA_CPP = "llamacpp"  # the built-in engine
 
 
 class TerminalMode(StrEnum):
@@ -48,6 +49,11 @@ USER_SETTINGS = (
     "lmstudio_api_key",
     "unsloth_url",
     "unsloth_api_key",
+    "custom_url",
+    "custom_api_key",
+    "model_folders",
+    "default_engine",
+    "custom_engines",
     "prefer_anthropic_endpoint",
     "soft_token_cap",
     "rollover_floor_tokens",
@@ -89,7 +95,14 @@ class HarnessConfig(BaseModel):
     lmstudio_api_key: str = "lmstudio"
     unsloth_url: str = "http://127.0.0.1:8888"
     unsloth_api_key: str = ""
+    custom_url: str = "http://127.0.0.1:8080"  # any other server that speaks OpenAI's language
+    custom_api_key: str = ""
     prefer_anthropic_endpoint: bool = False
+
+    # Built-in engine
+    model_folders: list[str] | None = None  # None means the folders of other apps on this computer
+    default_engine: str = ""  # path of a llama-server; empty picks the best one
+    custom_engines: list[str] = Field(default_factory=list)
     request_timeout_s: float = 300.0
     # Unlimited per-chunk streaming read wait (`None`) so CPU/iGPU prefill on long prompts never aborts at 300s
     stream_read_timeout_s: float | None = None

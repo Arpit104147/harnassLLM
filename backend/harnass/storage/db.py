@@ -11,6 +11,7 @@ import aiosqlite
 
 from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
 from harnass.models import (
+    AnswerTiming,
     ArchiveChunkRecord,
     Attachment,
     ChatMessage,
@@ -63,6 +64,7 @@ CREATE TABLE IF NOT EXISTS messages (
     model_id TEXT,
     skill_note TEXT NOT NULL DEFAULT '',
     attachments_json TEXT NOT NULL DEFAULT '[]',
+    timing_json TEXT,
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -170,6 +172,8 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE messages ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'"
             )
+        if "timing_json" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN timing_json TEXT")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -464,8 +468,8 @@ class SessionStore:
             INSERT INTO messages (
                 session_id, turn_index, role, content, thinking, thinking_tokens,
                 tool_calls_json, tool_call_id, tool_name, model_id,
-                skill_note, attachments_json, is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                skill_note, attachments_json, timing_json, is_archived, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 session_id,
@@ -480,6 +484,7 @@ class SessionStore:
                 message.model_id,
                 message.skill_note,
                 json.dumps([a.model_dump() for a in message.attachments], ensure_ascii=False),
+                message.timing.model_dump_json() if message.timing else None,
                 message.created_at,
             ),
         )
@@ -508,6 +513,9 @@ class SessionStore:
             model_id=row["model_id"],
             skill_note=row["skill_note"] if "skill_note" in row.keys() and row["skill_note"] else "",
             attachments=[Attachment.model_validate(a) for a in json.loads(row["attachments_json"])],
+            timing=(
+                AnswerTiming.model_validate_json(row["timing_json"]) if row["timing_json"] else None
+            ),
             created_at=row["created_at"],
         )
         return StoredMessage(

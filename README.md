@@ -6,7 +6,9 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 
 ## Supported Local Models & Inference Backends
 
-- **Backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://127.0.0.1:8888` OpenAI & Anthropic endpoints), and generic OpenAI-compatible local servers.
+- **Built-in engine:** the app runs official **llama.cpp** itself, so no other program is needed. The Models screen finds GGUF files in any folder (LM Studio's folder is found by itself), shows what each model can do and how much memory it needs, and has every load setting plus the raw arguments. Models load with a progress bar, free their memory when idle, and always stop with the app. It uses the llama.cpp of LM Studio or Unsloth Studio if it is there, your own `llama-server`, or downloads the official build and checks it.
+- **App Engram:** the engine keeps a table on disk of which words followed which, shared by all chats, and guesses ahead from it. The app switches guessing on only where text repeats, because wrong guesses cost time.
+- **Other backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://127.0.0.1:8888` OpenAI & Anthropic endpoints), and any other OpenAI-compatible server with its own address and key.
 - **Native Dialects (`ModelDialectRegistry`):**
   - `google/gemma-4-26b-a4b-qat` (`gemma4`) — asymmetric `<|channel>thought...<channel|>` + `<|tool_call>call:fn{...}` / `<|"|>` / Python kwargs repair
   - `unsloth/inkling-2-mini` / `thinkingmachines/inkling-2-mini` (`inkling_loop`) — reasoning field + OpenAI JSON tool calls
@@ -145,7 +147,8 @@ npm --prefix frontend run test:e2e
 │   ├── scrubber.py         # Secret redaction shared by prompts, logs, and tools
 │   ├── engine/             # PromptAssembler, AgentLoop, StreamSegmenter, ChunkArchiver, Skills, Worklog
 │   ├── permissions/        # PermissionManager SQLite store + 3-mode terminal policy validator
-│   ├── providers/          # LM Studio & Unsloth Studio OpenAI/Anthropic SSE adapters
+│   ├── providers/          # Adapters for the built-in engine, LM Studio, Unsloth Studio and other servers
+│   ├── runtime/            # Built-in engine: model library, load settings, llama.cpp process, speed search
 │   ├── server/             # Authenticated FastAPI daemon + typed REST/SSE UI endpoints
 │   ├── storage/            # WorkspaceLayout, SQLite SessionStore + FTS5, JSONL TranscriptLogger
 │   └── tools/              # Hashline FS tools, SnapshotManager, GraphManager, PTY runner, WebTools

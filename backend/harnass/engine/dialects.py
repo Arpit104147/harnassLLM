@@ -125,12 +125,12 @@ class ModelDialectRegistry:
         profile = cls.get_profile(
             info.dialect if info.dialect != ModelDialect.GENERIC_OPENAI else info.model_id
         )
-        from_api = info.capability_source == "api" and len(info.reasoning_levels) > 0
+        from_api = info.capability_source == "api"
         if from_api:
             _reported[info.model_id] = {
                 "reasoning_levels": list(info.reasoning_levels),
-                "default_reasoning_level": info.default_reasoning_level
-                or profile.default_reasoning_level,
+                "default_reasoning_level": info.default_reasoning_level,
+                "level_variables": info.level_variables,
             }
         return info.model_copy(
             update={
@@ -150,11 +150,13 @@ class ModelDialectRegistry:
                     else list(profile.reasoning_levels)
                 ),
                 "default_reasoning_level": (
-                    info.default_reasoning_level
-                    if from_api and info.default_reasoning_level
-                    else profile.default_reasoning_level
+                    info.default_reasoning_level if from_api else profile.default_reasoning_level
                 ),
-                "supports_preserve_thinking": profile.supports_preserve_thinking,
+                "supports_preserve_thinking": (
+                    info.supports_preserve_thinking
+                    if from_api
+                    else profile.supports_preserve_thinking
+                ),
             }
         )
 
@@ -165,9 +167,14 @@ class ModelDialectRegistry:
         reasoning_mode: ReasoningMode,
         reasoning_level: str | None = None,
     ) -> str:
-        """Normalize `reasoning_level` cleanly onto the active model's chat-template levels."""
+        """Return the level to use: the wanted one, or the closest this model has.
+
+        Empty when the model has no levels at all.
+        """
         profile = cls.get_profile(model_id)
         levels = profile.reasoning_levels
+        if not levels:
+            return ""
         raw = (reasoning_level or "").strip().lower()
         if not raw:
             if reasoning_mode == ReasoningMode.FAST:
@@ -209,14 +216,20 @@ class ModelDialectRegistry:
     ) -> dict[str, Any]:
         """Build the request fields that tell the chat template how much to think."""
         effective = cls.resolve_reasoning_level(model_id, reasoning_mode, reasoning_level)
-        kwargs: dict[str, Any] = {"enable_thinking": effective != "off"}
-        body: dict[str, Any] = {"chat_template_kwargs": kwargs}
-        effort = "" if effective in ("on", "off") else effective
-        if effective == "off" and cls.detect(model_id) == ModelDialect.INKLING_LOOP:
-            effort = "none"
-        if effort:
-            body["reasoning_effort"] = effort
-            kwargs["reasoning_effort"] = effort
+        exact = cls.get_profile(model_id).level_variables.get(effective)
+        if exact is not None:
+            variables = dict(exact)
+        elif effective:
+            variables = {"enable_thinking": effective != "off"}
+            if effective not in ("on", "off"):
+                variables["reasoning_effort"] = effective
+            elif effective == "off" and cls.detect(model_id) == ModelDialect.INKLING_LOOP:
+                variables["reasoning_effort"] = "none"
+        else:
+            variables = {}
         if preserve_thinking:
-            kwargs["preserve_thinking"] = True
+            variables["preserve_thinking"] = True
+        body: dict[str, Any] = {"chat_template_kwargs": variables} if variables else {}
+        if effort := variables.get("reasoning_effort"):
+            body["reasoning_effort"] = effort
         return body

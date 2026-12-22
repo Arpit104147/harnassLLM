@@ -12,6 +12,25 @@ from harnass.config import ReasoningMode
 from harnass.models import LoadedModelInfo, ModelDialect
 
 
+@dataclass(frozen=True)
+class LoadProgress:
+    """A model is being loaded before it can answer. The fraction is unknown at first."""
+
+    model: str
+    fraction: float | None = None
+
+
+@dataclass(frozen=True)
+class EngineTiming:
+    """Reading and writing as measured by the engine itself."""
+
+    read_tokens: int
+    read_ms: float
+    written_tokens: int
+    write_ms: float
+    guessed_tokens: int = 0  # written in one go because the engine guessed them right
+
+
 @dataclass
 class ProviderStreamChunk:
     """Normalized incremental chunk emitted by any provider stream."""
@@ -23,7 +42,10 @@ class ProviderStreamChunk:
     completion_tokens: int | None = None
     thinking_tokens: int | None = None
     finish_reason: str | None = None
+    load_progress: LoadProgress | None = None
     prompt_progress: PromptProgress | None = None
+    cached_tokens: int | None = None  # part of the prompt the engine did not have to read again
+    timing: EngineTiming | None = None
 
 
 @dataclass(frozen=True)
@@ -42,13 +64,15 @@ class ProviderRequest:
     messages: list[dict[str, Any]]
     tools: list[dict[str, Any]] = field(default_factory=list)
     max_tokens: int = 3072
-    temperature: float = 0.2
-    top_p: float = 0.95
+    # None leaves it to the model, whose maker often put the best values into the file
+    temperature: float | None = 0.2
+    top_p: float | None = 0.95
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
     use_anthropic_endpoint: bool = False
     cache_prompt: bool = True
     extra_body: dict[str, Any] = field(default_factory=dict)
+    chat_id: str = ""
 
 
 class ProviderError(RuntimeError):

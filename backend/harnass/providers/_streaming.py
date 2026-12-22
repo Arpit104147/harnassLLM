@@ -10,6 +10,7 @@ from typing import Any
 import httpx
 
 from harnass.providers.base import (
+    EngineTiming,
     PromptProgress,
     ProviderError,
     ProviderRequest,
@@ -113,11 +114,13 @@ def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
         "model": request.model_id,
         "messages": request.messages,
         "max_tokens": request.max_tokens,
-        "temperature": request.temperature,
-        "top_p": request.top_p,
         "stream": True,
         "stream_options": {"include_usage": True},
     }
+    if request.temperature is not None:
+        payload["temperature"] = request.temperature
+    if request.top_p is not None:
+        payload["top_p"] = request.top_p
     if request.tools:
         payload["tools"] = request.tools
         payload["tool_choice"] = "auto"
@@ -153,6 +156,21 @@ def _parse_prompt_progress(data: dict[str, Any]) -> PromptProgress | None:
     fresh = done - cached
     seconds = raw.get("time_ms", 0) / 1000 * (total - done) / fresh if fresh > 0 else None
     return PromptProgress(fraction=min(1.0, done / total), seconds_left=seconds)
+
+
+def _parse_timing(data: dict[str, Any]) -> EngineTiming | None:
+    """Read llama.cpp's `timings`, sent with the last piece of an answer."""
+    raw = data.get("timings")
+    if not isinstance(raw, dict):
+        return None
+    numbers = [raw.get(key) for key in ("prompt_n", "prompt_ms", "predicted_n", "predicted_ms")]
+    if not all(isinstance(n, (int, float)) for n in numbers):
+        return None
+    read_tokens, read_ms, written_tokens, write_ms = numbers
+    guessed = raw.get("draft_n_accepted")
+    return EngineTiming(
+        int(read_tokens), read_ms, int(written_tokens), write_ms, guessed if isinstance(guessed, int) else 0
+    )
 
 
 def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
@@ -237,9 +255,10 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
         "model": request.model_id,
         "messages": anthropic_messages,
         "max_tokens": request.max_tokens,
-        "temperature": request.temperature,
         "stream": True,
     }
+    if request.temperature is not None:
+        payload["temperature"] = request.temperature
     if system_parts:
         payload["system"] = "\n\n".join(system_parts)
     if request.tools:
@@ -305,7 +324,10 @@ async def stream_openai_chat(
                     raise ProviderError(diagnose_provider_error(sse_err))
                 if progress := _parse_prompt_progress(data):
                     yield ProviderStreamChunk(prompt_progress=progress)
+                if timing := _parse_timing(data):
+                    yield ProviderStreamChunk(timing=timing)
                 usage = data.get("usage") or {}
+                cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
                 p_tok = usage.get("prompt_tokens")
                 c_tok = usage.get("completion_tokens")
                 comp_details = usage.get("completion_tokens_details") or {}
@@ -317,6 +339,7 @@ async def stream_openai_chat(
                     if p_tok is not None or c_tok is not None or r_tok is not None:
                         yield ProviderStreamChunk(
                             prompt_tokens=p_tok,
+                            cached_tokens=cached,
                             completion_tokens=c_tok,
                             thinking_tokens=r_tok,
                         )
@@ -335,6 +358,7 @@ async def stream_openai_chat(
                     thinking_delta=thinking,
                     tool_call_deltas=tool_deltas,
                     prompt_tokens=p_tok,
+                    cached_tokens=cached,
                     completion_tokens=c_tok,
                     thinking_tokens=r_tok,
                     finish_reason=choice.get("finish_reason"),
@@ -371,12 +395,15 @@ async def stream_anthropic_messages(
                     msg = data.get("message") or {}
                     usage = msg.get("usage") or {}
                     if "input_tokens" in usage:
+                        cached = int(usage.get("cache_read_input_tokens") or 0)
                         total_in = (
                             int(usage["input_tokens"])
-                            + int(usage.get("cache_read_input_tokens") or 0)
+                            + cached
                             + int(usage.get("cache_creation_input_tokens") or 0)
                         )
-                        yield ProviderStreamChunk(prompt_tokens=total_in)
+                        yield ProviderStreamChunk(
+                            prompt_tokens=total_in, cached_tokens=cached or None
+                        )
                 elif etype == "content_block_start":
                     idx = int(data.get("index", 0))
                     block = data.get("content_block") or {}

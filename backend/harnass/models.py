@@ -49,6 +49,7 @@ class ModelProfile(BaseModel):
     reasoning_ui_mode: Literal["slider", "toggle"] = "toggle"
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
     default_reasoning_level: str = "off"
+    level_variables: dict[str, dict[str, Any]] = Field(default_factory=dict)
     supports_preserve_thinking: bool = True
 
 
@@ -67,8 +68,11 @@ class LoadedModelInfo(BaseModel):
     reasoning_ui_mode: Literal["slider", "toggle"] = "toggle"
     reasoning_levels: list[str] = Field(default_factory=lambda: ["off", "on"])
     default_reasoning_level: str = "off"
+    # What to tell the chat template for each level, where that is known exactly
+    level_variables: dict[str, dict[str, Any]] = Field(default_factory=dict, exclude=True)
     supports_preserve_thinking: bool = True
     supports_vision: bool | None = None  # None when the engine does not say
+    display_name: str | None = None
 
 
 class PreflightReport(BaseModel):
@@ -116,6 +120,43 @@ class Attachment(BaseModel):
     path: str
 
 
+class AnswerTiming(BaseModel):
+    """How much a model read and wrote for one reply, and how long it took."""
+
+    read_tokens: int = 0  # without what the engine still remembered
+    read_ms: float | None = None
+    first_token_ms: float | None = None
+    written_tokens: int = 0
+    write_ms: float | None = None
+    guessed_tokens: int = 0  # written faster because the engine guessed them right
+    # The engine did not report reading, so it was worked out from the time to the first token
+    estimated: bool = True
+
+    @property
+    def read_speed(self) -> float | None:
+        """Tokens read per second."""
+        return self.read_tokens / self.read_ms * 1000 if self.read_tokens and self.read_ms else None
+
+    @property
+    def write_speed(self) -> float | None:
+        """Tokens written per second."""
+        return self.written_tokens / self.write_ms * 1000 if self.write_ms else None
+
+    def summary(self) -> str:
+        """Return one line such as `6.2 tok/s, 184 tokens, 4.1 s to first token`."""
+        parts = [f"{self.written_tokens:,} tokens"]
+        if self.write_speed:
+            parts.insert(0, f"{self.write_speed:.1f} tok/s")
+        if self.first_token_ms is not None:
+            parts.append(f"{self.first_token_ms / 1000:.1f} s to first token")
+        if self.read_speed:
+            about = "~" if self.estimated else ""
+            parts.append(f"read {self.read_tokens:,} tokens at {about}{self.read_speed:.0f} tok/s")
+        if self.first_token_ms is not None and self.write_ms is not None:
+            parts.append(f"{(self.first_token_ms + self.write_ms) / 1000:.1f} s in total")
+        return ", ".join(parts)
+
+
 class ChatMessage(BaseModel):
     """Single message stored in session history."""
 
@@ -129,6 +170,7 @@ class ChatMessage(BaseModel):
     model_id: str | None = None
     skill_note: str = ""
     attachments: list[Attachment] = Field(default_factory=list)
+    timing: AnswerTiming | None = None
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -189,9 +231,7 @@ class TelemetrySnapshot(BaseModel):
     provider: ProviderType
     active_model_id: str
     dialect: ModelDialect
-    ttft_ms: float | None = None
-    prefill_tok_s: float | None = None
-    gen_tok_s: float | None = None
+    timing: AnswerTiming
     prompt_tokens: int = 0
     completion_tokens: int = 0
     thinking_tokens: int = 0
@@ -238,6 +278,7 @@ class StreamEvent(BaseModel):
         "worklog_appended",
         "telemetry",
         "preflight_warning",
+        "model_loading",
         "prompt_progress",
         "done",
         "aborted",

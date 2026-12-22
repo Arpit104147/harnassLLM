@@ -56,6 +56,8 @@ idna==3.21
     #   httpx
 iniconfig==2.3.1
     # via pytest
+jinja2==3.1.6
+    # via harnassllm
 lxml==6.2.1
     # via
     #   ddgs
@@ -63,6 +65,8 @@ lxml==6.2.1
     #   trafilatura
 markdownify==1.2.4
     # via harnassllm
+markupsafe==3.0.4
+    # via jinja2
 networkx==3.7
     # via graphifyy
 numpy==2.5.5

@@ -53,7 +53,9 @@ from harnass.permissions.broker import (
     StoredPermissionRule,
 )
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
+from harnass.runtime.manager import EngineManager
 from harnass.server.routes_chats import build_chat_router, load_attachments
+from harnass.server.routes_engine import build_engine_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
@@ -262,6 +264,11 @@ class RuntimeSettingsResponse(BaseModel):
     lmstudio_api_key_preview: str
     unsloth_url: str
     unsloth_api_key_preview: str
+    custom_url: str
+    custom_api_key_preview: str
+    model_folders: list[str] | None
+    default_engine: str
+    custom_engines: list[str]
     prefer_anthropic_endpoint: bool
     soft_token_cap: int
     rollover_floor_tokens: int
@@ -303,6 +310,11 @@ class UpdateSettingsRequest(BaseModel):
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
     chat_instructions: str | None = Field(default=None, max_length=8_000)
+    custom_url: str | None = None
+    custom_api_key: str | None = None
+    model_folders: list[str] | None = None
+    default_engine: str | None = None
+    custom_engines: list[str] | None = None
 
 
 class WorkspaceRegisterRequest(BaseModel):
@@ -477,9 +489,11 @@ def create_app(
         live_turns[session_id] = turn
         return turn
 
+    engine_manager = EngineManager(cfg)
+
     def get_adapter(provider: ProviderType) -> BaseProviderAdapter:
         if provider not in adapters:
-            adapters[provider] = create_provider_adapter(provider, cfg)
+            adapters[provider] = create_provider_adapter(provider, cfg, engine_manager)
         return adapters[provider]
 
     @asynccontextmanager
@@ -493,6 +507,7 @@ def create_app(
             for turn in list(live_turns.values()):
                 _stop_turn(turn, "Server shutting down.")
             await asyncio.gather(*stopping_tasks, return_exceptions=True)
+            await engine_manager.close()
             await bundle.close()
             await store.close()
             for adapter in adapters.values():
@@ -567,6 +582,7 @@ def create_app(
             **cfg.model_dump(include=shown),
             lmstudio_api_key_preview=_mask_key(cfg.lmstudio_api_key),
             unsloth_api_key_preview=_mask_key(cfg.unsloth_api_key),
+            custom_api_key_preview=_mask_key(cfg.custom_api_key),
             settings_path=str(cfg.settings_json_path),
         )
 
@@ -596,6 +612,7 @@ def create_app(
     @app.patch("/settings", response_model=RuntimeSettingsResponse)
     async def update_settings(body: UpdateSettingsRequest) -> RuntimeSettingsResponse:
         endpoint_changed = False
+        library_changed = body.model_folders is not None or body.custom_engines is not None
         for field_name in USER_SETTINGS:
             val = getattr(body, field_name)
             if val is None:
@@ -606,9 +623,11 @@ def create_app(
             setattr(cfg, field_name, val)
 
         cfg.save_user_settings()
+        if library_changed:
+            await engine_manager.rescan()
         if endpoint_changed:
             for prov, adp in list(adapters.items()):
-                if prov not in override_map:
+                if prov not in override_map and prov != ProviderType.LLAMA_CPP:
                     adapters.pop(prov, None)
                     close_fn = getattr(adp, "close", None)
                     if callable(close_fn):
@@ -1393,4 +1412,5 @@ def create_app(
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
+    app.include_router(build_engine_router(engine_manager))
     return app
