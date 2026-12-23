@@ -1,4 +1,16 @@
-Chat and code with language models that run on your own computer. Everything the app needs is inside. You do not have to install Python.
+Chat and code with language models that run on your own Linux computer. This is the first version with an installer. Everything the app needs is inside, so you do not have to install Python.
+
+![A chat with a table and a piece of code](https://raw.githubusercontent.com/Arpit104147/harnassLLM/main/docs/pictures/chat.png)
+
+## Which file do I need?
+
+| File | For |
+|---|---|
+| `harnassLLM_VERSION_amd64.deb` | Ubuntu 22.04 or newer. The app appears in your app menu |
+| `harnassLLM_VERSION_amd64.AppImage` | Other Linux systems. Nothing gets installed |
+| `SHA256SUMS.txt` | To check that a file arrived undamaged |
+
+You need a 64-bit computer with an Intel or AMD processor, and enough memory for your model: roughly the size of its file, plus some room for the chat. A graphics card is not needed.
 
 ## Install on Ubuntu 22.04 or newer
 
@@ -15,10 +27,32 @@ To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings s
 
 1. Download `harnassLLM_VERSION_amd64.AppImage` below.
 2. Right-click the file, open its properties and allow it to run as a program.
-3. Double-click it. Nothing gets installed.
+3. Double-click it.
+
+To check a file, run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the folder with both files.
 
 ## The first start
 
-Open **Models**. There you get the engine with one click, and then you can search for a model or choose one that is already on your computer.
+1. Open **Models**, then **Engine**, and press **Download** (about 30 MB).
+2. Open **Find models** and download a model, or add the folder where you already have some.
+3. Choose the model in the message box and write. It loads with your first message.
 
-You need a 64-bit computer with an Intel or AMD processor. `SHA256SUMS.txt` lets you check that a file arrived undamaged: `sha256sum --check --ignore-missing SHA256SUMS.txt`
+## What the app can do
+
+- **Chat** without a project, with text files, pictures and web search.
+- **Code** in a project folder. The model reads, searches and changes files and runs commands. You choose what it may do without asking, and each changed file has an Undo button.
+- **Models**: use the ones on your computer, download more from Hugging Face, and set how each one loads. Or connect LM Studio, Unsloth Studio or another server.
+- **Less to read for the model**: older messages are put away and looked up when they are needed, and a map of the code saves reading whole files.
+- **Skills** for typical work such as fixing an error, **extra tools** (MCP), and a **profile**, so that the model knows how you like your answers.
+
+The [README](https://github.com/Arpit104147/harnassLLM#readme) shows all of it, with pictures and measured speeds.
+
+## Good to know
+
+- Small models make mistakes. Read what you approve.
+- With the built-in engine, your chats stay on your computer. Web search, downloads and extra tools use the internet when you use them.
+- Extra tools that need a sign-in on a website do not work yet.
+- The app does not update itself. To update, install the newer file in the same way.
+- Something does not work? [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what you did and what happened.
+
+This project was made with the help of two AI models, Claude Opus 5.6 and Gemini 4 Hydrogen.
