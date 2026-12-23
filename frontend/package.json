@@ -9,6 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:e2e": "playwright test",
+    "pictures": "playwright test -c playwright.pictures.config.ts",
     "gen:openapi": "../.venv/bin/python -c \"import json, tempfile; from pathlib import Path; from harnass.config import HarnessConfig; from harnass.server import create_app; d=Path(tempfile.mkdtemp()); print(json.dumps(create_app(HarnessConfig(workspace_root=d, global_config_dir=d)).openapi(), indent=2))\" > src/api/openapi.json",
     "gen:types": "npm run gen:openapi && openapi-typescript src/api/openapi.json -o src/api/schema.ts",
     "tauri": "tauri"

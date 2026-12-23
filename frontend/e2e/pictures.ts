@@ -1,0 +1,83 @@
+// Takes the pictures in docs/pictures from invented demo data. Run with `npm run pictures`.
+import { resolve } from "node:path";
+import { type Page, expect, test } from "@playwright/test";
+
+const FOLDER = resolve("../docs/pictures");
+
+/** The demo backend answers at once, so the speed under an answer would be nonsense. */
+const HIDE = ".answer-stats { visibility: hidden !important; }";
+
+async function open(page: Page, mode: "Chat" | "Code" | "Models") {
+  await page.goto("/");
+  await page.getByRole("tab", { name: mode }).click();
+}
+
+async function picture(page: Page, name: string) {
+  // The pointer would leave a hover colour or a tooltip behind
+  await page.mouse.move(0, 0);
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: `${FOLDER}/${name}.png`, style: HIDE, animations: "disabled" });
+}
+
+async function ask(page: Page, button: string, text: string) {
+  await page.getByRole("button", { name: button, exact: true }).click();
+  await expect(page.getByRole("button", { name: /^Model:/ })).toHaveAccessibleName(/Gemma 4 26B/);
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill(text);
+  await box.press("Enter");
+}
+
+test("chat", async ({ page }) => {
+  await open(page, "Chat");
+  await ask(page, "New chat", "List or tuple in Python: when do I use which?");
+  await expect(page.getByRole("table")).toBeVisible();
+  await picture(page, "chat");
+});
+
+test("code asks before it changes a file", async ({ page }) => {
+  await open(page, "Code");
+  await ask(page, "New session in workspace", "edit app: raise the version number");
+  await expect(page.getByRole("dialog", { name: "Permission Required" })).toBeVisible();
+  await picture(page, "code");
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await page.getByRole("button", { name: "1 changed file" }).click();
+  await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
+  await picture(page, "code-dark");
+  await page.getByRole("button", { name: "Switch to light theme" }).click();
+});
+
+test("models", async ({ page }) => {
+  await open(page, "Models");
+  await page.getByRole("button", { name: "Big Builder 35B" }).click();
+  await expect(page.getByText("Memory needed")).toBeVisible();
+  await picture(page, "models");
+
+  await page.getByRole("button", { name: "Find models" }).click();
+  await page.getByRole("list", { name: "Models" }).getByRole("button", { name: /^Pocket Helper/ }).click();
+  await expect(page.getByRole("heading", { name: "Highlights" })).toBeVisible();
+  await picture(page, "find-models");
+});
+
+test("skills", async ({ page }) => {
+  await open(page, "Code");
+  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await page.getByLabel("Message to try").fill("plz fix teh login bug");
+  await page.getByRole("button", { name: /^debug-verify/ }).last().click();
+  await picture(page, "skills");
+});
+
+test("profile", async ({ page }) => {
+  await open(page, "Chat");
+  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Profile" }).click();
+  await settings.getByLabel("Full name").fill("Sam Rivera");
+  await settings.getByLabel("What should the model call you?").fill("Sam");
+  await settings.getByLabel("What do you do?").fill("Student");
+  await settings.getByLabel(/^How do you like your answers/).fill("Short answers in simple English, with one example.");
+  await settings.getByRole("button", { name: "Save" }).click();
+  await expect(settings.getByText(/adds about \d+ tokens/)).toBeVisible();
+  await picture(page, "profile-dark");
+});

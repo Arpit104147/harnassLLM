@@ -47,9 +47,9 @@ _WS_TWO.mkdir(parents=True, exist_ok=True)
 _MODELS = _TMP_ROOT / "models"
 _THINKING = "{{ messages[-1].content }}{% if enable_thinking is defined and not enable_thinking %}.{% endif %}"
 for _publisher, _repo, _quant, _gigabytes, _facts in (
-    ("demo", "Tiny-Talker-3B", "Q4_K_M", 2.1, {"tokenizer.chat_template": _THINKING}),
-    ("demo", "Big-Builder-35B-A3B", "UD-Q4_K_XL", 21.7, {"llama.expert_count": 64, "llama.expert_used_count": 8}),
-    ("demo", "Word-Finder", "F16", 0.3, {"general.architecture": "nomic-bert"}),
+    ("demo", "Tiny-Talker-3B", "Q4_K_M", 2.1, {"general.size_label": "3B", "tokenizer.chat_template": _THINKING}),
+    ("demo", "Big-Builder-35B-A3B", "UD-Q4_K_XL", 21.7, {"general.size_label": "35B", "llama.expert_count": 64, "llama.expert_used_count": 8}),
+    ("demo", "Word-Finder", "F16", 0.3, {"general.size_label": "137M", "general.architecture": "nomic-bert"}),
 ):
     _file = write_model(_MODELS / _publisher / f"{_repo}-GGUF" / f"{_repo}-{_quant}.gguf", chat_model(**_facts))
     os.truncate(_file, int(_gigabytes * 1e9))  # takes no space on the disk
@@ -141,6 +141,24 @@ def _edit_target(text: str) -> str:
     """Return "app" for "edit app", or an empty string when no edit is asked for."""
     match = re.match(r"edit (app|other|third)\b", text.lower())
     return match[1] if match else ""
+
+
+_LIST_OR_TUPLE = """Use a **list** when the items may change, and a **tuple** when they belong together and stay as they are.
+
+| | List | Tuple |
+|---|---|---|
+| Written as | `[1, 2]` | `(1, 2)` |
+| Can be changed | yes | no |
+| Can be a key in a dictionary | no | yes, if its items can |
+
+```python
+shopping = ["bread", "milk"]
+shopping.append("eggs")   # a list can grow
+
+point = (3, 4)            # x and y always go together
+x, y = point
+```
+"""
 
 
 class _E2EMockAdapter(BaseProviderAdapter):
@@ -264,6 +282,11 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 )
                 await asyncio.sleep(0.35)
             yield ProviderStreamChunk(content_delta="All read.", finish_reason="stop")
+            return
+
+        # A normal looking answer, for the pictures of the README
+        if user_text.startswith("List or tuple"):
+            yield ProviderStreamChunk(content_delta=_LIST_OR_TUPLE, finish_reason="stop")
             return
 
         if "device lost test" in user_text.lower():
