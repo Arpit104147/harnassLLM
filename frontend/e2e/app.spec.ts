@@ -295,8 +295,7 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
 
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   const { box, chat } = parts(page);
-  await page.goto("/");
-  await page.getByRole("tab", { name: "Code" }).click();
+  await start(page, "Code"); // without a session of its own it would write into one of another test
   await page.getByRole("button", { name: "Skills" }).click();
   await page.getByLabel("Message to try").fill("plz fix teh crash");
   await expect(page.getByTitle(/^Would be used/)).toHaveText("Fix an error /debug-verify");
