@@ -13,7 +13,7 @@ import {
   SquareTerminal,
 } from "lucide-react";
 import type { ToolItem, TurnPart } from "../../state/timeline";
-import { describeTool, describeTools, formatSeconds, toolName } from "../../utils/describe";
+import { describeTool, describeTools, editOf, formatSeconds, toolName } from "../../utils/describe";
 import { DiffView } from "./DiffView";
 
 export type WorkPart = Extract<TurnPart, { kind: "thinking" | "tools" }>;
@@ -48,11 +48,7 @@ function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
 function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) => void }) {
   const Icon = ICONS[toolName(item)] ?? Blocks;
   const { result } = item;
-  const edited = toolName(item) === "edit" && result?.ok ? result.output : "";
-  const snapshot = edited.match(/snapshot=step_(\d+)/);
-  // Earlier versions put the change into the text for the model
-  const inText = edited.includes("\n@@ ") ? edited.split("\nFresh anchors:")[0].trimEnd() : "";
-  const diff = result?.diff || inText;
+  const { diff, step } = editOf(item);
   return (
     <div className="tool-row">
       <Fold
@@ -73,12 +69,12 @@ function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) =>
         )}
         {!result && <pre className="tool-output">{JSON.stringify(item.call.arguments, null, 2)}</pre>}
       </Fold>
-      {snapshot && (
+      {step !== undefined && (
         <button
           type="button"
           className="ghost-btn"
           title="Put the file back to how it was before this edit"
-          onClick={() => onUndo(Number(snapshot[1]))}
+          onClick={() => onUndo(step)}
         >
           <RotateCcw size={13} />
           Undo

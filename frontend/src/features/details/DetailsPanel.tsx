@@ -1,11 +1,12 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
 import type { RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
-import { formatDuration, formatSpeed } from "../../utils/describe";
+import { editOf, formatDuration, formatSpeed, readDiff } from "../../utils/describe";
 import { contextUse } from "../../utils/models";
+import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { ProjectMap } from "./ProjectMap";
 import { Terminal } from "./Terminal";
@@ -121,18 +122,49 @@ function ContextTab({ h }: { h: Harness }) {
   );
 }
 
+const SHOWN_AT_ONCE = 20;
+
+/** Few changed lines are shown right away, many wait for a click. */
+function ChangedLines({ diff }: { diff?: string }) {
+  const [asked, setAsked] = useState<boolean | null>(null);
+  if (!diff) return null;
+  const { added, removed, rows } = readDiff(diff);
+  const open = asked ?? rows.length <= SHOWN_AT_ONCE;
+  return (
+    <>
+      {rows.length > SHOWN_AT_ONCE && (
+        <button type="button" className="ghost-btn" aria-expanded={open} onClick={() => setAsked(!open)}>
+          {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {open ? "Hide" : "Show"} the changes (+{added} -{removed})
+        </button>
+      )}
+      {open && <DiffView diff={diff} />}
+    </>
+  );
+}
+
 function ChangesTab({ h }: { h: Harness }) {
   if (h.snapshots.length === 0) {
     return <p className="hint">Files the model edits in this session appear here, with an Undo button.</p>;
   }
   const project = h.activeSession?.workspace_root ?? "";
+  // The changed lines are with the answers that made the edits, the one in progress included
+  const answers = h.timeline.filter((e) => e.kind === "assistant");
+  const diffs = new Map<number, string>();
+  for (const part of [...answers, ...(h.live ? [h.live.answer] : [])].flatMap((a) => a.parts)) {
+    for (const item of part.kind === "tools" ? part.items : []) {
+      const { diff, step } = editOf(item);
+      if (diff && step !== undefined) diffs.set(step, diff);
+    }
+  }
   return (
     <ul className="plain-list">
       {[...h.snapshots]
         .sort((a, b) => b.step_id - a.step_id)
         .map((snap) => (
-          <li key={snap.step_id} className="list-row">
-            <FilePen size={14} />
+          <li key={snap.step_id} className="change">
+            <div className="list-row">
+              <FilePen size={14} />
             <span className="list-row-text" title={snap.target_path}>
               {snap.target_path.replace(`${project}/`, "")}
             </span>
@@ -146,6 +178,8 @@ function ChangesTab({ h }: { h: Harness }) {
               <RotateCcw size={13} />
               Undo
             </button>
+            </div>
+            <ChangedLines diff={diffs.get(snap.step_id)} />
           </li>
         ))}
     </ul>

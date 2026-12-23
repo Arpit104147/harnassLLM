@@ -2746,3 +2746,15 @@ fieldset .field-row > .field {
 .menu-label small.skill-command {
   display: inline;
 }
+
+.change .list-row {
+  border-bottom: 0;
+}
+.change {
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.change .diff {
+  border: 1px solid var(--border-hairline);
+  border-radius: 8px;
+}

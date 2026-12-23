@@ -17,6 +17,15 @@ export function toolName(item: ToolItem): string {
   return EARLIER_NAMES[item.call.name] ?? item.call.name;
 }
 
+/** What an edit changed, and the step that takes it back. */
+export function editOf(item: ToolItem): { diff: string; step?: number } {
+  const edited = toolName(item) === "edit" && item.result?.ok ? item.result.output : "";
+  const step = edited.match(/snapshot=step_(\d+)/);
+  // Earlier versions put the change into the text for the model
+  const inText = edited.includes("\n@@ ") ? edited.split("\nFresh anchors:")[0].trimEnd() : "";
+  return { diff: item.result?.diff || inText, step: step ? Number(step[1]) : undefined };
+}
+
 /** The file, command or search a tool call is about. */
 export function toolTarget(item: ToolItem): string {
   const args = item.call.arguments ?? {};
