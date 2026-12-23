@@ -551,3 +551,21 @@ test("an extra tool can be added, used after a question, and removed again", asy
   await settings.getByRole("tab", { name: "Permissions" }).click();
   await expect(settings.getByText("calc/add")).toHaveCount(0);
 });
+
+test("a profile is saved with the keyboard, and the app then greets by name", async ({ page }) => {
+  await start(page, "Chat");
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await page.getByRole("button", { name: "Settings", exact: true }).press("Enter");
+  await settings.getByLabel("Full name").fill("Sam Rivera");
+  await settings.getByLabel("Full name").press("Enter");
+  await expect(settings.getByText(/adds about \d+ tokens to every new chat/)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "What can I do for you, Sam?" })).toBeVisible();
+  await page.getByRole("button", { name: "Sam Rivera" }).press("Enter");
+  // Other tests share this server, so the name goes again
+  await settings.getByLabel("Full name").fill("");
+  await settings.getByLabel("Full name").press("Enter");
+  await expect(settings.getByText("An empty profile adds no tokens.")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("heading", { name: "What can I help with?" })).toBeVisible();
+});
