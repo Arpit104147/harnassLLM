@@ -15,6 +15,7 @@ type Complete<T> = T extends (infer U)[]
     : T;
 export type LibraryItem = Complete<Schema["LibraryItem"]>;
 export type LibraryResponse = Complete<Schema["LibraryResponse"]>;
+export type ThinkingControl = Complete<Schema["ThinkingControl"]>;
 export type LoadSettings = Complete<Schema["LoadSettings"]>;
 export type ModelSettings = Complete<Schema["ModelSettings"]>;
 export type ModelSettingsResponse = Complete<Schema["ModelSettingsResponse"]>;
@@ -23,6 +24,14 @@ export type EngineOverview = Complete<Schema["EngineOverview"]>;
 export type EngineStatus = Complete<Schema["EngineStatus"]>;
 export type EnginesResponse = Schema["EnginesResponse"];
 export type MemoryEstimate = Schema["MemoryEstimate"];
+export type FoundModel = Complete<Schema["FoundModel"]>;
+export type HubSearch = Complete<Schema["SearchResponse"]>;
+export type SearchSort = Schema["SearchSort"];
+export type ModelDetails = Complete<Schema["ModelDetails"]>;
+export type DownloadOption = Complete<Schema["DownloadOption"]>;
+export type ModelCard = Complete<Schema["ModelCard"]>;
+export type ModelDownload = Complete<Schema["Download"]>;
+export type ModelDownloads = Complete<Schema["DownloadsResponse"]>;
 export type RolloverOutcome = Schema["RolloverOutcome"];
 export type SnapshotEntry = Schema["SnapshotEntry"];
 export type SkillDocument = Schema["SkillDocument"];
@@ -363,6 +372,48 @@ export class HarnassClient {
 
   readArguments(modelId: string, text: string) {
     return this.send<ArgumentOverride[]>("POST", "/engine/arguments", { model_id: modelId, text });
+  }
+
+  // ---------------------------------------------------------------- finding and downloading models
+
+  /** Ask Hugging Face for models. Without words, the ones that are popular at the moment */
+  searchHub(query: { words: string; sort: SearchSort; fits: boolean }, cursor = "") {
+    const q = new URLSearchParams({ ...query, fits: String(query.fits), cursor });
+    return this.req<HubSearch>(`/hub/search?${q}`);
+  }
+
+  hubModel(repo: string) {
+    return this.req<ModelDetails>(`/hub/model?repo=${encodeURIComponent(repo)}`);
+  }
+
+  hubCard(repo: string) {
+    return this.req<ModelCard>(`/hub/card?repo=${encodeURIComponent(repo)}`);
+  }
+
+  /** Open a model's page in the browser. The desktop window cannot open other sites itself */
+  async openHubPage(repo: string): Promise<void> {
+    await this.fetchRaw(`/hub/open?repo=${encodeURIComponent(repo)}`, { method: "POST" });
+  }
+
+  modelDownloads() {
+    return this.req<ModelDownloads>("/downloads");
+  }
+
+  startModelDownload(repo: string, option: string) {
+    return this.send<ModelDownloads>("POST", "/downloads", { repo, option });
+  }
+
+  pauseModelDownload(id: string) {
+    return this.req<ModelDownloads>(`/downloads/${id}/pause`, { method: "POST" });
+  }
+
+  continueModelDownload(id: string) {
+    return this.req<ModelDownloads>(`/downloads/${id}/continue`, { method: "POST" });
+  }
+
+  /** Take it off the list. An unfinished download is cancelled and its files are deleted */
+  removeModelDownload(id: string) {
+    return this.req<ModelDownloads>(`/downloads/${id}`, { method: "DELETE" });
   }
 
   private send<T>(method: string, path: string, body: unknown): Promise<T> {

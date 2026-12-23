@@ -1,19 +1,53 @@
 import type { ReactNode } from "react";
 import { Brain, Eye, Hammer, Zap } from "lucide-react";
-import type { LibraryItem, MemoryEstimate } from "../../api/client";
+import type { MemoryEstimate, ThinkingControl } from "../../api/client";
 
 export function formatBytes(bytes: number): string {
   const gb = bytes / 1e9;
   return gb >= 0.1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
+/** Seconds in words that are easy to read: "about 9 min" does not need to be exact. */
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;
+  const minutes = Math.round(seconds / 60);
+  return minutes < 100 ? `${minutes} min` : `${(minutes / 60).toFixed(1)} h`;
+}
+
+const UNITS: [Intl.RelativeTimeFormatUnit, number][] = [
+  ["year", 365 * 24 * 3600],
+  ["month", 30 * 24 * 3600],
+  ["day", 24 * 3600],
+  ["hour", 3600],
+];
+const AGE = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+
+/** How long ago something was, such as "3 days ago". */
+export function formatAge(date: string, now = Date.now()): string {
+  const seconds = (now - new Date(date).getTime()) / 1000;
+  if (!Number.isFinite(seconds)) return "";
+  const [unit, size] = UNITS.find(([, length]) => seconds >= length) ?? ["hour", 3600];
+  return AGE.format(-Math.floor(Math.max(0, seconds) / size), unit);
+}
+
+interface AbilitiesOfModel {
+  vision_path?: string | null;
+  vision?: boolean;
+  tools: boolean | null;
+  /** The levels are known for a model on disk. Before the download it is only yes or no */
+  thinking: Pick<ThinkingControl, "levels"> | boolean | null;
+  mtp?: boolean;
+}
+
 /** What a model can do, as small signs with an explanation. */
-export function Abilities({ model }: { model: LibraryItem }) {
+export function Abilities({ model }: { model: AbilitiesOfModel }) {
+  const { thinking } = model;
+  const thinks = typeof thinking === "object" ? Object.keys(thinking?.levels ?? {}).length > 0 : thinking;
   const signs: [boolean, typeof Eye, string][] = [
-    [Boolean(model.vision_path), Eye, "Understands pictures"],
-    [model.tools, Hammer, "Can use tools"],
-    [Object.keys(model.thinking.levels).length > 0, Brain, "Can think first"],
-    [model.mtp, Zap, "MTP: can guess ahead with layers of its own"],
+    [Boolean(model.vision_path || model.vision), Eye, "Understands pictures"],
+    [Boolean(model.tools), Hammer, "Can use tools"],
+    [thinks, Brain, "Can think first"],
+    [Boolean(model.mtp), Zap, "MTP: can guess ahead with layers of its own"],
   ];
   return (
     <span className="abilities">

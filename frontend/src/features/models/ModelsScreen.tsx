@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { RefreshCw, Search } from "lucide-react";
 import type { EngineOverview, LibraryItem } from "../../api/client";
 import type { Harness } from "../../state/useHarness";
@@ -8,9 +8,11 @@ import { LibraryTable } from "./LibraryTable";
 import { LoadSettingsPage } from "./LoadSettingsPage";
 import { ModelPanel } from "./ModelPanel";
 import { formatBytes } from "./parts";
+import { SearchPage } from "./SearchPage";
+import type { Downloads, ModelSearch } from "./useModelSearch";
 import { useLibrary, useModelDraft } from "./useModels";
 
-export type ModelsPage = "all" | LibraryItem["kind"] | "engine" | "folders";
+export type ModelsPage = "search" | "all" | LibraryItem["kind"] | "engine" | "folders";
 
 const TITLES: Partial<Record<ModelsPage, string>> = {
   all: "Library",
@@ -25,18 +27,28 @@ export function ModelsScreen({
   h,
   page,
   overview,
+  search,
+  downloads,
+  downloadsButton,
+  wanted = null,
   onEngineChanged,
   onUse,
 }: {
   h: Harness;
   page: ModelsPage;
   overview: EngineOverview | null;
+  search: ModelSearch;
+  downloads: Downloads;
+  /** Shown at the top right */
+  downloadsButton: ReactNode;
+  /** A model to open right away, such as one that was just downloaded */
+  wanted?: string | null;
   /** Ask for the state of the engine right away */
   onEngineChanged: () => void;
   onUse: (modelId: string) => void;
 }) {
   const { library, engines, error, refresh } = useLibrary(h.client);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState(wanted);
   const [allSettings, setAllSettings] = useState(false);
   const [filter, setFilter] = useState("");
 
@@ -56,6 +68,14 @@ export function ModelsScreen({
   useEffect(() => {
     if (!downloading) void refresh();
   }, [downloading, refresh]);
+  // A downloaded model is already in the library of the server
+  const { finished } = downloads;
+  useEffect(() => {
+    if (finished) void refresh();
+  }, [finished, refresh]);
+  useEffect(() => {
+    if (wanted) setSelectedId(wanted);
+  }, [wanted]);
   // The fastest settings were saved by the server
   const { reload } = draftState;
   useEffect(() => {
@@ -79,6 +99,10 @@ export function ModelsScreen({
     .filter((e) => !e.problem)
     .map((e): [string, string] => [e.path, `${e.name}${e.gpu ? "" : ", processor only"}`]);
 
+  if (page === "search") {
+    if (!h.client) return null;
+    return <SearchPage client={h.client} search={search} downloads={downloads} downloadsButton={downloadsButton} />;
+  }
   if (page === "engine") {
     return (
       <EnginePage
@@ -96,6 +120,9 @@ export function ModelsScreen({
     return (
       <FoldersPage
         folders={library?.folders ?? []}
+        downloadFolder={library?.download_folder ?? ""}
+        ownFolder={!h.settings?.download_folder}
+        onChangeDownloads={(folder) => h.saveSettings({ download_folder: folder }).then(() => refresh())}
         count={models.length}
         onChange={(folders) => h.saveSettings({ model_folders: folders }).then(() => refresh())}
         onRefresh={() => refresh(true)}
@@ -154,6 +181,7 @@ export function ModelsScreen({
         >
           <RefreshCw size={15} />
         </button>
+        {downloads.items.length > 0 && downloadsButton}
       </header>
       {error && (
         <div className="banner" role="alert">
@@ -164,7 +192,7 @@ export function ModelsScreen({
         {library && shown.length === 0 ? (
           <p className="models-empty">
             {models.length === 0
-              ? "No models found. Add the folder with your GGUF files under Model folders."
+              ? "No models yet. Download one under Find models, or add a folder with GGUF files under Model folders."
               : filter
                 ? "No model matches."
                 : "You have no models of this kind."}

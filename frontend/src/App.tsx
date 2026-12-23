@@ -8,9 +8,11 @@ import { ModelMenu } from "./features/composer/ModelMenu";
 import { Conversation, type ConversationActions } from "./features/conversation/Conversation";
 import { Welcome } from "./features/conversation/Welcome";
 import { DetailsPanel } from "./features/details/DetailsPanel";
+import { DownloadsButton } from "./features/models/DownloadsButton";
 import { ModelsNav } from "./features/models/ModelsNav";
 import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview } from "./features/models/useModels";
+import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { EngineCard } from "./features/sidebar/EngineCard";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
@@ -63,6 +65,9 @@ export function App() {
   const [page, setPage] = useState<ModelsPage | "skills" | null>(null);
   const modelsPage = page === "skills" ? null : page;
   const [overview, askEngine] = useEngineOverview(h.client);
+  const search = useModelSearch(h.client, page === "search");
+  const downloads = useDownloads(h.client);
+  const [wanted, setWanted] = useState<string | null>(null);
 
   const { mode, live, activeSession, timeline } = h;
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -133,7 +138,7 @@ export function App() {
   const engineState = `${overview?.status.model_id} ${overview?.status.state}`;
   useEffect(() => {
     if (h.provider === "llamacpp") void h.refreshModels();
-  }, [engineState, h.provider, h.refreshModels]);
+  }, [engineState, downloads.finished, h.provider, h.refreshModels]);
 
   const conversationActions: ConversationActions = useMemo(
     () => ({
@@ -172,6 +177,7 @@ export function App() {
       : []),
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
     { id: "models", label: "Models on this computer", run: () => setPage("all") },
+    { id: "find-models", label: "Find and download models", run: () => setPage("search") },
     { id: "engine", label: "Choose or download an engine", run: () => setPage("engine") },
     { id: "export", label: "Save this conversation as Markdown", hint: "/export", run: exportChat },
     { id: "skills", label: "Skills", run: () => setPage("skills") },
@@ -212,6 +218,16 @@ export function App() {
     </button>
   );
 
+  const downloadsButton = (
+    <DownloadsButton
+      downloads={downloads}
+      onShow={(id) => {
+        setWanted(id);
+        setPage("all");
+      }}
+    />
+  );
+
   return (
     <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""}`}>
       {sidebarOpen && (
@@ -222,7 +238,17 @@ export function App() {
             setPage(screen === "models" ? (modelsPage ?? "all") : null);
             if (screen !== "models") h.changeMode(screen);
           }}
-          modelsNav={<ModelsNav page={modelsPage ?? "all"} onOpen={setPage} />}
+          modelsNav={
+            <ModelsNav
+              page={modelsPage ?? "all"}
+              search={search}
+              onOpen={(next) => {
+                setWanted(null);
+                setPage(next);
+                if (isNarrow()) setSidebarOpen(false);
+              }}
+            />
+          }
           sessions={h.sessions}
           activeSessionId={activeSession?.id ?? null}
           liveStatus={h.liveStatus}
@@ -265,6 +291,10 @@ export function App() {
                 h={h}
                 page={modelsPage}
                 overview={overview}
+                search={search}
+                downloads={downloads}
+                downloadsButton={downloadsButton}
+                wanted={wanted}
                 onEngineChanged={askEngine}
                 onUse={(id) => {
                   setPage(null);
@@ -288,6 +318,7 @@ export function App() {
                 </span>
               )}
               <span className="grow" />
+              {downloads.items.some((d) => d.state === "running") && downloadsButton}
               {mode === "code" && changedFiles > 0 && (
                 <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
                   <FilePen size={15} />

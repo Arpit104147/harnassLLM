@@ -1,7 +1,11 @@
-import { Boxes, Cpu, FolderCog, Library, MessageSquareText, Scale, Waypoints, Zap } from "lucide-react";
+import { Boxes, Cpu, FolderCog, Library, MessageSquareText, Scale, Search, Waypoints, Zap } from "lucide-react";
+import type { SearchSort } from "../../api/client";
 import type { ModelsPage } from "./ModelsScreen";
+import { formatBytes } from "./parts";
+import type { ModelSearch } from "./useModelSearch";
 
 const PAGES: [ModelsPage, string, typeof Library][][] = [
+  [["search", "Find models", Search]],
   [
     ["all", "All models", Library],
     ["chat", "Language models", MessageSquareText],
@@ -15,8 +19,54 @@ const PAGES: [ModelsPage, string, typeof Library][][] = [
   ],
 ];
 
+const SORTS: [SearchSort, string][] = [
+  ["best", "Best match"],
+  ["likes", "Most likes"],
+  ["downloads", "Most downloads"],
+  ["updated", "Recently updated"],
+];
+
+/** What the search shows, and in which order. */
+function SearchFilters({ search }: { search: ModelSearch }) {
+  const { query, found, change } = search;
+  const limit = found?.limit_bytes ?? 0;
+  return (
+    <div className="nav-group search-filters">
+      <label className="nav-item">
+        <input type="checkbox" checked={query.fits} onChange={(e) => change({ fits: e.target.checked })} />
+        <span>
+          Fits on this computer
+          {limit > 0 && <small>Up to about {formatBytes(limit)} right now</small>}
+        </span>
+      </label>
+      <fieldset>
+        <legend className="list-label">Sort by</legend>
+        {SORTS.map(([value, label]) => (
+          <label key={value} className="nav-item">
+            <input
+              type="radio"
+              name="model-search-sort"
+              checked={query.sort === value}
+              onChange={() => change({ sort: value })}
+            />
+            {label}
+          </label>
+        ))}
+      </fieldset>
+    </div>
+  );
+}
+
 /** The pages of the Models screen, in the sidebar. */
-export function ModelsNav({ page, onOpen }: { page: ModelsPage; onOpen: (page: ModelsPage) => void }) {
+export function ModelsNav({
+  page,
+  search,
+  onOpen,
+}: {
+  page: ModelsPage;
+  search: ModelSearch;
+  onOpen: (page: ModelsPage) => void;
+}) {
   return (
     <nav className="session-list" aria-label="Models">
       {PAGES.map((group, idx) => (
@@ -35,6 +85,7 @@ export function ModelsNav({ page, onOpen }: { page: ModelsPage; onOpen: (page: M
           ))}
         </div>
       ))}
+      {page === "search" && <SearchFilters search={search} />}
     </nav>
   );
 }

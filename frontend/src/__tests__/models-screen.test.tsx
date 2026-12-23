@@ -9,6 +9,7 @@ import type {
   ModelSettingsResponse,
 } from "../api/client";
 import { type ModelsPage, ModelsScreen } from "../features/models/ModelsScreen";
+import type { Downloads, ModelSearch } from "../features/models/useModelSearch";
 import { countSettings, groupsFor } from "../features/models/settingsTable";
 import type { Harness } from "../state/useHarness";
 
@@ -74,7 +75,7 @@ const idle: EngineOverview = {
 
 function setup(page: ModelsPage = "all", overview: EngineOverview = idle) {
   const client = {
-    library: vi.fn(async () => ({ folders: ["/m"], models: MODELS })),
+    library: vi.fn(async () => ({ folders: ["/m"], download_folder: "/own", models: MODELS })),
     listEngines: vi.fn(async () => ({
       active: "/e/gpu",
       engines: [
@@ -110,6 +111,9 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle) {
       h={h as unknown as Harness}
       page={page}
       overview={overview}
+      search={{} as ModelSearch}
+      downloads={{ items: [], finished: 0 } as unknown as Downloads}
+      downloadsButton={null}
       onEngineChanged={vi.fn()}
       onUse={onUse}
     />,

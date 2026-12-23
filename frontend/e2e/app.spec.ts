@@ -338,6 +338,79 @@ test("a model can be set up, loaded, used in a chat and unloaded", async ({ page
   await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
 });
 
+test("a model can be found, read about and downloaded with the keyboard alone", async ({ page }) => {
+  const outside: string[] = [];
+  page.on("request", (r) => {
+    if (!["127.0.0.1", ""].includes(new URL(r.url()).hostname)) outside.push(r.url());
+  });
+  const { box } = parts(page);
+  await start(page, "Chat");
+  await page.getByRole("tab", { name: "Models" }).press("Enter");
+  await page.getByRole("button", { name: "Find models" }).press("Enter");
+  const results = page.getByRole("list", { name: "Models" });
+  await expect(results.getByRole("button", { name: /^Pocket Helper 4B/ })).toBeVisible();
+  await expect(page.getByText("Quiet Giant 400B")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /^Fits on this computer/ }).press("Space");
+  await expect(results.getByRole("button", { name: /^Quiet Giant 400B/ })).toBeVisible();
+  await page.getByRole("radio", { name: "Best match" }).press("ArrowDown");
+  await expect(results.getByRole("button").first()).toHaveAccessibleName(/^Quiet Giant 400B/);
+
+  const words = page.getByRole("searchbox", { name: "Search models by name or author" });
+  await words.fill("demo helper");
+  await expect(results.getByRole("button")).toHaveCount(1);
+  await words.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  const model = page.getByRole("article", { name: "demo/Pocket-Helper-4B-GGUF" });
+  await expect(model.getByRole("heading", { name: "Highlights" })).toBeVisible();
+  await expect(model.locator(".search-summary")).toContainText("Pocket Helper is a small model for chatting");
+  await expect(model.locator("img, iframe, script")).toHaveCount(0);
+  await expect(model.getByText("2 helper files")).toBeVisible();
+
+  await model.getByRole("button", { name: /^Download Q4_K_M/ }).press("Enter");
+  await page.getByRole("button", { name: /^Downloads: \d+%/ }).press("Enter");
+  await page.getByRole("button", { name: "Pause Pocket Helper 4B Q4_K_M" }).press("Enter");
+  await expect(page.getByText(/^Paused · /)).toBeVisible();
+  await page.getByRole("button", { name: "Continue: Pocket Helper 4B Q4_K_M" }).press("Enter");
+  await expect(page.getByText(/ MB\/s · about /)).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("region", { name: "Downloads" })).toHaveCount(0);
+
+  // It goes on while another screen is open
+  await page.getByRole("tab", { name: "Chat" }).press("Enter");
+  await expect(box).toBeVisible();
+  await page.getByRole("tab", { name: "Models" }).press("Enter");
+  await page.getByRole("button", { name: "Find models" }).press("Enter");
+  await expect(words).toHaveValue("demo helper");
+  await expect(model.getByText("On this computer")).toBeVisible({ timeout: 20_000 });
+  await page.getByRole("button", { name: "Downloads" }).press("Enter");
+  await page.getByRole("button", { name: "Show in library" }).press("Enter");
+  const panel = page.getByRole("complementary", { name: "Pocket Helper 4B" });
+  await expect(panel.getByText("Memory needed")).toBeVisible();
+  await expect(panel.getByRole("button", { name: "Load model" })).toBeEnabled();
+  expect(outside).toEqual([]);
+});
+
+test("the model search works in a small window", async ({ page }) => {
+  await page.setViewportSize({ width: 560, height: 780 });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Show the sidebar" }).click();
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Find models" }).click();
+  const result = page.getByRole("button", { name: /^Bright Coder 9B/ });
+  await result.click();
+  await expect(result).toBeHidden(); // one side at a time
+  const back = page.getByRole("button", { name: "Back to the list" });
+  await expect(back).toBeFocused();
+  await expect(page.getByRole("button", { name: /^Download Q4_K_M/ })).toBeInViewport();
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(560);
+  await back.press("Enter");
+  await expect(result).toBeVisible();
+  await page.getByRole("button", { name: "Show the sidebar" }).click();
+  await page.getByRole("radio", { name: "Most downloads" }).check();
+  await page.getByRole("button", { name: "Hide the sidebar" }).click();
+  await expect(page.getByRole("list", { name: "Models" }).getByRole("button").first()).toHaveAccessibleName(/^Pocket/);
+});
+
 test("the app notices when a model server starts", async ({ page }) => {
   await page.route("**/models?*", (route) =>
     route.fulfill({ status: 503, contentType: "application/json", body: '{"detail":"No server"}' }),

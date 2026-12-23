@@ -17,7 +17,8 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.fakes import llama_server  # noqa: E402
-from tests.fakes.models import chat_model, write_model  # noqa: E402
+from tests.fakes.hub import FakeHub  # noqa: E402
+from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
 
 # Keep sandbox / E2E config cleanly isolated inside /tmp
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="harnass_e2e_"))
@@ -52,6 +53,63 @@ for _publisher, _repo, _quant, _gigabytes, _facts in (
 ):
     _file = write_model(_MODELS / _publisher / f"{_repo}-GGUF" / f"{_repo}-{_quant}.gguf", chat_model(**_facts))
     os.truncate(_file, int(_gigabytes * 1e9))  # takes no space on the disk
+
+# Models on a stand-in for Hugging Face. Only the small ones have real files behind them
+_HUB = FakeHub().start()
+_HUB.bytes_per_second = 3_000_000
+_CARD = """---
+license: apache-2.0
+---
+<div align="center"><img src="https://example.com/logo.png" alt="logo"><h1>{name}</h1></div>
+
+{name} is a small model for chatting and for using tools on a normal laptop. It was made for tests.
+
+## Highlights
+
+- **Fast:** answers at about 12 words per second without a graphics card.
+- **Pictures:** understands screenshots, charts and photos.
+- **Long texts:** reads up to 32,768 tokens.
+
+| Test | Score |
+|---|---|
+| Everyday questions | 71 % |
+| Simple tools | 64 % |
+
+```bash
+llama-server --model model.gguf
+```
+"""
+
+
+def _offer(repo: str, name: str, sizes: dict[str, float], *, real: str = "", total: float = 3e9, **facts: object) -> None:
+    """Add a model to the stand-in. `real` is the version that can really be downloaded."""
+    files: dict[str, bytes | int] = {path: int(gigabytes * 1e9) for path, gigabytes in sizes.items()}
+    if real:
+        files[real] = model_bytes(chat_model(**{"tokenizer.chat_template": _THINKING}), padding=12_000_000)
+    _HUB.add(repo, files, card=_CARD.format(name=name), gguf={"total": total}, **facts)
+
+
+_SHARED = "Pocket-Helper-4B"
+_offer(
+    f"demo/{_SHARED}-GGUF",
+    "Pocket Helper",
+    {f"{_SHARED}-{q}.gguf": s for q, s in {
+        "UD-IQ2_M": 1.6, "Q3_K_M": 2.1, "Q5_K_M": 2.9, "Q6_K": 3.4, "Q8_0": 4.3, "BF16": 8.1,
+    }.items()} | {f"dflash-{_SHARED}-Q8_0.gguf": 0.4, f"MTP/mtp-{_SHARED}-Q4_0.gguf": 0.3},
+    real=f"{_SHARED}-Q4_K_M.gguf",
+    downloads=1_204_331, likes=913, lastModified="2026-12-20T08:00:00.000Z",
+    tags=["gguf", "license:apache-2.0", "base_model:quantized:demo-lab/Pocket-Helper-4B"],
+)
+_offer("demo/Night-Reader-3B-GGUF", "Night Reader", {}, real="Night-Reader-3B-Q4_0.gguf", downloads=48_200, likes=77,
+       lastModified="2026-12-02T08:00:00.000Z")
+_offer("lab-seven/Bright-Coder-9B-GGUF", "Bright Coder", {
+    "Bright-Coder-9B-Q4_K_M.gguf": 5.6, "Bright-Coder-9B-Q8_0.gguf": 9.6, "mmproj-F16.gguf": 0.9,
+}, total=9e9, downloads=310_552, likes=1_204, lastModified="2026-11-20T08:00:00.000Z")
+_offer("lab-seven/Quiet-Giant-400B-GGUF", "Quiet Giant", {"Quiet-Giant-400B-Q4_K_M.gguf": 230.0}, total=400e9,
+       downloads=9_100, likes=2_310, lastModified="2026-12-21T08:00:00.000Z")
+_offer("old-house/Signed-Only-7B-GGUF", "Signed Only", {"Signed-Only-7B-Q4_0.gguf": 4.1}, total=7e9, gated="manual",
+       downloads=20_400, likes=88, lastModified="2025-08-11T08:00:00.000Z")
+_offer("studio/Paint-Box-GGUF", "Paint Box", {"Paint-Box-Q4_0.gguf": 6.0}, pipeline_tag="text-to-image")
 
 _GLOBAL_CFG = _TMP_ROOT / ".global"
 _GLOBAL_CFG.mkdir(parents=True, exist_ok=True)
@@ -288,6 +346,7 @@ def main() -> None:
         model_folders=[str(_MODELS)],
         custom_engines=[llama_server.__file__],
         default_engine=llama_server.__file__,
+        hub_url=_HUB.url,
     )
     app = create_app(
         cfg,
