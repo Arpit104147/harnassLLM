@@ -434,6 +434,19 @@ describe("conversation", () => {
     expect(actions.continueAnswer).toHaveBeenCalled();
   });
 
+  it("says why the app ended an answer, and only the last one can go on", () => {
+    const ended = (id: string, stopped: string): TimelineEntry => ({
+      kind: "assistant", id, parts: [], notices: [], stopped,
+    });
+    const actions = setup({
+      timeline: [timeline[0], ended("2", "Stopped after 60 steps."), timeline[2], ended("4", "Stopped, because it was going in circles.")],
+    });
+    expect(screen.getByText("Stopped after 60 steps.")).toBeInTheDocument();
+    expect(screen.getByText("Stopped, because it was going in circles.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    expect(actions.continueAnswer).toHaveBeenCalledOnce();
+  });
+
   it("cannot rewrite history in Code, where files were already changed", () => {
     setup({ canRewrite: false });
     expect(screen.queryByRole("button", { name: /Try again|Edit message/ })).toBeNull();
@@ -636,6 +649,7 @@ describe("settings", () => {
         soft_token_cap: 10000,
         rollover_floor_tokens: 2800,
         max_output_tokens: 3072,
+        max_steps_per_turn: 60,
         rollover_mode: "auto",
         terminal_mode: "advanced",
         chat_instructions: "",
@@ -680,6 +694,16 @@ describe("settings", () => {
     expect(screen.getByText(/The model does not get this/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ ignored_notes: ["/w/shop"] }));
+  });
+
+  it("changes how many steps one message may take", async () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    const steps = screen.getByLabelText("Most steps for one message");
+    expect(steps).toHaveValue(60);
+    fireEvent.change(steps, { target: { value: "200" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 200 }));
   });
 
   it("saves only what was changed, across pages", async () => {

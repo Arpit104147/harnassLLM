@@ -221,6 +221,37 @@ test("an engine failure is explained in the chat", async ({ page }) => {
   await expect(chat.getByRole("alert")).toContainText(/ErrorDeviceLost/);
 });
 
+test("the app says why it ended an answer, and the model can go on", async ({ page }) => {
+  const { chat } = parts(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await start(page, "Code");
+  await page.getByRole("button", { name: "Settings" }).click();
+  await settings.getByRole("tab", { name: "General" }).click();
+  await settings.getByLabel("Most steps for one message").fill("10");
+  await settings.getByRole("button", { name: "Save" }).click();
+  await expect(settings.getByText("Saved", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  // The skill that was added to a question is only shown while this window watched
+  const words = async () => (await chat.innerText()).replace(/^Skill:.*$/m, "").split(/\s+/).join(" ");
+  for (const [question, reason] of [
+    ["read line after line", "Stopped after 10 steps."],
+    ["read it again and again", "Stopped, because it was going in circles."],
+    ["read a file that is gone", "Stopped, because the same error kept coming back."],
+  ]) {
+    await ask(page, question);
+    const row = chat.locator(".cut-off-row");
+    await expect(row).toHaveText(`${reason}Continue`);
+    const shown = await words();
+    await page.reload();
+    await expect(row).toHaveText(`${reason}Continue`);
+    expect(await words()).toBe(shown);
+    await row.getByRole("button", { name: "Continue" }).press("Enter");
+    await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+    await expect(row).toHaveText(reason);
+  }
+});
+
 test("projects keep their own sessions, rules and settings", async ({ page }) => {
   const { chat } = parts(page);
   await start(page, "Code");

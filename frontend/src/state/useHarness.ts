@@ -528,7 +528,8 @@ export function useHarness() {
         setLiveStatus(({ [id]: _done, ...others }) => others);
         const answer = { ...turn.answer, ...end };
         answer.notices = [...turn.answer.notices, ...(end.notices ?? [])];
-        const empty = !answer.parts.length && !answer.notices.length && !answer.error && !answer.cutOff;
+        const empty =
+          !answer.parts.length && !answer.notices.length && !answer.error && !answer.cutOff && !answer.stopped;
         if (viewedId.current === id) {
           setLive(null);
           setTimeline(empty ? turn.timeline : [...turn.timeline, answer]);
@@ -568,7 +569,7 @@ export function useHarness() {
             ifViewed(id, setTelemetry)(ev.data);
             break;
           case "done":
-            finish({ cutOff: ev.data.cut_off });
+            finish({ cutOff: ev.data.cut_off, stopped: ev.data.message });
             void refreshSessions()
               .then((list) => {
                 const fresh = list.find((s) => s.id === id);

@@ -117,8 +117,6 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       };
     case "skill_routed":
       return { ...turn, answer: { ...answer, skill: ev.data.name } };
-    case "doom_loop":
-      return note(turn, ev.data.message);
     case "rollover":
       if (ev.data.kind === "suggested") {
         return note(turn, "This chat is getting long. Type /compress to shorten it.");

@@ -41,6 +41,8 @@ export interface AssistantEntry {
   notices: string[];
   error?: string;
   cutOff?: boolean;
+  /** Why the app ended the answer before the model was done, as a sentence */
+  stopped?: string;
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
   createdAt?: string;
@@ -130,6 +132,12 @@ export function answerText(entry: AssistantEntry): string {
 }
 
 const STREAM_ERROR_RE = /(?:^|\n\n)\[Stream error:\s*([\s\S]+?)\]$/;
+
+/** Read the reason from a saved stop message. Older versions saved the name of the setting. */
+function stopReason(saved: string): string {
+  const steps = saved.match(/max_steps_per_turn \((\d+)\)/);
+  return steps ? `Stopped after ${steps[1]} steps.` : saved.trim().replace(/^\[|\]$/g, "");
+}
 
 /** Turn saved messages into what the chat shows: one entry per question and per answer. */
 /** How the text begins that the app found in older messages and added to a question. */
@@ -227,6 +235,11 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
     }
     answer.timing = addTiming(answer.timing, msg.timing);
     answer.cutOff = msg.name === "cut_off";
+    answer.stopped = undefined;
+    if (msg.name === "stream_stopped") {
+      answer.stopped = stopReason(text);
+      text = "";
+    }
     answer.parts = appendText(answer.parts, "thinking", msg.thinking ?? "");
     answer.parts = appendText(answer.parts, "text", text);
     for (const tc of msg.tool_calls ?? []) {

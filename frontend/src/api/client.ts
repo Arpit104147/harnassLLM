@@ -203,7 +203,14 @@ export type SseEvent =
   | { type: "telemetry"; data: TelemetryEventData }
   | {
       type: "done";
-      data: { content?: string; thinking?: string; stopped_by?: string; cut_off?: boolean };
+      data: {
+        content?: string;
+        thinking?: string;
+        /** Why the app ended the answer: a word for programs, and a sentence for people */
+        stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker";
+        message?: string;
+        cut_off?: boolean;
+      };
     }
   | { type: "aborted"; data: { reason: string } }
   | { type: "error"; data: { message: string } };

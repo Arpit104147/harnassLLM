@@ -143,6 +143,17 @@ def _edit_target(text: str) -> str:
     return match[1] if match else ""
 
 
+def _endless_call(text: str, step: int) -> dict[str, str] | None:
+    """Return the next call of a model that never comes to an answer."""
+    if text.startswith("read it again and again"):
+        return {"path": "src/app.py"}
+    if text.startswith("read line after line"):
+        return {"path": "src/app.py", "start": step, "end": step}
+    if text.startswith("read a file that is gone"):
+        return {"path": "src/gone.py"}
+    return None
+
+
 _LIST_OR_TUPLE = """Use a **list** when the items may change, and a **tuple** when they belong together and stay as they are.
 
 | | List | Tuple |
@@ -213,6 +224,16 @@ class _E2EMockAdapter(BaseProviderAdapter):
     ) -> AsyncIterator[ProviderStreamChunk]:
         last_msg = request.messages[-1] if request.messages else {}
         role = str(last_msg.get("role", ""))
+
+        asked, _ = _question(request.messages)
+        step = 1 + next((n for n, m in enumerate(reversed(request.messages)) if m.get("role") == "user"), 0) // 2
+        if endless := _endless_call(asked, step):
+            yield ProviderStreamChunk(content_delta="Let me look. " if step == 1 else "")
+            call = {"name": "read", "arguments": json.dumps(endless)}
+            yield ProviderStreamChunk(
+                tool_call_deltas=[{"index": 0, "id": f"call_{step}", "function": call}], finish_reason="tool_calls"
+            )
+            return
 
         # Handle tool-followup turns inside a single agent loop
         if role == "tool":

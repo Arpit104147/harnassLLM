@@ -156,9 +156,9 @@ const Answer = memo(function Answer({
           <div className="stream-error-text">{entry.error}</div>
         </div>
       )}
-      {entry.cutOff && (
+      {(entry.cutOff || entry.stopped) && (
         <div className="cut-off-row">
-          <span>This answer reached the length limit.</span>
+          <span>{entry.stopped ?? "This answer reached the length limit."}</span>
           {onContinue && (
             <button type="button" className="btn" onClick={onContinue}>
               Continue

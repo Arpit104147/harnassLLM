@@ -59,6 +59,7 @@ function editable(s: RuntimeSettingsResponse) {
     soft_token_cap: s.soft_token_cap,
     rollover_floor_tokens: s.rollover_floor_tokens,
     max_output_tokens: s.max_output_tokens,
+    max_steps_per_turn: s.max_steps_per_turn,
     rollover_mode: s.rollover_mode,
     terminal_mode: s.terminal_mode,
     ignored_notes: s.ignored_notes ?? [],
@@ -117,12 +118,17 @@ export function SettingsDialog({
       setBusy(false);
     }
   };
-  const number = (key: "soft_token_cap" | "rollover_floor_tokens" | "max_output_tokens", min: number) => (
+  const number = (
+    key: "soft_token_cap" | "rollover_floor_tokens" | "max_output_tokens" | "max_steps_per_turn",
+    min: number,
+    max?: number,
+  ) => (
     <input
       type="number"
       className="input-line"
       min={min}
-      step={256}
+      max={max}
+      step={max ? 10 : 256}
       value={draft[key]}
       onChange={(e) => set({ [key]: Number(e.target.value) })}
     />
@@ -190,6 +196,12 @@ export function SettingsDialog({
       <>
         <Field label="Longest answer, in tokens" hint="One token is about three quarters of a word.">
           {number("max_output_tokens", 256)}
+        </Field>
+        <Field
+          label="Most steps for one message"
+          hint="In each step the model reads, changes or runs something. From 10 to 500."
+        >
+          {number("max_steps_per_turn", 10, 500)}
         </Field>
       </>
     ),

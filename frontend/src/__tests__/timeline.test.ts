@@ -62,6 +62,25 @@ describe("saved messages", () => {
     expect(entries[5]).toMatchObject({ error: "lost", parts: [{ kind: "text", text: "Half" }] });
     expect(entries[7]).toMatchObject({ cutOff: true });
   });
+
+  it.each([
+    ["[Stopped after 60 steps.]", "Stopped after 60 steps."],
+    ["[Stopped, because it was going in circles.]", "Stopped, because it was going in circles."],
+    ["[Stopped, because the same error kept coming back.]", "Stopped, because the same error kept coming back."],
+    ["[Stopped: reached max_steps_per_turn (12) limit.]", "Stopped after 12 steps."],
+  ])("says why the app ended an answer: %s", (content, stopped) => {
+    const entries = buildTimeline([
+      row(1, { content: "a" }),
+      row(2, { role: "assistant", content: "Looking.", tool_calls: [{ id: "t", name: "read", raw_text: "", repaired: false }] }),
+      row(3, { role: "tool", tool_call_id: "t", name: "read", content: "data" }),
+      row(4, { role: "assistant", name: "stream_stopped", content }),
+      row(5, { content: "b" }),
+      row(6, { role: "assistant", content: "Done." }),
+    ]);
+    expect(entries[1]).toMatchObject({ stopped, cutOff: false });
+    expect(answerText(entries[1] as AssistantEntry)).toBe("Looking.");
+    expect(entries[3]).toMatchObject({ stopped: undefined });
+  });
 });
 
 it("adds up the times of all steps, and keeps the first step's first token", () => {
