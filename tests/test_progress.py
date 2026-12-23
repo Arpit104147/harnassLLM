@@ -6,7 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.progress import TurnProgress
 from harnass.models import StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import ProviderStreamChunk
@@ -158,6 +158,59 @@ async def test_the_model_is_reminded_and_the_prompt_only_grows(project: Project)
     assert not project.asked
     for earlier, later in zip(engine.requests, engine.requests[1:]):
         assert later.messages[: len(earlier.messages)] == earlier.messages  # what the engine has read already
+
+
+FIX_IT = "f0.txt gives the wrong number, it has to be 1. Fix it."
+DESCRIBED = "The number has to be 1:\n\n```\ntext 1\n```\n\nI will change it now."
+
+
+async def _described(project: Project, text: str, *then: list, plan: bool = False) -> tuple[_Engine, list[StreamEvent]]:
+    engine = _Engine([ProviderStreamChunk(content_delta=DESCRIBED)], *then)
+    project.loop.adapter = engine
+    turn = project.loop.run_turn(session=project.session, user_text=text, plan_mode=plan)
+    return engine, [e async for e in turn]
+
+
+async def test_a_change_that_was_only_described_is_asked_for_once(project: Project) -> None:
+    """Small models know the right change and then forget to make it."""
+    name, arguments = _edit("text 0", "text 1")
+    engine, events = await _described(project, FIX_IT, [_tool_call(name, "c", **arguments)])
+    assert (project.root / "f0.txt").read_text() == "text 1\n"
+    assert engine.requests[1].messages[-1]["content"].startswith("[If you have not made this change yet")
+    assert engine.requests[1].messages[: len(engine.requests[0].messages)] == engine.requests[0].messages
+    saved = await project.store.get_active_messages(project.session.id)
+    assert [(m.role, m.name) for m in saved[:3]] == [("user", None), ("assistant", None), ("user", "act_now")]
+    assert [e.type for e in events].count("done") == 1
+
+    engine, events = await _described(project, FIX_IT, [ProviderStreamChunk(content_delta=DESCRIBED)])
+    assert len(engine.requests) == 2 and events[-1].type == "done"  # only once
+
+
+@pytest.mark.parametrize(
+    ("text", "settings"),
+    [
+        ("Why does f0.txt give the wrong number?", {}),
+        ("What is wrong with f0.txt?", {}),
+        ("f0.txt gives the wrong number, but do not change anything yet.", {}),
+        ("hi", {}),
+        (FIX_IT, {"plan": True}),
+        (FIX_IT, {"terminal_mode": TerminalMode.BASIC}),
+    ],
+)
+async def test_nothing_is_asked_for_that_the_user_did_not_want(project: Project, text: str, settings: dict) -> None:
+    plan = settings.pop("plan", False)
+    if settings:
+        project.session = await project.store.update_session_settings(project.session.id, **settings) or project.session
+    engine, events = await _described(project, text, plan=plan)
+    assert len(engine.requests) == 1 and events[-1].data["content"] == DESCRIBED
+
+
+async def test_after_an_edit_nothing_more_is_asked_for(project: Project) -> None:
+    name, arguments = _edit("text 0", "text 1")
+    engine = _Engine([_tool_call(name, "c", **arguments)], [ProviderStreamChunk(content_delta=DESCRIBED)])
+    project.loop.adapter = engine
+    events = [e async for e in project.loop.run_turn(session=project.session, user_text=FIX_IT)]
+    assert len(engine.requests) == 2 and events[-1].data["content"] == DESCRIBED
 
 
 async def test_a_repeated_step_is_named_at_once(project: Project) -> None:

@@ -47,6 +47,18 @@ describe("saved messages", () => {
     expect(entries[2]).toMatchObject({ messageId: 7 });
   });
 
+  it("goes on with an answer after the app asked for the change that it only described", () => {
+    const [question, answer, ...more] = buildTimeline([
+      row(1, { role: "user", content: "Fix it." }),
+      row(2, { role: "assistant", content: "It has to be 1." }),
+      row(3, { role: "user", name: "act_now", content: "[If you have not made this change yet ...]" }),
+      row(4, { role: "assistant", content: "Done." }),
+    ]);
+    expect(more).toEqual([]);
+    expect(question).toMatchObject({ kind: "user", text: "Fix it." });
+    expect(answer).toMatchObject({ parts: [{ kind: "text", text: "It has to be 1.\n\nDone." }] });
+  });
+
   it("shows stopped, failed and cut-off answers, and where the archive ends", () => {
     const entries = buildTimeline([
       row(1, { content: "a" }, true),

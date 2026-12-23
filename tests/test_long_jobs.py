@@ -345,7 +345,7 @@ async def test_what_failed_before_the_job_is_not_blamed_but_stays_fixed(calc: Jo
     stream = await calc.run(
         edit("README.md", "add"), "Wrote it down.",
         edit("calc.py", old), "Added old.",
-        edit("calc.py", CALC), "Tidied it up.",  # breaks what the second task fixed
+        edit("calc.py", "", old="def old():\n    pass\n"), "Tidied it up.",  # breaks what the second task fixed
         edit("calc.py", old + "\n# more\n"), "Brought it back.",
     )  # fmt: skip
     assert [(c["good"], c["for_user"]) for c in only("job_check", stream)] == [
@@ -390,7 +390,7 @@ async def test_a_task_that_makes_the_tests_hang(calc: JobServer, monkeypatch: py
 async def test_a_task_that_removes_the_tests(calc: JobServer) -> None:
     await calc.plan("Add mul", ONE, check=PYTEST)
     stream = await calc.run(
-        edit("test_calc.py", "# nothing\n"), "Cleaned up.",
+        edit("test_calc.py", "# nothing\n", old=TESTS), "Cleaned up.",
         edit("test_calc.py", TESTS), edit("calc.py", MUL), "The test is back.",
     )  # fmt: skip
     assert [(c["good"], c["for_user"]) for c in only("job_check", stream)] == [

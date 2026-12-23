@@ -180,6 +180,11 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       });
     }
 
+    if (msg.name === "act_now" && answer) {
+      // The app asked the model to do what it only described. The answer goes on
+      answer.parts = appendText(answer.parts, "text", "\n\n");
+      continue;
+    }
     if (msg.role === "user") {
       answer = null;
       const note = msg.skill_note ?? "";

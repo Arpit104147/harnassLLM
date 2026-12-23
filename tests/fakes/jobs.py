@@ -27,9 +27,9 @@ def call(tool: str, **arguments: str) -> ProviderStreamChunk:
     return ProviderStreamChunk(tool_call_deltas=[{"index": 0, "id": "c", "function": function}])
 
 
-def edit(path: str, new: str) -> ProviderStreamChunk:
-    """Let the model write a whole file."""
-    return call("edit", path=path, new=new)
+def edit(path: str, new: str, old: str = "") -> ProviderStreamChunk:
+    """Let the model write a whole file, or replace the text `old` in it."""
+    return call("edit", path=path, old=old, new=new)
 
 
 def task_list(*tasks: tuple[str, str]) -> str:

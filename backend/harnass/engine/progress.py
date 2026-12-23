@@ -49,12 +49,14 @@ class TurnProgress:
         self._seen: set[int] = set()
         self._nothing_new = 0  # steps in a row
         self.steps_without_edit = 0
+        self.changed_files = False
 
     def add_step(self, calls: Sequence[ToolCall], results: Sequence[ToolExecutionResult]) -> None:
         if any(map(changed_a_file, results)):
             # Reading or testing the same again is right after a change
             self._seen.clear()
             self._nothing_new = self.steps_without_edit = 0
+            self.changed_files = True
             return
         self.steps_without_edit += 1
         outcomes = {

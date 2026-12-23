@@ -13,6 +13,7 @@ from harnass.engine import token_scale
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
+    ACT_NOW,
     JOB_CHECK,
     JOB_GOAL,
     JOB_TASK,
@@ -55,7 +56,7 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
     for row in turns:
         msg = row.message
         cleaned = SecretScrubber.scrub(msg.content or "").strip()
-        if msg.role == "user" and cleaned:
+        if msg.role == "user" and cleaned and msg.name != ACT_NOW:
             first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
             topic = topic or first_line[:96]
             topics.append(first_line[:60])
@@ -145,10 +146,10 @@ def format_turns_markdown(
             lines.append(role_hdr)
             # Remarks between two steps, such as "Let me look", are no answers. In a long job, the app
             # writes the tasks, and the user may have changed the list since the plan
-            of_job = msg.name in (JOB_TASK, JOB_CHECK) or (
+            of_app = msg.name in (JOB_TASK, JOB_CHECK, ACT_NOW) or (
                 msg.role == "assistant" and items[0].message.name == JOB_GOAL
             )
-            role = "step" if msg.tool_calls or of_job else msg.role
+            role = "step" if msg.tool_calls or of_app else msg.role
             body = SecretScrubber.scrub(msg.content or "").strip()
             if msg.attachments:
                 body += f"\n[Attached: {', '.join(a.name for a in msg.attachments)}]"

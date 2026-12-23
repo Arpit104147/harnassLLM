@@ -13,7 +13,7 @@ from contextlib import aclosing
 from pathlib import Path
 from typing import Any, TypeVar
 
-from harnass.config import HarnessConfig, ProviderType, RolloverMode
+from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
 from harnass.engine import token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
@@ -33,11 +33,12 @@ from harnass.engine.prompt import (
     format_handoff_block,
 )
 from harnass.engine.recall import find_earlier
-from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
+from harnass.engine.skill_router import Situation, asks_for_change, choose_skill, last_step_failed
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
+    ACT_NOW,
     JOB_CHECK,
     JOB_TASK,
     AnswerTiming,
@@ -129,6 +130,12 @@ async def until_cancelled(
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+
+
+_ACT_NOW_TEXT = (
+    "[If you have not made this change yet, make it now with edit. A description does not reach the files. "
+    "If it is made or nothing has to change, say so in one sentence.]"
+)
 
 
 def _error_signature(res: ToolExecutionResult) -> str:
@@ -548,6 +555,12 @@ class AgentLoop:
         failure_counts: dict[str, int] = {}
         recent_err_cycle: list[str] = []
         steps_so_far = TurnProgress()
+        # A long job looks for itself whether something was changed
+        must_act = (
+            not (in_job or plan_mode or session.chat_only)
+            and session.terminal_mode != TerminalMode.BASIC
+            and asks_for_change(user_text, routed)
+        )
         prev_prefix_hash = session.last_prefix_hash
         prev_prefix_len = session.last_prefix_len
         pending_skill_note = ""
@@ -1047,6 +1060,13 @@ class AgentLoop:
             )
             yield StreamEvent(type="telemetry", data=telemetry.model_dump())
 
+            if not parsed.tool_calls and must_act and not steps_so_far.changed_files and "```" in parsed.content:
+                # Small models often explain the right change and stop there, or say "I will do it now"
+                must_act = False
+                note = ChatMessage(role="user", name=ACT_NOW, content=_ACT_NOW_TEXT, model_id=session.active_model_id)
+                await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
+                continue
             if not parsed.tool_calls:
                 yield StreamEvent(
                     type="done",

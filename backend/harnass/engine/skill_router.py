@@ -606,6 +606,14 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
             match.score -= _GENERAL_QUESTION if message.in_general else _QUESTION
 
 
+def asks_for_change(text: str, routed: RoutedSkill | None) -> bool:
+    """Tell whether the user wants files to be changed, and not only an answer."""
+    if routed is None or not routed.skill.changes:
+        return False
+    message = _read(text, ())
+    return not message.asks and not message.leave_alone
+
+
 def choose_skill(
     text: str, skills: dict[str, SkillDocument], now: Situation, wanted: str | None = None
 ) -> RoutedSkill | None:
