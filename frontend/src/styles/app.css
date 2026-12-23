@@ -3074,7 +3074,7 @@ fieldset .field-row > .field {
   padding: 9px 12px;
   color: var(--text-muted);
   font-size: 12px;
-  font-weight: 700;
+  font-weight: 400;
 }
 .library tbody tr:hover td.col-actions {
   background: var(--bg-surface);
@@ -3200,6 +3200,9 @@ button.row-button:hover {
   margin: 4px 0 0;
   font-size: 12.5px;
 }
+.lw-memory .lw-name {
+  font-weight: 600;
+}
 .lw-memory .lw-line strong {
   margin-left: 8px;
   font-weight: 600;
@@ -3246,13 +3249,10 @@ button.row-button:hover {
   display: flex;
   align-items: center;
   gap: 8px;
-  /* In the narrow panel the pill of a long name goes below it */
-  flex-wrap: wrap;
   min-height: 25px;
 }
 .lw-name {
   min-width: 0;
-  line-height: 1.3;
 }
 .lw-help {
   display: inline-flex;
@@ -3292,8 +3292,20 @@ button.row-button:hover {
   font: 11px/1.7 "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
   overflow-wrap: anywhere;
 }
-.lw-line > .lw-pill {
-  flex: none;
+.lw-label {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.7;
+}
+.lw-label > * {
+  vertical-align: middle;
+}
+.lw-label > * + * {
+  margin-left: 8px;
+}
+.lw-label > .lw-pill,
+.lw-label > .changed-dot {
+  display: inline-block;
 }
 .lw-reset {
   display: inline-flex;
@@ -3319,6 +3331,7 @@ button.row-button:hover {
   border: 1px solid var(--border-strong);
   border-radius: 6px;
   background: var(--bg-elevated);
+  color: var(--text-primary);
   font-size: 13px;
   font-variant-numeric: tabular-nums;
   text-align: right;
@@ -3381,6 +3394,17 @@ button.row-button:hover {
 }
 .lw-slider.auto .lw-track span {
   opacity: 0.4;
+}
+/* No number at all: the knob only waits to be taken */
+.lw-slider.auto.unset .lw-track span {
+  display: none;
+}
+.lw-slider.auto.unset input {
+  opacity: 0.45;
+}
+/* The panel is too narrow for the pills behind the names */
+.narrow .lw-label > .lw-pill {
+  display: none;
 }
 .lw-slider input {
   position: absolute;

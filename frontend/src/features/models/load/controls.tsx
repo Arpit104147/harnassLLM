@@ -71,35 +71,37 @@ export function Row({
   return (
     <div className={`lw-row ${changed ? "changed" : ""}`} data-setting={setting}>
       <div className="lw-line">
-        <span className="lw-name">{name}</span>
-        {help && <Help name={name} text={help} />}
-        {tick && (
-          <input
-            type="checkbox"
-            className="lw-tick"
-            aria-label={`Set ${name}`}
-            checked={tick.on}
-            onChange={(e) => tick.set(e.target.checked)}
-          />
-        )}
-        {experimental && <span className="lw-pill">Experimental</span>}
-        {changed && (
-          <>
-            <span className="changed-dot" role="img" aria-label="Changed" title="Changed" />
-            {onReset && (
-              <button
-                type="button"
-                className="lw-reset"
-                aria-label={`Back to standard for ${name}`}
-                title="Back to standard"
-                onClick={onReset}
-              >
-                <Undo2 size={13} />
-              </button>
-            )}
-          </>
-        )}
-        <span className="grow" />
+        {/* One run of text, so that a long name wraps and what belongs to it follows its last word */}
+        <span className="lw-label">
+          <span className="lw-name">{name}</span>
+          {help && <Help name={name} text={help} />}
+          {tick && (
+            <input
+              type="checkbox"
+              className="lw-tick"
+              aria-label={`Set ${name}`}
+              checked={tick.on}
+              onChange={(e) => tick.set(e.target.checked)}
+            />
+          )}
+          {experimental && <span className="lw-pill">Experimental</span>}
+          {changed && (
+            <>
+              <span className="changed-dot" role="img" aria-label="Changed" title="Changed" />
+              {onReset && (
+                <button
+                  type="button"
+                  className="lw-reset"
+                  aria-label={`Back to standard for ${name}`}
+                  title="Back to standard"
+                  onClick={onReset}
+                >
+                  <Undo2 size={13} />
+                </button>
+              )}
+            </>
+          )}
+        </span>
         {right}
       </div>
       {text && <p className="lw-text">{text}</p>}
@@ -254,6 +256,7 @@ export function SliderSetting({
   max,
   scale,
   unit = "",
+  unset = false,
   text,
   row,
   onChange,
@@ -267,6 +270,8 @@ export function SliderSetting({
   max: number;
   scale: Scale;
   unit?: string;
+  /** While the value is left to the engine, the knob stands for no number */
+  unset?: boolean;
   text?: ReactNode;
   row: Omit<Parameters<typeof Row>[0], "name" | "right" | "children" | "text">;
   onChange: (value: number | null) => void;
@@ -291,7 +296,7 @@ export function SliderSetting({
         <NumberField label={label} value={shown} auto={auto} min={min} max={max} onChange={onChange} />
       }
     >
-      <div className={`lw-slider ${shown === null ? "auto" : ""}`}>
+      <div className={`lw-slider ${shown === null ? (unset ? "auto unset" : "auto") : ""}`}>
         <span className="lw-track">
           <span style={{ width: `${share}%` }} />
         </span>

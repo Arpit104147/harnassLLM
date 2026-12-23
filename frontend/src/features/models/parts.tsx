@@ -66,14 +66,18 @@ export function Abilities({ model }: { model: AbilitiesOfModel }) {
 export function MemoryBar({
   memory,
   error,
+  mapped = false,
 }: {
   memory: MemoryEstimate | null;
   error: string | null;
+  /** The file is read from the disk as needed, so a model larger than the memory still runs */
+  mapped?: boolean;
 }) {
   if (error) return <p className="error-text memory-note">{error}</p>;
   if (!memory) return <p className="hint memory-note">Working out the memory it needs…</p>;
   const whole = Math.max(memory.available, memory.total);
   const share = (bytes: number) => `${(bytes / whole) * 100}%`;
+  const over = !memory.fits && !mapped;
   return (
     <div className="memory">
       <div className="field-row">
@@ -82,14 +86,16 @@ export function MemoryBar({
         <span>{formatBytes(memory.total)}</span>
         <span className="muted">of {formatBytes(memory.available)} free</span>
       </div>
-      <div className={`memory-track ${memory.fits ? "" : "over"}`} aria-hidden="true">
+      <div className={`memory-track ${over ? "over" : ""}`} aria-hidden="true">
         <span className="memory-gpu" style={{ width: share(memory.gpu) }} />
         <span className="memory-rest" style={{ width: share(memory.computer + memory.vision) }} />
       </div>
-      <p className={memory.fits ? "hint" : "error-text memory-note"}>
+      <p className={over ? "error-text memory-note" : "hint"}>
         {memory.fits
           ? `${formatBytes(memory.gpu)} for the graphics chip. Worked out by the engine.`
-          : "This does not fit. Choose a smaller context, or close other programs."}
+          : mapped
+            ? "Bigger than the free memory. It is read from the disk while it answers, which is slow."
+            : "This does not fit. Choose a smaller context, or close other programs."}
       </p>
     </div>
   );

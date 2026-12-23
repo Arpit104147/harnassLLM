@@ -156,6 +156,7 @@ export function LoadRows(props: LoadRowsProps) {
   );
 
   const layers = model.layers;
+  const threads = Math.max(props.plan.threads, load.cpu_threads ?? 1);
   const context = load.context_length ?? Math.min(CONTEXT, longest);
   const gpu = load.gpu_layers === "auto" ? null : load.gpu_layers === "all" ? layers : load.gpu_layers;
 
@@ -243,10 +244,11 @@ export function LoadRows(props: LoadRowsProps) {
       <SliderSetting
         label="CPU Thread Pool Size"
         value={load.cpu_threads}
-        knob={1}
+        knob={Math.round((1 + threads) / 2)}
+        unset
         min={1}
-        max={Math.max(props.plan.threads, load.cpu_threads ?? 1)}
-        scale={even(1, Math.max(props.plan.threads, load.cpu_threads ?? 1))}
+        max={threads}
+        scale={even(1, threads)}
         unit=" threads"
         row={{
           ...row("cpu_threads"),
@@ -375,7 +377,7 @@ export function LoadRows(props: LoadRowsProps) {
                 onChange={(v) => set("experts_used", v === model.experts_used ? null : v)}
               />
               <SliderSetting
-                label="Layers with MoE weights on the CPU"
+                label="Number of layers for which to force MoE weights onto CPU"
                 value={load.cpu_expert_layers ?? 0}
                 knob={0}
                 min={0}

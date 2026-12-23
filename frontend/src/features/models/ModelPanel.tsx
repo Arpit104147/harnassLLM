@@ -228,7 +228,11 @@ export function ModelPanel({
             {draft.plan.problem ? (
               <p className="error-text">{draft.plan.problem}</p>
             ) : (
-              <MemoryBar memory={draft.memory} error={draft.memoryError} />
+              <MemoryBar
+                memory={draft.memory}
+                error={draft.memoryError}
+                mapped={load?.load_mode === "mmap"}
+              />
             )}
             <p className="hint">
               Saved for this model as you change them.

@@ -299,7 +299,8 @@ describe("load settings", () => {
   });
 
   it("shows the rows for experts and pictures only where they mean something", async () => {
-    await open("Mixed");
+    const { dialog } = await open("Mixed");
+    expect(field("Number of layers for which to force MoE weights onto CPU", dialog)).toHaveValue("0");
     const mixed = rows();
     for (const key of ["experts_used", "cpu_expert_layers", "expert_cache_mib", "use_vision"]) {
       expect(mixed).toContain(key);
@@ -418,6 +419,18 @@ describe("load settings", () => {
     choose("Model Load Mode", "Memory-map (mmap)");
     expect(await dialog.findByText(/read from the disk while it answers/)).toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Load Model" })).toBeEnabled();
+  });
+
+  it("says it as calmly in the side panel", async () => {
+    setup();
+    await pick("Tiny");
+    const side = within(await panel());
+    type(await side.findByRole("textbox", { name: "Context Length" }), "32768");
+    fireEvent.click(side.getByRole("switch", { name: "Show advanced settings" }));
+    fireEvent.click(side.getByRole("combobox", { name: "Model Load Mode" }));
+    fireEvent.click(side.getByRole("option", { name: "Memory-map (mmap)" }));
+    expect(await side.findByText(/read from the disk while it answers/)).not.toHaveClass("error-text");
+    expect(side.queryByText(/does not fit/)).toBeNull();
   });
 
   it("asks for a helper model when one is needed, and lets the template be changed", async () => {
