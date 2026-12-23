@@ -318,7 +318,7 @@ export function App() {
                 </span>
               )}
               <span className="grow" />
-              {downloads.items.some((d) => d.state === "running") && downloadsButton}
+              {downloads.items.some((d) => d.state === "running" || d.state === "failed") && downloadsButton}
               {mode === "code" && changedFiles > 0 && (
                 <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
                   <FilePen size={15} />

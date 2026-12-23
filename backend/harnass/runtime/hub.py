@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import time
 from enum import StrEnum
+from functools import cached_property
 from pathlib import PurePosixPath
 from typing import Any, Literal
 
@@ -336,17 +337,22 @@ class HubClient:
 
     def __init__(self, url: str = HUB_URL) -> None:
         self.url = url.rstrip("/")
-        self.http = httpx.AsyncClient(
+        self._answers: dict[str, tuple[float, httpx.Response]] = {}
+
+    @cached_property
+    def http(self) -> httpx.AsyncClient:
+        """The connection. Made with the first question, so that the app starts without it."""
+        return httpx.AsyncClient(
             base_url=self.url,
             headers={"User-Agent": "harnassLLM"},
             timeout=httpx.Timeout(60, connect=10),
             follow_redirects=True,
         )
-        self._answers: dict[str, tuple[float, httpx.Response]] = {}
 
     async def close(self) -> None:
         """Close open connections."""
-        await self.http.aclose()
+        if "http" in vars(self):
+            await self.http.aclose()
 
     async def _ask(self, path: str, params: dict[str, Any] | None = None, *, fresh: bool = False) -> httpx.Response:
         key = f"{path} {params}"
@@ -358,7 +364,7 @@ class HubClient:
         except httpx.HTTPError as exc:
             raise HubError("Hugging Face cannot be reached. Check the internet connection.") from exc
         explain_refusal(response)
-        self._answers = {k: v for k, v in list(self._answers.items())[-60:] if k != key}
+        self._answers = {k: v for k, v in list(self._answers.items())[-20:] if k != key}
         self._answers[key] = (time.monotonic(), response)
         return response
 

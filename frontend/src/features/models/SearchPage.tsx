@@ -151,8 +151,8 @@ export function SearchPage({
                 )}
                 {found.for_other_programs > 0 && (
                   <p className="hint">
-                    {plural(found.for_other_programs, "model", "models")} left out, because this app cannot make
-                    pictures, sound or video.
+                    {plural(found.for_other_programs, "model", "models")} left out: for pictures, sound or video, or
+                    without a word about what they are for.
                   </p>
                 )}
               </div>

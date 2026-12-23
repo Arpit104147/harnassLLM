@@ -26,7 +26,7 @@ class SearchResponse(BaseModel):
     models: list[FoundModel]
     # Ask with this for more. Empty at the end
     next: str = ""
-    # Models for pictures, sound or video, which this app cannot run
+    # Models that make pictures, sound or video, or do not say what they are for
     for_other_programs: int = 0
     # Larger than the memory, or nobody knows how large
     too_big: int = 0
@@ -83,9 +83,11 @@ def build_models_search_router(manager: EngineManager) -> APIRouter:
                 found, others, answer.next = await hub.search(words.strip(), sort, answer.next)
                 answer.for_other_programs += others
                 for model in found:
-                    if fits and room.now and (model.about_bytes is None or model.about_bytes > room.now):
+                    if not words.strip() and model.tools is None:  # no chat template, so it may not talk at all
+                        answer.for_other_programs += 1
+                    elif fits and room.now and (model.about_bytes is None or model.about_bytes > room.now):
                         answer.too_big += 1
-                    elif words.strip() or model.tools is not None:  # a chat template: it can surely talk
+                    else:
                         answer.models.append(model)
                 if len(answer.models) >= _WANTED or not answer.next:
                     break

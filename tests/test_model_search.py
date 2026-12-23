@@ -143,7 +143,7 @@ async def test_finds_models_that_this_computer_can_run(app: httpx.AsyncClient, h
 
     popular = (await app.get("/hub/search")).json()
     assert [m["repo"] for m in popular["models"]] == ["maker/Small-9B-GGUF", "other/plain-3B-GGUF"]
-    assert (popular["for_other_programs"], popular["too_big"], popular["limit_bytes"]) == (1, 2, 18 * GB)
+    assert (popular["for_other_programs"], popular["too_big"], popular["limit_bytes"]) == (2, 1, 18 * GB)
     small, plain = popular["models"]
     assert (small["name"], small["publisher"], small["parameters"]) == ("Small 9B", "maker", "9B")
     assert (small["vision"], small["tools"], small["thinking"], small["likes"]) == (True, True, True, 5)
