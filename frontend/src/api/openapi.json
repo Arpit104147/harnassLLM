@@ -1701,6 +1701,419 @@
         }
       }
     },
+    "/sessions/{session_id}/job": {
+      "get": {
+        "summary": "Get Job",
+        "description": "Return the job of a session, if it has one.",
+        "operationId": "get_job_sessions__session_id__job_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Job"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Job Sessions  Session Id  Job Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Plan Job",
+        "description": "Let the model look at the project and write the list of tasks.",
+        "operationId": "plan_job_sessions__session_id__job_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewJobRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change Job",
+        "description": "Save the list as the user edited it.",
+        "operationId": "change_job_sessions__session_id__job_put",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeJobRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Job",
+        "description": "Drop the list and its save points. The files of the project stay as they are.",
+        "operationId": "delete_job_sessions__session_id__job_delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/job/run": {
+      "post": {
+        "summary": "Run Job",
+        "description": "Start a job, go on after a pause, or try a failed task again.",
+        "operationId": "run_job_sessions__session_id__job_run_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/RunJobRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/job/tasks/{task_id}/skip": {
+      "post": {
+        "summary": "Skip Task",
+        "description": "Leave a task out.",
+        "operationId": "skip_task_sessions__session_id__job_tasks__task_id__skip_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/job/tasks/{task_id}/back": {
+      "get": {
+        "summary": "Preview Going Back",
+        "description": "Say which files going back to before a task would change. Nothing changes yet.",
+        "operationId": "preview_going_back_sessions__session_id__job_tasks__task_id__back_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoBackPreview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Go Back",
+        "description": "Bring the project back to before a task. It and all later ones are open again.",
+        "operationId": "go_back_sessions__session_id__job_tasks__task_id__back_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "task_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Task Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WentBackResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/job/undo": {
+      "post": {
+        "summary": "Undo Going Back",
+        "description": "Bring back the files and the list as they were before going back.",
+        "operationId": "undo_going_back_sessions__session_id__job_undo_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WentBackResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/engine": {
       "get": {
         "summary": "Engine Overview",
@@ -3584,6 +3997,30 @@
         "title": "Attachment",
         "description": "A file added to a message. The file itself is kept in the chat's own folder."
       },
+      "ChangeJobRequest": {
+        "properties": {
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/TaskChange"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Tasks"
+          },
+          "check_command": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Check Command",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "tasks"
+        ],
+        "title": "ChangeJobRequest",
+        "description": "The list as the user edited it."
+      },
       "ChangeServerRequest": {
         "properties": {
           "command": {
@@ -4515,6 +4952,36 @@
         "title": "FoundModel",
         "description": "One model on Hugging Face, as far as it is known without its files."
       },
+      "GoBackPreview": {
+        "properties": {
+          "restores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restores"
+          },
+          "deletes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deletes"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "restores",
+          "deletes",
+          "note"
+        ],
+        "title": "GoBackPreview",
+        "description": "What going back would do right now."
+      },
       "GraphBuildResult": {
         "properties": {
           "ok": {
@@ -4681,6 +5148,159 @@
         ],
         "title": "ImportSkillRequest",
         "description": "A folder with a SKILL.md, or a Markdown file."
+      },
+      "Job": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "goal": {
+            "type": "string",
+            "title": "Goal"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planning",
+              "ready",
+              "running",
+              "paused",
+              "failed",
+              "done"
+            ],
+            "title": "Status",
+            "default": "planning"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/JobTask"
+            },
+            "type": "array",
+            "title": "Tasks"
+          },
+          "check_command": {
+            "type": "string",
+            "title": "Check Command",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "can_undo": {
+            "type": "boolean",
+            "title": "Can Undo",
+            "default": false
+          },
+          "worked_seconds": {
+            "type": "integer",
+            "title": "Worked Seconds",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "goal"
+        ],
+        "title": "Job",
+        "description": "A big task that the app works through in small steps."
+      },
+      "JobTask": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "details": {
+            "type": "string",
+            "title": "Details",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "running",
+              "done",
+              "failed",
+              "skipped"
+            ],
+            "title": "Status",
+            "default": "open"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result",
+            "default": ""
+          },
+          "check": {
+            "type": "string",
+            "title": "Check",
+            "default": ""
+          },
+          "tries": {
+            "type": "integer",
+            "title": "Tries",
+            "default": 0
+          },
+          "save_point": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SavePoint"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "JobTask",
+        "description": "One small step of a job."
       },
       "LibraryItem": {
         "properties": {
@@ -5761,6 +6381,32 @@
         "title": "ModelSettingsResponse",
         "description": "The settings of a model and what they mean for the engine."
       },
+      "NewJobRequest": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Goal"
+          },
+          "engine_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Context Length"
+          }
+        },
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "title": "NewJobRequest",
+        "description": "What the user wants to have done."
+      },
       "PasteRequest": {
         "properties": {
           "model_id": {
@@ -6098,6 +6744,24 @@
         "title": "RolloverOutcome",
         "description": "Outcome emitted when auto-rollover, /compress, or /checkpoint archives context."
       },
+      "RunJobRequest": {
+        "properties": {
+          "engine_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Context Length"
+          }
+        },
+        "type": "object",
+        "title": "RunJobRequest",
+        "description": "How to start a job or go on with it."
+      },
       "RuntimeSettingsResponse": {
         "properties": {
           "default_provider": {
@@ -6290,6 +6954,44 @@
         ],
         "title": "RuntimeSettingsResponse",
         "description": "User-editable daemon configuration with masked secret previews."
+      },
+      "SavePoint": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "git",
+              "edits"
+            ],
+            "title": "Kind"
+          },
+          "step_id": {
+            "type": "integer",
+            "title": "Step Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "created_at",
+          "kind",
+          "step_id"
+        ],
+        "title": "SavePoint",
+        "description": "One state of the project that the user can go back to."
       },
       "SaveSkillRequest": {
         "properties": {
@@ -6883,6 +7585,36 @@
         ],
         "title": "SystemUse",
         "description": "Memory in bytes and processor use in percent."
+      },
+      "TaskChange": {
+        "properties": {
+          "id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "details": {
+            "type": "string",
+            "title": "Details",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "TaskChange",
+        "description": "A task as the user wrote it. Without an id it is a new one."
       },
       "TemplateResponse": {
         "properties": {
@@ -7856,6 +8588,40 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "WentBackResponse": {
+        "properties": {
+          "job": {
+            "$ref": "#/components/schemas/Job"
+          },
+          "restored": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restored"
+          },
+          "deleted": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deleted"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          }
+        },
+        "type": "object",
+        "required": [
+          "job",
+          "restored",
+          "deleted",
+          "note"
+        ],
+        "title": "WentBackResponse",
+        "description": "The job after going back, and what happened to the files."
       },
       "WorklogResponse": {
         "properties": {

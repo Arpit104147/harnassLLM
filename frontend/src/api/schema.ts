@@ -584,6 +584,122 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/job": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Job
+         * @description Return the job of a session, if it has one.
+         */
+        get: operations["get_job_sessions__session_id__job_get"];
+        /**
+         * Change Job
+         * @description Save the list as the user edited it.
+         */
+        put: operations["change_job_sessions__session_id__job_put"];
+        /**
+         * Plan Job
+         * @description Let the model look at the project and write the list of tasks.
+         */
+        post: operations["plan_job_sessions__session_id__job_post"];
+        /**
+         * Delete Job
+         * @description Drop the list and its save points. The files of the project stay as they are.
+         */
+        delete: operations["delete_job_sessions__session_id__job_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/job/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Job
+         * @description Start a job, go on after a pause, or try a failed task again.
+         */
+        post: operations["run_job_sessions__session_id__job_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/job/tasks/{task_id}/skip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Skip Task
+         * @description Leave a task out.
+         */
+        post: operations["skip_task_sessions__session_id__job_tasks__task_id__skip_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/job/tasks/{task_id}/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview Going Back
+         * @description Say which files going back to before a task would change. Nothing changes yet.
+         */
+        get: operations["preview_going_back_sessions__session_id__job_tasks__task_id__back_get"];
+        put?: never;
+        /**
+         * Go Back
+         * @description Bring the project back to before a task. It and all later ones are open again.
+         */
+        post: operations["go_back_sessions__session_id__job_tasks__task_id__back_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/job/undo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Undo Going Back
+         * @description Bring back the files and the list as they were before going back.
+         */
+        post: operations["undo_going_back_sessions__session_id__job_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine": {
         parameters: {
             query?: never;
@@ -1386,6 +1502,19 @@ export interface components {
             path: string;
         };
         /**
+         * ChangeJobRequest
+         * @description The list as the user edited it.
+         */
+        ChangeJobRequest: {
+            /** Tasks */
+            tasks: components["schemas"]["TaskChange"][];
+            /**
+             * Check Command
+             * @default
+             */
+            check_command: string;
+        };
+        /**
          * ChangeServerRequest
          * @description A command line or an address, and the values it gets. An empty value keeps the saved one.
          */
@@ -1890,6 +2019,18 @@ export interface components {
             about_bytes?: number | null;
         };
         /**
+         * GoBackPreview
+         * @description What going back would do right now.
+         */
+        GoBackPreview: {
+            /** Restores */
+            restores: string[];
+            /** Deletes */
+            deletes: string[];
+            /** Note */
+            note: string;
+        };
+        /**
          * GraphBuildResult
          * @description Structured result from building or updating `graphify-out/graph.json`.
          */
@@ -1978,6 +2119,91 @@ export interface components {
         ImportSkillRequest: {
             /** Path */
             path: string;
+        };
+        /**
+         * Job
+         * @description A big task that the app works through in small steps.
+         */
+        Job: {
+            /** Id */
+            id?: string;
+            /** Session Id */
+            session_id: string;
+            /** Goal */
+            goal: string;
+            /**
+             * Status
+             * @default planning
+             * @enum {string}
+             */
+            status: "planning" | "ready" | "running" | "paused" | "failed" | "done";
+            /** Tasks */
+            tasks?: components["schemas"]["JobTask"][];
+            /**
+             * Check Command
+             * @default
+             */
+            check_command: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Can Undo
+             * @default false
+             */
+            can_undo: boolean;
+            /**
+             * Worked Seconds
+             * @default 0
+             */
+            worked_seconds: number;
+            /** Created At */
+            created_at?: string;
+            /** Updated At */
+            updated_at?: string;
+        };
+        /**
+         * JobTask
+         * @description One small step of a job.
+         */
+        JobTask: {
+            /** Id */
+            id?: string;
+            /** Title */
+            title: string;
+            /**
+             * Details
+             * @default
+             */
+            details: string;
+            /**
+             * Status
+             * @default open
+             * @enum {string}
+             */
+            status: "open" | "running" | "done" | "failed" | "skipped";
+            /**
+             * Result
+             * @default
+             */
+            result: string;
+            /**
+             * Check
+             * @default
+             */
+            check: string;
+            /**
+             * Tries
+             * @default 0
+             */
+            tries: number;
+            save_point?: components["schemas"]["SavePoint"] | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Ended At */
+            ended_at?: string | null;
         };
         /**
          * LibraryItem
@@ -2473,6 +2699,16 @@ export interface components {
             problem: string;
         };
         /**
+         * NewJobRequest
+         * @description What the user wants to have done.
+         */
+        NewJobRequest: {
+            /** Goal */
+            goal: string;
+            /** Engine Context Length */
+            engine_context_length?: number | null;
+        };
+        /**
          * PasteRequest
          * @description Arguments copied from a command line.
          */
@@ -2648,6 +2884,14 @@ export interface components {
             manifest: string;
         };
         /**
+         * RunJobRequest
+         * @description How to start a job or go on with it.
+         */
+        RunJobRequest: {
+            /** Engine Context Length */
+            engine_context_length?: number | null;
+        };
+        /**
          * RuntimeSettingsResponse
          * @description User-editable daemon configuration with masked secret previews.
          */
@@ -2735,6 +2979,25 @@ export interface components {
             ignored_notes?: string[];
             /** Settings Path */
             settings_path: string;
+        };
+        /**
+         * SavePoint
+         * @description One state of the project that the user can go back to.
+         */
+        SavePoint: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Created At */
+            created_at: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "git" | "edits";
+            /** Step Id */
+            step_id: number;
         };
         /**
          * SaveSkillRequest
@@ -3084,6 +3347,21 @@ export interface components {
             engine_cpu_percent: number;
         };
         /**
+         * TaskChange
+         * @description A task as the user wrote it. Without an id it is a new one.
+         */
+        TaskChange: {
+            /** Id */
+            id?: string | null;
+            /** Title */
+            title: string;
+            /**
+             * Details
+             * @default
+             */
+            details: string;
+        };
+        /**
          * TemplateResponse
          * @description The chat template a model file comes with.
          */
@@ -3393,6 +3671,19 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * WentBackResponse
+         * @description The job after going back, and what happened to the files.
+         */
+        WentBackResponse: {
+            job: components["schemas"]["Job"];
+            /** Restored */
+            restored: string[];
+            /** Deleted */
+            deleted: string[];
+            /** Note */
+            note: string;
         };
         /**
          * WorklogResponse
@@ -4691,6 +4982,298 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatSearchHit"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_job_sessions__session_id__job_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_job_sessions__session_id__job_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeJobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    plan_job_sessions__session_id__job_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewJobRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_job_sessions__session_id__job_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    run_job_sessions__session_id__job_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RunJobRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    skip_task_sessions__session_id__job_tasks__task_id__skip_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    preview_going_back_sessions__session_id__job_tasks__task_id__back_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GoBackPreview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    go_back_sessions__session_id__job_tasks__task_id__back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                task_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WentBackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    undo_going_back_sessions__session_id__job_undo_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WentBackResponse"];
                 };
             };
             /** @description Validation Error */
