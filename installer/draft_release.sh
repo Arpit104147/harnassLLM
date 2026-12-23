@@ -4,10 +4,6 @@ set -euo pipefail
 
 version=$(jq -r .version frontend/src-tauri/tauri.conf.json)
 tag="v$version"
-if [[ $GITHUB_REF_TYPE == tag && $GITHUB_REF_NAME != "$tag" ]]; then
-  echo "The tag is $GITHUB_REF_NAME, but the app calls itself $version."
-  exit 1
-fi
 
 sha256sum -- *.deb *.AppImage | tee SHA256SUMS.txt
 files=(*.deb *.AppImage SHA256SUMS.txt)

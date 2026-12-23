@@ -3,10 +3,7 @@ name: Release
 # Builds the installers, tries them out on clean systems and puts them into a draft release.
 # Nobody sees that draft until a person publishes it. Before the next one, raise the version:
 # tests/test_packaged_app.py names every place.
-on:
-  workflow_dispatch:
-  push:
-    tags: ["v*"]
+on: workflow_dispatch # started by hand. Publishing the draft makes the tag, which needs no second build
 
 permissions:
   contents: read
@@ -78,7 +75,7 @@ jobs:
 
   draft:
     needs: try
-    if: github.ref == 'refs/heads/main' || github.ref_type == 'tag'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

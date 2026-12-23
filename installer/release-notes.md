@@ -1,4 +1,9 @@
-Chat and code with language models that run on your own Linux computer. This is the first version with an installer. Everything the app needs is inside, so you do not have to install Python.
+Chat and code with language models that run on your own Linux computer. Everything the app needs is inside, so you do not have to install Python.
+
+## New in this version
+
+- **Safety, please update:** in 0.2.0, a command hidden inside a text block (`cat <<EOF`) could run without a question. Now the app finds it and asks. It also asks before a link inside your project leads out of it.
+- **Fewer questions:** harmless commands in a row, such as `pytest | head`, now run by themselves.
 
 ![A chat with a table and a piece of code](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/chat.png)
 
