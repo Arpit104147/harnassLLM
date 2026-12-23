@@ -395,7 +395,12 @@ class EngineManager:
         return min(memory.total, memory.available + self._held_by_loaded_model()), memory.total
 
     def _check_memory(self, model: LibraryModel, settings: LoadSettings) -> None:
-        """Refuse a model whose files alone are larger than the free memory."""
+        """Refuse a model whose files alone are larger than the free memory.
+
+        With Memory-map chosen the files stay on the disk, so that is slow but no reason to refuse.
+        """
+        if settings.load_mode == "mmap":
+            return
         need = model.size_bytes
         if model.vision_path and settings.use_vision:
             need += Path(model.vision_path).stat().st_size
@@ -403,7 +408,8 @@ class EngineManager:
         if total and need > free:
             raise EngineError(
                 f"{model.name} needs at least {need / 1e9:.1f} GB, but only {free / 1e9:.1f} GB are free. "
-                "Close other programs or choose a smaller model. You can still load it on the Models screen."
+                "Close other programs or choose a smaller model. With Memory-map (mmap) in its load settings "
+                "it still loads, but it is read from the disk, which is slow."
             )
 
     def _held_by_loaded_model(self) -> int:

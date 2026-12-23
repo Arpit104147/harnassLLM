@@ -445,6 +445,19 @@ async def test_a_model_that_is_too_big_is_only_loaded_on_purpose(
     await adapter.close()
 
 
+async def test_a_big_model_loads_by_itself_when_it_is_read_from_the_disk(
+    manager: EngineManager, config: HarnessConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("harnass.runtime.manager.read_memory", lambda: Memory(total=10**4, available=10**3))
+    adapter = LlamaCppAdapter(config, manager)
+    with pytest.raises(ProviderError, match=r"Memory-map \(mmap\)"):
+        await _ask(adapter, "maker/tiny")
+    # Somebody who chose Memory-map once wants the next message to load the model, not a refusal
+    manager.settings.save("maker/Tiny-GGUF/Tiny-Q4_0", ModelSettings(load=LoadSettings(load_mode="mmap")))
+    assert "Hello" in "".join(c.content_delta for c in await _ask(adapter, "maker/tiny"))
+    await adapter.close()
+
+
 async def test_settings_for_one_load_are_used_but_not_saved(manager: EngineManager) -> None:
     async def ready(model_id: str = "maker/tiny") -> int | None:
         async for _ in manager.prepare(model_id):
