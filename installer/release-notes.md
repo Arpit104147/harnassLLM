@@ -2,10 +2,12 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-- **Long jobs:** switch on **Long job**, describe a big piece of work and check the list of tasks. The app gives the model one task at a time, runs your tests after each one, and can go back to before any task.
-- **It keeps working:** a message no longer ends after 12 steps. The model goes on as long as it gets somewhere, and if the app stops it, it says why.
-- **Better with small models:** the app refuses an edit that would wipe a file by mistake, repairs badly written tool calls, and asks once more if a change was only described.
-- **If you still use 0.2.0, please update:** a command hidden inside a text block could run there without a question.
+- **The right engine for your computer:** the Engine page looks which graphics chip you have and recommends an official llama.cpp build for it: Vulkan, CUDA for NVIDIA, ROCm for AMD, or processor only.
+- **Engine updates:** when a newer llama.cpp is out, one button gets it. If it causes trouble, you can go back to the one before. The app can also update by itself, if you switch that on.
+- **Better answers in Chat:** poems, stories and other texts no longer get the instructions for writing letters.
+- **New in 0.3.0:** long jobs, in which the app splits a big piece of work into small tasks and tests each one.
+
+CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) how it goes.
 
 ![A long job with its list of tasks](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/long-job.png)
 
@@ -40,7 +42,7 @@ To check a file, run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the 
 
 ## The first start
 
-1. Open **Models**, then **Engine**, and press **Download** (about 30 MB).
+1. Open **Models**, then **Engine**, and press **Download** in the row marked **Recommended** (about 30 MB, CUDA and ROCm are much larger).
 2. Open **Find models** and download a model, or add the folder where you already have some.
 3. Choose the model in the message box and write. It loads with your first message.
 

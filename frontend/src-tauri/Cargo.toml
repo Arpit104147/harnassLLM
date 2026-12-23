@@ -1,6 +1,6 @@
 [package]
 name = "harnassllm-desktop"
-version = "0.3.0"
+version = "0.3.1"
 description = "harnassLLM native Ubuntu desktop client for local MoE models"
 authors = ["Arpit104147"]
 license = "MIT"
