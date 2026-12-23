@@ -250,6 +250,7 @@
   background: var(--bg-canvas);
 }
 .code-numbers,
+.code-body,
 .code-colours,
 .code-body textarea {
   font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -269,15 +270,18 @@
   left: 0;
   z-index: 2;
   flex: none;
-  min-width: 52px;
   min-height: 100%;
-  padding: 8px 10px 40vh 8px;
+  contain: strict;
   border-right: 1px solid var(--border-hairline);
   background: var(--bg-canvas);
   color: var(--text-muted);
   text-align: right;
   white-space: pre;
   user-select: none;
+}
+.code-numbers > div {
+  position: absolute;
+  right: 10px;
 }
 .code-body {
   position: relative;
@@ -293,8 +297,7 @@
   overflow-wrap: normal;
 }
 .code-colours {
-  width: max-content;
-  min-width: 100%;
+  width: 100%;
   color: var(--text-primary);
   pointer-events: none;
 }

@@ -82,6 +82,7 @@ export function CodeField({
   const scroller = useRef<HTMLDivElement | null>(null);
   const field = useRef<HTMLTextAreaElement | null>(null);
   const layer = useRef<HTMLPreElement | null>(null);
+  const body = useRef<HTMLDivElement | null>(null);
   const numbers = useRef<HTMLDivElement | null>(null);
   const marks = useRef<HTMLDivElement | null>(null);
   const brackets = useRef<HTMLDivElement | null>(null);
@@ -94,12 +95,30 @@ export function CodeField({
 
   const draw = (value: string) => {
     colouring.current?.show(value, language.id);
+    // A width that is told is far quicker than one that the browser finds in thousands of lines
+    body.current!.style.width = `calc(${colouring.current?.columns ?? 0}ch + 64px)`;
     let lines = 1;
     for (let i = value.indexOf("\n"); i >= 0; i = value.indexOf("\n", i + 1)) lines++;
     if (lines !== count.current && numbers.current) {
       count.current = lines;
-      numbers.current.textContent = Array.from({ length: lines }, (_, i) => i + 1).join("\n");
+      numbers.current.style.width = `calc(${Math.max(3, String(lines).length)}ch + 28px)`;
+      numbers.current.style.height = `calc(${lines * 20 + 8}px + 40vh)`;
+      number(true);
     }
+  };
+
+  /** Only the numbers near what is seen are there, so a long file costs no more than a short one */
+  const number = (again = false) => {
+    const column = numbers.current?.firstElementChild as HTMLElement | null;
+    const view = scroller.current;
+    if (!column || !view) return;
+    const top = Math.floor(view.scrollTop / 20);
+    const first = Math.max(0, top - (top % 50) - 50);
+    if (!again && column.dataset.first === String(first)) return;
+    const last = Math.min(count.current, first + 150 + Math.ceil((view.clientHeight || 800) / 20));
+    column.dataset.first = String(first);
+    column.style.top = `${first * 20 + 8}px`;
+    column.textContent = Array.from({ length: last - first }, (_, i) => first + i + 1).join("\n");
   };
 
   const boxes = (into: HTMLElement | null, places: [number, number][], current: number) => {
@@ -151,6 +170,8 @@ export function CodeField({
     const ta = field.current!;
     known.current = ta.value;
     draw(ta.value);
+    // Signs that are wider than counted: the field says so, as it would scroll by itself
+    if (ta.scrollWidth > ta.clientWidth + 1) body.current!.style.width = `${ta.scrollWidth + 48}px`;
     onChange(ta.value);
     // Old marks are in the wrong places now
     found.current = { places: [], current: -1 };
@@ -161,6 +182,7 @@ export function CodeField({
   useLayoutEffect(() => {
     colouring.current = new Colouring(layer.current!);
     field.current!.value = known.current;
+    field.current!.setSelectionRange(0, 0);
     return () => colouring.current?.close();
   }, []);
 
@@ -178,8 +200,11 @@ export function CodeField({
   // A hidden element forgets how far it was scrolled
   useLayoutEffect(() => {
     if (!shown) return;
+    const ta = field.current!;
+    if (ta.scrollWidth > ta.clientWidth + 1) body.current!.style.width = `${ta.scrollWidth + 48}px`;
     scroller.current!.scrollTop = place.current.top;
     scroller.current!.scrollLeft = place.current.left;
+    number(true);
     caretMoved();
   }, [shown]);
 
@@ -253,11 +278,14 @@ export function CodeField({
       className="code-field"
       hidden={!shown}
       onScroll={(e) => {
+        number();
         if (shown) place.current = { top: e.currentTarget.scrollTop, left: e.currentTarget.scrollLeft };
       }}
     >
-      <div ref={numbers} className="code-numbers" aria-hidden="true" />
-      <div className="code-body">
+      <div ref={numbers} className="code-numbers" aria-hidden="true">
+        <div />
+      </div>
+      <div ref={body} className="code-body">
         <pre ref={layer} className="code-colours" aria-hidden="true" />
         <div ref={marks} className="code-marks" aria-hidden="true" />
         <div ref={brackets} className="code-marks brackets" aria-hidden="true" />

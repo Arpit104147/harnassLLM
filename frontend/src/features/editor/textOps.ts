@@ -121,6 +121,17 @@ export function matchBrackets(value: string, caret: number): [number, number] | 
   return null;
 }
 
+/** How many places of the fixed font a line takes, counted generously for wide signs. */
+export function columnsOf(line: string): number {
+  if (/^[ -~]*$/.test(line)) return line.length;
+  let columns = 0;
+  for (let i = 0; i < line.length; i++) {
+    const code = line.charCodeAt(i);
+    columns += code === 9 ? 4 - (columns % 4) : code > 0x2ff ? 2 : 1;
+  }
+  return columns;
+}
+
 export function lineAndColumn(value: string, at: number): [number, number] {
   let line = 1;
   for (let i = value.indexOf("\n"); i >= 0 && i < at; i = value.indexOf("\n", i + 1)) line++;

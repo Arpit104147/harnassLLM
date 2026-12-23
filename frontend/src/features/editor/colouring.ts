@@ -1,4 +1,5 @@
 import { escapeHtml, splitLines } from "./highlightLines";
+import { columnsOf } from "./textOps";
 
 /** A file longer than this is shown without colours, so that typing stays fast. */
 export const MAX_COLOURED_LINES = 5_000;
@@ -12,6 +13,7 @@ type Highlighter = typeof import("highlight.js/lib/common").default;
 export class Colouring {
   private lines: string[] = [];
   private shown: string[] = [];
+  private widths: number[] = [];
   private language = "";
   private version = 0;
   private sent = 0;
@@ -74,6 +76,7 @@ export class Colouring {
     if (recolour) {
       this.layer.textContent = "";
       this.shown = [];
+      this.widths = [];
     }
     let head = 0;
     while (head < old.length && head < next.length && old[head] === next[head]) head++;
@@ -101,7 +104,15 @@ export class Colouring {
       this.layer.insertBefore(made, nodes[head + same] ?? null);
     }
     this.shown.splice(head, gone, ...html);
+    this.widths.splice(head, gone, ...added.map(columnsOf));
     this.later(recolour ? 0 : 120);
+  }
+
+  /** The number of places of the longest line, so that nothing has to measure the whole layer */
+  get columns(): number {
+    let most = 0;
+    for (const width of this.widths) if (width > most) most = width;
+    return most;
   }
 
   private later(wait: number) {
