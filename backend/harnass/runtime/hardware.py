@@ -1,0 +1,142 @@
+"""Which graphics chips this computer has, and what they can run."""
+
+from __future__ import annotations
+
+import ctypes.util
+import os
+import re
+import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel
+
+
+Vendor = Literal["nvidia", "amd", "intel"]
+_VENDORS: dict[str, Vendor] = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}
+_PLAIN_NAMES: dict[Vendor, str] = {"nvidia": "NVIDIA graphics", "amd": "AMD graphics", "intel": "Intel graphics"}
+_COMPANIES: dict[Vendor, str] = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel"}
+_CUDA_RE = re.compile(r"CUDA(?: UMD)? Version:\s*(\d+\.\d+)")
+_SMI_TIMEOUT_S = 5.0
+
+
+class Chip(BaseModel):
+    """One graphics chip."""
+
+    vendor: Vendor
+    name: str
+
+
+class Hardware(BaseModel):
+    """What llama.cpp can use on this computer."""
+
+    machine: str  # as in the names of the official builds: x64 or arm64
+    chips: list[Chip] = []
+    cuda: str = ""  # the newest CUDA the NVIDIA driver can run, empty without one
+    vulkan: bool = False
+    rocm: bool = False
+
+    def has(self, vendor: Vendor) -> bool:
+        """Return whether there is a graphics chip of this company."""
+        return any(chip.vendor == vendor for chip in self.chips)
+
+    def summary(self) -> str:
+        """Say in one line what was found."""
+        if not self.chips:
+            return "No graphics chip found"
+        works = [
+            name
+            for name, there in (
+                (f"CUDA {self.cuda}", bool(self.cuda)),
+                ("ROCm", self.rocm),
+                ("Vulkan", self.vulkan),
+            )
+            if there
+        ]
+        names = " and ".join(chip.name for chip in self.chips)
+        return f"{names}, works with {' and '.join(works)}" if works else f"{names}, not ready to be used"
+
+
+def machine_name() -> str:
+    """Return the processor type as the official builds call it."""
+    return {"x86_64": "x64", "aarch64": "arm64"}.get(os.uname().machine, os.uname().machine)
+
+
+def _nvidia_smi(*arguments: str) -> str:
+    """Ask NVIDIA's own program. A missing or failing one gives nothing."""
+    try:
+        done = subprocess.run(
+            ["nvidia-smi", *arguments],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=_SMI_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def _listed_name(root: Path, vendor: str, device: str) -> str:
+    """Look a chip up in the system's list of PCI devices."""
+    for path in (root / "usr/share/misc/pci.ids", root / "usr/share/hwdata/pci.ids"):
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        inside = False
+        for line in lines:
+            if line.startswith(vendor[2:]):
+                inside = True
+            elif inside and line.startswith(f"\t{device[2:]} "):
+                # `GA107M [GeForce RTX 3050 Mobile]`: the name in brackets is the known one
+                name = line.split(maxsplit=1)[1].strip()
+                known = re.search(r"\[(.+)\]", name)
+                return known[1] if known else name
+            elif inside and line and line[0] not in "\t#":
+                break
+    return ""
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text(encoding="ascii").strip().lower()
+    except (OSError, UnicodeError):
+        return ""
+
+
+def detect(
+    root: Path = Path("/"),
+    *,
+    smi: Callable[..., str] = _nvidia_smi,
+    find_library: Callable[[str], str | None] = ctypes.util.find_library,
+) -> Hardware:
+    """Look for graphics chips and their drivers. `root` lets a test bring its own computer."""
+    cards = sorted(
+        (p for p in (root / "sys/class/drm").glob("card*") if re.fullmatch(r"card\d+", p.name)),
+        key=lambda p: int(p.name[4:]),
+    )
+    found = [(_read(c / "device/vendor"), _read(c / "device/device")) for c in cards]
+    found = [(vendor, device) for vendor, device in found if vendor in _VENDORS]
+    nvidia_names: list[str] = []
+    cuda = ""
+    if any(_VENDORS[vendor] == "nvidia" for vendor, _ in found):
+        nvidia_names = [n.strip() for n in smi("--query-gpu=name", "--format=csv,noheader").splitlines() if n.strip()]
+        match = _CUDA_RE.search(smi())
+        cuda = match[1] if match else ""
+    chips = []
+    for vendor_id, device in found:
+        vendor = _VENDORS[vendor_id]
+        name = nvidia_names.pop(0) if vendor == "nvidia" and nvidia_names else _listed_name(root, vendor_id, device)
+        if not name:
+            name = _PLAIN_NAMES[vendor]
+        elif not name.startswith(_COMPANIES[vendor]):
+            name = f"{_COMPANIES[vendor]} {name}"
+        chips.append(Chip(vendor=vendor, name=name))
+    drivers = [root / "usr/share/vulkan/icd.d", root / "etc/vulkan/icd.d"]
+    hardware = Hardware(machine=machine_name(), chips=chips, cuda=cuda)
+    hardware.vulkan = bool(find_library("vulkan")) and any(any(d.glob("*.json")) for d in drivers)
+    hardware.rocm = hardware.has("amd") and (root / "dev/kfd").exists()
+    return hardware

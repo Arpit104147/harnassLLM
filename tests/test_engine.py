@@ -1,13 +1,10 @@
 """Tests for the built-in engine, with a stand-in for llama-server that starts in no time."""
 
 import asyncio
-import hashlib
-import io
 import json
 import os
 import signal
 import sys
-import tarfile
 import textwrap
 import time
 from collections.abc import AsyncIterator
@@ -26,8 +23,6 @@ from harnass.runtime.engines import (
     Engine,
     EngineError,
     EngineRegistry,
-    download_engine,
-    find_official_build,
     read_help,
 )
 from harnass.runtime.engram import GuessSwitch, repeated_share
@@ -550,66 +545,6 @@ async def test_finds_engines_and_says_what_is_wrong_with_others(tmp_path: Path) 
     await empty.scan([])
     with pytest.raises(EngineError, match="Download llama.cpp first"):
         empty.choose()
-
-
-def _github(archive: bytes, *, digest: str | None = None) -> httpx.MockTransport:
-    """Answer like GitHub: the stable release only names the build that has the programs."""
-    name = "llama-b7-bin-ubuntu-vulkan-x64.tar.gz"
-    asset = {
-        "name": name,
-        "size": len(archive),
-        "digest": f"sha256:{digest or hashlib.sha256(archive).hexdigest()}",
-        "browser_download_url": f"https://github.com/{name}",
-    }
-
-    def answer(request: httpx.Request) -> httpx.Response:
-        match request.url.path.rpartition("/")[2]:
-            case "latest":
-                pointer = {"name": "nightly-tag.txt", "browser_download_url": "https://github.com/tag.txt"}
-                return httpx.Response(200, json={"tag_name": "v1", "assets": [pointer]})
-            case "tag.txt":
-                return httpx.Response(200, text="b7\n")
-            case "b7":
-                return httpx.Response(200, json={"tag_name": "b7", "assets": [asset]})
-            case _:
-                return httpx.Response(200, content=archive)
-
-    return httpx.MockTransport(answer)
-
-
-def _archive(*names: str) -> bytes:
-    buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as tar:
-        for name in names:
-            info = tarfile.TarInfo(name)
-            info.size, info.mode = 2, 0o755
-            tar.addfile(info, io.BytesIO(b"hi"))
-    return buffer.getvalue()
-
-
-@pytest.mark.skipif(os.uname().machine != "x86_64", reason="the sample release is for x86_64")
-async def test_downloads_checks_and_unpacks_the_official_engine(tmp_path: Path) -> None:
-    good = _archive("llama-b7/llama-server", "llama-b7/libggml.so")
-    async with httpx.AsyncClient(transport=_github(good)) as client:
-        build = await find_official_build(client)
-        assert (build.version, build.size_bytes) == ("b7", len(good))
-        received = [n async for n in download_engine(client, build, tmp_path)]
-    assert received[-1] == len(good)
-    folder = tmp_path / "llama-b7-bin-ubuntu-vulkan-x64"
-    assert sorted(p.name for p in folder.iterdir()) == ["libggml.so", "llama-server"]
-    assert [p.name for p in tmp_path.iterdir()] == [folder.name]  # nothing left over
-
-    for archive, digest, reason in (
-        (good, "0" * 64, "damaged"),
-        (_archive("readme.txt"), None, "does not contain llama-server"),
-        (_archive("../../outside/llama-server"), None, "cannot be unpacked"),
-    ):
-        async with httpx.AsyncClient(transport=_github(archive, digest=digest)) as client:
-            build = await find_official_build(client)
-            with pytest.raises(EngineError, match=reason):
-                async for _ in download_engine(client, build, tmp_path / "bad"):
-                    pass
-        assert list((tmp_path / "bad").iterdir()) == []
 
 
 # ---------------------------------------------------------------- the server and other backends

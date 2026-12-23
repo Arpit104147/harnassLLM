@@ -294,6 +294,14 @@ class SettingsStore:
         """Return the models that have settings of their own."""
         return {key for key, values in self._read().items() if values}
 
+    def chosen_engines(self) -> dict[str, list[str]]:
+        """Return the engines that models have for themselves, with the models that use each."""
+        chosen: dict[str, list[str]] = {}
+        for key in self._read():
+            if path := self.get(key).load.engine:
+                chosen.setdefault(path, []).append(key)
+        return chosen
+
     def save(self, key: str, settings: ModelSettings) -> None:
         """Save the settings of a model. Standard settings remove the entry."""
         data = self._read()

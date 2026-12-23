@@ -18,8 +18,6 @@ from harnass.runtime.engines import (
     Engine,
     EngineError,
     EngineRegistry,
-    download_engine,
-    find_official_build,
     graphics_memory,
 )
 from harnass.runtime.hub import HubClient, Room
@@ -31,6 +29,7 @@ from harnass.runtime.load_settings import (
     SettingsStore,
     plan_launch,
 )
+from harnass.runtime.official import OfficialEngines, OfficialOverview
 from harnass.runtime.process import EngineProcess
 from harnass.runtime.system import CpuMeter, read_memory
 from harnass.runtime.tuning import TuningStatus, everyday_seconds, measure, ways_to_run
@@ -38,6 +37,8 @@ from harnass.runtime.tuning import TuningStatus, everyday_seconds, measure, ways
 
 _MIB = 1024 * 1024
 _ESTIMATE_TIMEOUT_S = 20.0
+_AUTO_UPDATE_EVERY_S = 24 * 3600
+_AUTO_UPDATE_LOOK_S = 600
 _FIT_DONE_RE = re.compile(r"fitting params to (?:free|device) memory took|(?:un)?successfully fit params|failed to fit")
 _DEVICE_ROW_RE = re.compile(
     r"\|\s+- (?P<name>.+?)\s+\|\s+\d+ =\s+(?P<free>\d+) \+ \(\s*(?P<self>\d+) =\s+"
@@ -82,6 +83,8 @@ class EngineDownloadStatus(BaseModel):
     received: int = 0
     size: int = 0
     error: str = ""
+    build: str = ""  # which row of the official builds
+    finished: int = 0  # counts the downloads that ended, so the interface reads the list again
 
 
 class EngineManager:
@@ -94,6 +97,13 @@ class EngineManager:
         self.library = ModelLibrary(self.folders, self.data_dir / "library.json")
         self.registry = EngineRegistry(self.data_dir, home)
         self.settings = SettingsStore(self.data_dir / "model_settings.json")
+        self.official = OfficialEngines(
+            config,
+            self.registry,
+            self.data_dir,
+            running=lambda: self.process.engine.path if self.process else "",
+            chosen_by_models=self.settings.chosen_engines,
+        )
         self.cpu = CpuMeter()
         self.download = EngineDownloadStatus()
         self.tuning = TuningStatus()
@@ -107,6 +117,7 @@ class EngineManager:
         self._process: EngineProcess | None = None
         self._loader: asyncio.Task[None] | None = None
         self._downloader: asyncio.Task[None] | None = None
+        self._updater: asyncio.Task[None] | None = None
         self._tuner: asyncio.Task[None] | None = None
         self._scan: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
@@ -167,6 +178,10 @@ class EngineManager:
         if found.problem:
             raise EngineError(f"{found.name} cannot be loaded. {found.problem}")
         return found
+
+    def chosen_engine(self) -> str:
+        """Return the engine the user chose for all models, empty for the best one."""
+        return self._config.default_engine
 
     def engine_for(self, settings: LoadSettings) -> Engine:
         """Return the engine a model is loaded with."""
@@ -435,34 +450,79 @@ class EngineManager:
         finally:
             status.running = False
 
-    # ------------------------------------------------------------ downloading the engine
+    # ------------------------------------------------------------ the official engine
 
-    def start_download(self, *, gpu: bool = True) -> None:
-        """Download the newest official engine in the background."""
+    async def official_builds(self, *, refresh: bool = False) -> OfficialOverview:
+        """Return the official builds, and which of them suits this computer."""
+        await self.scanned()
+        return await self.official.overview(self._client, refresh=refresh)
+
+    def start_download(self, build: str = "", *, asked: bool = True) -> None:
+        """Download an official engine in the background: the recommended one unless named."""
         if self._downloader is None or self._downloader.done():
-            self.download = EngineDownloadStatus(running=True)
-            self._downloader = asyncio.create_task(self._download(gpu))
+            self.download = EngineDownloadStatus(running=True, build=build, finished=self.download.finished)
+            self._downloader = asyncio.create_task(self._download(build, asked))
 
-    async def _download(self, gpu: bool) -> None:
+    async def _download(self, row_id: str, asked: bool) -> None:
         status = self.download
         try:
+            await self.scanned()
             async with httpx.AsyncClient(timeout=httpx.Timeout(60, connect=15)) as client:
-                build = await find_official_build(client, gpu=gpu)
-                status.version, status.size = build.version, build.size_bytes
-                async for received in download_engine(client, build, self.registry.app_dir):
+                build = await self.official.pick(client, row_id)
+                status.build, status.version, status.size = build.id, build.version, build.size_bytes
+
+                def progress(received: int) -> None:
                     status.received = received
-            await self.registry.scan(self._config.custom_engines)
-        except EngineError as exc:
+
+                await self.official.install(client, build, progress, asked=asked)
+        except (EngineError, OSError) as exc:
             status.error = str(exc)
         finally:
             status.running = False
+            status.finished += 1
+
+    async def change_engines(self, row_id: str, *, remove: bool) -> None:
+        """Remove a downloaded engine, or go back to the version before."""
+        await self.scanned()
+        if self.download.running:
+            raise EngineError("Wait until the download is done.")
+        await (self.official.remove(row_id) if remove else self.official.go_back(row_id))
+
+    async def update_by_itself(self) -> None:
+        """Get a newer version of the official engine in use. Failing only leaves a line."""
+        await self.scanned()
+        build = await self.official.update_for_auto(self._client)
+        if build is None or (self._downloader is not None and not self._downloader.done()):
+            return
+        self.start_download(build.id, asked=False)
+        assert self._downloader is not None
+        await asyncio.wait({self._downloader})
+        if self.download.error:
+            self.official.auto_problem = f"Updating by itself did not work: {self.download.error}"
+            self.download.error = ""
+
+    def watch_for_updates(self) -> None:
+        """Once a day, update the engine by itself if the user wants that."""
+        self._updater = asyncio.create_task(self._watch())
+
+    async def _watch(self) -> None:
+        looked = float("-inf")
+        loop = asyncio.get_running_loop()
+        while True:
+            if self._config.engine_auto_update and loop.time() - looked >= _AUTO_UPDATE_EVERY_S:
+                looked = loop.time()
+                try:
+                    await self.update_by_itself()
+                except (EngineError, OSError) as exc:
+                    self.official.auto_problem = f"Updating by itself did not work: {exc}"
+            await asyncio.sleep(_AUTO_UPDATE_LOOK_S)
 
     async def close(self) -> None:
         """Stop everything. The engine never outlives the app."""
         await self.model_downloads.close()
         await self.hub.close()
         await self.stop_tuning()
-        for task in (self._downloader, self._scan):
+        for task in (self._updater, self._downloader, self._scan):
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.wait({task})

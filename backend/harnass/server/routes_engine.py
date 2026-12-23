@@ -20,6 +20,7 @@ from harnass.runtime.manager import (
     EngineStatus,
     MemoryEstimate,
 )
+from harnass.runtime.official import OfficialOverview
 from harnass.runtime.system import process_memory, read_memory
 from harnass.runtime.tuning import TuningStatus
 
@@ -31,6 +32,8 @@ class EngineInfo(BaseModel):
     name: str
     source: str
     version: str
+    kind: str
+    release: str
     gpu: bool
     problem: str
 
@@ -59,6 +62,8 @@ class EnginesResponse(BaseModel):
 
     engines: list[EngineInfo]
     active: str
+    chosen: str  # empty when it is "the best one for this computer"
+    best: str  # what that would be
 
 
 class LibraryItem(LibraryModel):
@@ -194,14 +199,40 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
             active = manager.engine_for(LoadSettings()).path
         except EngineError:
             active = ""
+        try:
+            best = manager.registry.choose().path
+        except EngineError:
+            best = ""
         shown = [EngineInfo(**e.model_dump(include=EngineInfo.model_fields.keys())) for e in manager.registry.engines]
-        return EnginesResponse(engines=shown, active=active)
+        return EnginesResponse(engines=shown, active=active, chosen=manager.chosen_engine(), best=best)
+
+    @router.get("/engine/official", response_model=OfficialOverview)
+    async def official(refresh: bool = Query(default=False)) -> OfficialOverview:
+        """List the official builds. GitHub is asked at most once a day, unless `refresh` is set."""
+        return await manager.official_builds(refresh=refresh)
 
     @router.post("/engine/download", response_model=EngineDownloadStatus)
-    async def download(gpu: bool = Query(default=True)) -> EngineDownloadStatus:
-        """Download the newest official build. Progress is in the engine's state."""
-        manager.start_download(gpu=gpu)
+    async def download(build: str = Query(default="")) -> EngineDownloadStatus:
+        """Download an official build, the recommended one unless named. Progress is in the engine's state."""
+        manager.start_download(build)
         return manager.download
+
+    async def _change(row: str, *, remove: bool) -> OfficialOverview:
+        try:
+            await manager.change_engines(row, remove=remove)
+        except EngineError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return await manager.official_builds()
+
+    @router.post("/engine/official/back", response_model=OfficialOverview)
+    async def go_back(build: str = Query(...)) -> OfficialOverview:
+        """Use the version before the current one of an official build."""
+        return await _change(build, remove=False)
+
+    @router.delete("/engine/official", response_model=OfficialOverview)
+    async def remove_official(build: str = Query(...)) -> OfficialOverview:
+        """Delete an official build from the app's own folder."""
+        return await _change(build, remove=True)
 
     @router.get("/library", response_model=LibraryResponse)
     async def library(refresh: bool = Query(default=False)) -> LibraryResponse:

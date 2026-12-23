@@ -8,7 +8,7 @@ import sqlite3
 from contextlib import closing
 from enum import StrEnum
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
@@ -58,6 +58,8 @@ USER_SETTINGS = (
     "download_folder",
     "default_engine",
     "custom_engines",
+    "engine_channel",
+    "engine_auto_update",
     "prefer_anthropic_endpoint",
     "soft_token_cap",
     "rollover_floor_tokens",
@@ -137,6 +139,10 @@ class HarnessConfig(BaseModel):
     hub_url: str = "https://huggingface.co"  # tests use a stand-in
     default_engine: str = ""  # path of a llama-server; empty picks the best one
     custom_engines: list[str] = Field(default_factory=list)
+    # Which official llama.cpp builds are offered, and whether the app gets newer ones itself
+    engine_channel: Literal["stable", "nightly"] = "stable"
+    engine_auto_update: bool = False
+    releases_url: str = "https://api.github.com/repos/ggml-org/llama.cpp/releases"  # tests use a stand-in
     request_timeout_s: float = 300.0
     # Unlimited per-chunk streaming read wait (`None`) so CPU/iGPU prefill on long prompts never aborts at 300s
     stream_read_timeout_s: float | None = None

@@ -269,6 +269,8 @@ class RuntimeSettingsResponse(BaseModel):
     download_folder: str
     default_engine: str
     custom_engines: list[str]
+    engine_channel: Literal["stable", "nightly"]
+    engine_auto_update: bool
     prefer_anthropic_endpoint: bool
     soft_token_cap: int
     rollover_floor_tokens: int
@@ -330,6 +332,8 @@ class UpdateSettingsRequest(BaseModel):
     download_folder: str | None = None  # empty means the app's own folder
     default_engine: str | None = None
     custom_engines: list[str] | None = None
+    engine_channel: Literal["stable", "nightly"] | None = None
+    engine_auto_update: bool | None = None
 
     @field_validator("profile_name", "profile_call", "profile_work", "chat_instructions", mode="before")
     @classmethod
@@ -533,6 +537,7 @@ def create_app(
         layout.ensure_initialized()
         await store.initialize()
         await bundle.initialize()
+        engine_manager.watch_for_updates()
         try:
             yield
         finally:

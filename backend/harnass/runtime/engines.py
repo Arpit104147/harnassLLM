@@ -3,29 +3,28 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
-import shutil
-import tarfile
-import tempfile
-from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any, Literal
 
-import httpx
 from pydantic import BaseModel, Field
 
 
 PROGRAM = "llama-server"
-_RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 _FLAG_GROUP_RE = re.compile(r"^(-{1,2}[A-Za-z][\w-]*(?:,\s*-{1,2}[A-Za-z][\w-]*)*)")
 _VERSION_RE = re.compile(r"version:\s*(\S+)")
 _KINDS_RE = re.compile(r"^--spec-type\s+(\S+)", re.MULTILINE)
 _GRAPHICS_RE = re.compile(r"\((\d+) MiB, \d+ MiB free\)")
 _CHECK_TIMEOUT_S = 15.0
-_MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024
+_GPU_KINDS = ("vulkan", "cuda", "rocm")
+KIND_NAMES = {"cpu": "processor only", "vulkan": "Vulkan", "cuda": "CUDA", "rocm": "ROCm", "": ""}
+# The names of the official files, such as llama-b7-bin-ubuntu-cuda-13.5-x64.tar.gz
+BUILD_RE = re.compile(
+    r"llama-(?P<build>b\d+)-bin-ubuntu-"
+    r"(?:(?P<vulkan>vulkan)-|(?P<kind>cuda|rocm)-(?P<runs>\d+\.\d+)-)?(?P<machine>x64|arm64)"
+)
 
 
 class EngineError(RuntimeError):
@@ -39,6 +38,10 @@ class Engine(BaseModel):
     name: str
     source: Literal["official", "lmstudio", "unsloth", "custom"]
     version: str = ""
+    # What it runs models with: cpu, vulkan, cuda, rocm, or empty when that is not known
+    kind: str = ""
+    # The version shown beside the name
+    release: str = ""
     gpu: bool = False
     # Every spelling of a flag, with the name the app uses for it
     flags: dict[str, str] = Field(default_factory=dict)
@@ -119,33 +122,64 @@ async def graphics_memory(engine: Engine) -> int:
     return max((int(size) for size in found), default=0) * 1024 * 1024
 
 
+def _engine(path: Path | str, source: str, name: str, kind: str, release: str = "") -> Engine:
+    return Engine(
+        path=str(path), name=name, source=source, kind=kind, release=release, gpu=kind in _GPU_KINDS
+    )
+
+
+def kind_of_libraries(folder: Path) -> str:
+    """Tell what a build runs models with from the libraries beside it."""
+    for kind, pattern in (("cuda", "cuda"), ("rocm", "hip"), ("rocm", "rocm"), ("vulkan", "vulkan")):
+        if any(folder.glob(f"libggml-{pattern}*")):
+            return kind
+    return "cpu" if any(folder.glob("libggml-cpu*")) else ""
+
+
+def _titled(maker: str, kind: str) -> str:
+    return f"{maker}, {KIND_NAMES[kind]}" if kind == "cpu" else f"{maker} {KIND_NAMES[kind]}".strip()
+
+
+def _numbers(text: str) -> list[int]:
+    return [int(n) for n in re.findall(r"\d+", text)]
+
+
+def _newness(program: Path) -> tuple[list[int], bool]:
+    name = program.parent.name
+    return _numbers(name)[:1], "-cuda-" in name or "-rocm-" in name
+
+
 def _candidates(app_dir: Path, custom: list[str], home: Path) -> list[Engine]:
     """List programs that could be an engine, best first."""
-    found = [Engine(path=p, name=Path(p).parent.name, source="custom") for p in custom]
-    downloaded = app_dir.glob(f"*/{PROGRAM}")
-    for path in sorted(downloaded, key=lambda p: [int(n) for n in re.findall(r"\d+", p.parent.name)], reverse=True):
-        build = re.search(r"-(b\d+)-", path.parent.name)
-        name = f"llama.cpp {build[1]}" if build else "llama.cpp"
-        found.append(Engine(path=str(path), name=name, source="official", gpu="vulkan" in path.parent.name))
-
-    def version_of(path: Path) -> list[int]:
-        return [int(n) for n in re.findall(r"\d+", path.parent.name.rpartition("-")[2])]
+    found = [_engine(p, "custom", Path(p).parent.name, kind_of_libraries(Path(p).parent)) for p in custom]
+    # The newest build first, and of one build the one made for the maker of the graphics chip
+    downloaded = sorted(app_dir.glob(f"*/{PROGRAM}"), key=lambda p: p.parent.name)
+    for path in sorted(downloaded, key=_newness, reverse=True):
+        build = BUILD_RE.fullmatch(path.parent.name)
+        if build:
+            kind = "vulkan" if build["vulkan"] else build["kind"] or "cpu"
+            release = build["build"]
+        else:
+            kind, release = kind_of_libraries(path.parent), ""
+        found.append(_engine(path, "official", _titled("llama.cpp", kind), kind, release))
 
     lm_studio = home / ".lmstudio" / "extensions" / "backends"
-    paths = sorted(lm_studio.glob(f"llama.cpp-linux-*/{PROGRAM}"), key=version_of, reverse=True)
-    for gpu in (True, False):  # the newest of each kind
-        for path in paths:
-            if ("vulkan" in path.parent.name or "cuda" in path.parent.name) is gpu:
-                version = path.parent.name.rpartition("-")[2]
-                found.append(Engine(path=str(path), name=f"LM Studio {version}", source="lmstudio", gpu=gpu))
-                break
+    paths = lm_studio.glob(f"llama.cpp-linux-*/{PROGRAM}")
+    for path in sorted(paths, key=lambda p: _numbers(p.parent.name.rpartition("-")[2]), reverse=True):
+        folder = path.parent.name
+        kind = next((k for k in _GPU_KINDS if k in folder), "cpu")
+        found.append(_engine(path, "lmstudio", _titled("LM Studio", kind), kind, folder.rpartition("-")[2]))
     unsloth = home / ".unsloth" / "llama.cpp"
     for path in (unsloth / "build" / "bin" / PROGRAM, unsloth / PROGRAM):
         if path.is_file():
-            has_gpu = any(path.parent.glob("libggml-vulkan*")) or any(path.parent.glob("libggml-cuda*"))
-            found.append(Engine(path=str(path), name="Unsloth Studio", source="unsloth", gpu=has_gpu))
+            found.append(_engine(path, "unsloth", "Unsloth Studio", kind_of_libraries(path.parent)))
             break
     return found
+
+
+def _with_release(engine: Engine) -> Engine:
+    """Show the version the engine gives itself where its folder names none."""
+    return engine if engine.release else engine.model_copy(update={"release": engine.version})
 
 
 class EngineRegistry:
@@ -188,8 +222,10 @@ class EngineRegistry:
         stamp = self._stamp(engine.path)
         known = remembered.get(engine.path)
         if known and known[0] == stamp:
-            return engine.model_copy(
-                update={k: known[1][k] for k in ("version", "flags", "speculation_kinds", "auto_cache_ram")}
+            return _with_release(
+                engine.model_copy(
+                    update={k: known[1][k] for k in ("version", "flags", "speculation_kinds", "auto_cache_ram")}
+                )
             )
         try:
             if not os.access(engine.path, os.X_OK):
@@ -203,13 +239,15 @@ class EngineRegistry:
         except (EngineError, OSError) as exc:
             return engine.model_copy(update={"problem": str(exc)})
         found = _VERSION_RE.search(version)
-        return engine.model_copy(
-            update={
-                "version": found[1] if found else "",
-                "flags": flags,
-                "speculation_kinds": kinds,
-                "auto_cache_ram": auto_ram,
-            }
+        return _with_release(
+            engine.model_copy(
+                update={
+                    "version": found[1] if found else "",
+                    "flags": flags,
+                    "speculation_kinds": kinds,
+                    "auto_cache_ram": auto_ram,
+                }
+            )
         )
 
     @staticmethod
@@ -226,93 +264,3 @@ class EngineRegistry:
         except (OSError, ValueError):
             return {}
         return data if isinstance(data, dict) else {}
-
-
-class EngineDownload(BaseModel):
-    """An official build that can be downloaded."""
-
-    version: str
-    file: str
-    url: str
-    size_bytes: int
-    sha256: str
-
-
-async def find_official_build(client: httpx.AsyncClient, *, gpu: bool = True) -> EngineDownload:
-    """Ask GitHub for the newest official build for this computer."""
-
-    async def release(path: str) -> dict[str, Any]:
-        response = await client.get(f"{_RELEASES}/{path}", headers={"Accept": "application/vnd.github+json"})
-        if response.status_code == 403:
-            raise EngineError("GitHub allows only a few requests per hour. Try again later.")
-        response.raise_for_status()
-        return response.json()
-
-    machine = {"x86_64": "x64", "aarch64": "arm64"}.get(os.uname().machine, os.uname().machine)
-    ending = f"-bin-ubuntu-{'vulkan-' if gpu else ''}{machine}.tar.gz"
-    try:
-        found = await release("latest")
-        pointer = next((a for a in found["assets"] if a["name"] == "nightly-tag.txt"), None)
-        if pointer and not any(a["name"].endswith(ending) for a in found["assets"]):
-            # Stable releases only name the build that holds the programs
-            tag = (await client.get(pointer["browser_download_url"], follow_redirects=True)).text.strip()
-            if not re.fullmatch(r"b\d+", tag):
-                raise EngineError("GitHub sent an unexpected answer.")
-            found = await release(f"tags/{tag}")
-        asset = next((a for a in found["assets"] if a["name"].endswith(ending)), None)
-    except httpx.HTTPError as exc:
-        raise EngineError("GitHub cannot be reached. Check the internet connection.") from exc
-    except (KeyError, ValueError) as exc:
-        raise EngineError("GitHub sent an unexpected answer.") from exc
-    digest = str(asset.get("digest") or "") if asset else ""
-    if not asset or not digest.startswith("sha256:"):
-        raise EngineError("There is no official build for this computer.")
-    return EngineDownload(
-        version=found["tag_name"],
-        file=asset["name"],
-        url=asset["browser_download_url"],
-        size_bytes=asset["size"],
-        sha256=digest.removeprefix("sha256:"),
-    )
-
-
-async def download_engine(
-    client: httpx.AsyncClient, build: EngineDownload, app_dir: Path
-) -> AsyncIterator[int]:
-    """Download, check and unpack an official build. Yields the bytes received so far."""
-    app_dir.mkdir(parents=True, exist_ok=True)
-    target = app_dir / build.file.removesuffix(".tar.gz")
-    with tempfile.TemporaryDirectory(dir=app_dir, prefix=".download-") as temporary:
-        archive = Path(temporary) / "engine.tar.gz"
-        checksum = hashlib.sha256()
-        received = 0
-        try:
-            async with client.stream("GET", build.url, follow_redirects=True) as response:
-                response.raise_for_status()
-                with archive.open("wb") as file:
-                    async for block in response.aiter_bytes(1024 * 256):
-                        received += len(block)
-                        if received > _MAX_DOWNLOAD_BYTES:
-                            raise EngineError("The download is larger than expected.")
-                        checksum.update(block)
-                        file.write(block)
-                        yield received
-        except httpx.HTTPError as exc:
-            raise EngineError("The download was interrupted. Try again.") from exc
-        if checksum.hexdigest() != build.sha256:
-            raise EngineError("The download is damaged, so it was deleted. Try again.")
-        unpacked = Path(temporary) / "unpacked"
-        await asyncio.to_thread(_unpack, archive, unpacked)
-        program = next(unpacked.rglob(PROGRAM), None)
-        if program is None:
-            raise EngineError("The download does not contain llama-server.")
-        shutil.rmtree(target, ignore_errors=True)
-        program.parent.rename(target)
-
-
-def _unpack(archive: Path, target: Path) -> None:
-    try:
-        with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(target, filter="data")  # refuses files outside the folder
-    except (tarfile.TarError, OSError, EOFError) as exc:
-        raise EngineError("The download cannot be unpacked.") from exc
