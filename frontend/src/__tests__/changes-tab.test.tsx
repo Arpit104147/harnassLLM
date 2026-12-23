@@ -22,6 +22,7 @@ describe("the Changes tab", () => {
       snapshots: [1, 2].map((step_id) => ({ step_id, target_path: "/w/a.py", created_new: false })),
       timeline: [{ kind: "assistant", id: "a", notices: [], parts: [{ kind: "tools", items: [edit(1, 2), edit(2, 30)] }] }],
       live: null,
+      refreshInspector: () => {},
     } as unknown as Harness;
     render(<DetailsPanel h={h} tab="changes" onSelectTab={() => {}} onClose={() => {}} />);
     expect(screen.getByText("step 1 line 1")).toBeInTheDocument();
