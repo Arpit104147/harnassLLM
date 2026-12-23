@@ -1,0 +1,38 @@
+"""Start of the program: `python -m harnass`, and the one program inside an installed app."""
+
+from __future__ import annotations
+
+import multiprocessing
+import os
+import sys
+
+from harnass import build_map
+
+
+def give_back_library_path() -> None:
+    """Let git, Node or the engine use the system's own libraries.
+
+    An installed app finds its libraries through LD_LIBRARY_PATH. Programs started from here would
+    inherit that and could crash, because the packed libraries are older than what they need.
+    """
+    earlier = os.environ.pop("LD_LIBRARY_PATH_ORIG", "")
+    if earlier:
+        os.environ["LD_LIBRARY_PATH"] = earlier
+    else:
+        os.environ.pop("LD_LIBRARY_PATH", None)
+
+
+def main() -> None:
+    """Run the command line, or the small job of building a code map."""
+    if getattr(sys, "frozen", False):
+        multiprocessing.freeze_support()
+        give_back_library_path()
+    if sys.argv[1:2] == [build_map.NAME]:
+        raise SystemExit(build_map.main(sys.argv[2:]))
+    from harnass.cli import main as run_command_line
+
+    run_command_line()
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,169 @@
+"""Uses the packed backend the way the app does, to find parts that were left out of the package.
+
+    python installer/check_backend.py dist/harnassllm/harnassllm
+
+Many parts are loaded by name while the program runs: they are only missed once somebody needs
+them. A stand-in model therefore asks for every tool that depends on such parts.
+"""
+
+import json
+import subprocess
+import sys
+import tempfile
+import threading
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+SKILLS = Path(__file__).parents[1] / "backend" / "harnass" / "builtin_skills"
+
+# One small file for each language that the code map knows. Every one declares hello_<ending>.
+CODE = {
+    "c": "int hello_c(void) { return 1; }",
+    "cpp": "class A { public: int hello_cpp() { return 1; } };",
+    "cs": "class A { int hello_cs() { return 1; } }",
+    "ex": "defmodule A do\n  def hello_ex(x) do\n    x\n  end\nend",
+    "f90": "module a\ncontains\nsubroutine hello_f90()\nend subroutine hello_f90\nend module a",
+    "go": "package a\n\nfunc hello_go() int { return 1 }",
+    "groovy": "class A {\n  def hello_groovy() { return 1 }\n}",
+    "java": "class A { int hello_java() { return 1; } }",
+    "jl": "function hello_jl(x)\n  x\nend",
+    "js": "function hello_js() { return 1 }",
+    "kt": "fun hello_kt(): Int { return 1 }",
+    "lua": "function hello_lua()\n  return 1\nend",
+    "m": "@implementation A\n- (int)hello_m { return 1; }\n@end",
+    "php": "<?php\nfunction hello_php() { return 1; }",
+    "ps1": "function hello_ps1 { return 1 }",
+    "py": "def hello_py():\n    return 1",
+    "rb": "def hello_rb\n  1\nend",
+    "rs": "fn hello_rs() -> i32 { 1 }",
+    "scala": "object A { def hello_scala(): Int = 1 }",
+    "sh": "hello_sh() {\n  echo 1\n}",
+    "swift": "func hello_swift() -> Int { return 1 }",
+    "ts": "export function hello_ts(): number { return 1 }",
+    "v": "module hello_v(input a, output b);\nassign b = a;\nendmodule",
+    "zig": "pub fn hello_zig() i32 { return 1; }",
+}
+
+# What the stand-in model asks for, one step after the other
+STEPS = [
+    ("graph_query", {"mode": "overview"}),
+    ("exec_cmd", {"command": "echo libraries=[$LD_LIBRARY_PATH$LD_LIBRARY_PATH_ORIG]; git --version"}),
+    ("web", {"target": "https://github.com/Arpit104147/harnassLLM"}),
+    ("web", {"target": "what is a lighthouse"}),
+]
+
+
+class StandInModel(BaseHTTPRequestHandler):
+    """Speaks just enough of OpenAI's language to ask for the next step."""
+
+    def log_message(self, *_args: object) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._answer("application/json", json.dumps({"data": [{"id": "stand-in"}]}))
+
+    def do_POST(self) -> None:
+        asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        done = sum(message["role"] == "tool" for message in asked["messages"])
+        delta: dict[str, object] = {"content": "All steps are done."}
+        if done < len(STEPS):
+            name, arguments = STEPS[done]
+            call = {"name": name, "arguments": json.dumps(arguments)}
+            delta = {"tool_calls": [{"index": 0, "id": f"call_{done}", "type": "function", "function": call}]}
+        reason = "stop" if done == len(STEPS) else "tool_calls"
+        event = {"choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
+        self._answer("text/event-stream", f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
+
+    def _answer(self, kind: str, text: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.end_headers()
+        self.wfile.write(text.encode())
+
+
+def main(program: list[str]) -> None:
+    """Start the backend, use it, and stop it the way the app does."""
+    model = ThreadingHTTPServer(("127.0.0.1", 0), StandInModel)
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    with tempfile.TemporaryDirectory() as folder:
+        project = Path(folder, "project")
+        project.mkdir()
+        for ending, text in CODE.items():
+            (project / f"sample.{ending}").write_text(text + "\n")
+        # Nothing of this computer's own Python may help out
+        environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        backend = subprocess.Popen(
+            [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            cwd=folder,
+            env={**environment, "HARNASS_AUTH_TOKEN": "check"},
+        )
+        assert backend.stdin and backend.stdout
+        try:
+            ready = json.loads(backend.stdout.readline())
+            use(f"http://127.0.0.1:{ready['port']}", project, f"http://127.0.0.1:{model.server_port}")
+            backend.stdin.close()
+            assert backend.wait(timeout=15) == 0, "it did not end well"
+        finally:
+            backend.kill()
+    print("The backend has everything it needs.")
+
+
+def use(url: str, project: Path, model_url: str) -> None:
+    """Go through everything that a missing part would break."""
+
+    def ask(path: str, body: object = None, method: str = "") -> str:
+        request = urllib.request.Request(
+            url + path,
+            None if body is None else json.dumps(body).encode(),
+            {"Authorization": "Bearer check", "Content-Type": "application/json"},
+            method=method or None,
+        )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return response.read().decode()
+
+    built_in = {skill["name"] for skill in json.loads(ask("/skills")) if skill["source"] == "builtin"}
+    missing = {path.parent.name for path in SKILLS.glob("*/SKILL.md")} - built_in
+    assert not missing, f"skills are missing: {missing}"
+
+    ask("/settings", {"custom_url": model_url, "auto_index_graph": False}, "PATCH")
+    chat = json.loads(
+        ask(
+            "/sessions",
+            {
+                "workspace_root": str(project),
+                "provider": "openai_compat",
+                "active_model_id": "stand-in",
+                "web_enabled": True,
+                "terminal_mode": "bypass",
+            },
+        )
+    )
+    built = json.loads(ask(f"/sessions/{chat['id']}/graph/refresh", {}))
+    assert built["ok"], built
+    code_map = (project / "graphify-out" / "graph.json").read_text().lower()
+    unknown = [ending for ending in CODE if f"hello_{ending}" not in code_map]
+    assert not unknown, f"the code map cannot read: {unknown}"
+
+    stream = ask(f"/sessions/{chat['id']}/chat", {"message": "Look at the zebra project."})
+    events = [json.loads(line[5:]) for line in stream.splitlines() if line.startswith("data:")]
+    results = [event for event in events if "tool_name" in event]
+    for (name, _), result in zip(STEPS, results, strict=True):
+        said = result.get("output") or result.get("error")
+        print(f"--- {name}: ok={result['ok']}\n{said[:300]}")
+    overview, terminal, page, search = results
+    assert overview["ok"], overview
+    assert terminal["ok"] and "libraries=[]" in terminal["output"], terminal
+    assert page["ok"] and "harnassLLM" in page["output"].split("\n", 1)[1], page
+    # The search services may refuse a server, but the program must know how to ask them
+    assert search["ok"] or "module" not in search["error"].lower(), search
+    assert "All steps are done." in stream
+    assert json.loads(ask("/search?q=zebra")), "the search through old chats finds nothing"
+
+
+if __name__ == "__main__":
+    main([str(Path(sys.argv[1]).absolute()), *sys.argv[2:]])

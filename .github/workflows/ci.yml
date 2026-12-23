@@ -61,5 +61,5 @@ jobs:
           workspaces: frontend/src-tauri
       # Tauri embeds the built interface, so the folder has to exist
       - run: mkdir -p frontend/dist && echo '<!doctype html>' > frontend/dist/index.html
-      - run: cargo check --locked
+      - run: cargo test --locked
         working-directory: frontend/src-tauri

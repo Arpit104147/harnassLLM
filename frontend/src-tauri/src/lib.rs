@@ -1,13 +1,17 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
+use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
+
+/// How long the backend may take to save everything and stop its engine.
+const STOP_LIMIT: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Serialize)]
 pub struct BackendConnection {
@@ -28,13 +32,22 @@ pub struct SidecarState {
 }
 
 impl SidecarState {
+    /// Close the backend's input, which tells it to stop, and wait until it is gone. The system
+    /// closes that input too when this app crashes.
     fn shutdown(&self) {
-        if let Ok(mut guard) = self.child.lock() {
-            if let Some(mut proc) = guard.take() {
-                let _ = proc.kill();
-                let _ = proc.wait();
+        let Some(mut proc) = self.child.lock().ok().and_then(|mut guard| guard.take()) else {
+            return;
+        };
+        drop(proc.stdin.take());
+        let limit = Instant::now() + STOP_LIMIT;
+        while Instant::now() < limit {
+            if !matches!(proc.try_wait(), Ok(None)) {
+                return;
             }
+            thread::sleep(Duration::from_millis(20));
         }
+        let _ = proc.kill();
+        let _ = proc.wait();
     }
 }
 
@@ -44,7 +57,31 @@ impl Drop for SidecarState {
     }
 }
 
-fn candidate_to_runner(path: &std::path::Path) -> Option<(String, Vec<String>)> {
+/// The backend that is packed into an installed app. A source folder has none.
+fn packaged_backend(package: &tauri::PackageInfo) -> Option<PathBuf> {
+    let resources = tauri::utils::platform::resource_dir(package, &tauri::Env::default()).ok()?;
+    Some(resources.join("backend/harnassllm")).filter(|path| path.is_file())
+}
+
+/// An AppImage points Python, Perl and library paths at its own files. The backend starts the
+/// user's programs, such as git and python3, and those have to find the system's files again.
+/// Returns the variables to change, and to remove where there is no new value.
+fn undo_appimage(
+    vars: impl Iterator<Item = (String, String)>,
+    appdir: &str,
+) -> Vec<(String, Option<String>)> {
+    vars.filter(|(_, value)| value.contains(appdir))
+        .map(|(name, value)| {
+            let kept: Vec<&str> = value
+                .split(':')
+                .filter(|part| !part.is_empty() && !part.starts_with(appdir))
+                .collect();
+            (name, (!kept.is_empty()).then(|| kept.join(":")))
+        })
+        .collect()
+}
+
+fn candidate_to_runner(path: &Path) -> Option<(String, Vec<String>)> {
     if !path.is_file() {
         return None;
     }
@@ -57,11 +94,15 @@ fn candidate_to_runner(path: &std::path::Path) -> Option<(String, Vec<String>)> 
     }
 }
 
-fn find_python_runner() -> (String, Vec<String>) {
+fn find_backend(packaged: Option<PathBuf>) -> (String, Vec<String>) {
     if let Ok(explicit) = std::env::var("HARNASS_PYTHON_BIN") {
         if !explicit.trim().is_empty() {
             return (explicit, vec!["-m".into(), "harnass.cli".into()]);
         }
+    }
+    // Before everything below: the folder it is started from may hold another project's Python
+    if let Some(path) = packaged {
+        return (path.to_string_lossy().to_string(), vec![]);
     }
 
     let mut candidates: Vec<PathBuf> = vec![
@@ -109,7 +150,9 @@ fn resolve_default_workspace() -> Option<String> {
             return Some(trimmed.to_string());
         }
     }
-    if let Ok(cwd) = std::env::current_dir() {
+    // An AppImage runs in its own folder and keeps the one it was started from in OWD
+    let started_from = std::env::var_os("APPDIR").and_then(|_| std::env::var_os("OWD"));
+    if let Some(cwd) = started_from.map(PathBuf::from).or_else(|| std::env::current_dir().ok()) {
         // When launched via `npm --prefix frontend run tauri dev`, CWD is `frontend/` or `frontend/src-tauri/`.
         if cwd.file_name().and_then(|n| n.to_str()) == Some("src-tauri") {
             if let Some(repo) = cwd.parent().and_then(|p| p.parent()) {
@@ -124,7 +167,7 @@ fn resolve_default_workspace() -> Option<String> {
                 }
             }
         }
-        if cwd != std::path::Path::new("/") {
+        if cwd != Path::new("/") {
             return Some(cwd.to_string_lossy().to_string());
         }
     }
@@ -134,10 +177,22 @@ fn resolve_default_workspace() -> Option<String> {
         .filter(|h| !h.is_empty())
 }
 
-fn spawn_sidecar() -> SidecarState {
+fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
     let token = Uuid::new_v4().to_string();
-    let (bin, prefix_args) = find_python_runner();
+    let (bin, prefix_args) = find_backend(packaged_backend(package));
     let mut cmd = Command::new(&bin);
+    if let Ok(appdir) = std::env::var("APPDIR") {
+        let vars = std::env::vars_os()
+            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+        for (name, value) in undo_appimage(vars, &appdir) {
+            match value {
+                Some(value) => cmd.env(name, value),
+                None => cmd.env_remove(name),
+            };
+        }
+    }
+    // Other users of this computer can read command lines, but not this
+    cmd.env("HARNASS_AUTH_TOKEN", &token);
     cmd.env("PYTHONUNBUFFERED", "1")
         .args(prefix_args)
         .args([
@@ -146,14 +201,13 @@ fn spawn_sidecar() -> SidecarState {
             "127.0.0.1",
             "--port",
             "0",
-            "--auth-token",
-            &token,
             "--print-ready-json",
+            "--stop-with-app",
         ]);
     if let Some(ws) = resolve_default_workspace() {
         cmd.args(["--workspace", &ws]);
     }
-    cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
 
     let mut child = match cmd.spawn() {
         Ok(proc) => proc,
@@ -299,7 +353,8 @@ async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String>
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let sidecar = spawn_sidecar();
+    let context = tauri::generate_context!();
+    let sidecar = spawn_sidecar(context.package_info());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
@@ -308,7 +363,7 @@ pub fn run() {
             get_backend_connection,
             pick_workspace_folder,
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error building harnassLLM Tauri application")
         .run(|app_handle, event| {
             if matches!(event, RunEvent::Exit | RunEvent::ExitRequested { .. }) {
@@ -317,4 +372,35 @@ pub fn run() {
                 }
             }
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_appimage_leaves_no_trace_in_the_backends_environment() {
+        let vars = [
+            ("PATH", "/tmp/.mount_a/usr/bin/:/tmp/.mount_a/bin/:/usr/bin:/home/me/bin"),
+            ("PYTHONHOME", "/tmp/.mount_a/usr/"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_a/usr/lib/:"),
+            ("HOME", "/home/me"),
+        ];
+        let vars = vars.iter().map(|(name, value)| (name.to_string(), value.to_string()));
+        assert_eq!(
+            undo_appimage(vars, "/tmp/.mount_a"),
+            [
+                ("PATH".to_string(), Some("/usr/bin:/home/me/bin".to_string())),
+                ("PYTHONHOME".to_string(), None),
+                ("LD_LIBRARY_PATH".to_string(), None),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_installed_app_uses_its_own_backend() {
+        let own = PathBuf::from("/usr/lib/harnassLLM/backend/harnassllm");
+        assert_eq!(find_backend(Some(own.clone())).0, own.to_string_lossy());
+        assert_ne!(find_backend(None).0, own.to_string_lossy());
+    }
 }

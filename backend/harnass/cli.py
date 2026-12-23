@@ -41,6 +41,7 @@ from harnass.tools import attach_phase2_tools, build_phase2_bundle
 
 _E = TypeVar("_E", bound=StrEnum)
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_STOP_LIMIT_S = 20  # stopping the engine takes up to 10
 
 
 def _choice(kind: type[_E], raw: str) -> _E | None:
@@ -120,6 +121,11 @@ def _build_parser() -> argparse.ArgumentParser:
         "--print-ready-json",
         action="store_true",
         help="Print single JSON readiness handshake with actual bound port to stdout",
+    )
+    p_serve.add_argument(
+        "--stop-with-app",
+        action="store_true",
+        help="Stop as soon as the input closes, which happens when the app that started it is gone",
     )
 
     p_eval = sub.add_parser(
@@ -560,6 +566,19 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             await close_fn()
 
 
+def _stop_with_app(server: uvicorn.Server) -> None:
+    """Stop when the input closes: the app holds its other end, so that also works after a crash."""
+
+    def _on_input() -> None:
+        if not os.read(0, 1024):
+            loop.remove_reader(0)
+            signal.alarm(_STOP_LIMIT_S)  # the system ends this program if tidying up gets stuck
+            server.should_exit = True
+
+    loop = asyncio.get_running_loop()
+    loop.add_reader(0, _on_input)
+
+
 async def _run_daemon_server(
     cfg: HarnessConfig,
     *,
@@ -567,6 +586,7 @@ async def _run_daemon_server(
     port: int,
     auth_token: str | None,
     print_ready_json: bool,
+    stop_with_app: bool = False,
 ) -> None:
     """Bind socket (supporting ephemeral port 0), signal readiness, and serve FastAPI."""
     # Names other than this computer's own are refused, unless the user opened it to a network
@@ -587,8 +607,11 @@ async def _run_daemon_server(
         host=host,
         port=actual_port,
         log_level="warning" if print_ready_json else "info",
+        timeout_graceful_shutdown=3 if stop_with_app else None,
     )
     server = uvicorn.Server(u_cfg)
+    if stop_with_app:
+        _stop_with_app(server)
 
     async def _announce_when_started() -> None:
         while not server.started and not server.should_exit:
@@ -691,7 +714,7 @@ def _run_command(
     parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: HarnessConfig
 ) -> None:
     if args.command == "serve":
-        token = (args.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or "").strip() or None
+        token = (args.auth_token or os.environ.pop("HARNASS_AUTH_TOKEN", None) or "").strip() or None
         if args.no_auth:
             if token or args.host not in _LOCAL_HOSTS:
                 parser.error("--no-auth only works on this computer and without --auth-token")
@@ -704,6 +727,7 @@ def _run_command(
                 port=args.port,
                 auth_token=token,
                 print_ready_json=bool(args.print_ready_json),
+                stop_with_app=bool(args.stop_with_app),
             )
         )
         return

@@ -7,7 +7,6 @@ import contextlib
 import json
 import os
 import re
-import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +17,7 @@ from graphify.analyze import god_nodes as graphify_god_nodes
 from graphify.detect import CODE_EXTENSIONS
 from pydantic import BaseModel
 
+from harnass import build_map
 from harnass.config import HarnessConfig
 from harnass.engine.prompt import (
     _IGNORED_SCAN_DIRS,
@@ -329,17 +329,8 @@ class GraphManager:
             use_incremental = graph_exists and not use_force
 
             async def _run_rebuild_subprocess(incremental: bool, force_flag: bool) -> tuple[bool, str]:
-                script = (
-                    "import sys; from pathlib import Path; "
-                    "from graphify.watch import _rebuild_code; "
-                    f"ok = _rebuild_code(Path({str(ws)!r}), incremental={incremental!r}, "
-                    f"force={force_flag!r}, block_on_lock=True); "
-                    "sys.exit(0 if ok else 1)"
-                )
                 proc = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-c",
-                    script,
+                    *build_map.command(ws, incremental=incremental, force=force_flag),
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )
