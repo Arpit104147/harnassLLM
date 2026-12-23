@@ -34,7 +34,8 @@ def call_signature(tc: ToolCall) -> str:
     return f"{tc.name}:{args_norm}"
 
 
-def _changed_a_file(res: ToolExecutionResult) -> bool:
+def changed_a_file(res: ToolExecutionResult) -> bool:
+    """Tell whether this was an edit that worked and really changed something."""
     if not res.ok or res.tool_name not in _EDIT_TOOLS:
         return False
     # Replacing a text with the same text works too, but changes nothing
@@ -50,7 +51,7 @@ class TurnProgress:
         self.steps_without_edit = 0
 
     def add_step(self, calls: Sequence[ToolCall], results: Sequence[ToolExecutionResult]) -> None:
-        if any(map(_changed_a_file, results)):
+        if any(map(changed_a_file, results)):
             # Reading or testing the same again is right after a change
             self._seen.clear()
             self._nothing_new = self.steps_without_edit = 0

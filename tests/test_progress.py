@@ -170,6 +170,36 @@ async def test_an_error_that_keeps_coming_back_is_saved_as_the_reason(project: P
     assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 3)
 
 
+CHECK = ("run", {"command": "grep -q 'text 3' f0.txt"})  # stands for a test that fails until the third edit
+
+
+async def test_a_failing_test_may_run_again_after_every_edit(project: Project) -> None:
+    edits = [_edit(f"text {n}", f"text {n + 1}") for n in range(3)]
+    _, events = await _say(project, _read(0), CHECK, edits[0], CHECK, edits[1], CHECK, edits[2], CHECK)
+    checks = [e.data["ok"] for e in events if e.type == "tool_result" and e.data["tool_name"] == "run"]
+    assert checks == [False, False, False, True]
+    assert events[-1].data["content"] == "ok"
+
+
+async def test_an_edit_that_changes_nothing_does_not_excuse_the_same_error(project: Project) -> None:
+    nothing = _edit("text 0", "text 0")
+    _, events = await _say(project, _read(0), CHECK, nothing, CHECK, nothing, CHECK, nothing, CHECK)
+    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 6)
+
+
+async def test_chat_mode_has_no_reminder_to_change_something(project: Project) -> None:
+    async def web(tc: ToolCall) -> ToolExecutionResult:
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output=f"About {tc.arguments['target']}")
+
+    project.loop.register_tool("web", web)
+    project.session = await project.store.update_session_settings(project.session.id, chat_only=True, web_enabled=True)
+    engine, events = await _say(project, *[("web", {"target": f"topic {n}"}) for n in range(14)])
+    assert events[-1].data["content"] == "ok"
+    assert [m["content"] for m in engine.requests[-1].messages if m["role"] == "tool"] == [
+        f"About topic {n}" for n in range(14)
+    ]
+
+
 async def test_the_most_steps_are_a_setting(tmp_path: Path) -> None:
     def load() -> HarnessConfig:
         return HarnessConfig.load_with_user_settings(workspace_root=tmp_path, global_config_dir=tmp_path / ".g")

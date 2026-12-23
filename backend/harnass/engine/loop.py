@@ -24,7 +24,7 @@ from harnass.engine.archive import (
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.parser import StreamSegmenter, parse_model_output
-from harnass.engine.progress import TurnProgress, call_signature
+from harnass.engine.progress import TurnProgress, call_signature, changed_a_file
 from harnass.engine.prompt import (
     AssembledPrompt,
     PromptAssembler,
@@ -1123,6 +1123,9 @@ class AgentLoop:
                     recent_err_cycle.append(_error_signature(res))
                 else:
                     failure_counts.pop(sig, None)
+                if changed_a_file(res):  # what failed before can work now, such as a test
+                    failure_counts.clear()
+                    recent_err_cycle.clear()
 
                 step_num = await self.store.next_step_number(session.id)
                 target_val = str(
@@ -1202,7 +1205,7 @@ class AgentLoop:
                 ):
                     doom_tripped = True
 
-                if tc is parsed.tool_calls[-1] and steps_so_far.reminder:
+                if tc is parsed.tool_calls[-1] and steps_so_far.reminder and not session.chat_only:
                     tool_payload += f"\n{steps_so_far.reminder}"
 
                 tool_msg = ChatMessage(
