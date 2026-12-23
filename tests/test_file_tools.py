@@ -170,8 +170,64 @@ async def test_a_whole_file_is_only_replaced_after_reading_all_of_it(shop: Proje
     await shop.call("read", path="cart.py", start=1, end=2)
     assert not (await shop.call("edit", path="cart.py", new="x = 1\n")).ok
     await shop.call("read", path="cart.py")
-    assert (await shop.call("edit", path="cart.py", new="x = 1\n")).ok
-    assert path.read_text() == "x = 1\n"
+    longer = f'"""Prices."""\n\n\n{_CODE}'
+    assert (await shop.call("edit", path="cart.py", new=longer)).ok
+    assert path.read_text() == longer
+
+
+_SETTINGS = "".join(f"OPTION_{n} = {n}\n" for n in range(9)) + "TIMEOUT = 30\n"
+_SHOP = "import json\n\n\ndef load():\n    return json.loads('[]')\n\n\ndef total(cart):\n    return len(cart)\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "new", "lost"),
+    [
+        ("config.py", _SETTINGS, "TIMEOUT = 45\n", "9 of its 10 lines"),
+        ("settings.json", '{\n  "a": 1,\n  "b": 2,\n  "c": 3,\n  "d": 4\n}\n', '{"d": 5}', "5 of its 6 lines"),
+        ("config.py", "A = 1\n", "", "everything in it"),
+        ("shop.py", _SHOP, "def total(cart):\n    # the price\n    return sum(cart)\n", "`load`"),
+        ("shop.py", _SHOP, "import json\n\n\ndef count(cart):\n    return len(cart)\n", "`load`, `total`"),
+        ("a.js", "function a() {\n}\nconst b = () => {\n}\n", "function a() {\n  return 1\n}\n", "`b`"),
+    ],
+)
+async def test_a_part_never_replaces_the_whole_file(
+    shop: Project, name: str, before: str, new: str, lost: str
+) -> None:
+    """Small models read a file and then send only the line they want to change."""
+    path = shop.write(name, before)
+    await shop.call("read", path=name)
+    res = await shop.call("edit", path=name, new=new)
+    assert not res.ok and f"and {lost} would be gone" in (res.error or "")
+    assert path.read_text() == before
+
+
+async def test_a_refused_part_shows_the_place_it_was_meant_for(shop: Project) -> None:
+    path = shop.write("config.py", _SETTINGS)
+    await shop.call("read", path="config.py")
+    res = await shop.call("edit", path="config.py", new="TIMEOUT = 45")
+    assert (res.error or "").endswith("The closest part is this:\nOPTION_8 = 8\nTIMEOUT = 30")
+    assert (await shop.call("edit", path="config.py", old="TIMEOUT = 30", new="TIMEOUT = 45")).ok
+    assert path.read_text() == _SETTINGS.replace("30", "45")
+
+
+@pytest.mark.parametrize(
+    ("name", "before", "new"),
+    [
+        ("shop.py", _SHOP, _SHOP.replace("len(cart)", "sum(cart)")),
+        ("shop.py", _SHOP, _SHOP.replace("def total", "def price")),
+        ("shop.py", _SHOP, "from store import load\n\n\ndef total(cart):\n    return len(cart)\n"),
+        ("shop.py", _SHOP, "from store import (\n    load,\n)\n\n\ndef total(cart):\n    return len(cart)\n"),
+        ("shop.js", "function load() {\n}\nfunction b() {\n}\n", "import { load } from './store.js'\nfunction b() {\n}\n"),
+        ("notes.md", "# Shop\n## Use\nRun it.\n## Test\nRun the tests.\n", "# Shop\n## Use\nRun it, then the tests.\n"),
+        ("stub.py", "print('hello')\nprint('you')\n", "print('hello, you')\n"),
+    ],
+)
+async def test_a_whole_new_version_is_still_possible(shop: Project, name: str, before: str, new: str) -> None:
+    path = shop.write(name, before)
+    await shop.call("read", path=name)
+    res = await shop.call("edit", path=name, new=new)
+    assert res.ok, res.error
+    assert path.read_text() == new
 
 
 async def test_errors_in_a_broken_file_can_be_fixed_one_by_one(shop: Project) -> None:

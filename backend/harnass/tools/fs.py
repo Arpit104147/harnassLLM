@@ -57,6 +57,11 @@ _MAX_READ_CHARS = 14_000
 _MAX_KEPT_DIFF_CHARS = 20_000
 _MAX_HITS = 60
 _MAX_HITS_PER_FILE = 20
+# In these, a part that is missing in a new version was hardly forgotten
+_PROSE = (".md", ".markdown", ".rst", ".txt", "")
+_IMPORT_RE = re.compile(
+    r"^[ \t]*(?:from\s+\S+\s+)?import\b(?:[^\n({]*[({][^)}]*[)}]|[^\n]*)", re.MULTILINE
+)
 
 
 def _failure(tc: ToolCall, error: str, *, is_mutating: bool = False) -> ToolExecutionResult:
@@ -147,6 +152,30 @@ def _closest_part(lines: list[str], wanted: list[str]) -> str:
     row = next(i for i, ln in enumerate(lines) if ln.strip() == match[0])
     first = max(0, row - at - 1)
     return "\n".join(ln[:300] for ln in lines[first : first + min(len(wanted), 20) + 2])
+
+
+def _would_be_lost(path: Path, old_text: str, new_text: str) -> str:
+    """Say what a new text for a whole file leaves out, or nothing if it looks complete.
+
+    Small models often send only the part that changes and forget to say what it replaces.
+    """
+    before, after = split_lines(old_text), split_lines(new_text)
+    had, left = (sum(bool(ln.strip()) for ln in lines) for lines in (before, after))
+    if had and not left:
+        return "everything in it"
+    if left * 2 < had and had - left > 2:
+        return f"{had - left} of its {had} lines"
+    if path.suffix.lower() in _PROSE:
+        return ""
+    names, new_names = (
+        list(dict.fromkeys(p.name for p in landmarks(path, text, lines) if p.depth == 0))
+        for text, lines in ((old_text, before), (new_text, after))
+    )
+    moved = set(re.findall(r"\w+", " ".join(_IMPORT_RE.findall(new_text))))  # to another file
+    gone = [n for n in names if n not in new_names and n not in moved]
+    if len(gone) <= sum(n not in names for n in new_names):  # they may only have a new name
+        return ""
+    return ", ".join(f"`{n}`" for n in gone[:4]) + (f" and {len(gone) - 4} more" if len(gone) > 4 else "")
 
 
 def _writes_redaction_marker(old_text: str, new_text: str) -> bool:
@@ -702,6 +731,15 @@ class FileSystemTools:
                 new_text = "".join(raw_lines)
             elif content is not None and not edits:
                 new_text = _as_text(content)
+                if lost := _would_be_lost(abs_path, old_text, new_text):
+                    problem = (
+                        f"Without old, new becomes the whole file, and {lost} would be gone. "
+                        "To change or delete only a part, give old as well: that part as it is now, copied exactly."
+                    )
+                    near = may_quote and new_text.strip() and _closest_part(split_lines(old_text), split_lines(new_text))
+                    if near:
+                        problem += f" The closest part is this:\n{near}"
+                    return _failure(tc, problem, is_mutating=True)
                 if default_eol == "\r\n" and "\r" not in new_text:
                     new_text = new_text.replace("\n", "\r\n")
             else:
