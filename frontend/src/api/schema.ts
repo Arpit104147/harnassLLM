@@ -1390,6 +1390,162 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/files/folder": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Folder */
+        get: operations["folder_files_folder_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/read": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read */
+        get: operations["read_files_read_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/raw": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Raw
+         * @description The bytes of a picture.
+         */
+        get: operations["raw_files_raw_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Versions */
+        post: operations["versions_files_versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/save": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Save */
+        put: operations["save_files_save_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** New */
+        post: operations["new_files_new_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/rename": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rename */
+        post: operations["rename_files_rename_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/delete-info": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete Info */
+        post: operations["delete_info_files_delete_info_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/files/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Delete */
+        post: operations["delete_files_delete_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1728,6 +1884,33 @@ export interface components {
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
         };
+        /** DeleteInfoResponse */
+        DeleteInfoResponse: {
+            /** Folder */
+            folder: boolean;
+            /**
+             * Files
+             * @default 0
+             */
+            files: number;
+        };
+        /** DeleteRequest */
+        DeleteRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Path */
+            path: string;
+            /**
+             * Files
+             * @default 0
+             */
+            files: number;
+            /**
+             * Permanent
+             * @default false
+             */
+            permanent: boolean;
+        };
         /**
          * DeleteSessionResponse
          * @description Confirmation payload after deleting a chat session.
@@ -2028,6 +2211,73 @@ export interface components {
             chosen: string;
             /** Best */
             best: string;
+        };
+        /**
+         * FileEntry
+         * @description A file or folder in one folder of the tree.
+         */
+        FileEntry: {
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Folder */
+            folder: boolean;
+            /**
+             * Outside
+             * @default false
+             */
+            outside: boolean;
+        };
+        /**
+         * FileResponseModel
+         * @description A file as the editor shows it.
+         */
+        FileResponseModel: {
+            /** Path */
+            path: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "text" | "image" | "binary" | "large";
+            /** Version */
+            version: string;
+            /** Size */
+            size: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Encoding
+             * @default utf-8
+             */
+            encoding: string;
+            /**
+             * Line Ending
+             * @default lf
+             * @enum {string}
+             */
+            line_ending: "lf" | "crlf" | "mixed";
+            /**
+             * Writable
+             * @default true
+             */
+            writable: boolean;
+        };
+        /** FolderResponse */
+        FolderResponse: {
+            /** Path */
+            path: string;
+            /** Entries */
+            entries: components["schemas"]["FileEntry"][];
+            /**
+             * More
+             * @default 0
+             */
+            more: number;
         };
         /**
          * FoundModel
@@ -2781,6 +3031,18 @@ export interface components {
             /** Engine Context Length */
             engine_context_length?: number | null;
         };
+        /** NewRequest */
+        NewRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Path */
+            path: string;
+            /**
+             * Folder
+             * @default false
+             */
+            folder: boolean;
+        };
         /**
          * OfficialOverview
          * @description The official builds, and what this computer can run.
@@ -2890,6 +3152,13 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** PathRequest */
+        PathRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Path */
+            path: string;
+        };
         /**
          * PermissionResolveRequest
          * @description User resolution for a pending permission request.
@@ -2989,6 +3258,15 @@ export interface components {
          * @enum {string}
          */
         ReasoningMode: "fast" | "think";
+        /** RenameRequest */
+        RenameRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Path */
+            path: string;
+            /** New Path */
+            new_path: string;
+        };
         /**
          * RewindRequest
          * @description The user message to go back to; it and everything after it is removed.
@@ -3177,6 +3455,29 @@ export interface components {
             kind: "git" | "edits";
             /** Step Id */
             step_id: number;
+        };
+        /** SaveRequest */
+        SaveRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Path */
+            path: string;
+            /** Text */
+            text: string;
+            /** Version */
+            version: string;
+            /**
+             * Utf8
+             * @default false
+             */
+            utf8: boolean;
+        };
+        /** SaveResponse */
+        SaveResponse: {
+            /** Version */
+            version: string;
+            /** Encoding */
+            encoding: string;
         };
         /**
          * SaveSkillRequest
@@ -3854,6 +4155,20 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /** VersionsRequest */
+        VersionsRequest: {
+            /** Workspace Root */
+            workspace_root: string;
+            /** Paths */
+            paths: string[];
+        };
+        /** VersionsResponse */
+        VersionsResponse: {
+            /** Versions */
+            versions: {
+                [key: string]: string | null;
+            };
         };
         /**
          * WentBackResponse
@@ -6689,6 +7004,299 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["McpServerInfo"][];
                 };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    folder_files_folder_get: {
+        parameters: {
+            query: {
+                workspace_root: string;
+                path?: string;
+                hidden?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FolderResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_files_read_get: {
+        parameters: {
+            query: {
+                workspace_root: string;
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileResponseModel"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    raw_files_raw_get: {
+        parameters: {
+            query: {
+                workspace_root: string;
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    versions_files_versions_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VersionsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_files_save_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SaveRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SaveResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    new_files_new_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rename_files_rename_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RenameRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_info_files_delete_info_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PathRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteInfoResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_files_delete_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DeleteRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Validation Error */
             422: {

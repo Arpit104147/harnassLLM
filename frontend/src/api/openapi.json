@@ -3773,6 +3773,408 @@
           }
         }
       }
+    },
+    "/files/folder": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Folder",
+        "operationId": "folder_files_folder_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Path"
+            }
+          },
+          {
+            "name": "hidden",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Hidden"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/read": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Read",
+        "operationId": "read_files_read_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileResponseModel"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/raw": {
+      "get": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Raw",
+        "description": "The bytes of a picture.",
+        "operationId": "raw_files_raw_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Path"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/versions": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Versions",
+        "operationId": "versions_files_versions_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VersionsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/save": {
+      "put": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Save",
+        "operationId": "save_files_save_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SaveRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SaveResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/new": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "New",
+        "operationId": "new_files_new_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/rename": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Rename",
+        "operationId": "rename_files_rename_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenameRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/delete-info": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Delete Info",
+        "operationId": "delete_info_files_delete_info_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PathRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteInfoResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/files/delete": {
+      "post": {
+        "tags": [
+          "files"
+        ],
+        "summary": "Delete",
+        "operationId": "delete_files_delete_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DeleteRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -4492,6 +4894,52 @@
         "title": "CreateSessionRequest",
         "description": "Payload to create a new harness session."
       },
+      "DeleteInfoResponse": {
+        "properties": {
+          "folder": {
+            "type": "boolean",
+            "title": "Folder"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "folder"
+        ],
+        "title": "DeleteInfoResponse"
+      },
+      "DeleteRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "files": {
+            "type": "integer",
+            "title": "Files",
+            "default": 0
+          },
+          "permanent": {
+            "type": "boolean",
+            "title": "Permanent",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "path"
+        ],
+        "title": "DeleteRequest"
+      },
       "DeleteSessionResponse": {
         "properties": {
           "deleted": {
@@ -5008,6 +5456,121 @@
         ],
         "title": "EnginesResponse",
         "description": "All engines, and the one used unless a model has its own."
+      },
+      "FileEntry": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "folder": {
+            "type": "boolean",
+            "title": "Folder"
+          },
+          "outside": {
+            "type": "boolean",
+            "title": "Outside",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "path",
+          "folder"
+        ],
+        "title": "FileEntry",
+        "description": "A file or folder in one folder of the tree."
+      },
+      "FileResponseModel": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "text",
+              "image",
+              "binary",
+              "large"
+            ],
+            "title": "Kind"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "encoding": {
+            "type": "string",
+            "title": "Encoding",
+            "default": "utf-8"
+          },
+          "line_ending": {
+            "type": "string",
+            "enum": [
+              "lf",
+              "crlf",
+              "mixed"
+            ],
+            "title": "Line Ending",
+            "default": "lf"
+          },
+          "writable": {
+            "type": "boolean",
+            "title": "Writable",
+            "default": true
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "kind",
+          "version",
+          "size"
+        ],
+        "title": "FileResponseModel",
+        "description": "A file as the editor shows it."
+      },
+      "FolderResponse": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/FileEntry"
+            },
+            "type": "array",
+            "title": "Entries"
+          },
+          "more": {
+            "type": "integer",
+            "title": "More",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "entries"
+        ],
+        "title": "FolderResponse"
       },
       "FoundModel": {
         "properties": {
@@ -6588,6 +7151,29 @@
         "title": "NewJobRequest",
         "description": "What the user wants to have done."
       },
+      "NewRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "folder": {
+            "type": "boolean",
+            "title": "Folder",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "path"
+        ],
+        "title": "NewRequest"
+      },
       "OfficialOverview": {
         "properties": {
           "hardware": {
@@ -6737,6 +7323,24 @@
         ],
         "title": "PasteRequest",
         "description": "Arguments copied from a command line."
+      },
+      "PathRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "path"
+        ],
+        "title": "PathRequest"
       },
       "PermissionResolveRequest": {
         "properties": {
@@ -6934,6 +7538,29 @@
         ],
         "title": "ReasoningMode",
         "description": "User-selectable reasoning effort per message."
+      },
+      "RenameRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "new_path": {
+            "type": "string",
+            "title": "New Path"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "path",
+          "new_path"
+        ],
+        "title": "RenameRequest"
       },
       "RewindRequest": {
         "properties": {
@@ -7317,6 +7944,57 @@
         ],
         "title": "SavePoint",
         "description": "One state of the project that the user can go back to."
+      },
+      "SaveRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "utf8": {
+            "type": "boolean",
+            "title": "Utf8",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "path",
+          "text",
+          "version"
+        ],
+        "title": "SaveRequest"
+      },
+      "SaveResponse": {
+        "properties": {
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "encoding": {
+            "type": "string",
+            "title": "Encoding"
+          }
+        },
+        "type": "object",
+        "required": [
+          "version",
+          "encoding"
+        ],
+        "title": "SaveResponse"
       },
       "SaveSkillRequest": {
         "properties": {
@@ -8939,6 +9617,50 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "VersionsRequest": {
+        "properties": {
+          "workspace_root": {
+            "type": "string",
+            "title": "Workspace Root"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
+          }
+        },
+        "type": "object",
+        "required": [
+          "workspace_root",
+          "paths"
+        ],
+        "title": "VersionsRequest"
+      },
+      "VersionsResponse": {
+        "properties": {
+          "versions": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object",
+            "title": "Versions"
+          }
+        },
+        "type": "object",
+        "required": [
+          "versions"
+        ],
+        "title": "VersionsResponse"
       },
       "WentBackResponse": {
         "properties": {
