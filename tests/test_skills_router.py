@@ -11,7 +11,7 @@ from evals.skill_messages import BY_HAND, COVERAGE
 from evals.tuning import benchmark_skill_router
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.engine.skill_router import Situation, _read, choose_skill, rank_skills
+from harnass.engine.skill_router import Situation, _read, asks_for_change, choose_skill, rank_skills
 from harnass.engine.skills import (
     RoutedSkill,
     SkillError,
@@ -600,3 +600,25 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         assert await shown("the second option") == ["debug-verify"]
         await c.patch(f"/sessions/{session}", json={"active_model_id": "other"})
         assert await shown("the second option") == ["model-handoff"]
+
+
+@pytest.mark.parametrize(
+    ("text", "wanted"),
+    [
+        ("Cart.total() in cart.py only returns the price of the last item. Fix it.", True),
+        ("plz fix teh crash", True),
+        ("can you rename format_price to show_price?", True),
+        ("the tests are red, make them green", True),
+        ("I want you to add a dark mode", True),
+        ("The login page is ugly.\nPlease improve it", True),
+        ("hello from the second project", False),
+        ("the new project looks nice", False),
+        ("what is wrong with total()?", False),
+        ("how do I add a dark mode here?", False),
+        ("run the tests", False),
+        ("fix it, but do not change anything yet", False),
+    ],
+)
+def test_only_a_plain_request_is_an_order_to_change_files(text: str, wanted: bool) -> None:
+    """The app reminds a model that only describes a change, so it must be sure that one was wanted."""
+    assert asks_for_change(text, choose_skill(text, builtin_skills(), Situation())) is wanted

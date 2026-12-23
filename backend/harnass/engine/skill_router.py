@@ -112,6 +112,9 @@ _ACTIONS = frozenset(
     review revert rewrite run set setup show speed split start test translate undo update upgrade use
     write""".split()
 )
+# Those that say something should happen, but not that files should change
+_NOT_IN_FILES = frozenset("check commit deploy draft get give let release review run show start test use".split())
+_PART_RE = re.compile(r"[.!?;,:]+\s+|\s+(?:and|then|so)\s+")
 _SMALL_TALK_RE = re.compile(
     r"^(?:(?:ok|okay|yes|yep|yeah|no|sure|cool|great|nice|perfect|good|thanks|thank you|thx|ty|hi|hello|hey|"
     r"continue|go on|go ahead|do it|next|please|pls|hmm|lol|awesome|got it|sounds good|carry on|keep going)[\s,.!]*)+$"
@@ -387,6 +390,8 @@ class _Message:
     edits: bool
     renames: bool
     asks: bool
+    # A sentence begins with `fix`, `please add`, `can you rename` and the like
+    orders_change: bool
     in_general: bool
     about_project: bool
     tasks: int
@@ -442,6 +447,10 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         edits=bool(_EDITS_RE.match(request)),
         renames=bool(_RENAMES_RE.match(request)),
         asks=asks,
+        orders_change=any(
+            words and words[0] in _ACTIONS - _NOT_IN_FILES
+            for words in (_POLITE_RE.sub("", part.strip(), count=1).split() for part in _PART_RE.split(plain))
+        ),
         in_general=in_general,
         about_project=bool(_HERE_RE.search(plain)) and not in_general,
         tasks=_count_tasks("\n".join(lines)[:_MAX_LIST], asks),
@@ -607,11 +616,14 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
 
 
 def asks_for_change(text: str, routed: RoutedSkill | None) -> bool:
-    """Tell whether the user wants files to be changed, and not only an answer."""
+    """Tell whether the user plainly told the model to change files.
+
+    The skill alone does not say that: it is also chosen for a remark with a few fitting words.
+    """
     if routed is None or not routed.skill.changes:
         return False
     message = _read(text, ())
-    return not message.asks and not message.leave_alone
+    return message.orders_change and not message.asks and not message.leave_alone
 
 
 def choose_skill(

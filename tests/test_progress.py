@@ -193,6 +193,7 @@ async def test_a_change_that_was_only_described_is_asked_for_once(project: Proje
         ("What is wrong with f0.txt?", {}),
         ("f0.txt gives the wrong number, but do not change anything yet.", {}),
         ("hi", {}),
+        ("hello from the second project", {}),
         (FIX_IT, {"plan": True}),
         (FIX_IT, {"terminal_mode": TerminalMode.BASIC}),
     ],
