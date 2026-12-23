@@ -69,6 +69,19 @@ async def test_a_long_chat_gets_what_was_said_before_with_the_question(shop: Pro
     assert thanked.messages[-1]["content"] == "Thank you!"
 
 
+async def test_the_skill_for_looking_things_up_is_only_used_if_the_app_found_nothing(shop: Project) -> None:
+    model = shop.loop.adapter = _SaysOk()
+    await _put_away(shop, shop.session, (HIDDEN, "Good."))
+    skills = []
+    for text in ("What did I tell you earlier about the test server?", "What did I tell you earlier about my boat?"):
+        session = await shop.store.get_session(shop.session.id)
+        events = [e async for e in shop.loop.run_turn(session=session, user_text=text)]
+        skills.append([e.data["name"] for e in events if e.type == "skill_routed"])
+    assert skills == [[], ["chat-recall"]]
+    first, second = (r.messages[-1]["content"] for r in model.requests)
+    assert "48151" in first and "48151" not in second
+
+
 async def test_it_shows_who_said_what_with_the_lines_after_it(shop: Project) -> None:
     await _put_away(
         shop,

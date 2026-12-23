@@ -20,7 +20,7 @@ _ENOUGH_CHARS = 300
 # More words than this is a text to work on, not a question about something said before
 _MAX_WORDS = 40
 _SPEAKERS = {"user": "The user", "assistant": "You"}
-_HEAD = "[From earlier in this chat, for your information]"
+_HEAD = "[From earlier in this chat, already looked up for you]"
 # Words that say nothing about the subject. Those of other languages only cost a few tokens
 _COMMON = frozenset(
     """

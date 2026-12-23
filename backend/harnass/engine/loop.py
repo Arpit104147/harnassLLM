@@ -451,15 +451,17 @@ class AgentLoop:
 
         # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
         persisted_skill_note = injected_skill_note.strip()
+        existing_chunks = await self.store.list_archive_chunks(session.id)
+        earlier = await find_earlier(self.store, session.id, user_text) if existing_chunks else ""
         if not persisted_skill_note:
-            existing_chunks = await self.store.list_archive_chunks(session.id)
             routed = choose_skill(
                 user_text,
                 SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
                 Situation(
                     chat_only=session.chat_only,
                     web_enabled=session.web_enabled,
-                    has_archives=bool(existing_chunks),
+                    # Nothing to look up if the app has already found it
+                    has_archives=bool(existing_chunks) and not earlier,
                     model_switched=model_switched,
                     recent_error=last_step_failed(recent_steps),
                     plan_mode=plan_mode,
@@ -488,7 +490,7 @@ class AgentLoop:
             role="user",
             content=user_text,
             model_id=session.active_model_id,
-            skill_note=persisted_skill_note,
+            skill_note="\n\n".join(part for part in (persisted_skill_note, earlier) if part),
             attachments=attachments or [],
         )
         user_message_id = await self._persist_message(
@@ -535,17 +537,18 @@ class AgentLoop:
             elif rollover.kind == "suggested" and loop_idx == 1:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
 
-            if loop_idx == 1 and rollover.manifest:
-                if earlier := await find_earlier(self.store, session.id, user_text):
-                    note = "\n\n".join(part for part in (persisted_skill_note, earlier) if part)
-                    await self.store.set_note(user_message_id, note)
-                    # Shown like a step of the model, so that the user sees what was added
-                    look_up = ToolCall(id="earlier", name="recall")
-                    found = ToolExecutionResult(
-                        tool_call_id=look_up.id, tool_name=look_up.name, ok=True, output=earlier
-                    )
-                    yield StreamEvent(type="tool_call", data=look_up.model_dump())
-                    yield StreamEvent(type="tool_result", data=found.model_dump())
+            if loop_idx == 1 and rollover.triggered:  # this message itself made the chat too long
+                earlier = await find_earlier(self.store, session.id, user_text)
+                note = "\n\n".join(part for part in (persisted_skill_note, earlier) if part)
+                await self.store.set_note(user_message_id, note)
+            if loop_idx == 1 and earlier:
+                # Shown like a step of the model, so that the user sees what was added
+                look_up = ToolCall(id="earlier", name="recall")
+                found = ToolExecutionResult(
+                    tool_call_id=look_up.id, tool_name=look_up.name, ok=True, output=earlier
+                )
+                yield StreamEvent(type="tool_call", data=look_up.model_dump())
+                yield StreamEvent(type="tool_result", data=found.model_dump())
 
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id), chat_only=session.chat_only

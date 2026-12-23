@@ -160,7 +160,7 @@ describe("answers in progress", () => {
 });
 
 it("shows what the app found in older messages, also after a reload", () => {
-  const skill_note = "[SKILL: explain]\n1. Be short.\n\n[From earlier in this chat, for your information]\n- The user said: \"The port is 48151.\"";
+  const skill_note = "[SKILL: explain]\n1. Be short.\n\n[From earlier in this chat, already looked up for you]\n- The user said: \"The port is 48151.\"";
   const [, answer, , thanks] = buildTimeline([
     row(1, { role: "user", content: "Which port?", skill_note }),
     row(2, { role: "assistant", content: "48151." }),
