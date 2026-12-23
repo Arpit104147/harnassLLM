@@ -120,9 +120,9 @@ describe("the line under an answer", () => {
     const actions = { resend: vi.fn(), undoEdit: vi.fn(), loadAttachment: vi.fn(), resolvePermission: vi.fn() };
     render(<Conversation timeline={timeline} live={null} project="/p" canRewrite={false} actions={actions as never} empty={null} />);
     const line = screen.getByRole("button", { name: "From report.pdf, pages 3 and 7" });
-    expect(screen.queryByText("It costs 40 euros.")).toBeNull();
+    expect(screen.queryByText(/It costs 40 euros/)).toBeNull();
     fireEvent.click(line);
-    expect(screen.getByText("It costs 40 euros.")).toBeInTheDocument();
+    expect(screen.getByText(/It costs 40 euros\.\s+…\s+Paid in May\./)).toBeInTheDocument();
     expect(line).toHaveAttribute("aria-expanded", "true");
   });
 });
