@@ -2266,20 +2266,99 @@
         }
       }
     },
-    "/engine/download": {
-      "post": {
-        "summary": "Download",
-        "description": "Download the newest official build. Progress is in the engine's state.",
-        "operationId": "download_engine_download_post",
+    "/engine/official": {
+      "get": {
+        "summary": "Official",
+        "description": "List the official builds. GitHub is asked at most once a day, unless `refresh` is set.",
+        "operationId": "official_engine_official_get",
         "parameters": [
           {
-            "name": "gpu",
+            "name": "refresh",
             "in": "query",
             "required": false,
             "schema": {
               "type": "boolean",
-              "default": true,
-              "title": "Gpu"
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Official",
+        "description": "Delete an official build from the app's own folder.",
+        "operationId": "remove_official_engine_official_delete",
+        "parameters": [
+          {
+            "name": "build",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Build"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/download": {
+      "post": {
+        "summary": "Download",
+        "description": "Download an official build, the recommended one unless named. Progress is in the engine's state.",
+        "operationId": "download_engine_download_post",
+        "parameters": [
+          {
+            "name": "build",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Build"
             }
           }
         ],
@@ -2290,6 +2369,46 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/EngineDownloadStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/engine/official/back": {
+      "post": {
+        "summary": "Go Back",
+        "description": "Use the version before the current one of an official build.",
+        "operationId": "go_back_engine_official_back_post",
+        "parameters": [
+          {
+            "name": "build",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Build"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OfficialOverview"
                 }
               }
             }
@@ -4699,6 +4818,16 @@
             "type": "string",
             "title": "Error",
             "default": ""
+          },
+          "build": {
+            "type": "string",
+            "title": "Build",
+            "default": ""
+          },
+          "finished": {
+            "type": "integer",
+            "title": "Finished",
+            "default": 0
           }
         },
         "type": "object",
@@ -4723,6 +4852,14 @@
             "type": "string",
             "title": "Version"
           },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "release": {
+            "type": "string",
+            "title": "Release"
+          },
           "gpu": {
             "type": "boolean",
             "title": "Gpu"
@@ -4738,6 +4875,8 @@
           "name",
           "source",
           "version",
+          "kind",
+          "release",
           "gpu",
           "problem"
         ],
@@ -4850,12 +4989,22 @@
           "active": {
             "type": "string",
             "title": "Active"
+          },
+          "chosen": {
+            "type": "string",
+            "title": "Chosen"
+          },
+          "best": {
+            "type": "string",
+            "title": "Best"
           }
         },
         "type": "object",
         "required": [
           "engines",
-          "active"
+          "active",
+          "chosen",
+          "best"
         ],
         "title": "EnginesResponse",
         "description": "All engines, and the one used unless a model has its own."
@@ -6407,6 +6556,136 @@
         "title": "NewJobRequest",
         "description": "What the user wants to have done."
       },
+      "OfficialOverview": {
+        "properties": {
+          "hardware": {
+            "type": "string",
+            "title": "Hardware"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason"
+          },
+          "hint": {
+            "type": "string",
+            "title": "Hint",
+            "default": ""
+          },
+          "channel": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "nightly"
+            ],
+            "title": "Channel"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "build": {
+            "type": "string",
+            "title": "Build",
+            "default": ""
+          },
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "default": ""
+          },
+          "checked": {
+            "type": "number",
+            "title": "Checked",
+            "default": 0
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "auto_problem": {
+            "type": "string",
+            "title": "Auto Problem",
+            "default": ""
+          },
+          "updates": {
+            "type": "boolean",
+            "title": "Updates",
+            "default": false
+          },
+          "builds": {
+            "items": {
+              "$ref": "#/components/schemas/OfficialRow"
+            },
+            "type": "array",
+            "title": "Builds"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hardware",
+          "reason",
+          "channel",
+          "builds"
+        ],
+        "title": "OfficialOverview",
+        "description": "The official builds, and what this computer can run."
+      },
+      "OfficialRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "default": 0
+          },
+          "why_not": {
+            "type": "string",
+            "title": "Why Not",
+            "default": ""
+          },
+          "recommended": {
+            "type": "boolean",
+            "title": "Recommended",
+            "default": false
+          },
+          "installed": {
+            "type": "string",
+            "title": "Installed",
+            "default": ""
+          },
+          "previous": {
+            "type": "string",
+            "title": "Previous",
+            "default": ""
+          },
+          "update": {
+            "type": "boolean",
+            "title": "Update",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "about"
+        ],
+        "title": "OfficialRow",
+        "description": "One official build as the list shows it."
+      },
       "PasteRequest": {
         "properties": {
           "model_id": {
@@ -6820,6 +7099,18 @@
             "type": "array",
             "title": "Custom Engines"
           },
+          "engine_channel": {
+            "type": "string",
+            "enum": [
+              "stable",
+              "nightly"
+            ],
+            "title": "Engine Channel"
+          },
+          "engine_auto_update": {
+            "type": "boolean",
+            "title": "Engine Auto Update"
+          },
           "prefer_anthropic_endpoint": {
             "type": "boolean",
             "title": "Prefer Anthropic Endpoint"
@@ -6936,6 +7227,8 @@
           "download_folder",
           "default_engine",
           "custom_engines",
+          "engine_channel",
+          "engine_auto_update",
           "prefer_anthropic_endpoint",
           "soft_token_cap",
           "rollover_floor_tokens",
@@ -8543,6 +8836,32 @@
               }
             ],
             "title": "Custom Engines"
+          },
+          "engine_channel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "stable",
+                  "nightly"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Channel"
+          },
+          "engine_auto_update": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Auto Update"
           }
         },
         "type": "object",

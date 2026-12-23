@@ -804,6 +804,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engine/official": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Official
+         * @description List the official builds. GitHub is asked at most once a day, unless `refresh` is set.
+         */
+        get: operations["official_engine_official_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Official
+         * @description Delete an official build from the app's own folder.
+         */
+        delete: operations["remove_official_engine_official_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine/download": {
         parameters: {
             query?: never;
@@ -815,9 +839,29 @@ export interface paths {
         put?: never;
         /**
          * Download
-         * @description Download the newest official build. Progress is in the engine's state.
+         * @description Download an official build, the recommended one unless named. Progress is in the engine's state.
          */
         post: operations["download_engine_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/engine/official/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go Back
+         * @description Use the version before the current one of an official build.
+         */
+        post: operations["go_back_engine_official_back_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1885,6 +1929,16 @@ export interface components {
              * @default
              */
             error: string;
+            /**
+             * Build
+             * @default
+             */
+            build: string;
+            /**
+             * Finished
+             * @default 0
+             */
+            finished: number;
         };
         /**
          * EngineInfo
@@ -1899,6 +1953,10 @@ export interface components {
             source: string;
             /** Version */
             version: string;
+            /** Kind */
+            kind: string;
+            /** Release */
+            release: string;
             /** Gpu */
             gpu: boolean;
             /** Problem */
@@ -1964,6 +2022,10 @@ export interface components {
             engines: components["schemas"]["EngineInfo"][];
             /** Active */
             active: string;
+            /** Chosen */
+            chosen: string;
+            /** Best */
+            best: string;
         };
         /**
          * FoundModel
@@ -2709,6 +2771,105 @@ export interface components {
             engine_context_length?: number | null;
         };
         /**
+         * OfficialOverview
+         * @description The official builds, and what this computer can run.
+         */
+        OfficialOverview: {
+            /** Hardware */
+            hardware: string;
+            /** Reason */
+            reason: string;
+            /**
+             * Hint
+             * @default
+             */
+            hint: string;
+            /**
+             * Channel
+             * @enum {string}
+             */
+            channel: "stable" | "nightly";
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Build
+             * @default
+             */
+            build: string;
+            /**
+             * Date
+             * @default
+             */
+            date: string;
+            /**
+             * Checked
+             * @default 0
+             */
+            checked: number;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /**
+             * Auto Problem
+             * @default
+             */
+            auto_problem: string;
+            /**
+             * Updates
+             * @default false
+             */
+            updates: boolean;
+            /** Builds */
+            builds: components["schemas"]["OfficialRow"][];
+        };
+        /**
+         * OfficialRow
+         * @description One official build as the list shows it.
+         */
+        OfficialRow: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** About */
+            about: string;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /**
+             * Why Not
+             * @default
+             */
+            why_not: string;
+            /**
+             * Recommended
+             * @default false
+             */
+            recommended: boolean;
+            /**
+             * Installed
+             * @default
+             */
+            installed: string;
+            /**
+             * Previous
+             * @default
+             */
+            previous: string;
+            /**
+             * Update
+             * @default false
+             */
+            update: boolean;
+        };
+        /**
          * PasteRequest
          * @description Arguments copied from a command line.
          */
@@ -2917,6 +3078,13 @@ export interface components {
             default_engine: string;
             /** Custom Engines */
             custom_engines: string[];
+            /**
+             * Engine Channel
+             * @enum {string}
+             */
+            engine_channel: "stable" | "nightly";
+            /** Engine Auto Update */
+            engine_auto_update: boolean;
             /** Prefer Anthropic Endpoint */
             prefer_anthropic_endpoint: boolean;
             /** Soft Token Cap */
@@ -3658,6 +3826,10 @@ export interface components {
             default_engine?: string | null;
             /** Custom Engines */
             custom_engines?: string[] | null;
+            /** Engine Channel */
+            engine_channel?: ("stable" | "nightly") | null;
+            /** Engine Auto Update */
+            engine_auto_update?: boolean | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -5433,10 +5605,72 @@ export interface operations {
             };
         };
     };
+    official_engine_official_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficialOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_official_engine_official_delete: {
+        parameters: {
+            query: {
+                build: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficialOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_engine_download_post: {
         parameters: {
             query?: {
-                gpu?: boolean;
+                build?: string;
             };
             header?: never;
             path?: never;
@@ -5451,6 +5685,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["EngineDownloadStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    go_back_engine_official_back_post: {
+        parameters: {
+            query: {
+                build: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OfficialOverview"];
                 };
             };
             /** @description Validation Error */
