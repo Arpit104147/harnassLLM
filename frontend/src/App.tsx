@@ -554,7 +554,16 @@ export function App() {
 
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
       {dialog?.kind === "settings" && (
-        <SettingsDialog h={h} updates={updates} section={dialog.section} onClose={closeDialog} />
+        <SettingsDialog
+          h={h}
+          updates={updates}
+          section={dialog.section}
+          onClose={closeDialog}
+          onEnginePage={() => {
+            closeDialog();
+            setPage("engine");
+          }}
+        />
       )}
       {dialog?.kind === "editor-project" && (
         <OpenProjectDialog onOpen={addEditorProject} onClose={closeDialog} />

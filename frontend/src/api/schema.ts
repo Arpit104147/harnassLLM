@@ -1011,6 +1011,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/engine/read-chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read Chats */
+        get: operations["read_chats_engine_read_chats_get"];
+        put?: never;
+        post?: never;
+        /** Delete Read Chats */
+        delete: operations["delete_read_chats_engine_read_chats_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hub/search": {
         parameters: {
             query?: never;
@@ -3298,6 +3316,23 @@ export interface components {
          */
         ProviderType: "lmstudio" | "unsloth" | "openai_compat" | "llamacpp";
         /**
+         * ReadChats
+         * @description The read chats that the engine keeps on the disk.
+         */
+        ReadChats: {
+            /** Engine Can */
+            engine_can: boolean;
+            /** Used Bytes */
+            used_bytes: number;
+            /** Limit Bytes */
+            limit_bytes: number;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+        };
+        /**
          * ReasoningMode
          * @description User-selectable reasoning effort per message.
          * @enum {string}
@@ -3421,6 +3456,10 @@ export interface components {
             engine_auto_update: boolean;
             /** Check App Updates */
             check_app_updates: boolean;
+            /** Keep Read Chats */
+            keep_read_chats: boolean;
+            /** Keep Read Chats Gb */
+            keep_read_chats_gb: number;
             /** Prefer Anthropic Endpoint */
             prefer_anthropic_endpoint: boolean;
             /** Soft Token Cap */
@@ -4191,6 +4230,10 @@ export interface components {
             engine_auto_update?: boolean | null;
             /** Check App Updates */
             check_app_updates?: boolean | null;
+            /** Keep Read Chats */
+            keep_read_chats?: boolean | null;
+            /** Keep Read Chats Gb */
+            keep_read_chats_gb?: number | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -6362,6 +6405,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    read_chats_engine_read_chats_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadChats"];
+                };
+            };
+        };
+    };
+    delete_read_chats_engine_read_chats_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ReadChats"];
                 };
             };
         };

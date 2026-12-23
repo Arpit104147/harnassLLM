@@ -2778,6 +2778,40 @@
         }
       }
     },
+    "/engine/read-chats": {
+      "get": {
+        "summary": "Read Chats",
+        "operationId": "read_chats_engine_read_chats_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadChats"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Read Chats",
+        "operationId": "delete_read_chats_engine_read_chats_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ReadChats"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hub/search": {
       "get": {
         "summary": "Search",
@@ -7604,6 +7638,35 @@
         "title": "ProviderType",
         "description": "Supported local inference backends."
       },
+      "ReadChats": {
+        "properties": {
+          "engine_can": {
+            "type": "boolean",
+            "title": "Engine Can"
+          },
+          "used_bytes": {
+            "type": "integer",
+            "title": "Used Bytes"
+          },
+          "limit_bytes": {
+            "type": "integer",
+            "title": "Limit Bytes"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine_can",
+          "used_bytes",
+          "limit_bytes"
+        ],
+        "title": "ReadChats",
+        "description": "The read chats that the engine keeps on the disk."
+      },
       "ReasoningMode": {
         "type": "string",
         "enum": [
@@ -7848,6 +7911,14 @@
             "type": "boolean",
             "title": "Check App Updates"
           },
+          "keep_read_chats": {
+            "type": "boolean",
+            "title": "Keep Read Chats"
+          },
+          "keep_read_chats_gb": {
+            "type": "integer",
+            "title": "Keep Read Chats Gb"
+          },
           "prefer_anthropic_endpoint": {
             "type": "boolean",
             "title": "Prefer Anthropic Endpoint"
@@ -7967,6 +8038,8 @@
           "engine_channel",
           "engine_auto_update",
           "check_app_updates",
+          "keep_read_chats",
+          "keep_read_chats_gb",
           "prefer_anthropic_endpoint",
           "soft_token_cap",
           "rollover_floor_tokens",
@@ -9662,6 +9735,30 @@
               }
             ],
             "title": "Check App Updates"
+          },
+          "keep_read_chats": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Read Chats"
+          },
+          "keep_read_chats_gb": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Read Chats Gb"
           }
         },
         "type": "object",

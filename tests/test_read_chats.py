@@ -22,7 +22,8 @@ from harnass.server import create_app
 from tests.test_engine import config, engine, manager, model  # noqa: F401  (fixtures)
 
 
-GIB = 1024**3
+GB = 10**9
+MIB = 1024**2
 FLAGS = ("--cache-disk", "--cache-disk-max-size")
 
 
@@ -46,21 +47,21 @@ def _put(data_dir: Path, name: str = "old.bin", size: int = 100) -> None:
 def test_the_engine_is_told_where_and_how_much(
     model: LibraryModel, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _disk(monkeypatch, 100 * GIB)
+    _disk(monkeypatch, 100 * GB)
     given = _arguments(model, engine, tmp_path)
     folder = tmp_path / "read_chats"
-    assert (given["--cache-disk"], given["--cache-disk-max-size"]) == (str(folder), "4096")
+    assert (given["--cache-disk"], given["--cache-disk-max-size"]) == (str(folder), "3814")
     assert stat.S_IMODE(folder.stat().st_mode) == 0o700
 
 
 @pytest.mark.parametrize(
     ("free", "used", "expected"),
     [
-        (100 * GIB, 0, "4096"),
-        (8 * GIB, 0, "3072"),  # 5 GB stay free
-        (6 * GIB, 2 * GIB, "3072"),  # what the folder uses already is available to it
-        (5.4 * GIB, 0, None),  # less than half a GB is not worth it
-        (1 * GIB, 0, None),
+        (100 * GB, 0, "3814"),
+        (8 * GB, 0, "2861"),  # 5 GB stay free
+        (6 * GB, 2 * GB, "2861"),  # what the folder uses already is available to it
+        (5.4 * GB, 0, None),  # less than half a GB is not worth it
+        (1 * GB, 0, None),
     ],
 )
 def test_room_on_the_disk(
@@ -80,7 +81,7 @@ def test_room_on_the_disk(
 
 
 def test_when_nothing_is_added(model: LibraryModel, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _disk(monkeypatch, 100 * GIB)
+    _disk(monkeypatch, 100 * GB)
     older = engine.model_copy(update={"flags": {k: v for k, v in engine.flags.items() if k != FLAGS[1]}})
     off_by_hand = [{"flag": "--cache-disk", "enabled": False}]
     for given in (
@@ -95,7 +96,7 @@ def test_when_nothing_is_added(model: LibraryModel, engine: Engine, tmp_path: Pa
 def test_what_was_set_by_hand_wins(
     model: LibraryModel, engine: Engine, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _disk(monkeypatch, 100 * GIB)
+    _disk(monkeypatch, 100 * GB)
     own = [{"flag": "--cache-disk-max-size", "value": "100"}]
     assert _arguments(model, engine, tmp_path, arguments=own)["--cache-disk-max-size"] == "100"
     elsewhere = [{"flag": "--cache-disk", "value": "/elsewhere"}]
@@ -184,20 +185,20 @@ async def _client(config: HarnessConfig) -> AsyncIterator[httpx.AsyncClient]:
 
 
 async def test_size_limit_and_delete_all(config: HarnessConfig, monkeypatch: pytest.MonkeyPatch) -> None:
-    _disk(monkeypatch, 100 * GIB)
+    _disk(monkeypatch, 100 * GB)
     data_dir = config.global_config_dir / "runtime"
     async with _client(config) as client:
         _put(data_dir, size=1000)
         state = (await client.get("/engine/read-chats")).json()
-        assert state == {"engine_can": True, "used_bytes": 1000, "limit_bytes": 4 * GIB, "problem": ""}
+        assert state == {"engine_can": True, "used_bytes": 1000, "limit_bytes": 3814 * MIB, "problem": ""}
         saved = (await client.patch("/settings", json={"keep_read_chats": False, "keep_read_chats_gb": 2})).json()
         assert (saved["keep_read_chats"], saved["keep_read_chats_gb"]) == (False, 2)
-        assert (await client.get("/engine/read-chats")).json()["limit_bytes"] == 2 * GIB
+        assert (await client.get("/engine/read-chats")).json()["limit_bytes"] == 1907 * MIB
         assert (await client.patch("/settings", json={"keep_read_chats_gb": 101})).status_code == 422
         preview = (await client.get("/library/settings", params={"model_id": "maker/tiny"})).json()
         assert not [a for a in preview["arguments"] if a["flag"] in FLAGS]
         assert (await client.delete("/engine/read-chats")).json()["used_bytes"] == 0
-        _disk(monkeypatch, 1 * GIB)
+        _disk(monkeypatch, 1 * GB)
         assert (await client.get("/engine/read-chats")).json()["problem"] == read_chats.NO_ROOM
 
 

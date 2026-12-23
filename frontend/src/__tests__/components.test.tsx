@@ -806,7 +806,7 @@ describe("settings", () => {
       changeProvider: vi.fn(async () => {}),
       ...over,
     } as unknown as Harness;
-    render(<SettingsDialog h={h} updates={{ update: null, notice: null, dismiss: vi.fn(), read: vi.fn(async () => {}), check: vi.fn() }} section="profile" onClose={vi.fn()} />);
+    render(<SettingsDialog h={h} updates={{ update: null, notice: null, dismiss: vi.fn(), read: vi.fn(async () => {}), check: vi.fn() }} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} />);
     return h;
   };
 
@@ -828,6 +828,36 @@ describe("settings", () => {
     expect(screen.getByText(/The model does not get this/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ ignored_notes: ["/w/shop"] }));
+  });
+
+  it("shows the read chats on the disk, deletes them, and saves the switch and the limit", async () => {
+    const state = { engine_can: true, used_bytes: 553e6, limit_bytes: 4e9, problem: "" };
+    const client = {
+      readChats: vi.fn(async () => state),
+      deleteReadChats: vi.fn(async () => ({ ...state, used_bytes: 0 })),
+    };
+    const h = setup({ client } as unknown as Partial<Harness>);
+    fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+    expect(await screen.findByText("In use now: 0.6 GB of at most 4.0 GB")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Delete all" }));
+    expect(await screen.findByText("In use now: 0 MB of at most 4.0 GB")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Delete all" })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole("switch", { name: "Keep read chats on the disk" }));
+    fireEvent.change(screen.getByLabelText("At most, in GB"), { target: { value: "12" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() =>
+      expect(h.saveSettings).toHaveBeenCalledWith({ keep_read_chats: false, keep_read_chats_gb: 12 }),
+    );
+  });
+
+  it("says in one sentence that the engine cannot keep read chats", async () => {
+    const state = { engine_can: false, used_bytes: 0, limit_bytes: 4e9, problem: "" };
+    setup({ client: { readChats: vi.fn(async () => state) } } as unknown as Partial<Harness>);
+    fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+    expect(await screen.findByText(/The engine in use cannot do this/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Engine page" })).toBeInTheDocument();
+    expect(screen.getByText("In use now: 0 MB")).toBeInTheDocument();
   });
 
   it("changes how many steps one message may take", async () => {

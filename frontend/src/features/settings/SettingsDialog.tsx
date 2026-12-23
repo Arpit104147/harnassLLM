@@ -18,6 +18,7 @@ import { McpPage } from "../mcp/McpPage";
 import { UpdateSettings } from "../updates/UpdateSettings";
 import type { AppUpdates } from "../updates/useAppUpdate";
 import { doubling, SliderSetting } from "../models/load/controls";
+import { ReadChatsSettings } from "./ReadChatsSettings";
 
 export type SettingsSection = "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions";
 
@@ -73,6 +74,8 @@ function editable(s: RuntimeSettingsResponse) {
     terminal_mode: s.terminal_mode,
     ignored_notes: s.ignored_notes ?? [],
     check_app_updates: s.check_app_updates,
+    keep_read_chats: s.keep_read_chats ?? true,
+    keep_read_chats_gb: s.keep_read_chats_gb ?? 4,
   };
 }
 type Draft = ReturnType<typeof editable>;
@@ -82,11 +85,13 @@ export function SettingsDialog({
   updates,
   section: first,
   onClose,
+  onEnginePage,
 }: {
   h: Harness;
   updates: AppUpdates;
   section: SettingsSection;
   onClose: () => void;
+  onEnginePage: () => void;
 }) {
   const [section, setSection] = useState(first);
   const [saved, setSaved] = useState<Draft | null>(h.settings && editable(h.settings));
@@ -462,6 +467,14 @@ export function SettingsDialog({
             {Math.floor(context * 0.75).toLocaleString("en-US")}, so that there is room for the answer.
           </p>
         )}
+        <ReadChatsSettings
+          client={h.client}
+          on={draft.keep_read_chats}
+          gb={draft.keep_read_chats_gb}
+          saved={`${saved.keep_read_chats} ${saved.keep_read_chats_gb}`}
+          onChange={set}
+          onEnginePage={onEnginePage}
+        />
       </>
     ),
     permissions: (

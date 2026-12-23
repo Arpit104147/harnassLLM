@@ -14,10 +14,10 @@ from pathlib import Path
 
 
 FLAGS = ("--cache-disk", "--cache-disk-max-size")
-_MIB = 1024**2
-_GIB = 1024**3
-_KEEP_FREE = 5 * _GIB  # of the disk, whatever the user chose
-_LEAST = _GIB // 2  # less than this is not worth it
+_MIB = 1024**2  # what the engine counts in
+_GB = 10**9  # what the app shows sizes in
+_KEEP_FREE = 5 * _GB  # of the disk, whatever the user chose
+_LEAST = _GB // 2  # less than this is not worth it
 NO_ROOM = "There is not enough free space on the disk. 5 GB always stay free."
 
 
@@ -48,7 +48,7 @@ def limit_bytes(data_dir: Path, chosen_gb: int) -> int:
     there = next(path for path in (data_dir, *data_dir.parents) if path.exists())
     # What the folder uses already is the engine's to use again
     room = shutil.disk_usage(there).free + used_bytes(data_dir) - _KEEP_FREE
-    allowed = min(chosen_gb * _GIB, room)
+    allowed = min(chosen_gb * _GB, room)
     return allowed // _MIB * _MIB if allowed >= _LEAST else 0
 
 

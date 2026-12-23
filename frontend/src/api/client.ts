@@ -26,6 +26,7 @@ export type EngineStatus = Complete<Schema["EngineStatus"]>;
 export type EnginesResponse = Schema["EnginesResponse"];
 export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
 export type AppUpdate = Schema["AppUpdate"];
+export type ReadChats = Schema["ReadChats"];
 export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
 export type FoundModel = Complete<Schema["FoundModel"]>;
@@ -399,6 +400,14 @@ export class HarnassClient {
   }
 
   /** Whether there is a newer version of the app. `again` is the user asking */
+  readChats() {
+    return this.req<ReadChats>("/engine/read-chats");
+  }
+
+  deleteReadChats() {
+    return this.req<ReadChats>("/engine/read-chats", { method: "DELETE" });
+  }
+
   appUpdate(again = false) {
     return this.req<AppUpdate>(`/app/update${again ? "?refresh=true" : ""}`);
   }
