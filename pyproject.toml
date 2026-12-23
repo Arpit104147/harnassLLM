@@ -1,6 +1,6 @@
 [project]
 name = "harnassllm"
-version = "0.2.1"
+version = "0.3.0"
 description = "harnassLLM: low-overhead, high-accuracy local LLM harness for 26B-36B MoE models on Ubuntu Linux"
 readme = "README.md"
 license = "MIT"
