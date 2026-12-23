@@ -928,6 +928,8 @@ def format_markdown_report(
                 f"- **Short messages:** {skills.accuracy:.0%} get the right skill",
                 f"- **Long messages written by a model:** {skills.accuracy_by_model:.0%}",
                 f"- **Everything a developer does, by topic:** {skills.accuracy_coverage:.0%}",
+                f"- **Everyday messages in Chat:** {skills.accuracy_everyday:.0%}",
+                f"- **Everyday messages in Chat:** {skills.accuracy_everyday:.0%}",
                 f"- **Examples the app does not know:** {skills.accuracy_left_out:.0%}",
                 f"- **Average size of a chosen skill:** {skills.avg_routed_skill_tokens} tokens",
                 "- **Wrong choices:**",

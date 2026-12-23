@@ -83,6 +83,7 @@ def test_most_messages_get_the_right_skill() -> None:
     assert report.accuracy >= 0.95, wrong
     assert report.accuracy_by_model >= 0.8, wrong
     assert report.accuracy_coverage >= 0.95, wrong
+    assert report.accuracy_everyday == 1, wrong
     assert report.accuracy_left_out >= 0.75
     assert report.avg_routed_skill_tokens <= 100
 
@@ -178,6 +179,31 @@ def test_small_talk_and_general_questions_cost_nothing(case) -> None:
 )
 def test_edge_cases(text: str, now: dict[str, bool], expected: str) -> None:
     assert _chosen(text, **now) in expected.split("|")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "give me 3 ideas for dinner",
+        "make a timetable for my exams",
+        "plan a trip to goa for 3 days",
+        "how many tests are in the ashes",
+        "tell me a fact about space",
+        "give example",
+    ],
+)
+def test_an_everyday_word_is_no_reason_for_a_chat_skill(text: str) -> None:
+    """A wrong skill makes the model answer something else than what was asked."""
+    for web in (False, True):
+        assert _chosen(text, chat_only=True, web_enabled=web, has_archives=True) == ""
+
+
+def test_only_built_in_chat_skills_wait_for_a_clear_request(layout: WorkspaceLayout) -> None:
+    _write(layout.skills_dir / "dinner.md", "---\ntriggers: dinner\nmetadata:\n  mode: chat\n---\nBe kind.")
+    skills = SkillRegistry.load_all(layout)
+    chat = Situation(chat_only=True)
+    assert choose_skill("give me 3 ideas for dinner", skills, chat).skill.name == "dinner"
+    assert choose_skill("give me 3 ideas for dinner", skills, chat, wanted="summarize").skill.name == "summarize"
 
 
 def test_the_user_has_the_last_word() -> None:

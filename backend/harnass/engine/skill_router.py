@@ -121,6 +121,95 @@ _TO_SOMEBODY_RE = re.compile(
     r"|congratulat\w*|condolences?|wish(?:es)?|thank(?:s| you)|recommendations?|landlord|boss|teacher|professor"
     r"|customers?|clients?|colleagues?|neighbou?rs?)\b"
 )
+# A built-in Chat skill needs the message to say clearly that it wants what the skill does. One everyday
+# word such as "give" or "plan" is no sign of that, and a wrong skill is worse than none. A message that
+# is one of the skill's examples needs no sign
+_LANGUAGES = (
+    r"(?:english|hindi|hinglish|french|spanish|german|italian|portuguese|dutch|swedish|polish|russian|greek|turkish"
+    r"|arabic|hebrew|persian|urdu|bengali|tamil|telugu|marathi|gujarati|kannada|malayalam|punjabi|odia|nepali"
+    r"|sanskrit|latin|chinese|mandarin|japanese|korean|thai|vietnamese)"
+)
+# What a text can be that somebody wants to have better
+_TEXT = (
+    r"(?:sentences?|text|paragraphs?|essay|e-?mail|message|letter|writing|english|wording|mistakes?|errors?|story"
+    r"|report|intro\w*|ending|bio|resume|cv|speech|caption|application|post|draft)"
+)
+_CALCULATION_WORDS = (
+    r"(?:how (?:many|much|long|far|old|fast)|sum of|average|total|area|perimeter|volume|percent\w*|divided"
+    r"|multipl\w*|times|plus|minus|half|double|squared?|cubed?|remainder|interest|speed|distance|ratio|convert"
+    r"|split|tip|km|kg|cm|mm|miles?|kilomet(?:er|re)s?|met(?:er|re)s?|grams?|lit(?:er|re)s?|feet|inch\w*"
+    r"|celsius|fahrenheit|kelvin|pounds|euros?|rupees|dollars|km/h|mph)"
+)
+# A year is no number to calculate with
+_NUMBER = r"(?<!\d)(?!(?:19|20)\d\d(?!\d))\d"
+_CHAT_ASKS_FOR = {
+    # Without this, it would be next in line for what the gates of the other skills keep out
+    "web-research": re.compile(
+        r"\b(?:search\w*|look\w* (?:\w+ ){0,2}up|google|online|internet|web(?:site)?|brows\w*|https?|url|link|latest"
+        r"|newest|current\w*|news|today\w*|tonight|tomorrow|this (?:week|month|year)|right now|weather|price\w*"
+        r"|releas\w*|version|official|docs|documentation|find out|who (?:won|is winning)|scores?)\b"
+    ),
+    "compare-options": re.compile(
+        r"\b(?:compar\w*|vs|versus|differences?|pros and cons|(?:dis)?advantages|downsides|better than|or better"
+        r"|better\b.* or|which\b.*\bbetter|which (?:one|is (?:more|less|faster|cheaper))"
+        r"|what should i (?:choose|pick|buy|get)|help me (?:to )?(?:choose|decide|pick)|decide between"
+        r"|speaks for|is .{1,30} worth|should (?:i|we) (?:buy|get|choose|pick|take|go|use|learn|study|join)\b.* or"
+        r"|enough or|or to buy|recommend)\b"
+        # Nothing but two things to choose from
+        r"|^(?!.*\b(?:yes or|or not|or false|or so|more or less)\b)(?:[\w']+ ){1,2}or [\w']+(?: [\w']+)?"
+        r"(?: (?:for|to)\b.*)?\?*$"
+    ),
+    "explain-simply": re.compile(
+        r"\b(?:explain\w*|meaning of|what (?:does|do|is meant by)\b.*\b(?:mean|stand for)|teach me|teacher|eli5"
+        r"|(?:put|say|tell|describe)\b.*\bsimply|simplify|simple(?: please| words| terms| language| way)"
+        r"|like i(?:'?m| am) (?:five|\d+)|how (?:does|do)\b.*\bwork|break down how|the idea behind|no idea what"
+        r"|confused about|(?:do not|don'?t|can'?t|cannot) (?:understand|get)|(?:need|help me) (?:to )?understand"
+        r"|clarify)\b"
+    ),
+    "quiz-me": re.compile(
+        r"\b(?:quiz\w*|test (?:me|my)|(?:little|quick|mock) test"
+        r"|ask(?:ing)? me (?:\w+ ){0,3}(?:questions?|about|something|things)"
+        r"|(?:mock interview|interview me|take my interview|interview (?:prep\w*|practi[cs]e|questions))"
+        r"|(?:prepare|practi[cs]e|ready)\b.*\binterview|flash ?cards?|mock (?:viva|exam)|exam questions?"
+        r"|(?:practi[cs]e|vocabulary) questions|multiple choice|questions about this|prepare me|drill me|examine me"
+        r"|check (?:if|whether|what) i (?:know|understood|understand|remember)|preguntame"
+        r"|(?:revise|practi[cs]e)\b.*\b(?:test|exam|vocabulary|with me)"
+        r"|help me (?:to )?(?:revise|practi[cs]e|study for))\b"
+    ),
+    "rewrite": re.compile(
+        r"\b(?:rewrit\w*|reword\w*|rephras\w*|paraphras\w*|proof ?read\w*|grammar|spelling|shorten|polish\b(?! to)"
+        r"|correct (?:my|this|the|these|it)\b|simpl(?:e|er) (?:words|english|language)|simplify|tone|soften"
+        r"|tighten|wordy|filler words|repetition|less formal|easier to read|full sentences"
+        r"|write (?:this|it) (?:\w+ ){0,3}(?:better|way)"
+        rf"|(?:fix|check|improve|edit) (?:\w+ ){{0,3}}{_TEXT}|{_TEXT}\b.{{0,40}}\b(?:fix|improve|change) (?:it|that)"
+        rf"|is (?:this|my) (?:\w+ )?{_TEXT} (?:right|correct|ok\w*|good)|is my english"
+        r"|(?:make|sound(?:s)?)\b.{0,30}\b(?:shorter|longer|clearer|stronger|polite\w*|formal|professional"
+        r"|friendlier|friendly|natural|human|confident|convincing)"
+        rf"|make (?:my|this|the) (?:\w+ ){{0,2}}{_TEXT}\b|sound(?:s)? (?:more|less|like)|say (?:this|it) in a)\b"
+    ),
+    "solve-steps": re.compile(
+        # Numbers with words of maths, a percentage or a calculation
+        rf"^(?=.*{_NUMBER})(?=.*\b{_CALCULATION_WORDS}\b)|\d\s*%|\d\s*[+*=^×÷]\s*\(?\d|\d\s*[a-z]\s*[-+=]\s*\d"
+        r"|\d\s+[-/x]\s+\d|\b(?:solv\w*|calculat\w*|equations?|puzzle|riddle|probability|derivative|integral"
+        r"|fractions?|square root|factorial|proof|average of|area of|chance (?:to|of)|how (?:many|long)\b.*\b(?:until|take|save)"
+        r"|how much\b.*\b(?:need|use)|how many calories|(?:physics|maths?) problem|when does it arrive|what time is it when)\b"
+    ),
+    "summarize": re.compile(
+        r"\b(?:summar(?:y|i\w*|se\w*|ize\w*)|summer[iy][sz]\w*|sum(?:ming)? (?:\w+ )?up|tl ?;? ?dr|gist|recap|condense"
+        r"|shorten|abstract|(?:key|main) (?:points?|ideas?|takeaways|arguments)|short version|(?:boil|cut) (?:this|it) down"
+        r"|most important|whats important|bullet points|(?:in|to) (?:\d+|one|two|three|four|five) sentences?|in short$"
+        r"|sentences about this|what (?:is|does) (?:this|the|that) (?:\w+ )?(?:about|say)|what (?:is|was) (?:in this|decided)"
+        r"|what did they|what happens in this|overview of this|pull out|conclusion|arguments of|notes from"
+        r"|(?:no|dont have|don't have) time|things i (?:have|need) to know|what do i need to know|what the .{1,30} want)\b"
+    ),
+    "translate": re.compile(
+        rf"\b(?:translat\w*|english version|how would an? \w+ say|into {_LANGUAGES})\b"
+        rf"|^{_LANGUAGES} please|\bwhat does \w+ mean\b"
+        # "In French" asks for a translation, "speak in French" and "a story in French" do not
+        r"|^(?!.*\b(?:write|speak\w*|reply|answer|talk\w*|learn\w*|chat|story|poem|essay|song|books?|movies?)\b)"
+        rf".*\b(?:in|to) {_LANGUAGES}\b|\b(?:this|that|it) (?:in|to) {_LANGUAGES}\b"
+    ),
+}
 _PART_RE = re.compile(r"[.!?;,:]+\s+|\s+(?:and|then|so)\s+")
 _SMALL_TALK_RE = re.compile(
     r"^(?:(?:ok|okay|yes|yep|yeah|no|sure|cool|great|nice|perfect|good|thanks|thank you|thx|ty|hi|hello|hey|"
@@ -550,11 +639,16 @@ def rank_skills(
     if known_as:
         scores[known_as] = (scores[known_as][0] + _KNOWN_MESSAGE, scores[known_as][1])
     typed = {_stem(w): w for w in reversed(message.words) if w not in _GLUE}
+    # As typed for signs such as `%`, and with typos put right
+    said = (message.plain, " ".join(message.words))
 
     matches = []
     # What a skill has to beat: small talk, and requests for a skill that is off or does not work here
     none = max(scores[NO_SKILL][0], _ENOUGH)
     for skill in skills:
+        asked = _CHAT_ASKS_FOR.get(skill.name) if now.chat_only and skill.source == "builtin" else None
+        if asked and skill.name != known_as and not any(asked.search(text) for text in said):
+            continue
         usable = (
             skill.enabled
             and skill.mode in ("any", "chat" if now.chat_only else "code")
