@@ -537,22 +537,6 @@ def create_app(
                         await res
 
     app = FastAPI(title="harnassLLM Daemon", version=__version__, lifespan=lifespan)
-    app.add_middleware(
-        CORSMiddleware,
-        allow_origins=[
-            "http://localhost:5173",
-            "http://127.0.0.1:5173",
-            "http://localhost:15173",
-            "http://127.0.0.1:15173",
-            "tauri://localhost",
-            "http://tauri.localhost",
-            "https://tauri.localhost",
-        ],
-        allow_credentials=True,
-        allow_methods=["*"],
-        allow_headers=["Authorization", "Content-Type"],
-    )
-
     if effective_token:
 
         @app.middleware("http")
@@ -573,6 +557,23 @@ def create_app(
                     content={"detail": "Unauthorized Bearer token."},
                 )
             return await call_next(request)
+
+    # Around the check of the password, or a page could not read that its password is missing
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=[
+            "http://localhost:5173",
+            "http://127.0.0.1:5173",
+            "http://localhost:15173",
+            "http://127.0.0.1:15173",
+            "tauri://localhost",
+            "http://tauri.localhost",
+            "https://tauri.localhost",
+        ],
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["Authorization", "Content-Type"],
+    )
 
     if allowed_hosts is not None:
 

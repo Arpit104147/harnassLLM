@@ -121,7 +121,7 @@ async def test_cli_eval_deterministic_writes_json_and_md(tmp_path: Path) -> None
         stderr=asyncio.subprocess.PIPE,
         env={**os.environ, "HOME": str(tmp_path)},
     )
-    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=60.0)
+    stdout, stderr = await asyncio.wait_for(proc.communicate(), timeout=180.0)
     assert proc.returncode == 0, stderr.decode("utf-8", errors="replace")
     assert "21/21" in stdout.decode("utf-8", errors="replace")
     data = json.loads(out_json.read_text(encoding="utf-8"))

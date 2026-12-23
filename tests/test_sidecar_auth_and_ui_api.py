@@ -230,6 +230,20 @@ async def test_terminal_tab_runs_what_the_user_types_but_keeps_the_blocks(tmp_pa
             assert (await run("printenv"))["ok"] is False
 
 
+async def test_the_page_can_read_why_it_was_refused(tmp_path: Path) -> None:
+    """Without these headers the browser hides the answer, and the page thinks no server is running."""
+    app = create_app(HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "g"), auth_token="right")
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+            page = "http://127.0.0.1:5173"
+            for password in ({}, {"Authorization": "Bearer wrong"}):
+                refused = await client.get("/sessions", headers={"Origin": page, **password})
+                assert refused.status_code == 401
+                assert refused.headers.get("access-control-allow-origin") == page
+            stranger = await client.get("/sessions", headers={"Origin": "http://evil.example"})
+            assert stranger.status_code == 401 and "access-control-allow-origin" not in stranger.headers
+
+
 async def test_requests_for_other_host_names_are_refused(tmp_path: Path) -> None:
     cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g")
     app = create_app(cfg, allowed_hosts=frozenset({"127.0.0.1", "localhost", "::1"}))
