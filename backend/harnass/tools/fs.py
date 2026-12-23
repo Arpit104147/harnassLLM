@@ -845,9 +845,11 @@ class FileSystemTools:
 
         # Archived messages are indexed, which also finds words that stand apart
         is_archive_search = _is_archive_path(search_root)
+        closest: list[str] = []
         if is_archive_search and self.store is not None:
-            if rows := await self._search_archive(self.store, search_root, pattern):
-                return _success(tc, "\n".join(rows))
+            rows, closest = await self._search_archive(self.store, search_root, pattern)
+            if rows:
+                return _success(tc, "\n".join([*rows, _ARCHIVE_ADVICE]))
 
         in_harness_dir = ".harness" in search_root.parts
         if not is_archive_search and shutil.which("rg"):
@@ -859,6 +861,8 @@ class FileSystemTools:
                 _search_in_python, search_root, pattern,
                 in_harness_dir=in_harness_dir, everything=is_archive_search,
             )  # fmt: skip
+        if not hits and closest:
+            return _success(tc, "\n".join(["(No line has all of this. The closest ones:)", *closest, _ARCHIVE_ADVICE]))
         if not hits:
             alike = [] if tc.name == "fs_search" else _find_names(search_root, f"*{pattern}*")[:10]
             also = f"\nFiles with such a name:\n{'\n'.join(alike)}" if alike else ""
@@ -877,8 +881,10 @@ class FileSystemTools:
         return _success(tc, "\n".join(rows))
 
     @staticmethod
-    async def _search_archive(store: SessionStore, search_root: Path, pattern: str) -> list[str]:
-        """Look a pattern up in the index of archived messages."""
+    async def _search_archive(
+        store: SessionStore, search_root: Path, pattern: str
+    ) -> tuple[list[str], list[str]]:
+        """Look a pattern up in the archived messages. Returns the lines that match, and similar ones."""
         try:
             regex = re.compile(pattern)
         except re.error:
@@ -887,17 +893,18 @@ class FileSystemTools:
         terms = [] if is_regex else [t.lower() for t in re.findall(r"[A-Za-z0-9_]+", pattern)]
         found = await store.search_archive_fts(None, pattern, limit=50, path_prefix=str(search_root))
         rows: list[str] = []
+        similar: list[str] = []
         for hit in found:
-            low = hit.snippet.lower()
-            if not regex.search(hit.snippet) and not (terms and all(t in low for t in terms)):
-                continue
             file = Path(hit.file_path)
             in_folder = search_root.is_dir() and file.is_relative_to(search_root)
             name = str(file.relative_to(search_root)) if in_folder else file.name
-            rows.append(f"{name}:{hit.line_no}: {hit.snippet}")
-        if rows:
-            rows = [*rows[:30], "[FTS5 archive hits. Read the lines around one with read, start and end.]"]
-        return rows
+            low = hit.snippet.lower()
+            fits = regex.search(hit.snippet) or (terms and all(t in low for t in terms))
+            (rows if fits else similar).append(f"{name}:{hit.line_no}: {hit.snippet}")
+        return rows[:30], similar[:6]
+
+
+_ARCHIVE_ADVICE = "[FTS5 archive hits. Read the lines around one with read, start and end.]"
 
 
 class _Hit(NamedTuple):

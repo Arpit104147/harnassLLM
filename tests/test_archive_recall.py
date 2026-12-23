@@ -101,7 +101,7 @@ async def test_fts5_archive_search_and_80_line_recall_cap(tmp_path: Path) -> Non
         assert "26379" in read_res.output
         assert paths.archive_dir.exists()
 
-        # 3. Loose OR FTS candidates or exact regexes must be verified accurately
+        # 3. Lines with only some of the words are named as such
         miss_res = await fs_tools.fs_search(
             sess,
             ToolCall(
@@ -115,7 +115,8 @@ async def test_fts5_archive_search_and_80_line_recall_cap(tmp_path: Path) -> Non
             ),
         )
         assert miss_res.ok is True
-        assert miss_res.output == "(no matches)"
+        assert miss_res.output.startswith("(No line has all of this. The closest ones:)")
+        assert "26379" in miss_res.output
 
         regex_res = await fs_tools.fs_search(
             sess,

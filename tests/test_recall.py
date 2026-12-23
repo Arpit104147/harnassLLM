@@ -107,3 +107,9 @@ async def test_code_mode_finds_text_deep_inside_a_long_message(shop: Project) ->
     folder = shop.layout.session_paths(shop.session.id).archive_dir
     result = await shop.call("search", pattern="test server port", path=str(folder.relative_to(shop.root)))
     assert "port 48151" in result.output
+
+    # Words that are not there do not hide the line with the others
+    result = await shop.call("search", pattern="port number of the server", path=str(folder.relative_to(shop.root)))
+    assert "The closest ones:" in result.output and "port 48151" in result.output
+    result = await shop.call("search", pattern="volcano", path=str(folder.relative_to(shop.root)))
+    assert "no matches" in result.output
