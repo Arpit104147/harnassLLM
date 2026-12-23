@@ -25,6 +25,7 @@ export type EngineOverview = Complete<Schema["EngineOverview"]>;
 export type EngineStatus = Complete<Schema["EngineStatus"]>;
 export type EnginesResponse = Schema["EnginesResponse"];
 export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
+export type AppUpdate = Schema["AppUpdate"];
 export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
 export type FoundModel = Complete<Schema["FoundModel"]>;
@@ -395,6 +396,11 @@ export class HarnassClient {
 
   listEngines() {
     return this.req<EnginesResponse>("/engine/engines");
+  }
+
+  /** Whether there is a newer version of the app. `again` is the user asking */
+  appUpdate(again = false) {
+    return this.req<AppUpdate>(`/app/update${again ? "?refresh=true" : ""}`);
   }
 
   /** The official llama.cpp builds. `again` asks GitHub even if it was asked today */

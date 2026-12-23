@@ -1,0 +1,32 @@
+.update-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 7px 6px 7px 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 10px;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.update-notice > span {
+  flex: 1;
+  min-width: 0;
+}
+.update-notice a,
+.update-settings a {
+  color: var(--accent-text);
+}
+.update-settings {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 13px;
+}
+.update-settings p {
+  margin: 0;
+}
+.update-settings .field-row {
+  flex-wrap: wrap;
+}

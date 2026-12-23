@@ -140,6 +140,12 @@ Each release has a `SHA256SUMS.txt`, with which you can check that a file arrive
 sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
+### Updating
+
+The app tells you in the sidebar when a new version is out. It does not download or install anything itself. For the `.deb`, download the new file and install it over the old one with the same command. For the AppImage, use the new file in place of the old one. Your chats, settings and models stay.
+
+You can also look under **Settings**, **General**, and switch the daily look off there.
+
 ### From source
 
 You need [uv](https://docs.astral.sh/uv/) and Node.js 22.
@@ -220,6 +226,7 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
 - If you connect another model server, it gets your chats. If it runs on another computer, they go there.
 - **Web search** is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
+- At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
 - When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
 - **Extra tools** you add can send data wherever their makers built them to.

@@ -15,6 +15,8 @@ import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
 import { findMatchingModel } from "../../utils/models";
 import { workspaceDisplayName } from "../../utils/workspace";
 import { McpPage } from "../mcp/McpPage";
+import { UpdateSettings } from "../updates/UpdateSettings";
+import type { AppUpdates } from "../updates/useAppUpdate";
 import { doubling, SliderSetting } from "../models/load/controls";
 
 export type SettingsSection = "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions";
@@ -70,16 +72,19 @@ function editable(s: RuntimeSettingsResponse) {
     rollover_mode: s.rollover_mode,
     terminal_mode: s.terminal_mode,
     ignored_notes: s.ignored_notes ?? [],
+    check_app_updates: s.check_app_updates,
   };
 }
 type Draft = ReturnType<typeof editable>;
 
 export function SettingsDialog({
   h,
+  updates,
   section: first,
   onClose,
 }: {
   h: Harness;
+  updates: AppUpdates;
   section: SettingsSection;
   onClose: () => void;
 }) {
@@ -212,6 +217,11 @@ export function SettingsDialog({
         >
           {number("max_steps_per_turn", 10, 500)}
         </Field>
+        <UpdateSettings
+          updates={updates}
+          daily={draft.check_app_updates}
+          onDaily={(on) => set({ check_app_updates: on })}
+        />
       </>
     ),
     servers: (

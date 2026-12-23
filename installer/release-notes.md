@@ -9,6 +9,8 @@ Chat and code with language models that run on your own Linux computer. Everythi
 - **Nothing gets lost:** unsaved text is kept when you change the mode or restart the app, and closing asks first. A file that changed on disk is never overwritten without your yes.
 - Encoding, line endings and rights of a file stay as they were.
 
+**The app now tells you when a new version is out**, with a quiet line in the sidebar. You can switch this off under **Settings**, **General**.
+
 ![The editor](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/editor.png)
 
 New in 0.3.3: Chat adds a skill only when your message clearly asks for it and answers more briefly, and two sliders under **Settings**, **Long chats** set when older messages are put away.

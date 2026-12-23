@@ -48,6 +48,8 @@ export interface SidebarProps {
   projects: string[];
   project: string;
   engineCard: ReactNode;
+  /** Says that there is a newer version of the app */
+  updateNotice?: ReactNode;
   theme: "light" | "dark";
   onSearch: (query: string) => Promise<ChatSearchHit[]>;
   onOpen: (session: SessionInfo) => void;
@@ -299,6 +301,7 @@ export function Sidebar(props: SidebarProps) {
           </nav>
         </>
       )}
+      {props.updateNotice}
       {props.screen === "editor" ? null : props.engineCard}
       <div className="sidebar-foot">
         <button

@@ -16,6 +16,8 @@ import { useEngineOverview, useOfficialEngines } from "./features/models/useMode
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
+import { UpdateNotice } from "./features/updates/UpdateNotice";
+import { useAppUpdate } from "./features/updates/useAppUpdate";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
@@ -91,6 +93,7 @@ export function App() {
 
   const { mode, live, activeSession, timeline } = h;
   const editor = useEditor(h.client, h.project, inEditor);
+  const updates = useAppUpdate(h.client, h.settings?.check_app_updates ?? false);
   const editorScreen = useRef<EditorScreenApi | null>(null);
   // Once opened it stays, hidden, so that undo still works after a look at another mode
   const editorSeen = useRef(false);
@@ -345,6 +348,7 @@ export function App() {
               onEngineChanged={askEngine}
             />
           }
+          updateNotice={<UpdateNotice updates={updates} />}
           theme={theme}
           onSearch={h.searchChats}
           onOpen={thenShowChat((s) => void h.openSession(s))}
@@ -550,7 +554,7 @@ export function App() {
 
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
       {dialog?.kind === "settings" && (
-        <SettingsDialog h={h} section={dialog.section} onClose={closeDialog} />
+        <SettingsDialog h={h} updates={updates} section={dialog.section} onClose={closeDialog} />
       )}
       {dialog?.kind === "editor-project" && (
         <OpenProjectDialog onOpen={addEditorProject} onClose={closeDialog} />

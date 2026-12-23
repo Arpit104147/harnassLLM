@@ -806,7 +806,7 @@ describe("settings", () => {
       changeProvider: vi.fn(async () => {}),
       ...over,
     } as unknown as Harness;
-    render(<SettingsDialog h={h} section="profile" onClose={vi.fn()} />);
+    render(<SettingsDialog h={h} updates={{ update: null, notice: null, dismiss: vi.fn(), read: vi.fn(async () => {}), check: vi.fn() }} section="profile" onClose={vi.fn()} />);
     return h;
   };
 
