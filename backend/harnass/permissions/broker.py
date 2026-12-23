@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from enum import StrEnum
 from pathlib import Path
+from urllib.parse import quote
 
 import aiosqlite
 from pydantic import BaseModel, Field
@@ -26,6 +27,7 @@ class ActionKind(StrEnum):
     FS_EDIT = "fs_edit"
     CMD_EXEC = "cmd_exec"
     NETWORK = "network"
+    MCP_TOOL = "mcp_tool"
 
 
 class ApprovalScope(StrEnum):
@@ -45,6 +47,8 @@ class PermissionPromptRequest(BaseModel):
     target: str
     summary: str
     diff_preview: str | None = None
+    # What a tool of another program gets, by name and as readable text
+    arguments: dict[str, str] = Field(default_factory=dict)
     risk_level: str = "normal"
 
 
@@ -193,6 +197,15 @@ class PermissionManager:
         conn = self._require_conn()
         await conn.execute("DELETE FROM permission_rules WHERE id = ?", (rule_id,))
         await conn.commit()
+
+    async def forget_tools(self, server: str) -> None:
+        """Take back what was allowed for the tools of a server that was removed or replaced."""
+        allowed = [(rule.id, rule.pattern) for rule in await self.list_rules() if rule.action == ActionKind.MCP_TOOL]
+        for rule_id, pattern in allowed:
+            if pattern.startswith(f"{server}/"):
+                await self.revoke_rule(rule_id)
+        for grants in self._session_grants.values():
+            grants -= {g for g in grants if g[0] == ActionKind.MCP_TOOL and g[1].startswith(f"{server}/")}
 
     async def _request_approval(
         self,
@@ -385,3 +398,46 @@ class PermissionManager:
                 reason="Web search is currently OFF. Ask user to enable `[Web: ON]` or run `/web`.",
             )
         return PermissionDecision(allowed=True, reason="Session web search toggle is ON.")
+
+    async def authorize_tool(
+        self,
+        session_id: str,
+        workspace_root: Path,
+        server: str,
+        tool: str,
+        arguments: dict[str, str],
+        terminal_mode: TerminalMode,
+    ) -> PermissionDecision:
+        """Authorize a call of a tool that belongs to another program.
+
+        Nobody can check what it does, and what its server says about it proves nothing. So it
+        always asks, except with full access or when the user allowed this tool by name.
+        """
+        if terminal_mode == TerminalMode.BASIC:
+            return PermissionDecision(
+                allowed=False,
+                scope=ApprovalScope.DENY,
+                reason=(
+                    "The user only allows reading and testing in this session, and extra tools can do more. "
+                    "Continue without them."
+                ),
+            )
+        if terminal_mode == TerminalMode.BYPASS:
+            return PermissionDecision(allowed=True, reason="Full access.")
+
+        # A `*` at the end of a rule means "everything that starts like this", so a tool must not bring one
+        name = quote(tool, safe=" ")
+        target = f"{server}/{name}"
+        if await self._is_granted(session_id, workspace_root, ActionKind.MCP_TOOL, target):
+            return PermissionDecision(allowed=True, reason="Matched saved tool rule.")
+        return await self._request_approval(
+            PermissionPromptRequest(
+                session_id=session_id,
+                action=ActionKind.MCP_TOOL,
+                target=target,
+                summary=f"Use `{name}` from `{server}`",
+                arguments=arguments,
+            ),
+            workspace_root,
+            target,
+        )

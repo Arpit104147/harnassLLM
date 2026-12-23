@@ -7,7 +7,7 @@ import json
 import re
 import shutil
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import aclosing
 from pathlib import Path
 from typing import Any, TypeVar
@@ -22,6 +22,7 @@ from harnass.engine.archive import (
     trim_stale_thinking_turns,
 )
 from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import (
     AssembledPrompt,
@@ -263,9 +264,13 @@ class AgentLoop:
         web_enabled: bool,
         *,
         chat_only: bool = False,
+        extra: Collection[str] = (),
     ) -> ToolExecutionResult:
-        """Dispatch a single tool call with Chat-only/Web gating and error safety."""
-        if chat_only and tc.name != "web":
+        """Dispatch a single tool call with Chat-only/Web gating and error safety.
+
+        `extra` are the names of the session's tools from MCP servers.
+        """
+        if chat_only and tc.name != "web" and tc.name not in extra:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
@@ -287,14 +292,16 @@ class AgentLoop:
                 is_mutating=False,
             )
 
-        handler = self.tool_handlers.get(tc.name) or self.tool_handlers.get(tool_name(tc.name))
+        name = EXTRA_TOOLS if tc.name in extra else tc.name
+        handler = self.tool_handlers.get(name) or self.tool_handlers.get(tool_name(name))
         if handler is None:
+            others = "".join(f", {n}" for n in list(extra)[:20])
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
                 ok=False,
                 output="",
-                error=f"There is no tool `{tc.name}`. Use read, edit, search or run.",
+                error=f"There is no tool `{tc.name}`. Use read, edit, search or run{others}.",
                 is_mutating=tc.name in MUTATING_TOOLS,
             )
 
@@ -317,12 +324,17 @@ class AgentLoop:
         return res
 
     async def _run_tool(
-        self, tc: ToolCall, session: SessionInfo, cancel_event: asyncio.Event | None
+        self,
+        tc: ToolCall,
+        session: SessionInfo,
+        cancel_event: asyncio.Event | None,
+        extra: Collection[str],
     ) -> ToolExecutionResult:
         """Execute one call, honouring Stop while always returning a result for the history.
 
-        Calls that have not started are skipped and read-only ones are abandoned. Edits and
-        commands are left to finish: `exec_cmd` watches the event itself to clean up first.
+        Calls that have not started are skipped. Read-only ones and those to other programs are
+        abandoned. Edits and commands are left to finish: `exec_cmd` watches the event itself to
+        clean up first.
         """
         stopped = ToolExecutionResult(
             tool_call_id=tc.id,
@@ -334,7 +346,7 @@ class AgentLoop:
         )
         if cancel_event is not None and cancel_event.is_set():
             return stopped
-        work = self._execute_tool(tc, session.web_enabled, chat_only=session.chat_only)
+        work = self._execute_tool(tc, session.web_enabled, chat_only=session.chat_only, extra=extra)
         if cancel_event is None or tc.name in MUTATING_TOOLS:
             return await work
 
@@ -973,6 +985,7 @@ class AgentLoop:
                 },
             )
 
+            extra = [tool.name for tool in basis["extra_tools"]]
             results_by_id: dict[str, ToolExecutionResult] = {}
             read_batch = [tc for tc in parsed.tool_calls if tc.name in READ_ONLY_TOOLS]
             write_batch = [
@@ -1018,7 +1031,7 @@ class AgentLoop:
             run_reads = [tc for tc in read_batch if tc.id not in blocked_calls]
             if run_reads:
                 read_results = await asyncio.gather(
-                    *(self._run_tool(tc, session, cancel_event) for tc in run_reads)
+                    *(self._run_tool(tc, session, cancel_event, extra) for tc in run_reads)
                 )
                 for tc, res in zip(run_reads, read_results):
                     results_by_id[tc.id] = res
@@ -1038,7 +1051,7 @@ class AgentLoop:
                         is_mutating=True,
                     )
                     continue
-                res = await self._run_tool(tc, session, cancel_event)
+                res = await self._run_tool(tc, session, cancel_event, extra)
                 results_by_id[tc.id] = res
                 if not res.ok:
                     mut_failed = True

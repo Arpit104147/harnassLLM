@@ -210,6 +210,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     async def _cli_approval(req: PermissionPromptRequest) -> PermissionDecision:
         async with prompt_lock:
             print(f"\n[PERMISSION REQUIRED | {req.action.value} | risk={req.risk_level}] {req.summary}")
+            for name, value in req.arguments.items():
+                print(f"  {name}: {value}")
             if req.diff_preview:
                 diff_lines = req.diff_preview.splitlines()
                 preview = "\n".join(diff_lines[:25])

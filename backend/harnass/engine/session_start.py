@@ -1,4 +1,4 @@
-"""What the prompt of a Code session starts with: the project's own notes, and whether it has a map.
+"""What the prompt of a session starts with: the project's own notes, whether it has a map, and extra tools.
 
 This is decided with the first message and then stays the same. The engine keeps what it has
 already read, but only up to the first difference. A change at the start of the prompt would make
@@ -9,8 +9,9 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, ValidationError
 
+from harnass.engine.extra_tools import ExtraTool, ticked_tools
 from harnass.permissions.policy import is_sensitive_path, is_within_workspace
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
@@ -63,17 +64,27 @@ class SessionStart(BaseModel):
 
     has_map: bool = False
     notes: str = ""
+    extra_tools: list[ExtraTool] = Field(default_factory=list)
 
     @classmethod
-    def of(cls, layout: WorkspaceLayout, session_id: str, *, use_notes: bool = True) -> SessionStart:
-        """Return what this session starts with, deciding it now if that did not happen yet."""
+    def of(
+        cls, layout: WorkspaceLayout, session_id: str, *, use_notes: bool = True, is_new: bool = True
+    ) -> SessionStart:
+        """Return what this session starts with, deciding it now if that did not happen yet.
+
+        A chat from before there were extra tools is not new. It goes on without them.
+        """
         saved = layout.session_paths(session_id).start_path
         try:
             return cls.model_validate_json(saved.read_text(encoding="utf-8"))
         except (OSError, ValidationError):
             pass
         notes = read_project_notes(layout.workspace_root) if use_notes else None
-        start = cls(has_map=layout.graph_json_path.exists(), notes=notes.section if notes else "")
+        start = cls(
+            has_map=layout.graph_json_path.exists(),
+            notes=notes.section if notes else "",
+            extra_tools=ticked_tools(layout.global_config_dir) if is_new else [],
+        )
         saved.write_text(start.model_dump_json(), encoding="utf-8")
         return start
 

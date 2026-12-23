@@ -1,4 +1,4 @@
-"""Shared workspace tool bundle (FS, PTY, Graphify AST, Web) and AgentLoop wiring."""
+"""Shared workspace tool bundle (FS, PTY, Graphify AST, Web, MCP) and AgentLoop wiring."""
 
 from __future__ import annotations
 
@@ -8,12 +8,15 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harnass.config import HarnessConfig
+from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.loop import AgentLoop
+from harnass.engine.session_start import SessionStart
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import ApprovalCallback, PermissionManager
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphManager
+from harnass.tools.mcp_servers import McpServers
 from harnass.tools.pty_runner import PtyTerminalRunner
 from harnass.tools.snapshots import SnapshotManager
 from harnass.tools.web import WebTools
@@ -37,6 +40,7 @@ class Phase2ToolBundle:
     config: HarnessConfig
     permissions: PermissionManager
     graph_manager: GraphManager
+    mcp: McpServers
     store: SessionStore | None = None
     _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
 
@@ -45,7 +49,8 @@ class Phase2ToolBundle:
         await self.permissions.initialize()
 
     async def close(self) -> None:
-        """Close backing SQLite permission rule store."""
+        """End the MCP servers and close the SQLite permission rule store."""
+        await self.mcp.close()
         await self.permissions.close()
 
     def for_workspace(self, workspace_root: str | Path) -> WorkspaceTools:
@@ -106,6 +111,7 @@ def build_phase2_bundle(
         config=config,
         permissions=permissions,
         graph_manager=graph_manager,
+        mcp=McpServers(layout.global_config_dir, permissions),
         store=store,
     )
     bundle.for_workspace(layout.workspace_root)
@@ -181,12 +187,19 @@ def attach_phase2_tools(
         tools = bundle.for_workspace(sess.workspace_root)
         return await tools.web_tools.web(sess, tc)
 
+    async def _extra(tc: ToolCall) -> ToolExecutionResult:
+        sess = await get_session()
+        layout = bundle.for_workspace(sess.workspace_root).layout
+        tool = next(t for t in SessionStart.of(layout, sess.id).extra_tools if t.name == tc.name)
+        return await bundle.mcp.run(sess, tc, tool, layout)
+
     loop.register_tool("read", _fs_read)
     loop.register_tool("search", _fs_search)
     loop.register_tool("edit", _fs_edit)
     loop.register_tool("run", _exec_cmd)
     loop.register_tool("map", _graph_query)
     loop.register_tool("web", _web)
+    loop.register_tool(EXTRA_TOOLS, _extra)
 
 
 attach_workspace_tools = attach_phase2_tools

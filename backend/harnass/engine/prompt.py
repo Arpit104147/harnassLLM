@@ -7,11 +7,13 @@ import contextlib
 import hashlib
 import json
 import os
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from harnass.config import HarnessConfig
+from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
 from harnass.engine.session_start import SessionStart
 from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.models import (
@@ -309,17 +311,19 @@ class PromptAssembler:
     @staticmethod
     def basis(config: HarnessConfig, layout: WorkspaceLayout, session: SessionInfo) -> dict[str, Any]:
         """Return the arguments of `assemble` that stay the same while a session goes on."""
+        use_notes = str(layout.workspace_root) not in config.ignored_notes
+        is_new = session.last_prefix_len == 0
+        start = SessionStart.of(layout, session.id, use_notes=use_notes, is_new=is_new)
         same = {
             "workspace_root": layout.workspace_root,
             "web_enabled": session.web_enabled,
             "chat_only": session.chat_only,
             "preserve_thinking": session.preserve_thinking,
             "chat_instructions": config.chat_instructions,
+            "extra_tools": start.extra_tools,
         }
         if session.chat_only:
             return same
-        use_notes = str(layout.workspace_root) not in config.ignored_notes
-        start = SessionStart.of(layout, session.id, use_notes=use_notes)
         rules, brief = layout.read_project_prompts()
         return same | {
             "has_map": start.has_map,
@@ -337,6 +341,7 @@ class PromptAssembler:
         web_enabled: bool = False,
         chat_only: bool = False,
         has_map: bool = False,
+        extra_tools: Sequence[ExtraTool] = (),
         archive_manifest: str = "",
         handoff_block: str = "",
         project_notes: str = "",
@@ -350,7 +355,12 @@ class PromptAssembler:
     ) -> AssembledPrompt:
         """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
         system_prompt = CHAT_SYSTEM_PROMPT if chat_only else SYSTEM_PROMPT
-        tools = build_tool_schemas(web_enabled=web_enabled, chat_only=chat_only, has_map=has_map)
+        tools = build_tool_schemas(
+            web_enabled=web_enabled,
+            chat_only=chat_only,
+            has_map=has_map,
+            extra=[t.definition for t in extra_tools],
+        )
         parts = [system_prompt]
         if chat_only:
             parts.append(chat_instructions)
@@ -358,7 +368,7 @@ class PromptAssembler:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)
             parts.extend(cls.format_project_sections(project_rules, project_brief))
-        parts += [archive_manifest, handoff_block]
+        parts += [EXTRA_TOOLS_NOTE if extra_tools else "", archive_manifest, handoff_block]
 
         outbound: list[dict[str, Any]] = [
             {"role": "system", "content": "\n\n".join(p.strip() for p in parts if p.strip())},

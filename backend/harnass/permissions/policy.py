@@ -46,7 +46,15 @@ _SENSITIVE_FILENAMES = frozenset(
     }
 )
 _SENSITIVE_DIR_MARKERS = (".ssh", ".gnupg", ".aws", ".kube", ".azure", ".password-store")
-_SENSITIVE_PATH_ENDINGS = ((".docker", "config.json"), (".config", "gcloud"), (".config", "gh"))
+_SENSITIVE_PATH_ENDINGS = (
+    (".docker", "config.json"),
+    (".config", "gcloud"),
+    (".config", "gh"),
+    # This app's own keys, extra tools and saved permissions
+    ("local-harness", "settings.json"),
+    ("local-harness", "mcp.json"),
+    ("local-harness", "permissions.db"),
+)
 _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
 _ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 

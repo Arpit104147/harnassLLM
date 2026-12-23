@@ -6,6 +6,7 @@ otherwise get wrong. What it needs after a mistake is in the error message inste
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Any
 
 
@@ -73,8 +74,11 @@ MUTATING_TOOLS = _with_earlier_names("edit", "run")
 
 
 def build_tool_schemas(
-    web_enabled: bool = False, chat_only: bool = False, has_map: bool = False
+    web_enabled: bool = False,
+    chat_only: bool = False,
+    has_map: bool = False,
+    extra: Sequence[dict[str, Any]] = (),
 ) -> list[dict[str, Any]]:
-    """Return the tools a model is told about."""
+    """Return the tools a model is told about. The web comes last, because it can be switched at any time."""
     tools = [] if chat_only else [*_CODE_TOOLS, *([_MAP_TOOL] if has_map else [])]
-    return [*tools, _WEB_TOOL] if web_enabled else tools
+    return [*tools, *extra, *([_WEB_TOOL] if web_enabled else [])]

@@ -57,6 +57,7 @@ from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
+from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
@@ -1413,4 +1414,5 @@ def create_app(
     app.include_router(build_engine_router(engine_manager))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
+    app.include_router(build_mcp_router(bundle.mcp))
     return app

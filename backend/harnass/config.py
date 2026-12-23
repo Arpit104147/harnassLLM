@@ -76,13 +76,22 @@ USER_SETTINGS = (
 )
 
 
-def _read_json_object(path: Path) -> dict[str, Any]:
+def read_json_object(path: Path) -> dict[str, Any]:
     """Read a JSON object from disk; a missing or damaged file counts as empty."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return data if isinstance(data, dict) else {}
+
+
+def write_private(path: Path, text: str) -> None:
+    """Replace a file in one step. Only the user can read it, because it can hold keys."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    draft = path.with_suffix(".tmp")
+    with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
+        fh.write(text)
+    os.replace(draft, path)
 
 
 class HarnessConfig(BaseModel):
@@ -183,7 +192,7 @@ class HarnessConfig(BaseModel):
                 else (Path.home() / ".config" / "local-harness").resolve()
             )
         )
-        data = _read_json_object(cfg_dir / "settings.json")
+        data = read_json_object(cfg_dir / "settings.json")
         if workspace_root is not None:
             data["workspace_root"] = workspace_root
         data["global_config_dir"] = cfg_dir
@@ -195,12 +204,8 @@ class HarnessConfig(BaseModel):
     def save_user_settings(self) -> Path:
         """Persist editable runtime preferences safely with owner-only permissions."""
         path = self.settings_json_path
-        path.parent.mkdir(parents=True, exist_ok=True)
         # Keep keys this version does not know, such as ones added by hand
-        payload = _read_json_object(path)
+        payload = read_json_object(path)
         payload.update(self.model_dump(mode="json", include=set(USER_SETTINGS)))
-        draft = path.with_suffix(".tmp")
-        with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
-            fh.write(json.dumps(payload, indent=2) + "\n")
-        os.replace(draft, path)
+        write_private(path, json.dumps(payload, indent=2) + "\n")
         return path
