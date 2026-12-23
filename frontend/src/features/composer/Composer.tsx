@@ -348,11 +348,11 @@ export function Composer({
         {skillShown && (
           <span
             className="chip skill-chip"
-            title={
+            title={`${skillTitle(skillShown, skills)} (/${skillShown}). ${
               skillChoice
                 ? "You chose this skill for your next message"
                 : `This skill fits: ${fits?.reasons.join(", ")}. It adds ${fits?.tokens} tokens.`
-            }
+            }`}
           >
             <BookOpen size={14} />
             <span>

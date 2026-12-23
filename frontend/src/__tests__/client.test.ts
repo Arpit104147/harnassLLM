@@ -15,6 +15,6 @@ describe("a page that cannot reach its server", () => {
     vi.stubGlobal("fetch", async () => {
       throw new TypeError("Failed to fetch");
     });
-    await expect(client.health()).rejects.toThrow("is not running. Start it in a terminal");
+    await expect(client.health()).rejects.toThrow("is not running. Start it in a terminal with: harnassllm serve");
   });
 });

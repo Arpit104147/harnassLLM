@@ -243,15 +243,15 @@ export function parseSseBuffer(
 
 /** The server does not take this page's password: it has none, or one of an earlier start */
 const NO_PASSWORD =
-  "This page does not have the password. Open the link that `harnassllm serve` printed in the " +
+  "This page does not have the password. Open the link that harnassllm serve printed in the " +
   "terminal. It starts with http://127.0.0.1:5173/#token= and the password in it is new on " +
   "every start.";
 
 function notRunning(): string {
   return window.__TAURI_INTERNALS__
     ? "The harnassLLM server does not answer. Close the app and open it again."
-    : "The harnassLLM server is not running. Start it in a terminal with `harnassllm serve`, " +
-        "then open the link that it prints.";
+    : "The harnassLLM server is not running. Start it in a terminal with: harnassllm serve. " +
+        "Then open the link that it prints.";
 }
 
 /** Pick the sentence meant for people out of an error response. */
