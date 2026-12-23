@@ -1,6 +1,6 @@
 Chat and code with language models that run on your own Linux computer. This is the first version with an installer. Everything the app needs is inside, so you do not have to install Python.
 
-![A chat with a table and a piece of code](https://raw.githubusercontent.com/Arpit104147/harnassLLM/main/docs/pictures/chat.png)
+![A chat with a table and a piece of code](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/chat.png)
 
 ## Which file do I need?
 
