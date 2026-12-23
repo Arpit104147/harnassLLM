@@ -10,7 +10,7 @@ A few words used below:
 - The **engine** is the program that runs it. harnassLLM uses [llama.cpp](https://github.com/ggml-org/llama.cpp).
 - A **token** is a piece of text, about three quarters of an English word. Every token the model reads or writes takes time.
 
-The pictures show invented demo data. The models in them are made up, too.
+The pictures show invented demo data. Most of the models in them do not exist.
 
 ## What you can do
 
