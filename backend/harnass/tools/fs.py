@@ -154,6 +154,25 @@ def _closest_part(lines: list[str], wanted: list[str]) -> str:
     return "\n".join(ln[:300] for ln in lines[first : first + min(len(wanted), 20) + 2])
 
 
+def _unescape(text: str) -> str:
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), text)
+
+
+def _with_real_lines(path: Path, text: str, old: str, new: str) -> tuple[str, str]:
+    """Repair an edit whose line breaks arrive as a backslash and an n.
+
+    Some models escape them twice. That is only certain if the edit does not work as it was sent.
+    """
+    if "\n" in old + new or "\\n" not in old + new:
+        return old, new
+    if old and old not in text:
+        return _unescape(old), _unescape(new)
+    as_sent, repaired = ((text.replace(old, part, 1) if old else part) for part in (new, _unescape(new)))
+    if _validate_syntax(path, as_sent) and not _validate_syntax(path, repaired):
+        return old, _unescape(new)
+    return old, new
+
+
 def _would_be_lost(path: Path, old_text: str, new_text: str) -> str:
     """Say what a new text for a whole file leaves out, or nothing if it looks complete.
 
@@ -618,7 +637,7 @@ class FileSystemTools:
         old = _as_text(found).replace("\r\n", "\n")
         new = _as_text(edit_spec.get("replacement", edit_spec.get("new"))).replace("\r\n", "\n")
         if not old and lines:
-            return raw_lines, "old is empty. Give the exact text to replace, or leave old out to write the whole file."
+            return raw_lines, "old is empty. Give the exact text to replace."
         joined = "\n".join(lines)
         if old not in joined and all(_NUMBERED_RE.match(ln) for ln in old.splitlines()):
             old, new = (
@@ -681,14 +700,17 @@ class FileSystemTools:
         raw_bytes = b""
         old_text = ""
         encoding = "utf-8"
-        if old is not None and (old != "" or (exists and abs_path.stat().st_size > 0)):
-            if content is None:
-                return _failure(tc, "Give new, the text to put there. It may be empty.", is_mutating=True)
+        if old and content is None:
+            return _failure(tc, "Give new, the text to put there. It may be empty.", is_mutating=True)
+        if isinstance(content, str) and "\\n" in content and isinstance(old or "", str):
+            now = decode_text(abs_path.read_bytes())[0] if abs_path.is_file() else ""
+            old, content = await asyncio.to_thread(_with_real_lines, abs_path, now, old or "", content)
+        if old:
             edits = [{"old": old, "new": content, "all": tc.argument("all", "replace_all")}]
 
         if not exists:
-            if content is None or (old is not None and old != ""):
-                error = f"File `{shown_path}` does not exist. To create it, give only path and new."
+            if content is None or old:
+                error = f"File `{shown_path}` does not exist. To create it, leave old empty."
                 return _failure(tc, error, is_mutating=True)
             new_text = _as_text(content)
         elif abs_path.is_dir():
@@ -733,8 +755,8 @@ class FileSystemTools:
                 new_text = _as_text(content)
                 if lost := _would_be_lost(abs_path, old_text, new_text):
                     problem = (
-                        f"Without old, new becomes the whole file, and {lost} would be gone. "
-                        "To change or delete only a part, give old as well: that part as it is now, copied exactly."
+                        f"If old is empty, new becomes the whole file, and {lost} would be gone. "
+                        "To change or delete only a part, give that part as old, copied exactly as it is now."
                     )
                     near = may_quote and new_text.strip() and _closest_part(split_lines(old_text), split_lines(new_text))
                     if near:
@@ -743,7 +765,7 @@ class FileSystemTools:
                 if default_eol == "\r\n" and "\r" not in new_text:
                     new_text = new_text.replace("\n", "\r\n")
             else:
-                return _failure(tc, "Give old and new, or only new for the whole file.", is_mutating=True)
+                return _failure(tc, "Give old and new. If old is empty, new becomes the whole file.", is_mutating=True)
 
         if exists and _writes_redaction_marker(old_text, new_text):
             return _failure(

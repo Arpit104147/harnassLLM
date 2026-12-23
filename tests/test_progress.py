@@ -160,6 +160,13 @@ async def test_the_model_is_reminded_and_the_prompt_only_grows(project: Project)
         assert later.messages[: len(earlier.messages)] == earlier.messages  # what the engine has read already
 
 
+async def test_a_repeated_step_is_named_at_once(project: Project) -> None:
+    """A small model searches for the same word ten times and never gets to the edit."""
+    engine, _ = await _say(project, _read(0), _read(1), _read(0), _edit("text 0", "new"), _read(0), _read(0))
+    results = [m["content"] for m in engine.requests[-1].messages if m["role"] == "tool"]
+    assert ["You did this before" in text for text in results] == [False, False, True, False, False, True]
+
+
 async def test_the_limit_can_be_set(project: Project) -> None:
     project.cfg.max_steps_per_turn = 15
     _, events = await _say(project, *map(_read, range(30)))

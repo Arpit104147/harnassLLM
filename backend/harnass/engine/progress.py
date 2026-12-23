@@ -70,7 +70,9 @@ class TurnProgress:
 
     @property
     def reminder(self) -> str:
-        """A line for the model after every 12 steps without a change, otherwise nothing."""
+        """A line for the model when it repeats itself or changes nothing for 12 steps, otherwise nothing."""
+        if self._nothing_new:
+            return "[You did this before, and the result is the same. Make the change or give your answer now.]"
         steps = self.steps_without_edit
         if steps == 0 or steps % REMINDER_STEPS:
             return ""

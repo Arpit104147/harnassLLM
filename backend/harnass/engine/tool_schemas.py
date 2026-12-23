@@ -29,7 +29,8 @@ _CODE_TOOLS = (
         path="string", start="integer", end="integer",
     ),
     _tool(
-        "edit", "Replace the exact text old with new. Without old, new becomes the whole file", "path", "new",
+        "edit", "Replace the exact text old with new. If old is empty, new becomes the whole file",
+        "path", "old", "new",  # a small model forgets what it may leave out, and old most of all
         path="string", old="string", new="string",
     ),
     _tool(

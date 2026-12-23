@@ -196,9 +196,10 @@ async def test_a_part_never_replaces_the_whole_file(
     """Small models read a file and then send only the line they want to change."""
     path = shop.write(name, before)
     await shop.call("read", path=name)
-    res = await shop.call("edit", path=name, new=new)
-    assert not res.ok and f"and {lost} would be gone" in (res.error or "")
-    assert path.read_text() == before
+    for old in ({}, {"old": ""}):
+        res = await shop.call("edit", path=name, new=new, **old)
+        assert not res.ok and f"and {lost} would be gone" in (res.error or "")
+        assert path.read_text() == before
 
 
 async def test_a_refused_part_shows_the_place_it_was_meant_for(shop: Project) -> None:
@@ -228,6 +229,26 @@ async def test_a_whole_new_version_is_still_possible(shop: Project, name: str, b
     res = await shop.call("edit", path=name, new=new)
     assert res.ok, res.error
     assert path.read_text() == new
+
+
+@pytest.mark.parametrize(
+    ("before", "old", "new", "after"),
+    [
+        ("def f(a):\n    return a\n", "def f(a):\\n    return a", "def f(b):\\n    return b", "def f(b):\n    return b\n"),
+        ("x = 1\n", "x = 1", "x = 1\\ny = 2", "x = 1\ny = 2\n"),
+        ("", "", 'import os\\nprint(\\"a\\")\\n', 'import os\nprint("a")\n'),
+        # These belong to the code
+        ("print('a')\n", "print('a')", "print('a\\nb')", "print('a\\nb')\n"),
+        ("a = '\\n'\n", "'\\n'", "'\\n\\n'", "a = '\\n\\n'\n"),
+    ],
+)
+async def test_line_breaks_that_were_escaped_twice_are_repaired(
+    shop: Project, before: str, old: str, new: str, after: str
+) -> None:
+    path = shop.write("cart.py", before)
+    res = await shop.call("edit", path="cart.py", old=old, new=new)
+    assert res.ok, res.error
+    assert path.read_text() == after
 
 
 async def test_errors_in_a_broken_file_can_be_fixed_one_by_one(shop: Project) -> None:
