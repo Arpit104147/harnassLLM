@@ -1,12 +1,17 @@
 """Tests for Phase 3 user-gated `web` tool (`ddgs` search + `trafilatura` bounded reader)."""
 
+import asyncio
+import socket
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 
 import httpx
+import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.models import LoadedModelInfo, SessionInfo, ToolCall
+from harnass.models import LoadedModelInfo, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions import PermissionManager
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -322,3 +327,125 @@ async def test_web_fetch_blocks_ssrf_redirects(tmp_path: Path) -> None:
             assert "Safe destination" in allowed.output
     finally:
         await perms.close()
+
+
+_PUBLIC = "93.184.216.34"
+
+
+class _Internet:
+    """Stands in for looking up names and for every website, below everything that `web` does."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch, *lookups: list[str] | OSError, wait_s: float = 0) -> None:
+        self.lookups = list(lookups) or [[_PUBLIC]]
+        self.wait_s = wait_s
+        self.requests: list[httpx.Request] = []
+        self.unreachable: set[str] = set()
+        self.sent = 0
+        self.page = [b"<html><body><p>Safe page.</p></body></html>"]
+        self.headers = {"content-type": "text/html"}
+        monkeypatch.setattr(socket, "getaddrinfo", self._look_up)
+        monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", self._answer)
+
+    def _look_up(self, _host: object, port: object, *_args: object, **_kwargs: object) -> list[tuple]:
+        time.sleep(self.wait_s)
+        found = self.lookups.pop(0) if len(self.lookups) > 1 else self.lookups[0]
+        if isinstance(found, OSError):
+            raise found
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (address, port or 0)) for address in found]
+
+    async def _answer(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        if request.url.host in self.unreachable:
+            raise httpx.ConnectError("no route")
+        return httpx.Response(200, headers=self.headers, stream=_Counted(self))
+
+
+class _Counted(httpx.AsyncByteStream):
+    def __init__(self, internet: _Internet) -> None:
+        self._internet = internet
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        for part in self._internet.page:
+            self._internet.sent += len(part)
+            yield part
+
+
+@pytest.fixture
+async def read_page(tmp_path: Path) -> AsyncIterator[Callable[[str], Awaitable[ToolExecutionResult]]]:
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global")
+    layout = WorkspaceLayout(tmp_path, cfg.global_config_dir)
+    layout.ensure_initialized()
+    perms = PermissionManager(layout.global_config_dir / "permissions.db")
+    await perms.initialize()
+    session = SessionInfo(
+        id="s", workspace_root=str(tmp_path), title="", provider=ProviderType.LLAMA_CPP, active_model_id="m",
+        web_enabled=True,
+    )  # fmt: skip
+    web = WebTools(config=cfg, layout=layout, permissions=perms)
+    yield lambda url: web.web(session, ToolCall(id="c", name="web", arguments={"target": url}))
+    await perms.close()
+
+
+async def test_a_huge_page_is_not_read_to_the_end(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    internet = _Internet(monkeypatch)
+    internet.page = [b"<p>word</p>" * 6_000] * 500
+    assert (await read_page("https://example.org/")).ok
+    assert internet.sent < 5_000_000, "it has to stop at 4 MB"
+
+
+async def test_a_page_that_is_packed_twice_is_refused(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    # Packed again and again, a few kilobytes can become more than the memory holds
+    internet = _Internet(monkeypatch)
+    internet.headers["content-encoding"] = "gzip, gzip"
+    assert not (await read_page("https://example.org/")).ok and internet.sent == 0
+
+
+async def test_looking_up_a_name_does_not_hold_up_the_app(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    _Internet(monkeypatch, wait_s=0.5)
+    reading = asyncio.create_task(read_page("https://example.org/"))
+    longest = 0.0
+    while not reading.done():
+        started = time.monotonic()
+        await asyncio.sleep(0.01)
+        longest = max(longest, time.monotonic() - started)
+    assert (await reading).ok and longest < 0.4
+
+
+async def test_a_name_cannot_change_its_address_after_the_check(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    internet = _Internet(monkeypatch, [_PUBLIC], ["127.0.0.1"])
+    assert (await read_page("https://example.org:8443/page")).ok
+    (request,) = internet.requests
+    assert request.url.host == _PUBLIC, "it goes to the address that was checked, not to the name"
+    assert request.headers["host"] == "example.org:8443"
+    assert request.extensions["sni_hostname"] == "example.org", "the certificate still has to fit the name"
+
+
+@pytest.mark.parametrize("own", ["127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1"])
+async def test_a_name_with_an_address_in_the_own_network_is_refused(
+    monkeypatch: pytest.MonkeyPatch, read_page, own: str
+) -> None:
+    internet = _Internet(monkeypatch, [_PUBLIC, own])
+    result = await read_page("https://example.org/")
+    assert not result.ok and own in result.error and not internet.requests
+
+
+async def test_a_name_that_is_not_found_is_not_tried(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    # Its next lookup could lead into the own network, and nobody would check that one
+    internet = _Internet(monkeypatch, socket.gaierror("not known"), ["127.0.0.1"])
+    result = await read_page("https://example.org/")
+    assert not result.ok and "example.org" in result.error and not internet.requests
+
+
+async def test_the_next_address_is_tried_when_one_does_not_answer(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    internet = _Internet(monkeypatch, ["2606:4700::1", _PUBLIC])
+    internet.unreachable.add("2606:4700::1")
+    assert (await read_page("https://example.org/")).ok
+    assert [request.url.host for request in internet.requests] == ["2606:4700::1", _PUBLIC]
+
+
+async def test_a_proxy_gets_the_name(monkeypatch: pytest.MonkeyPatch, read_page) -> None:
+    # Behind a proxy this computer often cannot look up names itself
+    internet = _Internet(monkeypatch, socket.gaierror("not known"))
+    monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.8:3128")
+    assert (await read_page("https://example.org/")).ok
+    assert [request.url.host for request in internet.requests] == ["example.org"]

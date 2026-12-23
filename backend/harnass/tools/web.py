@@ -8,13 +8,14 @@ import ipaddress
 import re
 import socket
 from collections.abc import Awaitable, Callable
-from contextlib import suppress
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
+from urllib.request import getproxies, proxy_bypass
 
 import httpx
 
+from harnass import __version__
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
@@ -53,8 +54,8 @@ def _is_blocked_ip(ip_str: str) -> bool:
     )
 
 
-def validate_public_url(url: str, *, check_dns: bool = True) -> str | None:
-    """Validate that `url` uses http(s) and does not point at localhost/private/metadata IPs."""
+def validate_public_url(url: str) -> str | None:
+    """Say what is wrong with `url`, unless it uses http(s) and names no private address."""
     parsed = urlparse(url)
     scheme = parsed.scheme.lower()
     if scheme not in ("http", "https"):
@@ -65,15 +66,58 @@ def validate_public_url(url: str, *, check_dns: bool = True) -> str | None:
         return "Malformed URL: missing hostname."
     if host in _BLOCKED_HOSTS or host.endswith(".local") or _is_blocked_ip(host):
         return f"Blocked private/local URL host `{host}`."
-
-    if check_dns:
-        with suppress(OSError):
-            infos = socket.getaddrinfo(host, None)
-            for info in infos:
-                resolved_ip = info[4][0]
-                if _is_blocked_ip(resolved_ip):
-                    return f"Blocked URL resolving to private/local IP `{resolved_ip}`."
     return None
+
+
+class _PublicOnly(httpx.AsyncBaseTransport):
+    """Connects only to public addresses, and to the very one that was checked.
+
+    A name can point somewhere else a moment later. So it is looked up once, here, for every
+    request and every redirect, and the connection goes to the address that was found.
+    """
+
+    def __init__(self) -> None:
+        self._direct = httpx.AsyncHTTPTransport()
+        self._proxies = {
+            scheme: httpx.AsyncHTTPTransport(proxy=address)
+            for scheme, address in getproxies().items()
+            if scheme in ("http", "https")
+        }
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        name = request.url.raw_host.decode("ascii")
+        proxy = None if proxy_bypass(name) else self._proxies.get(request.url.scheme)
+        try:
+            found = await asyncio.get_running_loop().getaddrinfo(name, None, type=socket.SOCK_STREAM)
+        except OSError as exc:
+            if proxy is None:
+                raise httpx.ConnectError(f"There is no website called {name}.") from exc
+            found = []  # behind a proxy, often only the proxy can look up names
+        addresses = list(dict.fromkeys(str(entry[4][0]) for entry in found))
+        for address in addresses:
+            if _is_blocked_ip(address):
+                raise httpx.ConnectError(f"Blocked URL resolving to private/local IP `{address}`.")
+        if proxy is not None:
+            return await proxy.handle_async_request(request)
+
+        failure = httpx.ConnectError(f"{name} has no address.")
+        for address in addresses:
+            pinned = httpx.Request(
+                request.method,
+                request.url.copy_with(host=address),
+                headers=request.headers,  # with the name as its Host
+                stream=request.stream,
+                extensions={**request.extensions, "sni_hostname": name},
+            )
+            try:
+                return await self._direct.handle_async_request(pinned)
+            except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
+                failure = exc
+        raise failure
+
+    async def aclose(self) -> None:
+        for transport in (self._direct, *self._proxies.values()):
+            await transport.aclose()
 
 
 def extract_clean_markdown(raw_body: str, content_type: str, url: str) -> str:
@@ -150,41 +194,39 @@ class WebTools:
         self._http_client = http_client
 
     async def _default_fetch(self, url: str) -> tuple[str, str]:
-        """Download URL content bounded to 4 MB while validating each redirect hop."""
-        headers = {
-            "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) harnassLLM/0.1 (+https://localhost)"
-        }
-        check_dns = self._fetch_fn is None and self._http_client is None
+        """Read a page and its content type, following redirects to public addresses only."""
+        if self._http_client is not None:
+            return await self._read_page(self._http_client, url)
+        async with httpx.AsyncClient(transport=_PublicOnly()) as client:
+            return await self._read_page(client, url)
 
-        async def _get_safe(active_client: httpx.AsyncClient) -> httpx.Response:
-            current = url
-            for _ in range(6):
-                resp = await active_client.get(
-                    current, headers=headers, follow_redirects=False, timeout=20.0
-                )
-                location = resp.headers.get("location")
-                if resp.is_redirect and location:
+    async def _read_page(self, client: httpx.AsyncClient, url: str) -> tuple[str, str]:
+        headers = {"User-Agent": f"Mozilla/5.0 (X11; Linux x86_64) harnassLLM/{__version__}"}
+        current = url
+        for _ in range(6):
+            async with client.stream(
+                "GET", current, headers=headers, follow_redirects=False, timeout=20.0
+            ) as response:
+                location = response.headers.get("location")
+                if response.is_redirect and location:
                     next_url = urljoin(current, location.strip())
-                    err = validate_public_url(next_url, check_dns=check_dns)
+                    err = validate_public_url(next_url)
                     if err is not None:
                         raise ValueError(f"Blocked unsafe redirect target `{next_url}`: {err}")
                     current = next_url
                     continue
-                resp.raise_for_status()
-                return resp
-            raise ValueError(f"Too many HTTP redirects fetching `{url}`.")
-
-        client = self._http_client
-        if client is not None:
-            resp = await _get_safe(client)
-        else:
-            async with httpx.AsyncClient(follow_redirects=False, timeout=20.0) as local_client:
-                resp = await _get_safe(local_client)
-
-        raw = resp.content[:_MAX_DOWNLOAD_BYTES]
-        return raw.decode(resp.encoding or "utf-8", errors="replace"), resp.headers.get(
-            "content-type", "text/html"
-        )
+                response.raise_for_status()
+                if "," in response.headers.get("content-encoding", ""):
+                    # A few kilobytes that are packed twice can fill the whole memory
+                    raise ValueError("The page is packed in an unusual way.")
+                raw = bytearray()
+                async for part in response.aiter_bytes():
+                    raw += part
+                    if len(raw) >= _MAX_DOWNLOAD_BYTES:
+                        break
+                text = raw[:_MAX_DOWNLOAD_BYTES].decode(response.encoding or "utf-8", errors="replace")
+                return text, response.headers.get("content-type", "text/html")
+        raise ValueError(f"Too many HTTP redirects fetching `{url}`.")
 
     def _scratch_url_path(self, url: str) -> Path:
         digest = hashlib.sha256(url.encode("utf-8")).hexdigest()[:12]
@@ -274,8 +316,7 @@ class WebTools:
                 )
 
         if is_explicit_url:
-            check_dns = self._fetch_fn is None and self._http_client is None
-            url_err = validate_public_url(target, check_dns=check_dns)
+            url_err = validate_public_url(target)
             if url_err is not None:
                 return ToolExecutionResult(
                     tool_call_id=tc.id,
@@ -317,7 +358,8 @@ class WebTools:
                         error=f"Fetch error for `{target}`: {exc}",
                     )
 
-                markdown = extract_clean_markdown(body, ctype, target)
+                # Finding the text in a long page takes seconds
+                markdown = await asyncio.to_thread(extract_clean_markdown, body, ctype, target)
                 if not markdown:
                     return ToolExecutionResult(
                         tool_call_id=tc.id,
