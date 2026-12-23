@@ -21,9 +21,11 @@ Fixes go into the newest version on the `main` branch.
 
 - **The server** listens only on your own computer, needs a password that is new at every start, and refuses requests that were sent to another host name.
 - **The built-in engine** gets a random port and a random key, and it stops together with the app.
-- **Commands** ask first unless they only read. Commands that could destroy your system are always blocked.
+- **Commands** ask first unless they only read. Known commands that could destroy your system are always blocked, but no such list is complete, so read what you approve.
 - **Files** outside the project, and files that often hold passwords or keys, need your permission.
 - **Edits** are shown before they happen, unless you choose Accept edits or Full access. They can always be undone.
+- **Extra tools (MCP servers)** that you add are asked about before each use, except with Full access or after you chose Always allow. They are programs with your own rights.
+- **Web search** is off until you switch it on, and pages on your own computer or home network are refused.
 - **Model files** are only read. Their chat templates run in a sandbox.
 
 ## What to keep in mind

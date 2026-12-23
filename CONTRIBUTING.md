@@ -36,6 +36,7 @@ npm --prefix frontend run dev
 | `backend/harnass/builtin_skills` | Skills that come with the app |
 | `frontend/src/features` | The screens |
 | `tests`, `frontend/src/__tests__`, `frontend/e2e` | Tests |
+| `installer` | Building the `.deb` and the AppImage |
 
 ## Run the tests
 
@@ -51,6 +52,8 @@ npm --prefix frontend run build && npm --prefix frontend test
 npx --prefix frontend playwright install chromium
 npm --prefix frontend run test:e2e
 ```
+
+The pictures in the README come from the same demo server: `npm --prefix frontend run pictures`.
 
 No model is needed. The tests use a scripted model and a stand-in for llama.cpp. GitHub runs all of them on every pull request.
 

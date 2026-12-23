@@ -1,170 +1,207 @@
 # harnassLLM
 
-A low-overhead, KV-cache-stable local LLM coding and research harness with a native Ubuntu desktop client (`Tauri v2` + `React/TypeScript` + `FastAPI`), engineered for 26B–36B MoE models running on laptop iGPUs (`~250 tok/s` prefill, `5–6 tok/s` generation).
+An app for chatting and coding with language models that run on your own computer. It is made for laptops without a big graphics card, so it keeps what the model has to read as short as possible. It runs on Linux.
 
----
+![A chat with a table and a piece of code](docs/pictures/chat.png)
 
-## Supported Local Models & Inference Backends
+A few words used below:
 
-- **Built-in engine:** the app runs official **llama.cpp** itself, so no other program is needed. The Models screen finds GGUF files in any folder (LM Studio's folder is found by itself), shows what each model can do and how much memory it needs, and has every load setting plus the raw arguments. Models load with a progress bar, free their memory when idle, and always stop with the app. It uses the llama.cpp of LM Studio or Unsloth Studio if it is there, your own `llama-server`, or downloads the official build and checks it.
-- **App Engram:** the engine keeps a table on disk of which words followed which, shared by all chats, and guesses ahead from it. The app switches guessing on only where text repeats, because wrong guesses cost time.
-- **Other backends:** **LM Studio** (`http://localhost:1234` via `/api/v1/models`, `/api/v0/models`, `/v1/chat/completions`, `/v1/messages`), **Unsloth Studio** (`http://127.0.0.1:8888` OpenAI & Anthropic endpoints), and any other OpenAI-compatible server with its own address and key.
-- **Native Dialects (`ModelDialectRegistry`):**
-  - `google/gemma-4-26b-a4b-qat` (`gemma4`) — asymmetric `<|channel>thought...<channel|>` + `<|tool_call>call:fn{...}` / `<|"|>` / Python kwargs repair
-  - `unsloth/inkling-2-mini` / `thinkingmachines/inkling-2-mini` (`inkling_loop`) — reasoning field + OpenAI JSON tool calls
-  - `ornith-ai/ornith-1.5-35b-a3b` (`qwen_moe`) — `<think>` tags + Qwen XML `<tool_call>`
-  - `IFM/k2-horizon-mova-36b-a4b` (`k2_horizon`) — `<ifm|think>` + `<ifm|tool_calls>` + `reasoning_effort` (`low`/`high`)
-  - `qwen/qwen4-35b-a3b` (`qwen4_hybrid`) — `<think>` + JSON / `<function=...><parameter=...>` XML recovery
-- **iGPU Preflight:** `harnassllm preflight` warns when loaded `context_length > 32,768` and recommends `16,384–24,576` with Flash Attention + `Q8_0` KV cache.
+- A **model** is the file with the language model, usually ending in `.gguf`.
+- The **engine** is the program that runs it. harnassLLM uses [llama.cpp](https://github.com/ggml-org/llama.cpp).
+- A **token** is a piece of text, about three quarters of an English word. Every token the model reads or writes takes time.
 
----
+The pictures show invented demo data. The models in them are made up, too.
 
-## Core Architecture
+## What you can do
 
-- **Minimal KV-Stable Prompt Assembly (`backend/harnass/engine/prompt.py`):**
-  - A system prompt of about 20 words and four short tools: `read`, `edit`, `search` and `run`. A fifth one, `map`, is added only when the project has a map. The earlier names (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`) still work.
-  - The context meter shows what the model really counts. llama.cpp counts a prompt before it is read; from other servers the app learns after every answer.
-  - A session starts with the project's own `AGENTS.md`, or else its `CLAUDE.md`, up to about 600 tokens. Settings shows the text and can switch it off. It informs the model, but cannot change what the model may do.
-  - Per-project **Agent Project Rules Prompt** (`.harness/PROJECT_RULES.md`) and **Agent Project Brief** (`.harness/PROJECT_BRIEF.md`) editable in **Settings** and isolated per workspace, injecting into Slot 3 (`[PROJECT BRIEF]` / `[PROJECT RULES — MUST FOLLOW]`) with `0` tokens when empty and byte-identical KV prefix stability across turns.
-  - **Chat mode** next to Code mode (`--chat-only` in the terminal): normal chatting without a project and without file or terminal tools. It has web search, pictures and text files, retry and edit, search in all chats, and your profile (Settings, then Profile: your name, what you do and how you like answers), which Code mode gets too unless you switch that off. Its system prompt is about 15 tokens.
-  - Byte-identical static prompt prefix between rollovers so iGPU KV caches remain `Warm`.
-  - Per-step mistake diagnosis prompt (`[Step failed — diagnose the exact mistake before retrying]`) and deterministic 2-strike doom-loop breaker (`engine/loop.py`).
-- **iGPU `10k -> 2.8k` Rollover & Lossless FTS5 Recall (`engine/archive.py`, `storage/`):**
-  - All messages persist losslessly to `.harness/sessions/<id>/transcript.jsonl` and SQLite.
-  - When hot context crosses `10,000` tokens (`soft_token_cap`), older turns archive automatically to `.harness/sessions/<id>/archive/*.md` indexed in SQLite FTS5 (`turns_fts`), shrinking active context toward `~2,800` tokens (`rollover_floor_tokens`); `/checkpoint` resets completed subtasks down to `~1,500` tokens.
-  - Archive queries via `search` route to `turns_fts` and `read` enforces a `40–80` line slice cap (`recall_line_cap = 80`) so recalled facts never re-bloat the hot window.
-- **Reading, Editing & Undo (`tools/fs.py`, `tools/outline.py`, `tools/snapshots.py`):**
-  - `read` returns the plain text. A long file shows an outline of its functions, classes or headings first, so that the model reads only the part it needs.
-  - `edit` replaces one text with another. It forgives wrong spaces, shows the closest place when the text is not there, checks the syntax before anything is written, and keeps the old file under `.harness/sessions/<id>/snapshots/step_N/` for the Undo button.
-- **Isolated Linux PTY Terminal & Permissions (`tools/pty_runner.py`, `permissions/policy.py`):**
-  - Executes workspace commands in `pty.openpty()` with secret-scrubbed environment (`PYTHONDONTWRITEBYTECODE=1`), offloading outputs over `100` lines to `.harness/scratch/cmd_<n>.log`.
-  - Permissions, chosen in the message box: **Ask before edits** (`advanced`, the default), **Accept edits** (`accept_edits`), **Full access** (`bypass`) and **Only read and test** (`basic`). Commands that could destroy the system are blocked in all four.
-- **Zero-Token Graphify AST & User-Gated Web (`tools/graph.py`, `tools/web.py`):**
-  - Local Tree-sitter AST indexing via `graphifyy` (`map`), automatically skipped on non-code or oversized folders.
-  - `web` (`ddgs` + `trafilatura`/`beautifulsoup4`/`markdownify`) is disabled and hidden offline (`0` schema tokens) until explicitly activated via `[Web: ON]` / `/web` / `--web`, enforcing SSRF checks and `100`-line bounded slices.
-- **Zero-Static-Token Editable `.md` Skills & Cross-Model Handoff (`engine/skills.py`, `engine/worklog.py`):**
-  - 7 editable `.md` checklists (`repo-explore`, `plan-task`, `safe-edit`, `debug-verify`, `web-research`, `chat-recall`, `model-handoff`) stored in `.harness/skills/` and `~/.config/local-harness/skills/`, injected inline only when triggered by turn intent.
-  - Every step appends secret-scrubbed status & error diagnostics to `.harness/sessions/<id>/WORKLOG.md` and `.harness/HANDOFF.md` on disk (`<2 ms`) so switching models mid-task preserves prior error context without repeating failed steps.
-- **Native Ubuntu Desktop App (`frontend/`):**
-  - Built on **Tauri v2** (`frontend/src-tauri/`) + **React 19 / TypeScript / Vite**. A switch in the sidebar changes between **Chat** and **Code**. The model menu in the message box shows only the effort levels a model supports. While the model reads a long prompt, a bar shows how far it is. A details panel holds context use, changed files, the archive, notes, the project map and a terminal.
+### Chat
 
----
+Normal chatting, without a project. You can attach text files, and pictures if the model can read them, switch web search on, edit a question, try an answer again, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
 
-## Installation
+### Code
 
-### 1. Python Backend (`>= 3.12`)
+The model works in a project folder. It reads files, searches them, changes them and runs commands. You choose what it may do without asking:
 
-Using `pip` with `requirements.txt`:
+| Setting | What happens |
+|---|---|
+| Ask before edits (the start setting) | Every change is shown first. Only reading and tests run by themselves |
+| Accept edits | Changes files in the project and runs its tests without asking. Other commands still ask |
+| Full access | Runs every command and extra tool without asking |
+| Only read and test | Cannot change files or use extra tools |
+
+Known commands that could destroy your system are blocked in all four. No such list is complete, so read what you approve. Changed files are listed, and each change has an **Undo** button. A panel at the side holds how full the model's memory is, older messages, notes, a map of the code and a terminal.
+
+![The app asks before it changes a file](docs/pictures/code.png)
+
+![A changed file with its Undo button, dark theme](docs/pictures/code-dark.png)
+
+If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of it. If it has a Python environment in `.venv`, commands use the `python` and `pytest` from there. In **Settings** you can add a short description and rules for each project.
+
+### Models
+
+The app finds the model files on your computer (LM Studio's folder by itself), shows how much memory each needs, and has the load settings plus the raw llama.cpp arguments. **Fastest settings** tries a few ways of loading a model and keeps the fastest.
+
+![The list of models with the settings of one of them](docs/pictures/models.png)
+
+**Find models** searches [Hugging Face](https://huggingface.co), a website that offers models, without an account, and downloads the one you pick.
+
+![Searching for a model to download](docs/pictures/find-models.png)
+
+For the engine, the app downloads the official llama.cpp build and checks that it arrived unchanged, or uses your own `llama-server`, or one that another program installed. You can also leave the app's engine aside and connect to LM Studio, Unsloth Studio or any server that speaks the OpenAI API.
+
+**App Engram** is on by default. It remembers which words followed which in earlier text and guesses ahead where text repeats, which makes writing faster there.
+
+### Skills
+
+A skill is a short set of instructions for one kind of work, such as finding the cause of an error. The app adds one only when it fits your message, so the others cost nothing. Type `/` in the message box to choose one yourself. You can write your own, import a folder with a `SKILL.md`, or make one from a session.
+
+![The list of skills](docs/pictures/skills.png)
+
+### Extra tools (MCP)
+
+MCP servers are programs, often made by others, that give the model more tools, such as looking into a calendar or a database. Add them in **Settings**. You are asked before the model uses one, unless you chose Full access or Always allow.
+
+### Your profile
+
+In **Settings**, then **Profile**, you can say your name, what you do and how you like answers. It stays on your computer and is only sent to the model server you chose.
+
+![The profile in the settings, dark theme](docs/pictures/profile-dark.png)
+
+## Install
+
+### Ubuntu 22.04 or newer
+
+Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-python3 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-pip install --no-deps -e .
+sudo apt install ./harnassLLM_0.2.0_amd64.deb
 ```
 
-Or using `uv`:
+Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
+
+### Other Linux systems
+
+Download the `.AppImage` from the same page, allow it to run as a program in its file properties, and double-click it. Nothing gets installed.
+
+Each release has a `SHA256SUMS.txt`, with which you can check that a file arrived undamaged:
 
 ```bash
+sha256sum --check --ignore-missing SHA256SUMS.txt
+```
+
+### From source
+
+You need [uv](https://docs.astral.sh/uv/) and Node.js 22.
+
+```bash
+git clone https://github.com/Arpit104147/harnassLLM.git
+cd harnassLLM
 uv sync --extra dev
-source .venv/bin/activate
+npm --prefix frontend ci
 ```
 
-### 2. Desktop UI (`frontend/`)
+Then start the server and the interface in two terminals:
 
 ```bash
-npm --prefix frontend install
+.venv/bin/harnassllm serve --workspace .
 ```
 
-*(Optional — only needed if building native Ubuntu `.deb` / `.AppImage` bundles via `cargo tauri build`:)*
-
 ```bash
-sudo apt install pkg-config patchelf libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev
-```
-
----
-
-## Usage
-
-### CLI Commands
-
-```bash
-# Discover loaded models and dialect detection
-harnassllm models --provider lmstudio
-
-# Check loaded context length & iGPU KV recommendations
-harnassllm preflight --provider lmstudio --model google/gemma-4-26b-a4b-qat
-
-# Interactive or single-shot terminal chat
-harnassllm chat --provider lmstudio --workspace /path/to/repo --terminal-mode advanced
-harnassllm chat --chat-only -m "Explain Python closures concisely"
-harnassllm chat -m "Trace callers of verify_token" --think --web
-
-# Run the API by itself. It prints a random password, or takes yours from --auth-token
-harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
-
-# Run automated 21-task eval suite + OpenAI/Anthropic dialect compare + threshold tuner
-harnassllm eval --mode deterministic --dialect-compare --tune
-harnassllm eval --mode live --provider llamacpp --model huggingfaceswarms/smolswarm-9b --out-md eval_report.md
-```
-
-### Desktop App (Browser Dev Mode or Native Tauri Window)
-
-```bash
-# Browser dev mode: run both, then open the link that `serve` prints
-.venv/bin/harnassllm serve --workspace /path/to/repo
 npm --prefix frontend run dev
-
-# Native Ubuntu desktop window / bundle (requires apt -dev headers listed above)
-npm --prefix frontend run tauri dev
-npm --prefix frontend run tauri build
 ```
 
----
+Open the link that the first one prints. `--workspace` is the project folder for Code mode. There is also a chat in the terminal, see `.venv/bin/harnassllm --help`.
 
-## Verification & Tests
+## First start
+
+1. Open **Models**, then **Engine**, and press **Download** (about 30 MB).
+2. Open **Find models** and download a model, or add the folder where you already have some under **Model folders**.
+3. Choose the model in the message box and write. It loads with your first message.
+
+## Settings worth knowing
+
+- **Context length** (load settings): how much text the model can keep in mind. More needs more memory.
+- **GPU layers**: how much of the model runs on the graphics chip. `Auto` picks what fits.
+- **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
+- **Longest answer** (Settings, General): raise it if answers stop too early.
+- **Long chats**: the model reads the whole conversation again for each answer. From a size you choose, the app puts older messages away. They stay searchable.
+- **Thinking** (model menu): more thinking can give better answers and takes longer.
+
+## What it needs
+
+- A 64-bit computer with an Intel or AMD processor, and Linux.
+- Enough memory for the model: roughly the size of its file, plus room for the context. The app shows the number before you load.
+- Disk space for the models. One model is often several gigabytes.
+- A graphics card is not needed. A graphics chip that works with Vulkan can help.
+
+## How fast it is
+
+Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memory, while other programs were running, with the model SmolSwarm 9B (Q5). Your numbers will differ.
+
+| Way of loading | Reads (tokens per second) | Writes (tokens per second) |
+|---|---|---|
+| Graphics chip only | 51 | 3.2 |
+| Graphics chip reads, processor writes (8 threads) | 48 | 3.9 |
+| Processor only | 15 to 17 | 4.3 to 4.7 |
+
+- **Fastest settings** found the second way in 78 seconds. For 600 tokens read and 200 written it was 16% faster.
+- With App Engram, new code was written about 1.4 times as fast, text the model had written before 2 to 3 times as fast, and new stories not faster.
+- Loading the model took 4 to 12 seconds.
+- Of 20 small coding tasks, each run once, it solved 14. The version before solved 16, and an older one with longer tool descriptions 10. With one run each, a difference of one or two can be chance.
+- Before your first message, Code mode makes the model read 546 tokens with a Qwen model and 287 with Gemma 4 26B.
+- The app chose the right skill for 29 of 42 long messages it had never seen, so about two of three.
+
+Models of 35B and MTP (another way of guessing ahead, with a second small file) have not been measured.
+
+## How it works inside
+
+The interface is written in React and TypeScript and shown in a window by [Tauri](https://tauri.app). It talks to a server written in Python (FastAPI) on your own computer. That server runs the loop: it sends your message to the model, runs the tools the model asks for after checking the permissions, and sends the results back. The start of what the model reads stays the same from message to message, so the engine does not have to read it again.
+
+## Privacy and safety
+
+**What leaves your computer**
+
+- With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
+- If you connect another model server, it gets your chats. If it runs on another computer, they go there.
+- **Web search** is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
+- **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
+- **Extra tools** you add can send data wherever their makers built them to.
+
+**What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions and the old versions of changed files.
+
+**What is asked first**: changes to files and commands that do more than read, as set in the table above, and files outside the project or files that often hold passwords or keys. A model can be fooled by text it reads, so read what you approve. More in [SECURITY.md](SECURITY.md).
+
+## Development
+
+After the steps under [From source](#from-source):
 
 ```bash
-# Backend unit, safety, integration, and Phase 6 deterministic eval tests
-.venv/bin/pytest -v
-
-# Frontend TypeScript check + Vite production bundle + Vitest unit suite
+.venv/bin/python -m pytest -q
 npm --prefix frontend run build
 npm --prefix frontend test
-
-# Browser E2E suite (Playwright Chromium against live FastAPI daemon)
 npm --prefix frontend run test:e2e
 ```
 
----
+No model is needed: the tests use a scripted model and a stand-in for llama.cpp. The browser tests need Chromium for Playwright, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Project Layout
+To make the pictures of this page again:
 
-```text
-.
-├── backend/harnass/
-│   ├── cli.py              # CLI commands (models, preflight, chat, serve, eval)
-│   ├── config.py           # Runtime settings, iGPU caps, ~/.config/local-harness persistence
-│   ├── models.py           # Pydantic domain models & SSE event schemas
-│   ├── scrubber.py         # Secret redaction shared by prompts, logs, and tools
-│   ├── engine/             # PromptAssembler, AgentLoop, StreamSegmenter, ChunkArchiver, Skills, Worklog
-│   ├── permissions/        # PermissionManager SQLite store + 3-mode terminal policy validator
-│   ├── providers/          # Adapters for the built-in engine, LM Studio, Unsloth Studio and other servers
-│   ├── runtime/            # Built-in engine: model library, load settings, llama.cpp process, speed search
-│   ├── server/             # Authenticated FastAPI daemon + typed REST/SSE UI endpoints
-│   ├── storage/            # WorkspaceLayout, SQLite SessionStore + FTS5, JSONL TranscriptLogger
-│   └── tools/              # Hashline FS tools, SnapshotManager, GraphManager, PTY runner, WebTools
-├── evals/                  # 21-task eval suite, OpenAI vs Anthropic dialect comparator, iGPU threshold tuner
-├── frontend/
-│   ├── src/                # React 19 UI: features/ (conversation, composer, sidebar, details, settings, skills), state/, api/
-│   ├── src-tauri/          # Tauri v2 Rust sidecar launcher & native folder dialog wrapper
-│   └── e2e/                # Playwright E2E spec + live deterministic FastAPI backend harness
-├── tests/                  # Pytest suite covering Phases 1–6
-├── pyproject.toml          # Project metadata & hatchling build config
-├── requirements.txt        # Lockfile-exported pip dependencies
-├── uv.lock                 # Reproducible uv lockfile
-└── LICENSE                 # MIT License
+```bash
+npm --prefix frontend run pictures
 ```
+
+The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml).
+
+## More
+
+- [Contributing](CONTRIBUTING.md), with the folders of the project and how to add a skill
+- [Accessibility](ACCESSIBILITY.md): what works with keyboard and screen reader, and what is still missing
+- [Code of conduct](CODE_OF_CONDUCT.md)
+- [Security](SECURITY.md): please report security holes privately, as described there
+
+## Problems
+
+Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and say what you did, what you expected and what happened.
 
 ## License
 
