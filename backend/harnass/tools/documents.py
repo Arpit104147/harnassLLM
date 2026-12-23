@@ -28,6 +28,8 @@ _MAX_MEMORY = 1024 * 1024 * 1024
 TIME_LIMIT = 60.0
 
 LOCKED = "This file is locked with a password. Save a copy without the password and attach that."
+# The newer kind of protection needs a package that the app does not have
+PROTECTED = "This file is protected in a way the app cannot open. Print it to a new PDF and attach that."
 SCANNED = "This file holds no text, only pictures of pages (a scan), so it cannot be read here."
 BROKEN = "This file is damaged and cannot be read."
 TOO_SLOW = "This file takes too long to read."
@@ -148,7 +150,7 @@ def _read_pdf(raw: bytes) -> dict[str, Any]:
         if reader.is_encrypted and not reader.decrypt(""):
             raise DocumentProblem(LOCKED)
     except DependencyError:
-        raise DocumentProblem(LOCKED) from None
+        raise DocumentProblem(PROTECTED) from None
     if len(reader.pages) > MAX_PAGES:
         raise DocumentProblem(TOO_MANY_PAGES)
     blocks: list[list[str]] = []
