@@ -309,7 +309,7 @@ class StreamEvent(BaseModel):
         "thinking_delta",
         "content_delta",
         "content_recalled",
-        "sources",
+        "files",
         "tool_call",
         "tool_result",
         "permission_request",

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { FileText, Image as ImageIcon } from "lucide-react";
 import type { Attachment } from "../../api/client";
+import { fileSize } from "./fileFacts";
 
 function Picture({
   item,
@@ -61,9 +62,16 @@ export function AttachmentList({
         item.kind === "image" ? (
           <Picture key={item.id} item={item} load={load} />
         ) : (
-          <span key={item.id} className="file-chip">
+          <span key={item.id} className={`file-chip ${item.tokens ? "with-facts" : ""}`}>
             <FileText size={14} />
             {item.name}
+            {!!item.tokens && (
+              <span className="file-chip-facts">
+                {[fileSize(item.pages ?? 0, item.tokens), item.use === "whole" ? "whole document" : item.use === "parts" ? "fitting pages" : ""]
+                  .filter(Boolean)
+                  .join(" · ")}
+              </span>
+            )}
           </span>
         ),
       )}

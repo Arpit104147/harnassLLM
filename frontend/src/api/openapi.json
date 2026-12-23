@@ -1507,6 +1507,65 @@
         }
       }
     },
+    "/documents/inspect": {
+      "post": {
+        "summary": "Inspect File",
+        "description": "Say how large a file is before it is sent. The request body is the file itself.",
+        "operationId": "inspect_file_documents_inspect_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Name"
+            }
+          },
+          {
+            "name": "context",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Context"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileFacts"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/attachments": {
       "post": {
         "summary": "Add Attachment",
@@ -1531,6 +1590,21 @@
               "minLength": 1,
               "maxLength": 200,
               "title": "Name"
+            }
+          },
+          {
+            "name": "use",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "",
+                "whole",
+                "parts"
+              ],
+              "type": "string",
+              "default": "",
+              "title": "Use"
             }
           }
         ],
@@ -4597,7 +4671,8 @@
             "type": "string",
             "enum": [
               "image",
-              "text"
+              "text",
+              "document"
             ],
             "title": "Kind"
           },
@@ -4612,6 +4687,26 @@
           "path": {
             "type": "string",
             "title": "Path"
+          },
+          "pages": {
+            "type": "integer",
+            "title": "Pages",
+            "default": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens",
+            "default": 0
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "",
+              "whole",
+              "parts"
+            ],
+            "title": "Use",
+            "default": ""
           }
         },
         "type": "object",
@@ -4782,6 +4877,13 @@
             "type": "string",
             "title": "Diff",
             "default": ""
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentSource"
+            },
+            "type": "array",
+            "title": "Sources"
           },
           "created_at": {
             "type": "string",
@@ -5071,6 +5173,48 @@
         ],
         "title": "DeleteSessionResponse",
         "description": "Confirmation payload after deleting a chat session."
+      },
+      "DocumentSource": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "unit": {
+            "type": "string",
+            "enum": [
+              "page",
+              "section",
+              "lines"
+            ],
+            "title": "Unit"
+          },
+          "how": {
+            "type": "string",
+            "enum": [
+              "found",
+              "spread",
+              "beginning"
+            ],
+            "title": "How"
+          },
+          "passages": {
+            "items": {
+              "$ref": "#/components/schemas/Passage"
+            },
+            "type": "array",
+            "title": "Passages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "unit",
+          "how",
+          "passages"
+        ],
+        "title": "DocumentSource",
+        "description": "What of one attached file was looked up for a question."
       },
       "Download": {
         "properties": {
@@ -5593,6 +5737,58 @@
         ],
         "title": "FileEntry",
         "description": "A file or folder in one folder of the tree."
+      },
+      "FileFacts": {
+        "properties": {
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "",
+              "document",
+              "text"
+            ],
+            "title": "Kind",
+            "default": ""
+          },
+          "pages": {
+            "type": "integer",
+            "title": "Pages",
+            "default": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens",
+            "default": 0
+          },
+          "use": {
+            "type": "string",
+            "enum": [
+              "",
+              "whole",
+              "parts"
+            ],
+            "title": "Use",
+            "default": ""
+          },
+          "fits_whole": {
+            "type": "boolean",
+            "title": "Fits Whole",
+            "default": true
+          },
+          "why_not": {
+            "type": "string",
+            "title": "Why Not",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "FileFacts",
+        "description": "What the app knows about a file before it is sent."
       },
       "FileResponseModel": {
         "properties": {
@@ -7411,6 +7607,25 @@
         ],
         "title": "OfficialRow",
         "description": "One official build as the list shows it."
+      },
+      "Passage": {
+        "properties": {
+          "place": {
+            "type": "string",
+            "title": "Place"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "place",
+          "text"
+        ],
+        "title": "Passage",
+        "description": "A passage of a file that was given to the model with a question."
       },
       "PasteRequest": {
         "properties": {

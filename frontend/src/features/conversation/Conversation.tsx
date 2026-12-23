@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, Pencil, RefreshCw } from "lucide-react";
-import type { ApprovalScope, Attachment, SkillDocument } from "../../api/client";
+import { AlertTriangle, ChevronDown, ChevronRight, FileText, Pencil, RefreshCw } from "lucide-react";
+import type { ApprovalScope, Attachment, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
   type AssistantEntry,
@@ -11,6 +11,7 @@ import {
 } from "../../state/timeline";
 import { dayLines } from "../../utils/days";
 import { AttachmentList } from "../composer/AttachmentList";
+import { placeName, sourceLine } from "../composer/fileFacts";
 import { AnswerStats } from "./AnswerStats";
 import { CopyButton, Markdown } from "./Markdown";
 import { SkillName } from "../skills/SkillName";
@@ -116,6 +117,32 @@ function UserMessage({
   );
 }
 
+/** Where the app looked for an answer; a click shows what the model got. */
+function Source({ source }: { source: DocumentSource }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="source">
+      <button type="button" className="source-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+        <FileText size={13} />
+        {sourceLine(source)}
+        {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+      </button>
+      {open &&
+        [...new Set(source.passages.map((p) => p.place))].map((place) => (
+          <figure key={place} className="source-passage">
+            <figcaption>{placeName(source.unit, place)}</figcaption>
+            <blockquote>
+              {source.passages
+                .filter((p) => p.place === place)
+                .map((p) => p.text)
+                .join("\n…\n")}
+            </blockquote>
+          </figure>
+        ))}
+    </div>
+  );
+}
+
 const Answer = memo(function Answer({
   entry,
   live,
@@ -167,6 +194,7 @@ const Answer = memo(function Answer({
           )}
         </div>
       )}
+      {entry.sources?.map((source) => <Source key={source.file} source={source} />)}
       {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
           {text && <CopyButton text={text} label="Copy answer" />}

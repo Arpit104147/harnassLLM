@@ -44,6 +44,7 @@ class FileFacts(BaseModel):
     """What the app knows about a file before it is sent."""
 
     problem: str = ""  # why it cannot be used
+    kind: Literal["", "document", "text"] = ""  # empty for a picture
     pages: int = 0  # known for PDF only
     tokens: int = 0  # 0 for a picture
     use: Literal["", "whole", "parts"] = ""  # what the app would do
@@ -167,7 +168,7 @@ def build_chat_router(
     ) -> FileFacts:
         """Say how large a file is before it is sent. The request body is the file itself."""
         try:
-            _, _, doc = await _take(await _read_body(request), name)
+            kind, _, doc = await _take(await _read_body(request), name)
         except HTTPException as refused:
             return FileFacts(problem=str(refused.detail))
         if doc is None:  # a picture
@@ -180,6 +181,7 @@ def build_chat_router(
         )
         [decided] = doc_lookup.decide([attached], "", context)
         return FileFacts(
+            kind=kind,  # type: ignore[arg-type]
             pages=doc["pages"],
             tokens=tokens,
             use=decided.use or "whole",

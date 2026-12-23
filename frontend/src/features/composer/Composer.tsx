@@ -1,8 +1,9 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Plus, Square, X } from "lucide-react";
-import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
+import type { FileFacts, SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
+import { FileCard, type FileUse } from "./FileCard";
 import { PermissionMenu } from "./PermissionMenu";
 
 export interface SendOptions {
@@ -12,6 +13,8 @@ export interface SendOptions {
   skill?: string;
   /** The text is a whole job that the app splits into tasks */
   job?: boolean;
+  /** For each file, how the user wants the model to get it; empty where the app decides */
+  uses?: (FileUse | "")[];
 }
 type SkillMatch = SkillTry["matches"][number];
 
@@ -67,6 +70,12 @@ function useFittingSkill(
   return fits;
 }
 
+/** What the user chose, as long as it fits, else what the app would do. */
+function shownUse(known: FileFacts, chosen?: FileUse): FileUse {
+  if (chosen === "parts" || (chosen === "whole" && known.fits_whole)) return chosen;
+  return known.use || "whole";
+}
+
 export function Composer({
   mode,
   busy,
@@ -86,7 +95,10 @@ export function Composer({
   onSend,
   onStop,
   onSlash,
+  onInspectFile,
 }: {
+  /** Says how large a file is before it is sent */
+  onInspectFile?: (file: File) => Promise<FileFacts>;
   mode: AppMode;
   busy: boolean;
   placeholder: string;
@@ -112,6 +124,8 @@ export function Composer({
 }) {
   const [text, setText] = useState(() => unsent.current.text);
   const [files, setFiles] = useState<File[]>([]);
+  const [facts, setFacts] = useState<Map<File, FileFacts>>(new Map());
+  const [uses, setUses] = useState<Map<File, FileUse>>(new Map());
   const [slashClosed, setSlashClosed] = useState(false);
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
@@ -144,8 +158,23 @@ export function Composer({
     : files.length > 0
       ? "A long job begins with text only. Put the files into the project and name them here."
       : jobProblem;
-  const canSend = !busy && !problem && (text.trim().length > 0 || files.length > 0);
+  const unreadable = files.some((f) => facts.get(f)?.problem);
+  const canSend = !busy && !problem && !unreadable && (text.trim().length > 0 || files.length > 0);
   const hasPicture = files.some((f) => f.type.startsWith("image/"));
+
+  // Again for another model, because what fits whole depends on it
+  useEffect(() => {
+    let current = true;
+    for (const file of files) {
+      if (file.type.startsWith("image/")) continue;
+      void onInspectFile?.(file)
+        .then((found) => current && setFacts((prev) => new Map(prev).set(file, found)))
+        .catch(() => {}); // sending says what is wrong
+    }
+    return () => {
+      current = false;
+    };
+  }, [files, onInspectFile]);
 
   // A skill for Code does not work in Chat, and the other way round
   useEffect(() => setSkillChoice(null), [mode]);
@@ -212,6 +241,7 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
+    const sent = { files, ...(uses.size > 0 && { uses: files.map((f) => uses.get(f) ?? "") }) };
     const value = text.trim().replace(/^\/skill\s+(?=\S)/i, "/");
     const [, cmd, rest = ""] = value.match(/^(\/[a-z0-9_-]+)(?:\s+([\s\S]*))?$/i) ?? [];
     const known = SLASH_COMMANDS.find((c) => c.cmd === cmd?.toLowerCase() && c.modes.includes(mode));
@@ -229,19 +259,23 @@ export function Composer({
       pickCommand({ cmd, skill: named.name });
       return;
     }
-    if (known?.cmd === "/plan") onSend(rest, { files, planMode: true });
+    if (known?.cmd === "/plan") onSend(rest, { ...sent, planMode: true });
     else if (known || (longJob && !named)) onSend(known ? rest : value, { job: true });
-    else if (named) onSend(rest, { files, skill: named.name });
-    else onSend(value, { files, ...(skillChoice && { skill: skillChoice }) });
+    else if (named) onSend(rest, { ...sent, skill: named.name });
+    else onSend(value, { ...sent, ...(skillChoice && { skill: skillChoice }) });
     setText("");
     setSkillChoice(null);
     setWantsJob(false);
     setFiles([]);
+    setFacts(new Map());
+    setUses(new Map());
     setAt(null);
   };
 
   const addFiles = (list: FileList | null | undefined) => {
-    if (list?.length) setFiles((prev) => [...prev, ...list].slice(0, 20));
+    // Copied at once: the list of the picker is emptied before React gets to it
+    const added = [...(list ?? [])];
+    if (added.length) setFiles((prev) => [...prev, ...added].slice(0, 20));
   };
 
   return (
@@ -283,10 +317,9 @@ export function Composer({
 
       {files.length > 0 && (
         <div className="attachments">
-          {files.map((file, idx) => (
-            <span key={`${file.name}_${idx}`} className="file-chip">
-              {file.type.startsWith("image/") ? <ImageIcon size={14} /> : <FileText size={14} />}
-              {file.name}
+          {files.map((file, idx) => {
+            const known = facts.get(file);
+            const remove = (
               <button
                 type="button"
                 aria-label={`Remove ${file.name}`}
@@ -294,8 +327,41 @@ export function Composer({
               >
                 <X size={13} />
               </button>
-            </span>
-          ))}
+            );
+            const key = `${file.name}_${idx}`;
+            if (!known || (!known.tokens && !known.problem)) {
+              return (
+                <span key={key} className="file-chip">
+                  {file.type.startsWith("image/") ? <ImageIcon size={14} /> : <FileText size={14} />}
+                  {file.name}
+                  {remove}
+                </span>
+              );
+            }
+            // A short text file simply goes into the message
+            const choose = known.kind === "document" || known.use === "parts" || !known.fits_whole;
+            return (
+              <FileCard
+                key={key}
+                name={file.name}
+                pages={known.pages ?? 0}
+                tokens={known.tokens ?? 0}
+                problem={known.problem ?? ""}
+                choice={
+                  choose
+                    ? {
+                        value: shownUse(known, uses.get(file)),
+                        fitsWhole: known.fits_whole ?? true,
+                        whyNot: known.why_not ?? "",
+                        onChange: (use) => setUses((prev) => new Map(prev).set(file, use)),
+                      }
+                    : undefined
+                }
+              >
+                {remove}
+              </FileCard>
+            );
+          })}
         </div>
       )}
       {hasPicture && canSeeImages === false && (
@@ -353,8 +419,8 @@ export function Composer({
         <button
           type="button"
           className="chip icon-only"
-          aria-label="Add pictures or text files"
-          title="Add pictures or text files"
+          aria-label="Add documents, pictures or text files"
+          title="Add documents, pictures or text files"
           onClick={() => pickerRef.current?.click()}
         >
           <Plus size={16} />

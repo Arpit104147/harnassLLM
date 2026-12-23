@@ -482,6 +482,11 @@ class _E2EMockAdapter(BaseProviderAdapter):
             )
             return
 
+        if "what is the gate code" in user_text.lower():
+            answer = "The gate code for members is **4719**. It changes every spring."
+            yield ProviderStreamChunk(content_delta=answer, finish_reason="stop", prompt_tokens=900, completion_tokens=18)
+            return
+
         # Default normal chat response with thinking + markdown + telemetry
         yield ProviderStreamChunk(thinking_delta="Checking workspace structure first.")
         await asyncio.sleep(0.03)

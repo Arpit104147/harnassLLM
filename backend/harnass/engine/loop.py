@@ -626,8 +626,10 @@ class AgentLoop:
                 from_files, sources = await _look_in_files([r for r in rows_now if r.id != user_message_id])
                 note = "\n\n".join(part for part in (persisted_skill_note, from_files, earlier) if part)
                 await self.store.set_note(user_message_id, note, sources)
-            if loop_idx == 1 and sources:
-                yield StreamEvent(type="sources", data={"sources": [s.model_dump() for s in sources]})
+            if loop_idx == 1 and (sources or attached):
+                # Also the files, because only now is it settled how the model gets them
+                seen = {"attachments": [a.model_dump() for a in attached], "sources": [s.model_dump() for s in sources]}
+                yield StreamEvent(type="files", data=seen)
             if loop_idx == 1 and earlier:
                 # Shown like a step of the model, so that the user sees what was added
                 look_up = ToolCall(id="earlier", name="recall")

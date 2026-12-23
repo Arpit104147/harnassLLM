@@ -171,6 +171,15 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         ...turn,
         answer: { ...answer, timing: addTiming(answer.timing, ev.data.timing) },
       };
+    case "files": {
+      // The question shows how the model got each file
+      const { attachments, sources } = ev.data;
+      const at = turn.timeline.map((entry) => entry.kind).lastIndexOf("user");
+      const timeline = attachments.length
+        ? turn.timeline.map((entry, idx) => (idx === at && entry.kind === "user" ? { ...entry, attachments } : entry))
+        : turn.timeline;
+      return { ...turn, timeline, answer: { ...answer, sources } };
+    }
     case "skill_routed":
       return { ...turn, answer: { ...answer, skill: ev.data.name } };
     case "rollover":

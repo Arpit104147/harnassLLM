@@ -575,9 +575,9 @@ export function useHarness() {
       const question = newQuestion(text, opts.attachments);
       return runTurn(question, async ({ api, session, contextLength, signal, onEvent, changeQuestion }) => {
         const attachments = [...question.attachments];
-        for (const file of opts.files ?? []) {
+        for (const [i, file] of (opts.files ?? []).entries()) {
           signal.throwIfAborted();
-          attachments.push(await api.addAttachment(session.id, await prepareFile(file)));
+          attachments.push(await api.addAttachment(session.id, await prepareFile(file), opts.uses?.[i]));
         }
         if (opts.files?.length) changeQuestion({ ...question, attachments });
         signal.throwIfAborted();

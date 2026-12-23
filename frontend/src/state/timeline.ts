@@ -1,6 +1,6 @@
 import type {
   AnswerTiming,
-  Attachment,
+  Attachment, DocumentSource,
   LoadedModelInfo,
   SessionInfo,
   StoredMessage,
@@ -41,6 +41,8 @@ export interface AssistantEntry {
   modelId?: string;
   /** The skill that was added to the question, known while this window watched */
   skill?: string;
+  /** The passages of attached files that the app gave the model with the question */
+  sources?: DocumentSource[];
   parts: TurnPart[];
   notices: string[];
   error?: string;
@@ -159,6 +161,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let answer: AssistantEntry | null = null;
   let earlier = "";
+  let sources: DocumentSource[] = [];
   let sawArchived = false;
   let lastModel = "";
   /** Of the task of a long job that the messages belong to */
@@ -189,6 +192,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       answer = null;
       const note = msg.skill_note ?? "";
       earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
+      sources = msg.sources ?? [];
       if (msg.name === "job_task" || msg.name === "job_check") {
         failedTries = msg.name === "job_task" ? 0 : failedTries + 1;
         const line = firstLine(msg.content ?? "");
@@ -244,6 +248,10 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         archived: row.is_archived,
       };
       entries.push(answer);
+      if (sources.length) {
+        answer.sources = sources;
+        sources = [];
+      }
       if (earlier) {
         const id = `earlier_${row.id}`;
         const lookUp = appendToolCall([], { id, name: "recall", arguments: {} });

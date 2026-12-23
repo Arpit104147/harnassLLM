@@ -52,11 +52,20 @@ def passages(doc: dict[str, Any]) -> list[tuple[str, str]]:
         held: list[str] = []
         first = last = 0
         held_tokens = 0
+        begun = len(found)  # how many there were before this page or section
+        previous_first = 0
 
-        def _keep() -> None:
-            if text := "\n".join(held).strip():
-                where = f"{first}–{last}" if doc["unit"] == "lines" else place
-                found.append((where, text))
+        def _keep(*, at_end: bool = False) -> None:
+            nonlocal previous_first
+            if not (text := "\n".join(held).strip()):
+                return
+            start = first
+            # A few lines left over would be a passage that says nothing alone
+            if at_end and len(found) > begun and held_tokens < PASSAGE_TOKENS // 4:
+                text = f"{found.pop()[1]}\n{text}"
+                start = previous_first
+            previous_first = start
+            found.append((f"{start}–{last}" if doc["unit"] == "lines" else place, text))
 
         for number, line in enumerate(body.split("\n"), 1):
             # A Latin letter is about a quarter of a token, a Hindi one more than half
@@ -71,7 +80,7 @@ def passages(doc: dict[str, Any]) -> list[tuple[str, str]]:
                 last = number
                 held.append(piece)
                 held_tokens += tokens
-        _keep()
+        _keep(at_end=True)
     return found
 
 

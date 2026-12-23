@@ -504,6 +504,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documents/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Inspect File
+         * @description Say how large a file is before it is sent. The request body is the file itself.
+         */
+        post: operations["inspect_file_documents_inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/attachments": {
         parameters: {
             query?: never;
@@ -1758,13 +1778,29 @@ export interface components {
              * Kind
              * @enum {string}
              */
-            kind: "image" | "text";
+            kind: "image" | "text" | "document";
             /** Mime */
             mime: string;
             /** Size */
             size: number;
             /** Path */
             path: string;
+            /**
+             * Pages
+             * @default 0
+             */
+            pages: number;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Use
+             * @default
+             * @enum {string}
+             */
+            use: "" | "whole" | "parts";
         };
         /**
          * ChangeJobRequest
@@ -1846,6 +1882,8 @@ export interface components {
              * @default
              */
             diff: string;
+            /** Sources */
+            sources?: components["schemas"]["DocumentSource"][];
             /** Created At */
             created_at?: string;
         };
@@ -1985,6 +2023,26 @@ export interface components {
             id: string;
             /** Workspace Root */
             workspace_root: string;
+        };
+        /**
+         * DocumentSource
+         * @description What of one attached file was looked up for a question.
+         */
+        DocumentSource: {
+            /** File */
+            file: string;
+            /**
+             * Unit
+             * @enum {string}
+             */
+            unit: "page" | "section" | "lines";
+            /**
+             * How
+             * @enum {string}
+             */
+            how: "found" | "spread" | "beginning";
+            /** Passages */
+            passages: components["schemas"]["Passage"][];
         };
         /**
          * Download
@@ -2291,6 +2349,49 @@ export interface components {
              * @default false
              */
             outside: boolean;
+        };
+        /**
+         * FileFacts
+         * @description What the app knows about a file before it is sent.
+         */
+        FileFacts: {
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /**
+             * Kind
+             * @default
+             * @enum {string}
+             */
+            kind: "" | "document" | "text";
+            /**
+             * Pages
+             * @default 0
+             */
+            pages: number;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Use
+             * @default
+             * @enum {string}
+             */
+            use: "" | "whole" | "parts";
+            /**
+             * Fits Whole
+             * @default true
+             */
+            fits_whole: boolean;
+            /**
+             * Why Not
+             * @default
+             */
+            why_not: string;
         };
         /**
          * FileResponseModel
@@ -3204,6 +3305,16 @@ export interface components {
              * @default false
              */
             update: boolean;
+        };
+        /**
+         * Passage
+         * @description A passage of a file that was given to the model with a question.
+         */
+        Passage: {
+            /** Place */
+            place: string;
+            /** Text */
+            text: string;
         };
         /**
          * PasteRequest
@@ -5454,10 +5565,43 @@ export interface operations {
             };
         };
     };
+    inspect_file_documents_inspect_post: {
+        parameters: {
+            query: {
+                name: string;
+                context?: number | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FileFacts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_attachment_sessions__session_id__attachments_post: {
         parameters: {
             query: {
                 name: string;
+                use?: "" | "whole" | "parts";
             };
             header?: never;
             path: {

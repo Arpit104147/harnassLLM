@@ -142,10 +142,10 @@ async def test_a_file_that_takes_too_long_is_given_up(tmp_path: Path, monkeypatc
 def test_long_files_are_cut_into_passages_that_know_their_place() -> None:
     body = "\n".join(f"Line {i}: the pump was checked and works well." for i in range(1, 201))
     found = doc_text.passages({"unit": "lines", "blocks": [["", body]]})
-    assert len(found) > 5 and all(doc_text.rough_tokens(text) <= 260 for _, text in found)
+    assert len(found) > 5 and all(doc_text.rough_tokens(text) <= 320 for _, text in found)
     assert found[0][0].startswith("1–") and found[-1][0].endswith("–200")
     hindi = doc_text.passages({"unit": "page", "blocks": [["3", "सदस्यता शुल्क पचास रुपये है। " * 200]]})
-    assert len(hindi) > 3 and all(place == "3" and doc_text.rough_tokens(text) <= 260 for place, text in hindi)
+    assert len(hindi) > 3 and all(place == "3" and doc_text.rough_tokens(text) <= 320 for place, text in hindi)
 
 
 async def _ask(app: _App, text: str, attachments: list[str] | None = None, context: int = 4096) -> str:

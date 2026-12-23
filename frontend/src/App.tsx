@@ -90,6 +90,12 @@ export function App() {
   const [wanted, setWanted] = useState<string | null>(null);
   // The model whose window to load it is open over the chat
   const [toLoad, setToLoad] = useState<string | null>(null);
+  const contextLength = h.model?.context_length ?? undefined;
+  // What fits whole into a message depends on the model
+  const inspectFile = useMemo(() => {
+    const api = h.client;
+    return api ? (file: File) => api.inspectFile(file, contextLength) : undefined;
+  }, [h.client, contextLength]);
 
   const { mode, live, activeSession, timeline } = h;
   const editor = useEditor(h.client, h.project, inEditor);
@@ -515,6 +521,7 @@ export function App() {
               webEnabled={h.web}
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
+              onInspectFile={inspectFile}
               jobProblem={
                 jobIsOpen ? "The job of this session is not done. Finish it, or remove its list under Tasks." : null
               }

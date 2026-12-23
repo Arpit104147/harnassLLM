@@ -4,6 +4,8 @@ export type Schema = components["schemas"];
 export type SessionInfo = Schema["SessionInfo"];
 export type AnswerTiming = Schema["AnswerTiming"];
 export type Attachment = Schema["Attachment"];
+export type DocumentSource = Schema["DocumentSource"];
+export type FileFacts = Schema["FileFacts"];
 export type ChatSearchHit = Schema["ChatSearchHit"];
 export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type PreflightReport = Schema["PreflightReport"];
@@ -205,6 +207,7 @@ export type SseEvent =
   | { type: "thinking_delta"; data: { delta: string } }
   | { type: "content_delta"; data: { delta: string } }
   | { type: "content_recalled"; data: { text: string } }
+  | { type: "files"; data: { attachments: Attachment[]; sources: DocumentSource[] } }
   | { type: "tool_call"; data: ToolCallEventData }
   | { type: "tool_result"; data: ToolResultEventData }
   | { type: "permission_request"; data: PermissionPrompt }
@@ -345,9 +348,19 @@ export class HarnassClient {
   }
 
   /** Store a file for the next message of a chat. */
-  async addAttachment(sessionId: string, file: File): Promise<Attachment> {
-    const query = new URLSearchParams({ name: file.name });
+  async addAttachment(sessionId: string, file: File, use = ""): Promise<Attachment> {
+    const query = new URLSearchParams({ name: file.name, ...(use && { use }) });
     return this.req<Attachment>(`/sessions/${sessionId}/attachments?${query}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: file,
+    });
+  }
+
+  /** How large a file is and whether a model with this context can take it whole. Nothing is kept. */
+  async inspectFile(file: File, context?: number): Promise<FileFacts> {
+    const query = new URLSearchParams({ name: file.name, ...(context && { context: String(context) }) });
+    return this.req<FileFacts>(`/documents/inspect?${query}`, {
       method: "POST",
       headers: { "Content-Type": "application/octet-stream" },
       body: file,
