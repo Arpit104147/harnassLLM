@@ -7,7 +7,7 @@ import json
 import re
 from typing import Any
 
-from harnass.engine.tool_schemas import TEXT_ARGUMENTS
+from harnass.engine.tool_schemas import PARAMETERS, TEXT_ARGUMENTS, tool_name
 from harnass.models import ModelDialect, ParsedModelOutput, ToolCall
 
 
@@ -54,6 +54,7 @@ _IFM_TOOL_RE = re.compile(
     r"<ifm\|tool_calls>\s*(.*?)\s*</ifm\|tool_calls>",
     re.DOTALL,
 )
+_CODE_BLOCK_RE = re.compile(r"^[ \t]*```[\w-]*[ \t]*\n(.*?)^[ \t]*```[ \t]*$", re.DOTALL | re.MULTILINE)
 _THINK_STRIP_RE = re.compile(
     r"<\|channel>thought\n?.*?<channel\|>|<ifm\|think>.*?</ifm\|think>|<think>.*?</think>",
     re.DOTALL,
@@ -455,6 +456,46 @@ def _normalize_tool_dict(
     )
 
 
+def _call_from_code(line: ast.stmt) -> ToolCall | None:
+    """Read `edit("cart.py", "old text", "new text")`, if it is nothing but the call of a tool."""
+    call = line.value if isinstance(line, ast.Expr) else None
+    if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+        return None
+    name = tool_name(call.func.id)
+    order = PARAMETERS.get(name, ())
+    if name == "edit" and len(call.args) + len(call.keywords) == 2:
+        order = ("path", "new")
+    given = [*zip(order, call.args), *((kw.arg, kw.value) for kw in call.keywords)]
+    if not given or len(call.args) > len(order) or any(key not in PARAMETERS[name] for key, _ in given):
+        return None
+    try:
+        arguments = {str(key): ast.literal_eval(value) for key, value in given}
+    except ValueError:  # a variable, so it belongs to a program
+        return None
+    return ToolCall(id="", name=name, arguments=arguments, repaired=True, repair_reason="call_written_as_code")
+
+
+def take_written_calls(answer: str) -> tuple[list[ToolCall], str]:
+    """Find tool calls that a model wrote as code in place of calling, and return the text without them.
+
+    Small models do that and think that something has happened. Only a block that holds nothing
+    else counts, so that an example for the user is never run.
+    """
+    calls: list[ToolCall] = []
+
+    def _take(block: re.Match[str]) -> str:
+        try:
+            found = [_call_from_code(line) for line in ast.parse(block[1]).body]
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
+            return block[0]
+        if not found or None in found:
+            return block[0]
+        calls.extend(tc for tc in found if tc)
+        return ""
+
+    return calls, _CODE_BLOCK_RE.sub(_take, answer)
+
+
 def merge_tool_call_deltas(deltas: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Assemble streamed OpenAI/Anthropic `tool_calls` delta fragments by index."""
     by_idx: dict[int, dict[str, Any]] = {}
@@ -502,8 +543,12 @@ def parse_model_output(
     api_thinking: str = "",
     api_tool_call_deltas: list[dict[str, Any]] | None = None,
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI,
+    calls_as_code: bool = False,
 ) -> ParsedModelOutput:
-    """Normalize thinking, visible content, tool calls, and intent across all 5 dialects."""
+    """Normalize thinking, visible content, tool calls, and intent across all 5 dialects.
+
+    With `calls_as_code`, code blocks that only call tools count as tool calls too.
+    """
     segmenter = StreamSegmenter(dialect=dialect)
     vis, tag_think = segmenter.feed(raw_content)
     rem_vis, rem_think = segmenter.flush()
@@ -614,6 +659,9 @@ def parse_model_output(
     cleaned_visible = _XML_TOOL_RE.sub("", cleaned_visible)
     cleaned_visible = _IFM_TOOL_RE.sub("", cleaned_visible)
     cleaned_visible = _THINK_STRIP_RE.sub("", cleaned_visible).strip()
+    if calls_as_code and not tool_calls:
+        tool_calls, cleaned_visible = take_written_calls(cleaned_visible)
+        cleaned_visible = cleaned_visible.strip()
     intent, diagnosis = extract_intent_and_diagnosis(cleaned_visible)
 
     return ParsedModelOutput(

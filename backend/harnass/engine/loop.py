@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import time
@@ -23,7 +24,7 @@ from harnass.engine.archive import (
 )
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.extra_tools import EXTRA_TOOLS
-from harnass.engine.parser import StreamSegmenter, parse_model_output
+from harnass.engine.parser import StreamSegmenter, parse_model_output, take_written_calls
 from harnass.engine.progress import TurnProgress, call_signature, changed_a_file
 from harnass.engine.prompt import (
     AssembledPrompt,
@@ -789,6 +790,10 @@ class AgentLoop:
                 },
             )
 
+            # In a plan and in Chat mode, a call in a code block is only an example
+            calls_as_code = not session.chat_only and not plan_mode
+            shown = ""
+
             engine_stream = self.adapter.stream_chat(request, cancel_event)
             try:
                 async with aclosing(until_cancelled(engine_stream, cancel_event)) as chunks:
@@ -839,6 +844,7 @@ class AgentLoop:
                             approx_out_chars += len(chunk.content_delta)
                             vis_delta, tag_think = segmenter.feed(chunk.content_delta)
                             if recalled := segmenter.take_recalled():
+                                shown = ""
                                 yield StreamEvent(
                                     type="content_recalled", data={"text": recalled}
                                 )
@@ -847,9 +853,18 @@ class AgentLoop:
                                     type="thinking_delta", data={"delta": tag_think}
                                 )
                             if vis_delta:
+                                shown += vis_delta
                                 yield StreamEvent(
                                     type="content_delta", data={"delta": vis_delta}
                                 )
+                            if calls_as_code and "`" in vis_delta and not tool_deltas:
+                                called, rest = take_written_calls(shown)
+                                if called:  # what comes now would be guesses about the result
+                                    yield StreamEvent(
+                                        type="content_recalled",
+                                        data={"text": shown.removeprefix(os.path.commonprefix([shown, rest]))},
+                                    )
+                                    break
             except ProviderError as exc:
                 partial_parsed = parse_model_output(
                     raw_content="".join(raw_content_parts),
@@ -933,6 +948,7 @@ class AgentLoop:
                 api_thinking="".join(api_thinking_parts),
                 api_tool_call_deltas=tool_deltas,
                 dialect=dialect,
+                calls_as_code=calls_as_code,
             )
             cut_off = finish_reason in ("length", "max_tokens")
             if (

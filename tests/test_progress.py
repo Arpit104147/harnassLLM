@@ -9,6 +9,7 @@ import pytest
 from harnass.config import HarnessConfig
 from harnass.engine.progress import TurnProgress
 from harnass.models import StreamEvent, ToolCall, ToolExecutionResult
+from harnass.providers.base import ProviderStreamChunk
 from harnass.server import create_app
 from test_stopping_turns import _Engine, _tool_call
 from tests.fakes.project import Project
@@ -168,6 +169,28 @@ async def test_the_limit_can_be_set(project: Project) -> None:
 async def test_an_error_that_keeps_coming_back_is_saved_as_the_reason(project: Project) -> None:
     _, events = await _say(project, *[("read", {"path": "missing.txt"})] * 5)
     assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 3)
+
+
+WRITTEN = ["I will fix it.\n\n", "```python\n", 'edit("f0.txt", "text 0", "text 1")\n', "``", "`\n", "Done!", *["And so on."] * 50]
+
+
+@pytest.mark.parametrize("plan", [False, True])
+async def test_a_call_written_as_code_is_made_and_ends_the_answer(project: Project, plan: bool) -> None:
+    """Without this, a small model describes its edit for minutes and nothing has changed."""
+    engine = _Engine([ProviderStreamChunk(content_delta=part) for part in WRITTEN])
+    project.loop.adapter = engine
+    events = [e async for e in project.loop.run_turn(session=project.session, user_text="go", plan_mode=plan)]
+    shown = "".join(e.data["delta"] for e in events if e.type == "content_delta")
+    taken_back = [e.data["text"] for e in events if e.type == "content_recalled"]
+    if plan:  # there it is only an example
+        assert (project.root / "f0.txt").read_text() == "text 0\n"
+        assert shown == "".join(WRITTEN) and not taken_back
+        return
+    assert (project.root / "f0.txt").read_text() == "text 1\n"
+    assert shown == "".join(WRITTEN[:5]) + "ok" and taken_back == ["".join(WRITTEN[1:5])]
+    said, result = engine.requests[1].messages[-2:]  # from now on, the model sees how it is done
+    assert (said["content"], said["tool_calls"][0]["function"]["name"]) == ("I will fix it.", "edit")
+    assert (result["role"], result["content"]) == ("tool", "Edited `f0.txt` (+1 -1, snapshot=step_1).")
 
 
 CHECK = ("run", {"command": "grep -q 'text 3' f0.txt"})  # stands for a test that fails until the third edit

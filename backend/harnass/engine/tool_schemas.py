@@ -60,6 +60,13 @@ TEXT_ARGUMENTS = frozenset(
 ) | {"content", "old_string", "new_string"}
 
 
+#: The parameters of each tool in the order in which they are described
+PARAMETERS = {
+    tool["function"]["name"]: tuple(tool["function"]["parameters"]["properties"])
+    for tool in (*_CODE_TOOLS, _MAP_TOOL, _WEB_TOOL)
+}
+
+
 def tool_name(name: str) -> str:
     """Return today's name of a tool."""
     return _EARLIER_NAMES.get(name, name)

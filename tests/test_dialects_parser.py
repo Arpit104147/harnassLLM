@@ -408,3 +408,47 @@ def test_text_in_xml_calls_arrives_exactly_as_written() -> None:
     )
     [call] = parse_model_output(raw).tool_calls
     assert call.arguments == {"path": "a.json", "old": '    "port": 1,', "new": '{\n  "a": 1\n}', "all": True}
+
+
+_FIX = 'edit("cart.py", "total = price", "total += price")'
+
+
+@pytest.mark.parametrize(
+    ("block", "calls"),
+    [
+        (_FIX, [("edit", {"path": "cart.py", "old": "total = price", "new": "total += price"})]),
+        ("# Create it\nedit('a.py', 'x = 1\\n')", [("edit", {"path": "a.py", "new": "x = 1\n"})]),
+        ('edit(path="a.py", new="")', [("edit", {"path": "a.py", "new": ""})]),
+        ("read('a.py', 1, 20)\nrun('ls')", [("read", {"path": "a.py", "start": 1, "end": 20}), ("run", {"command": "ls"})]),
+        ("fs_read('a.py')", [("read", {"path": "a.py"})]),
+    ],
+)
+def test_calls_written_as_code_are_read(block: str, calls: list[tuple[str, dict]]) -> None:
+    """Small models write the call into their answer and believe that it was made."""
+    answer = f"I will fix it.\n\n```python\n{block}\n```\n\nDone."
+    parsed = parse_model_output(answer, calls_as_code=True)
+    assert [(tc.name, tc.arguments) for tc in parsed.tool_calls] == calls
+    assert parsed.content == "I will fix it.\n\n\n\nDone."
+    assert parse_model_output(answer).tool_calls == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        f"```python\nname = 'a'\n{_FIX}\n```",  # a program
+        "```python\nsearch(query)\n```",
+        "```python\nopen('a.py')\n```",
+        "```python\nshop.edit('a', 'b', 'c')\n```",
+        "```python\nread()\n```",
+        "```python\nread('a.py', depth=3)\n```",
+        "```python\nread('a.py', 1, 2, 3)\n```",
+        "```python\nedit('a.py', 'half of it\n```",
+        f"```python\n{_FIX}",  # not finished yet
+        f"Use {_FIX} for that.",
+        "```\n```",
+    ],
+)
+def test_everything_else_in_an_answer_stays_text(answer: str) -> None:
+    parsed = parse_model_output(answer, calls_as_code=True)
+    assert parsed.tool_calls == []
+    assert parsed.content == answer.strip()
