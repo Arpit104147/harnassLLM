@@ -1,5 +1,6 @@
+import { useEffect, useState } from "react";
 import { CircleStop } from "lucide-react";
-import type { EngineOverview } from "../../api/client";
+import type { EngineOverview, ProviderType } from "../../api/client";
 import type { Harness } from "../../state/useHarness";
 import { modelName } from "../../utils/describe";
 import { formatContext } from "../../utils/models";
@@ -77,6 +78,26 @@ function external(h: Harness, onSetUp: () => void): CardState {
   };
 }
 
+const OTHER_PROGRAMS: ProviderType[] = ["lmstudio", "unsloth"];
+
+/** Whether LM Studio or Unsloth does not answer while the app's own engine could step in. */
+function useCanStepIn(h: Harness): boolean {
+  const down = Boolean(h.modelsError) && OTHER_PROGRAMS.includes(h.provider);
+  const [installed, setInstalled] = useState(false);
+  useEffect(() => {
+    if (!down) return;
+    let gone = false;
+    void h.client?.listEngines().then(
+      (found) => !gone && setInstalled(found.engines.some((e) => !e.problem)),
+      () => {}, // without an answer there is nothing to offer
+    );
+    return () => {
+      gone = true;
+    };
+  }, [down, h.client]);
+  return down && installed;
+}
+
 /** The model in use and how busy the computer is, at the bottom of the sidebar. */
 export function EngineCard({
   h,
@@ -96,6 +117,7 @@ export function EngineCard({
     void work?.catch((err) => h.setBanner(String(err?.message ?? err))).finally(onEngineChanged);
   const card =
     overview && (showBuiltIn || h.provider === "llamacpp") ? builtIn(h, overview, run) : external(h, onSetUp);
+  const canStepIn = useCanStepIn(h) && !showBuiltIn;
   const system = overview?.system;
   return (
     <>
@@ -123,6 +145,14 @@ export function EngineCard({
               {card.action.label}
             </button>
           ))}
+        {canStepIn && (
+          <div className="engine-offer">
+            <button type="button" className="btn small" onClick={() => run(h.useOwnEngine())}>
+              Use the app's own engine
+            </button>
+            <span className="muted">For this chat and new ones. Settings can change it back.</span>
+          </div>
+        )}
       </div>
       {system && system.memory_total > 0 && (
         <div className="system-use" title="Memory and processor of the whole computer">

@@ -796,6 +796,12 @@ export function useHarness() {
     [changeProvider, refreshModels],
   );
 
+  /** Run this chat and new ones on the app's own engine instead of another program. */
+  const useOwnEngine = useCallback(async () => {
+    if (now.current.settings?.default_provider === "llamacpp") await changeProvider("llamacpp");
+    else await saveSettings({ default_provider: "llamacpp" });
+  }, [changeProvider, saveSettings]);
+
   const savePrompts = useCallback(async (patch: { project_rules: string; project_brief: string }) => {
     const { client: api, project: path } = now.current;
     if (!api) return;
@@ -946,7 +952,7 @@ export function useHarness() {
     changeMode, newConversation, openSession, deleteSession, openProject, deleteProject,
     send, stop, resend, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
-    useBuiltIn,
+    useBuiltIn, useOwnEngine,
     refreshInspector, runInTerminal, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,
     searchChats, findFiles, loadAttachment,
   };
