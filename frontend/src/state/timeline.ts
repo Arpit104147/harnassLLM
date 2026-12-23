@@ -158,7 +158,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         messageId: row.id,
         text: msg.content ?? "",
         attachments: msg.attachments ?? [],
-        createdAt: row.created_at,
+        createdAt: msg.created_at,
         archived: row.is_archived,
       });
       continue;
@@ -196,7 +196,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         modelId: msg.model_id ?? undefined,
         parts: [],
         notices: [],
-        createdAt: row.created_at,
+        createdAt: msg.created_at,
         archived: row.is_archived,
       };
       entries.push(answer);
