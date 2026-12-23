@@ -4,6 +4,8 @@ import json
 
 import pytest
 
+from harnass.config import TerminalMode
+from harnass.permissions.broker import PermissionDecision, PermissionPromptRequest
 from tests.fakes.project import Project
 
 
@@ -179,6 +181,28 @@ async def test_errors_in_a_broken_file_can_be_fixed_one_by_one(shop: Project) ->
     second = await shop.call("edit", path="broken.py", old="def f(:", new="def f():")
     assert second.ok and "error" not in second.output
     compile(path.read_text(), "broken.py", "exec")
+
+
+async def test_what_the_user_changed_while_the_question_was_open_is_kept(shop: Project) -> None:
+    """The user may type in their own editor for minutes before they press Allow."""
+    path = shop.write("cart.py", "TAX = 1\nLIMIT = 5\n")
+
+    async def _slow_yes(_request: PermissionPromptRequest) -> PermissionDecision:
+        path.write_text("TAX = 1\nLIMIT = 99\n")
+        return PermissionDecision(allowed=True, reason="Allowed by user.")
+
+    await shop.store.update_session_settings(shop.session.id, terminal_mode=TerminalMode.ADVANCED)
+    shop.bundle.permissions.approval_callback = _slow_yes
+    res = await shop.call("edit", path="cart.py", old="TAX = 1", new="TAX = 2")
+    assert not res.ok and "changed" in (res.error or "")
+    assert path.read_text() == "TAX = 1\nLIMIT = 99\n"
+
+    async def _yes(_request: PermissionPromptRequest) -> PermissionDecision:
+        return PermissionDecision(allowed=True, reason="Allowed by user.")
+
+    shop.bundle.permissions.approval_callback = _yes
+    assert (await shop.call("edit", path="cart.py", old="TAX = 1", new="TAX = 2")).ok
+    assert path.read_text() == "TAX = 2\nLIMIT = 99\n"
 
 
 async def test_a_protected_file_is_never_quoted_before_the_user_agrees(shop: Project) -> None:

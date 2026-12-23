@@ -649,6 +649,7 @@ class FileSystemTools:
         content = tc.argument("new", "content", "new_string", "new_str")
         old = tc.argument("old", "old_string", "old_str")
         exists = abs_path.exists()
+        raw_bytes = b""
         old_text = ""
         encoding = "utf-8"
         if old is not None and (old != "" or (exists and abs_path.stat().st_size > 0)):
@@ -742,6 +743,10 @@ class FileSystemTools:
         if not perm.allowed:
             note = f" (User note: {perm.user_note})" if perm.user_note else ""
             return _failure(tc, f"{perm.reason}{note}", is_mutating=True)
+        # The user may have typed in this file while the question was open
+        if abs_path.exists() != exists or (exists and abs_path.read_bytes() != raw_bytes):
+            error = f"`{shown_path}` was changed by somebody else in the meantime. Read it again, then edit."
+            return _failure(tc, error, is_mutating=True)
 
         snap_step = step_id
         if snap_step is None:
