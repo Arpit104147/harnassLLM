@@ -3581,7 +3581,7 @@ i can start a training as an electrician or go to university. help me think abou
 
 [write-for-me]
 words: write an email, write a letter, write a message, write an application, email to, letter to
-words: message to, reply to, cover letter, write a post, invitation, birthday message, apology
+words: message to, reply to, cover letter, invitation, birthday message, apology
 words: draft an email
 i need a mail to my professor because i am sick
 write a message to cancel the appointment
@@ -3593,44 +3593,26 @@ letter to end my gym contract
 a nice text for a wedding card
 invite my friends to a barbecue
 apply for an internship at a bank
-write a speech for my sisters birthday
 write an email to my teacher
 write a letter
-write a poem for my girlfriend
 write a birthday message
 write a cover letter
 draft a reply to this mail
-write a short story about a dragon
-write a linkedin post
 write an excuse for being late
-write a product description
-write an essay about climate change
 write a complaint
 write a resignation letter
 write an invitation
-a caption for my instagram photo
-write a speech
 write a message to my neighbour about the noise
-write a review for this restaurant
 write a text for my friend who is sad
 i need a message for my landlord
 write an apology to my colleague
-make a poem about the sea
-write a toast for the wedding
-write a bio for my profile
 an email to ask for a refund
-write a job advert
 help me write a letter to the school
-write a story for my daughter
 a funny message for the group chat
 write a thank you mail after the interview
-write a slogan for my cafe
-write the introduction of my thesis
-a post about our new product
 my neighbour is always loud at night. write a short friendly note that i can put on his door
 i need a text for the invitation to my mother's 60th birthday, a bit funny please
 please write a mail to my professor, i need two more weeks for my paper because i was ill
-write a short text about our bakery for the website, we exist since 1954
 
 [solve-steps]
 words: calculate, solve, equation, how many, how much is, what percent, percentage of, probability
@@ -3933,3 +3915,26 @@ I wrote this all night, I need sleep now.
 How do async functions work in rust, compared to javascript?
 Nice, that was quicker than I thought.
 What do you call it when a function calls itself?
+write a speech for my sisters birthday
+write three sentences about my town
+write a paragraph about autumn
+write something nice about the sea
+write a few lines about friendship
+write a text about dogs with 100 words
+write a poem for my girlfriend
+write a short story about a dragon
+write a linkedin post
+write a product description
+write an essay about climate change
+a caption for my instagram photo
+write a speech
+write a review for this restaurant
+make a poem about the sea
+write a toast for the wedding
+write a bio for my profile
+write a job advert
+write a story for my daughter
+write a slogan for my cafe
+write the introduction of my thesis
+a post about our new product
+write a short text about our bakery for the website, we exist since 1954

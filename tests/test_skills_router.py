@@ -622,3 +622,22 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
 def test_only_a_plain_request_is_an_order_to_change_files(text: str, wanted: bool) -> None:
     """The app reminds a model that only describes a change, so it must be sure that one was wanted."""
     assert asks_for_change(text, choose_skill(text, builtin_skills(), Situation())) is wanted
+
+
+@pytest.mark.parametrize(
+    ("text", "skill"),
+    [
+        ("write a mail to my boss that I am sick", "write-for-me"),
+        ("reply to this email politely", "write-for-me"),
+        ("write a birthday wish for my mom", "write-for-me"),
+        ("Write two sentences about the sea.", ""),
+        ("write a poem about rain", ""),
+        ("write an essay about climate change", ""),
+        ("write a speech for my sisters birthday", ""),
+        ("write a tweet about my new app", ""),
+    ],
+)
+def test_the_rules_for_letters_are_only_for_letters(text: str, skill: str) -> None:
+    """A small model follows every word, so a poem got "[brackets]" and a friendly end."""
+    chosen = choose_skill(text, builtin_skills(), Situation(chat_only=True))
+    assert (chosen.skill.name if chosen else "") == skill

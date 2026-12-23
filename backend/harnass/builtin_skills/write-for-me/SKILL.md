@@ -7,4 +7,4 @@ metadata:
   mode: chat
 ---
 
-Match the tone to the person. Keep it short: the reason first, then what is needed, then a friendly end. Put [brackets] where facts are missing. Invent nothing.
+Write only the text, ready to send, in a tone that fits the person. Keep it short: the reason first, then what is needed. Where a name or a date is missing, leave a blank such as [name]. Invent nothing.

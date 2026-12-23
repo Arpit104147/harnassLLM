@@ -114,6 +114,13 @@ _ACTIONS = frozenset(
 )
 # Those that say something should happen, but not that files should change
 _NOT_IN_FILES = frozenset("check commit deploy draft get give let release review run show start test use".split())
+# "Write" is in many messages, but the steps of this skill only fit a text that goes to somebody
+_TO_SOMEBODY_RE = re.compile(
+    r"\b(?:e-?mails?|mails?|letters?|messages?|msgs?|sms|whatsapp|text (?:to|for)|(?:post)?cards?|invit\w*|apolog\w*"
+    r"|excuses?|applications?|appl(?:y|ying)|resign\w*|cancel\w*|complain\w*|reply|replies|respond|response"
+    r"|congratulat\w*|condolences?|wish(?:es)?|thank(?:s| you)|recommendations?|landlord|boss|teacher|professor"
+    r"|customers?|clients?|colleagues?|neighbou?rs?)\b"
+)
 _PART_RE = re.compile(r"[.!?;,:]+\s+|\s+(?:and|then|so)\s+")
 _SMALL_TALK_RE = re.compile(
     r"^(?:(?:ok|okay|yes|yep|yeah|no|sure|cool|great|nice|perfect|good|thanks|thank you|thx|ty|hi|hello|hey|"
@@ -379,6 +386,7 @@ def examples() -> _Examples:
 class _Message:
     # As typed, with typos put right
     words: list[str]
+    plain: str  # all of it in small letters, without accents
     clauses: list[list[str]]
     failed: bool
     setup_failed: bool
@@ -437,6 +445,7 @@ def _read(text: str, own: Sequence[str]) -> _Message:
     failed, setup_failed = bool(_ERROR_RE.search(text)), bool(_SETUP_ERROR_RE.search(text))
     return _Message(
         words=words,
+        plain=plain,
         clauses=clauses,
         failed=failed,
         setup_failed=setup_failed,
@@ -551,6 +560,7 @@ def rank_skills(
             and skill.mode in ("any", "chat" if now.chat_only else "code")
             and (skill.name != "web-research" or now.web_enabled)
             and (skill.name != "chat-recall" or now.has_archives)
+            and (skill.name != "write-for-me" or skill.source != "builtin" or _TO_SOMEBODY_RE.search(message.plain))
         )
         match = _match_own_words(skill, stems) if usable and skill.source != "builtin" else Match(skill, 0.0)
         if not match.score:
