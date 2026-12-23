@@ -57,11 +57,11 @@ def _choice(kind: type[_E], raw: str) -> _E | None:
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="harnassllm",
-        description="harnassLLM: Local 26B-36B MoE LLM Harness CLI",
+        description="harnassLLM: chat and code with language models that run on your own computer",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_models = sub.add_parser("models", help="List loaded/available models")
+    p_models = sub.add_parser("models", help="List your models")
     p_models.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
@@ -74,23 +74,23 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=[p.value for p in ProviderType],
         help="Where the model runs. Default: your choice in Settings",
     )
-    p_pre.add_argument("--model", required=True, help="Model ID to check")
+    p_pre.add_argument("--model", required=True, help="Name of the model")
 
-    p_chat = sub.add_parser("chat", help="Interactive or single-shot streaming chat")
+    p_chat = sub.add_parser("chat", help="Chat in the terminal")
     p_chat.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
         help="Where the model runs. Default: your choice in Settings",
     )
-    p_chat.add_argument("--model", default="", help="Model ID (auto-picks loaded if empty)")
-    p_chat.add_argument("--workspace", default=".", help="Workspace path")
-    p_chat.add_argument("--web", action="store_true", help="Enable Web Search tool")
+    p_chat.add_argument("--model", default="", help="Name of the model. Default: the one that is loaded")
+    p_chat.add_argument("--workspace", default=".", help="Project folder. Default: this folder")
+    p_chat.add_argument("--web", action="store_true", help="Let the model search the web")
     p_chat.add_argument(
         "--chat-only",
         action="store_true",
-        help="Start in lean Chat-only mode (minimal system prompt, workspace/terminal tools disabled)",
+        help="Only chat, without a project, files or commands",
     )
-    p_chat.add_argument("--think", action="store_true", help="Use Think reasoning mode")
+    p_chat.add_argument("--think", action="store_true", help="Let the model think before it answers")
     p_chat.add_argument(
         "--terminal-mode",
         choices=[m.value for m in TerminalMode],
@@ -102,12 +102,12 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="Change files in the project without asking, like --terminal-mode accept_edits",
     )
-    p_chat.add_argument("-m", "--message", default="", help="Run one prompt and exit")
+    p_chat.add_argument("-m", "--message", default="", help="Send this one message, print the answer and stop")
 
-    p_serve = sub.add_parser("serve", help="Run FastAPI daemon")
-    p_serve.add_argument("--host", default="127.0.0.1")
-    p_serve.add_argument("--port", type=int, default=8765)
-    p_serve.add_argument("--workspace", default=".")
+    p_serve = sub.add_parser("serve", help="Start the server that the app window talks to")
+    p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on. Default: this computer only")
+    p_serve.add_argument("--port", type=int, default=8765, help="Default: 8765")
+    p_serve.add_argument("--workspace", default=".", help="Project folder for Code mode. Default: this folder")
     p_serve.add_argument(
         "--auth-token",
         default="",
@@ -124,7 +124,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument(
         "--print-ready-json",
         action="store_true",
-        help="Print single JSON readiness handshake with actual bound port to stdout",
+        help="Print one line of JSON with the port as soon as the server is ready",
     )
     p_serve.add_argument(
         "--stop-with-app",
@@ -132,14 +132,12 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Stop as soon as the input closes, which happens when the app that started it is gone",
     )
 
-    p_eval = sub.add_parser(
-        "eval", help="Run Phase 6 21-task eval suite, dialect compare, and iGPU threshold tuner"
-    )
+    p_eval = sub.add_parser("eval", help="Measure how well a model solves 21 small tasks")
     p_eval.add_argument(
         "--mode",
         choices=["deterministic", "live"],
         default="deterministic",
-        help="Run offline deterministic CI suite or live local model benchmark",
+        help="deterministic: a scripted stand-in, without a model. live: your own model",
     )
     p_eval.add_argument(
         "--provider",
@@ -151,20 +149,20 @@ def _build_parser() -> argparse.ArgumentParser:
         "--category",
         action="append",
         default=[],
-        help="Optional category filter (can be specified multiple times)",
+        help="Only tasks of this kind. Can be given several times",
     )
     p_eval.add_argument(
         "--dialect-compare",
         action="store_true",
-        help="Include OpenAI vs Anthropic dialect comparison across all 5 MoE models",
+        help="Also compare two ways of describing the tools to a model",
     )
     p_eval.add_argument(
         "--tune",
         action="store_true",
-        help="Include skill router precision and iGPU rollover/scratch threshold sweep",
+        help="Also check how skills are chosen, and when old messages are put away",
     )
-    p_eval.add_argument("--out-json", default="", help="Optional path to save JSON report")
-    p_eval.add_argument("--out-md", default="", help="Optional path to save Markdown report")
+    p_eval.add_argument("--out-json", default="", help="Save the results as JSON in this file")
+    p_eval.add_argument("--out-md", default="", help="Save the results as Markdown in this file")
 
     return parser
 

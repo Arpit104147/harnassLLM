@@ -876,8 +876,8 @@ class AgentLoop:
                 provider_label = {
                     ProviderType.LM_STUDIO: "LM Studio",
                     ProviderType.UNSLOTH_STUDIO: "Unsloth Studio",
-                    ProviderType.OPENAI_COMPAT: "server",
-                    ProviderType.LLAMA_CPP: "built-in engine",
+                    ProviderType.OPENAI_COMPAT: "The server",
+                    ProviderType.LLAMA_CPP: "The built-in engine",
                 }.get(session.provider, str(session.provider))
                 yield await self._record_stream_error(
                     session=session,
@@ -886,8 +886,8 @@ class AgentLoop:
                     ws_layout=ws_layout,
                     recent_steps=recent_steps,
                     message=(
-                        f"Engine closed the stream with an empty response "
-                        f"(check {provider_label} logs — Vulkan/iGPU backend may have crashed or restarted)."
+                        f"The model gave an empty answer. {provider_label} may have crashed or "
+                        "restarted. Its log can say more."
                     ),
                     turn_index=turn_idx,
                 )

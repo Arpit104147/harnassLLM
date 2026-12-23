@@ -482,7 +482,7 @@ async def test_stream_raises_on_midstream_sse_error_and_empty_stream(tmp_path: P
         ]
         err_evs = [ev for ev in events if ev.type == "error"]
         assert len(err_evs) == 1
-        assert "empty response" in err_evs[0].data["message"].lower()
+        assert "empty answer" in err_evs[0].data["message"].lower()
         assert not any(ev.type == "done" for ev in events)
     finally:
         await store.close()
