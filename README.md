@@ -158,6 +158,7 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - With App Engram, new code was written about 1.4 times as fast, text the model had written before 2 to 3 times as fast, and new stories not faster.
 - Loading the model took 4 to 12 seconds.
 - Of 20 small coding tasks, each run once, it solved 14. The version before solved 16, and an older one with longer tool descriptions 10. With one run each, a difference of one or two can be chance.
+- It answered 10 of 10 questions about messages that the app had put away, five in each mode.
 - Before your first message, Code mode makes the model read 546 tokens with a Qwen model and 287 with Gemma 4 26B.
 - The app chose the right skill for 29 of 42 long messages it had never seen, so about two of three.
 
