@@ -37,13 +37,13 @@ def diagnose_provider_error(raw_msg: str) -> str:
         )
     ):
         return (
-            f"{msg} — Inference engine crashed or ran out of unified iGPU/VRAM memory. "
-            "Lower context_length to 16k–24k, set parallel slots to 1, reduce GPU offload layers or Effort (off/low), and reload the model in Unsloth Studio / LM Studio."
+            f"{msg} — The model program stopped, maybe because the memory ran out. Load the model again with a "
+            "shorter context length, one answer at a time, fewer GPU layers or less thinking."
         )
     if any(k in low for k in ("errordevicelost", "waitforfences", "vk::", "queue::submit")):
         return (
-            f"{msg} — GPU/Vulkan reset inside local inference server (ErrorDeviceLost). "
-            "Lower context_length to 16k–24k, lower Effort (off/low/medium), or switch GPU offload settings and reload the model."
+            f"{msg} — The graphics chip stopped working (ErrorDeviceLost). Load the model again with a shorter "
+            "context length, fewer GPU layers or less thinking."
         )
     if "not authenticated" in low or "http 401" in low or "http 403" in low or "unauthorized" in low:
         return (

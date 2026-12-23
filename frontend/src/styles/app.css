@@ -481,7 +481,7 @@ textarea.input-line {
   color: var(--text-muted);
 }
 .search-box:focus-within {
-  border-color: var(--border-strong);
+  border-color: var(--accent);
 }
 .search-box input {
   flex: 1;
@@ -2098,13 +2098,15 @@ pre.text-box {
   width: 100px;
   text-align: right;
 }
-.settings-columns {
+.settings-scroll {
   flex: 1;
   min-height: 0;
   padding: 16px 20px;
+  overflow-y: auto;
+}
+.settings-columns {
   columns: 3 300px;
   column-gap: 14px;
-  overflow-y: auto;
 }
 .setting-group {
   display: flex;

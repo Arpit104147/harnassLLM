@@ -69,54 +69,57 @@ export function LoadSettingsPage({
           <span>{plan.problem || draft.memoryError}</span>
         </div>
       )}
-      <div className="settings-columns">
-        {groupsFor(model).map((group) => (
-          <section key={group.title} className="setting-group" aria-label={group.title}>
-            <h3>{group.title}</h3>
-            {group.settings.map((setting) => (
-              <SettingControl
-                key={setting.key}
-                setting={setting}
-                model={model}
-                settings={load}
-                standard={plan.standard.load}
-                engines={engines}
-                onChange={change}
-              />
-            ))}
-            {group.title === "Speed" && NEEDS_HELPER.has(load.speculation) && (
-              <SettingRow label="Helper model" hint="Must fit the main model and be much smaller.">
-                <select
-                  className="input-line"
-                  value={load.draft_model}
-                  onChange={(e) => change({ draft_model: e.target.value })}
-                >
-                  <option value="">Choose one</option>
-                  {helpers.map(([id, name]) => (
-                    <option key={id} value={id}>
-                      {name}
-                    </option>
-                  ))}
-                </select>
-              </SettingRow>
-            )}
-            {group.title === "Thinking and more" && (
-              <SettingRow label="Chat template" changed={Boolean(load.chat_template)} button>
-                <button
-                  type="button"
-                  className="btn small"
-                  onClick={() => {
-                    if (load.chat_template) setTemplate(load.chat_template);
-                    else void onReadTemplate().then(setTemplate);
-                  }}
-                >
-                  View or change
-                </button>
-              </SettingRow>
-            )}
-          </section>
-        ))}
-        <ArgumentList draft={draft} onRead={onReadArguments} />
+      {/* The columns sit inside what scrolls: with a height of their own they would spill to the side */}
+      <div className="settings-scroll">
+        <div className="settings-columns">
+          {groupsFor(model).map((group) => (
+            <section key={group.title} className="setting-group" aria-label={group.title}>
+              <h3>{group.title}</h3>
+              {group.settings.map((setting) => (
+                <SettingControl
+                  key={setting.key}
+                  setting={setting}
+                  model={model}
+                  settings={load}
+                  standard={plan.standard.load}
+                  engines={engines}
+                  onChange={change}
+                />
+              ))}
+              {group.title === "Speed" && NEEDS_HELPER.has(load.speculation) && (
+                <SettingRow label="Helper model" hint="Must fit the main model and be much smaller.">
+                  <select
+                    className="input-line"
+                    value={load.draft_model}
+                    onChange={(e) => change({ draft_model: e.target.value })}
+                  >
+                    <option value="">Choose one</option>
+                    {helpers.map(([id, name]) => (
+                      <option key={id} value={id}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </SettingRow>
+              )}
+              {group.title === "Thinking and more" && (
+                <SettingRow label="Chat template" changed={Boolean(load.chat_template)} button>
+                  <button
+                    type="button"
+                    className="btn small"
+                    onClick={() => {
+                      if (load.chat_template) setTemplate(load.chat_template);
+                      else void onReadTemplate().then(setTemplate);
+                    }}
+                  >
+                    View or change
+                  </button>
+                </SettingRow>
+              )}
+            </section>
+          ))}
+          <ArgumentList draft={draft} onRead={onReadArguments} />
+        </div>
       </div>
       {template !== null && (
         <Dialog title="Chat template" size="large" onClose={() => setTemplate(null)}>

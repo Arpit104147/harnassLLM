@@ -269,7 +269,7 @@ async def test_unsloth_loaded_flags_alias_ctx_enrichment_and_oom_diagnosis(tmp_p
     assert by_id["unsloth/Qwen4-35B-A3B-GGUF"].is_loaded is False
 
     oom_diag = diagnose_provider_error("vk::Device::allocateMemory: ErrorOutOfDeviceMemory")
-    assert "iGPU/VRAM" in oom_diag and "16k–24k" in oom_diag
+    assert "memory ran out" in oom_diag and "context length" in oom_diag
     crash_diag = diagnose_provider_error(
         "Lost connection to the model server. It may have crashed -- try reloading the model."
     )
@@ -443,7 +443,7 @@ async def test_stream_raises_on_midstream_sse_error_and_empty_stream(tmp_path: P
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(err_handler)) as client:
         lms = LMStudioAdapter(cfg, client=client)
-        with pytest.raises(ProviderError, match="GPU/Vulkan reset inside local inference server.*ErrorDeviceLost"):
+        with pytest.raises(ProviderError, match="graphics chip stopped working.*ErrorDeviceLost"):
             async for _ in lms.stream_chat(
                 ProviderRequest(
                     model_id="unsloth/inkling-2-mini",
@@ -601,7 +601,7 @@ async def test_lmstudio_enrichment_v1_fallback_context_and_load_diagnosis(tmp_pa
         assert models[0].reasoning_ui_mode == "slider"
         assert "max" in models[0].reasoning_levels
 
-        with pytest.raises(ProviderError, match="iGPU/VRAM memory"):
+        with pytest.raises(ProviderError, match="memory ran out"):
             await lms.load_model("unsloth/inkling-2-mini", 65536)
 
 

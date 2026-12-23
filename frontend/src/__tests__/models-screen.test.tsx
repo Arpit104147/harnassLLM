@@ -73,7 +73,7 @@ const idle: EngineOverview = {
   tuning: { running: false, model_id: "", current: 0, trials: [], best: null, error: "" },
 };
 
-function setup(page: ModelsPage = "all", overview: EngineOverview = idle) {
+function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty = false) {
   const client = {
     library: vi.fn(async () => ({ folders: ["/m"], download_folder: "/own", models: MODELS })),
     listEngines: vi.fn(async () => ({
@@ -105,6 +105,10 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle) {
     refreshModels: vi.fn(async () => {}),
     saveSettings: vi.fn(async () => {}),
   };
+  if (empty) {
+    client.library.mockResolvedValue({ folders: [], download_folder: "/own", models: [] });
+    client.listEngines.mockResolvedValue({ active: "", engines: [] });
+  }
   const onUse = vi.fn();
   render(
     <ModelsScreen
@@ -135,6 +139,11 @@ describe("library", () => {
     expect(within(mixed).getByRole("img", { name: "Understands pictures" })).toBeInTheDocument();
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "tin" } });
     expect(names()).toEqual(["Tiny"]);
+  });
+
+  it("says on an empty computer that the engine is missing too", async () => {
+    setup("all", idle, true);
+    expect(await screen.findByText(/no models yet.*also no engine yet/i)).toBeTruthy();
   });
 
   it("shows one kind of model per page", async () => {

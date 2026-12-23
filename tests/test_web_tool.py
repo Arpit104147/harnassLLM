@@ -97,7 +97,9 @@ async def test_web_search_ddgs_formatting_and_secret_scrub(tmp_path: Path) -> No
                 "title": "Trafilatura Docs",
                 "href": "https://trafilatura.readthedocs.io/en/latest/",
                 "body": "Extract clean markdown; avoid hardcoding sk-proj-supersecret123456.",
-            }
+            },
+            # A link of the search engine's own page, which nobody can open
+            {"title": "Dead end", "href": "/go/v1/aHR0cHM6Ly9leGFtcGxl", "body": "Nowhere to go."},
         ]
 
     web = WebTools(config=cfg, layout=layout, permissions=perms, search_fn=fake_search)
@@ -118,6 +120,7 @@ async def test_web_search_ddgs_formatting_and_secret_scrub(tmp_path: Path) -> No
         assert res.ok is True
         assert seen_queries == ["asyncio: TaskGroup docs"]
         assert "https://trafilatura.readthedocs.io/en/latest/" in res.output
+        assert "Dead end" not in res.output and "/go/v1/" not in res.output
         assert "sk-proj-supersecret123456" not in res.output
         assert "[REDACTED_API_KEY]" in res.output
     finally:

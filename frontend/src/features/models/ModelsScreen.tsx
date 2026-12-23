@@ -192,7 +192,11 @@ export function ModelsScreen({
         {library && shown.length === 0 ? (
           <p className="models-empty">
             {models.length === 0
-              ? "No models yet. Download one under Find models, or add a folder with GGUF files under Model folders."
+              ? `No models yet. Download one under Find models, or add a folder with GGUF files under Model folders.${
+                  engines && engineChoices.length === 0
+                    ? " There is also no engine yet, the program that runs models: get one under Engine."
+                    : ""
+                }`
               : filter
                 ? "No model matches."
                 : "You have no models of this kind."}

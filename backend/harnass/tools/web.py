@@ -154,6 +154,10 @@ def extract_clean_markdown(raw_body: str, content_type: str, url: str) -> str:
     return SecretScrubber.scrub(collapsed)
 
 
+def _address(result: dict[str, Any]) -> str:
+    return str(result.get("href") or result.get("url") or "").strip()
+
+
 def _sync_ddgs_search(query: str, max_results: int = 6) -> list[dict[str, Any]]:
     """Run keyless multi-engine search via `ddgs` with clean backend fallback."""
     from ddgs import DDGS
@@ -390,6 +394,8 @@ class WebTools:
                 error=f"Web search failed: {exc}",
             )
 
+        # Some engines now and then give a link of their own page, such as `/go/v1/…`
+        results = [r for r in results if _address(r).startswith(("http://", "https://"))]
         if not results:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
@@ -401,7 +407,7 @@ class WebTools:
         formatted: list[str] = [f"# Web Search: `{target}`"]
         for idx, item in enumerate(results[:6], start=1):
             title = SecretScrubber.scrub(str(item.get("title") or "Untitled")).strip()
-            url = str(item.get("href") or item.get("url") or "").strip()
+            url = _address(item)
             snippet = SecretScrubber.scrub(str(item.get("body") or "")).replace("\n", " ").strip()
             formatted.append(f"{idx}. [{title}]({url})")
             if snippet:
