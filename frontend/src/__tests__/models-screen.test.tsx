@@ -367,6 +367,17 @@ describe("load settings", () => {
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
   });
 
+  it("moves the context slider by 1,024 with each arrow key", async () => {
+    const { dialog } = await open("Tiny", false);
+    const slider = dialog.getByRole("slider", { name: "Context Length slider" });
+    const press = (key: string) => {
+      fireEvent.keyDown(slider, { key });
+      fireEvent.keyUp(slider, { key });
+      return (field("Context Length", dialog) as HTMLInputElement).value;
+    };
+    expect([press("ArrowLeft"), press("ArrowLeft"), press("ArrowRight")]).toEqual(["15360", "14336", "15360"]);
+  });
+
   it("starts with what the model runs with, and then does not remember by itself", async () => {
     const made = setup();
     made.client.modelSettings.mockResolvedValue({

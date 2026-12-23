@@ -223,6 +223,8 @@ export interface Scale {
   steps: number;
   toStep: (value: number) => number;
   toValue: (step: number) => number;
+  /** Where an arrow key goes, if one step of the slider is too fine to change the value */
+  nudge?: (value: number, by: 1 | -1) => number;
 }
 
 export const even = (min: number, max: number): Scale => ({
@@ -240,6 +242,10 @@ export function doubling(min: number, max: number, unit: number): Scale {
     toStep: (value) => Math.round((Math.log(Math.max(min, value) / min) / span) * steps),
     toValue: (step) =>
       step >= steps ? max : Math.min(max, Math.max(min, Math.round((min * Math.exp((step / steps) * span)) / unit) * unit)),
+    nudge: (value, by) => {
+      const next = (by > 0 ? Math.floor(value / unit) + 1 : Math.ceil(value / unit) - 1) * unit;
+      return Math.min(max, Math.max(Math.min(min, value), next));
+    },
   };
 }
 
@@ -309,6 +315,13 @@ export function SliderSetting({
           value={step}
           onChange={(e) => {
             moving.current = scale.toValue(Number(e.target.value));
+            setDragged(moving.current);
+          }}
+          onKeyDown={(e) => {
+            const by = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as const)[e.key as "ArrowUp"];
+            if (!by || !scale.nudge) return;
+            e.preventDefault();
+            moving.current = scale.nudge(moving.current ?? value ?? knob, by);
             setDragged(moving.current);
           }}
           onPointerUp={done}
