@@ -33,6 +33,7 @@ describe("model menu", () => {
       onSelectEffort: vi.fn(),
       onToggleKeepThinking: vi.fn(),
       onManageModels: vi.fn(),
+      onLoadSettings: vi.fn(),
       ...over,
     };
     render(<ModelMenu {...props} />);
@@ -61,6 +62,30 @@ describe("model menu", () => {
     fireEvent.keyDown(document.activeElement!, { key: "2" });
     expect(props.onSelectModel).toHaveBeenCalledWith("a/one");
     expect(screen.queryByRole("menu")).toBeNull();
+  });
+
+  it("opens the load settings from the gear, or for every choice if wanted", () => {
+    window.localStorage.clear();
+    const own = ["a/one", "a/two"].map((id) => ({ ...model(id), provider: "llamacpp" }) as LoadedModelInfo);
+    const loaded = { ...model("a/ready", true), provider: "llamacpp" } as LoadedModelInfo;
+    const props = setup({ models: [...own, loaded], activeId: "a/one", effort: null });
+    open();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowRight" });
+    expect(screen.getByRole("menuitem", { name: "Load settings of One" })).toHaveFocus();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(screen.getByRole("menuitemradio", { name: /Two/ })).toHaveFocus();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Load settings of Two" }));
+    expect(props.onLoadSettings).toHaveBeenCalledWith("a/two");
+    expect(props.onSelectModel).not.toHaveBeenCalled();
+
+    open();
+    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: "Choose load settings by hand" }));
+    fireEvent.keyDown(screen.getByRole("menuitemradio", { name: /Two/ }), { key: "3" });
+    expect(props.onLoadSettings).toHaveBeenLastCalledWith("a/two");
+    open(); // a loaded model is simply chosen
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /Ready/ }));
+    expect(props.onSelectModel).toHaveBeenCalledWith("a/ready");
+    window.localStorage.clear();
   });
 
   it("offers only what the model can do", () => {

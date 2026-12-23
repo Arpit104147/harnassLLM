@@ -64,8 +64,11 @@ export function useMenu() {
   const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
     if (!open) return;
     const menu = (e.target as HTMLElement).closest('[role="menu"]');
-    const items = [...(menu?.querySelectorAll<HTMLElement>(":scope > button") ?? [])];
-    const at = items.indexOf(e.target as HTMLElement);
+    // Buttons beside an item, such as its gear, are reached with the arrow to the right
+    const items = [...(menu?.querySelectorAll<HTMLElement>(":scope > button, :scope > .menu-pair > :first-child") ?? [])];
+    const target = e.target as HTMLElement;
+    const pair = target.parentElement?.classList.contains("menu-pair");
+    const at = items.indexOf(pair ? (target.parentElement!.firstElementChild as HTMLElement) : target);
     if (e.key === "Escape") close();
     else if (e.key === "ArrowDown") items[(at + 1) % items.length]?.focus();
     else if (e.key === "ArrowUp") items[(at - 1 + items.length) % items.length]?.focus();

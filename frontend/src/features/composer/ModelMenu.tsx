@@ -1,7 +1,8 @@
-import { type KeyboardEvent, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight } from "lucide-react";
+import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight, Settings } from "lucide-react";
 import type { LoadedModelInfo } from "../../api/client";
 import { Choice, focusCurrent, useMenu } from "../../components/Menu";
+import { useStored } from "../models/load/useStored";
 import { effortName, modelName } from "../../utils/describe";
 
 const SHORTLIST = 4;
@@ -32,6 +33,7 @@ export function ModelMenu({
   onSelectEffort,
   onToggleKeepThinking,
   onManageModels,
+  onLoadSettings,
 }: {
   models: LoadedModelInfo[];
   activeId: string;
@@ -43,9 +45,14 @@ export function ModelMenu({
   onSelectEffort: (level: string) => void;
   onToggleKeepThinking: () => void;
   onManageModels: () => void;
+  /** Opens the window to load a model of the app's own engine */
+  onLoadSettings: (id: string) => void;
 }) {
   const { open, setOpen, close, rootRef, buttonRef, onKeyDown: moveInMenu } = useMenu();
   const [submenu, setSubmenu] = useState<"effort" | "models" | null>(null);
+
+  const [byHand, setByHand] = useStored("load_by_hand");
+  const own = models.some((m) => m.provider === "llamacpp");
 
   const top = shortlist(models, activeId);
   const others = models.filter((m) => !top.includes(m));
@@ -62,16 +69,58 @@ export function ModelMenu({
     else if (open) focusCurrent(rootRef.current?.querySelector('[role="menu"]'));
   }, [submenu]);
 
+  const openSettings = (id: string) => {
+    close();
+    onLoadSettings(id);
+  };
+  const choose = (id: string) => {
+    const model = models.find((m) => m.model_id === id);
+    if (byHand && model?.provider === "llamacpp" && !model.is_loaded) return openSettings(id);
+    onSelectModel(id);
+    close();
+  };
+  /** A model in the list, with the gear for its load settings beside it */
+  const entry = (m: LoadedModelInfo, hint?: ReactNode) => {
+    const name = m.display_name ?? modelName(m.model_id);
+    const choice = (
+      <Choice key={m.model_id} checked={m.model_id === activeId} hint={hint} onChoose={() => choose(m.model_id)}>
+        {name}
+        {m.is_loaded && <span className="live-dot" role="img" aria-label="Loaded" title="Loaded" />}
+      </Choice>
+    );
+    if (m.provider !== "llamacpp") return choice;
+    return (
+      <div key={m.model_id} className="menu-pair" role="none">
+        {choice}
+        <button
+          type="button"
+          role="menuitem"
+          tabIndex={-1}
+          className="menu-gear"
+          aria-label={`Load settings of ${name}`}
+          title="Load settings"
+          onClick={() => openSettings(m.model_id)}
+        >
+          <Settings size={14} />
+        </button>
+      </div>
+    );
+  };
+
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     const digit = Number(e.key);
     const item = (e.target as HTMLElement).closest("button");
-    if (submenu && (e.key === "Escape" || e.key === "ArrowLeft")) {
+    const gear = item?.parentElement?.classList.contains("menu-pair") ? item.parentElement.lastElementChild : null;
+    if (e.key === "ArrowRight" && gear && item !== gear) {
+      (gear as HTMLElement).focus();
+    } else if (e.key === "ArrowLeft" && gear && item === gear) {
+      (gear.previousElementSibling as HTMLElement).focus();
+    } else if (submenu && (e.key === "Escape" || e.key === "ArrowLeft")) {
       setSubmenu(null);
     } else if (open && e.key === "ArrowRight" && item?.getAttribute("aria-haspopup")) {
       item.click();
     } else if (open && !submenu && digit >= 1 && digit <= top.length) {
-      onSelectModel(top[digit - 1].model_id);
-      close();
+      choose(top[digit - 1].model_id);
     } else {
       return moveInMenu(e);
     }
@@ -79,10 +128,6 @@ export function ModelMenu({
     e.stopPropagation();
   };
 
-  const choose = (id: string) => {
-    onSelectModel(id);
-    close();
-  };
   const active = models.find((m) => m.model_id === activeId);
   const label = activeId
     ? (active?.display_name ?? modelName(activeId))
@@ -108,17 +153,7 @@ export function ModelMenu({
 
       {open && (
         <div className="menu" role="menu" aria-label="Model">
-          {top.map((m, idx) => (
-            <Choice
-              key={m.model_id}
-              checked={m.model_id === activeId}
-              hint={<span className="menu-hint">{idx + 1}</span>}
-              onChoose={() => choose(m.model_id)}
-            >
-              {m.display_name ?? modelName(m.model_id)}
-              {m.is_loaded && <span className="live-dot" role="img" aria-label="Loaded" title="Loaded" />}
-            </Choice>
-          ))}
+          {top.map((m, idx) => entry(m, <span className="menu-hint">{idx + 1}</span>))}
           {top.length === 0 && (
             <p className="menu-text">
               {offline
@@ -165,6 +200,18 @@ export function ModelMenu({
           >
             <span className="menu-label">Model settings</span>
           </button>
+          {own && (
+            <button
+              type="button"
+              role="menuitemcheckbox"
+              aria-checked={byHand}
+              className="menu-item"
+              onClick={() => setByHand(!byHand)}
+            >
+              <span className="menu-label">Choose load settings by hand</span>
+              <span className={`switch ${byHand ? "on" : ""}`} aria-hidden="true" />
+            </button>
+          )}
 
           {submenu === "effort" && effort && (
             <div className="menu submenu" role="menu" aria-label={effortTitle}>
@@ -208,15 +255,7 @@ export function ModelMenu({
           )}
           {submenu === "models" && (
             <div className="menu submenu scroll" role="menu" aria-label="More models">
-              {others.map((m) => (
-                <Choice
-                  key={m.model_id}
-                  checked={m.model_id === activeId}
-                  onChoose={() => choose(m.model_id)}
-                >
-                  {m.display_name ?? modelName(m.model_id)}
-                </Choice>
-              ))}
+              {others.map((m) => entry(m))}
             </div>
           )}
         </div>

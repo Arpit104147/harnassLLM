@@ -10,6 +10,7 @@ import { Welcome } from "./features/conversation/Welcome";
 import { DetailsPanel } from "./features/details/DetailsPanel";
 import { DownloadsButton } from "./features/models/DownloadsButton";
 import { ModelsNav } from "./features/models/ModelsNav";
+import { LoadWindow } from "./features/models/load/LoadWindow";
 import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview, useOfficialEngines } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
@@ -72,6 +73,8 @@ export function App() {
   const search = useModelSearch(h.client, page === "search");
   const downloads = useDownloads(h.client);
   const [wanted, setWanted] = useState<string | null>(null);
+  // The model whose window to load it is open over the chat
+  const [toLoad, setToLoad] = useState<string | null>(null);
 
   const { mode, live, activeSession, timeline } = h;
   const closeDialog = useCallback(() => setDialog(null), []);
@@ -429,6 +432,7 @@ export function App() {
                   onSelectEffort={(level) => void h.setEffort(level)}
                   onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
                   onManageModels={() => setPage("all")}
+                  onLoadSettings={setToLoad}
                 />
               }
               webEnabled={h.web}
@@ -453,6 +457,22 @@ export function App() {
 
       {panel && !page && (
         <DetailsPanel h={h} tab={panel} onSelectTab={setPanel} onClose={() => setPanel(null)} />
+      )}
+
+      {toLoad && h.client && (
+        <LoadWindow
+          client={h.client}
+          modelId={toLoad}
+          name={h.models.find((m) => m.model_id === toLoad)?.display_name ?? modelName(toLoad)}
+          tuning={overview?.tuning.running}
+          onClose={() => setToLoad(null)}
+          onLoaded={() => {
+            h.selectModel(toLoad);
+            setToLoad(null);
+            askEngine();
+            void h.refreshModels();
+          }}
+        />
       )}
 
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
