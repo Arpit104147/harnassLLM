@@ -205,3 +205,18 @@ def test_notices_when_earlier_thinking_can_be_kept() -> None:
 def test_a_template_cannot_reach_the_computer() -> None:
     attack = "{{ ''.__class__.__mro__[1].__subclasses__() }}" + _SWITCH
     assert read_thinking_control(attack).levels == {}
+
+
+def test_a_file_that_only_guesses_ahead_is_a_helper(tmp_path: Path) -> None:
+    folder = tmp_path / "models" / "maker" / "Big-35B-A3B-GGUF"
+    write_model(folder / "Big-35B-A3B-UD-Q4_K_XL.gguf", chat_model(**{"llama.nextn_predict_layers": 1}))
+    write_model(folder / "Big-35B-A3B-MTP-Q8_0.gguf", chat_model())  # a whole model with these layers built in
+    write_model(folder / "mtp-Big-35B-A3B-Q4_0.gguf", chat_model())
+    write_model(folder / "dflash-Big-35B-A3B-NVFP4.gguf", {"general.architecture": "dflash"})
+    found = [(m.name, m.quantization, m.kind) for m in _library(tmp_path / "models", tmp_path).scan()]
+    assert sorted(found) == [
+        ("Big 35B", "Q8_0", ModelKind.CHAT),
+        ("Big 35B", "UD-Q4_K_XL", ModelKind.CHAT),
+        ("DFlash Big 35B", "NVFP4", ModelKind.DRAFTER),
+        ("MTP Big 35B", "Q4_0", ModelKind.DRAFTER),
+    ]

@@ -832,6 +832,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/hub/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search
+         * @description Look for GGUF models. Without words, the ones that are popular at the moment.
+         */
+        get: operations["search_hub_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hub/model": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Details
+         * @description Return one model with the versions it can be downloaded in.
+         */
+        get: operations["details_hub_model_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hub/card": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Card
+         * @description Return the description its maker wrote, as plain Markdown.
+         */
+        get: operations["card_hub_card_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/hub/open": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Page
+         * @description Open the page of a model in the user's browser. The desktop window cannot do that itself.
+         */
+        post: operations["open_page_hub_open_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/downloads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Downloads
+         * @description List running, paused and finished downloads. Asks nobody on the internet.
+         */
+        get: operations["list_downloads_downloads_get"];
+        put?: never;
+        /**
+         * Start
+         * @description Start a download in the background.
+         */
+        post: operations["start_downloads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/downloads/{download_id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause
+         * @description Stop a download for now and keep what is there.
+         */
+        post: operations["pause_downloads__download_id__pause_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/downloads/{download_id}/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go On
+         * @description Go on with a paused download, or try a failed one again.
+         */
+        post: operations["go_on_downloads__download_id__continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/downloads/{download_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove
+         * @description Take a download off the list. An unfinished one is cancelled and its files are deleted.
+         */
+        delete: operations["remove_downloads__download_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills": {
         parameters: {
             query?: never;
@@ -1262,6 +1426,167 @@ export interface components {
             workspace_root: string;
         };
         /**
+         * Download
+         * @description One model that is being downloaded, or was.
+         */
+        Download: {
+            /** Id */
+            id: string;
+            /** Repo */
+            repo: string;
+            /** Revision */
+            revision: string;
+            /** Option */
+            option: string;
+            /** Name */
+            name: string;
+            /** Label */
+            label: string;
+            /** Folder */
+            folder: string;
+            /** Files */
+            files: components["schemas"]["DownloadFile"][];
+            /**
+             * State
+             * @default paused
+             * @enum {string}
+             */
+            state: "running" | "paused" | "failed" | "done";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Speed
+             * @default 0
+             */
+            speed: number;
+            /** Seconds Left */
+            seconds_left?: number | null;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /**
+             * Outdated
+             * @default false
+             */
+            outdated: boolean;
+        };
+        /**
+         * DownloadFile
+         * @description One of the files a model consists of.
+         */
+        DownloadFile: {
+            /** Path */
+            path: string;
+            /** Name */
+            name: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
+            /**
+             * Done
+             * @default false
+             */
+            done: boolean;
+            /**
+             * Ours
+             * @default false
+             */
+            ours: boolean;
+        };
+        /**
+         * DownloadOption
+         * @description Files that belong together: one version of a model, or a helper.
+         */
+        DownloadOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /**
+             * Kind
+             * @default model
+             * @enum {string}
+             */
+            kind: "model" | "helper";
+            /** Files */
+            files: components["schemas"]["HubFile"][];
+            vision?: components["schemas"]["HubFile"] | null;
+            /**
+             * Size Bytes
+             * @default 0
+             */
+            size_bytes: number;
+            /**
+             * Fits
+             * @default
+             * @enum {string}
+             */
+            fits: "now" | "alone" | "no" | "";
+            /**
+             * On Gpu
+             * @default false
+             */
+            on_gpu: boolean;
+            /**
+             * Recommended
+             * @default false
+             */
+            recommended: boolean;
+            /**
+             * Here
+             * @default false
+             */
+            here: boolean;
+        };
+        /**
+         * DownloadRequest
+         * @description Which version of which model to download.
+         */
+        DownloadRequest: {
+            /** Repo */
+            repo: string;
+            /** Option */
+            option: string;
+        };
+        /**
+         * DownloadsResponse
+         * @description All downloads, and the disk they go to.
+         */
+        DownloadsResponse: {
+            /** Items */
+            items: components["schemas"]["Download"][];
+            /** Folder */
+            folder: string;
+            /** Free Bytes */
+            free_bytes: number;
+            /**
+             * Reserve Bytes
+             * @default 3000000000
+             */
+            reserve_bytes: number;
+        };
+        /**
          * EngineDownloadStatus
          * @description Progress of downloading an official engine.
          */
@@ -1372,6 +1697,59 @@ export interface components {
             active: string;
         };
         /**
+         * FoundModel
+         * @description One model on Hugging Face, as far as it is known without its files.
+         */
+        FoundModel: {
+            /** Repo */
+            repo: string;
+            /** Name */
+            name: string;
+            /** Publisher */
+            publisher: string;
+            /**
+             * Downloads
+             * @default 0
+             */
+            downloads: number;
+            /**
+             * Likes
+             * @default 0
+             */
+            likes: number;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+            /**
+             * Parameters
+             * @default
+             */
+            parameters: string;
+            /**
+             * Architecture
+             * @default
+             */
+            architecture: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+            /** Tools */
+            tools?: boolean | null;
+            /** Thinking */
+            thinking?: boolean | null;
+            /**
+             * Needs Account
+             * @default false
+             */
+            needs_account: boolean;
+            /** About Bytes */
+            about_bytes?: number | null;
+        };
+        /**
          * GraphBuildResult
          * @description Structured result from building or updating `graphify-out/graph.json`.
          */
@@ -1440,6 +1818,18 @@ export interface components {
              * @default false
              */
             auth_required: boolean;
+        };
+        /**
+         * HubFile
+         * @description A file that can be downloaded, and how to know that it arrived in one piece.
+         */
+        HubFile: {
+            /** Path */
+            path: string;
+            /** Size */
+            size: number;
+            /** Sha256 */
+            sha256: string;
         };
         /**
          * ImportSkillRequest
@@ -1536,6 +1926,8 @@ export interface components {
         LibraryResponse: {
             /** Folders */
             folders: string[];
+            /** Download Folder */
+            download_folder: string;
             /** Models */
             models: components["schemas"]["LibraryItem"][];
         };
@@ -1745,6 +2137,101 @@ export interface components {
             available: number;
             /** Fits */
             fits: boolean;
+        };
+        /**
+         * ModelCard
+         * @description The description of a model.
+         */
+        ModelCard: {
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * Had Pictures
+             * @default false
+             */
+            had_pictures: boolean;
+        };
+        /**
+         * ModelDetails
+         * @description Everything about one model, with the files it can be downloaded as.
+         */
+        ModelDetails: {
+            /** Repo */
+            repo: string;
+            /** Name */
+            name: string;
+            /** Publisher */
+            publisher: string;
+            /**
+             * Downloads
+             * @default 0
+             */
+            downloads: number;
+            /**
+             * Likes
+             * @default 0
+             */
+            likes: number;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+            /**
+             * Parameters
+             * @default
+             */
+            parameters: string;
+            /**
+             * Architecture
+             * @default
+             */
+            architecture: string;
+            /**
+             * Vision
+             * @default false
+             */
+            vision: boolean;
+            /** Tools */
+            tools?: boolean | null;
+            /** Thinking */
+            thinking?: boolean | null;
+            /**
+             * Needs Account
+             * @default false
+             */
+            needs_account: boolean;
+            /** About Bytes */
+            about_bytes?: number | null;
+            /** Revision */
+            revision: string;
+            /**
+             * License
+             * @default
+             */
+            license: string;
+            /**
+             * Made From
+             * @default
+             */
+            made_from: string;
+            /** Context Length */
+            context_length?: number | null;
+            /**
+             * Page
+             * @default
+             */
+            page: string;
+            /** Options */
+            options?: components["schemas"]["DownloadOption"][];
         };
         /**
          * ModelDialect
@@ -1980,6 +2467,8 @@ export interface components {
             custom_api_key_preview: string;
             /** Model Folders */
             model_folders: string[] | null;
+            /** Download Folder */
+            download_folder: string;
             /** Default Engine */
             default_engine: string;
             /** Custom Engines */
@@ -2071,6 +2560,40 @@ export interface components {
             /** Files */
             files: components["schemas"]["ScratchFileEntry"][];
         };
+        /**
+         * SearchResponse
+         * @description Found models, and what was left out on the way.
+         */
+        SearchResponse: {
+            /** Models */
+            models: components["schemas"]["FoundModel"][];
+            /**
+             * Next
+             * @default
+             */
+            next: string;
+            /**
+             * For Other Programs
+             * @default 0
+             */
+            for_other_programs: number;
+            /**
+             * Too Big
+             * @default 0
+             */
+            too_big: number;
+            /**
+             * Limit Bytes
+             * @default 0
+             */
+            limit_bytes: number;
+        };
+        /**
+         * SearchSort
+         * @description How found models are ordered.
+         * @enum {string}
+         */
+        SearchSort: "best" | "likes" | "downloads" | "updated";
         /**
          * SessionInfo
          * @description Persisted harness session metadata.
@@ -2593,6 +3116,8 @@ export interface components {
             custom_api_key?: string | null;
             /** Model Folders */
             model_folders?: string[] | null;
+            /** Download Folder */
+            download_folder?: string | null;
             /** Default Engine */
             default_engine?: string | null;
             /** Custom Engines */
@@ -4316,6 +4841,277 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArgumentOverride"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_hub_search_get: {
+        parameters: {
+            query?: {
+                words?: string;
+                sort?: components["schemas"]["SearchSort"];
+                fits?: boolean;
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SearchResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    details_hub_model_get: {
+        parameters: {
+            query: {
+                repo: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelDetails"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    card_hub_card_get: {
+        parameters: {
+            query: {
+                repo: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ModelCard"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_page_hub_open_post: {
+        parameters: {
+            query: {
+                repo: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_downloads_downloads_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadsResponse"];
+                };
+            };
+        };
+    };
+    start_downloads_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DownloadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    pause_downloads__download_id__pause_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    go_on_downloads__download_id__continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_downloads__download_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                download_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DownloadsResponse"];
                 };
             };
             /** @description Validation Error */

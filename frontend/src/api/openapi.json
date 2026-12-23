@@ -2206,6 +2206,367 @@
         }
       }
     },
+    "/hub/search": {
+      "get": {
+        "summary": "Search",
+        "description": "Look for GGUF models. Without words, the ones that are popular at the moment.",
+        "operationId": "search_hub_search_get",
+        "parameters": [
+          {
+            "name": "words",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 120,
+              "default": "",
+              "title": "Words"
+            }
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/SearchSort",
+              "default": "best"
+            }
+          },
+          {
+            "name": "fits",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": true,
+              "title": "Fits"
+            }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 4000,
+              "default": "",
+              "title": "Cursor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SearchResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hub/model": {
+      "get": {
+        "summary": "Details",
+        "description": "Return one model with the versions it can be downloaded in.",
+        "operationId": "details_hub_model_get",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Repo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelDetails"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hub/card": {
+      "get": {
+        "summary": "Card",
+        "description": "Return the description its maker wrote, as plain Markdown.",
+        "operationId": "card_hub_card_get",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Repo"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ModelCard"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/hub/open": {
+      "post": {
+        "summary": "Open Page",
+        "description": "Open the page of a model in the user's browser. The desktop window cannot do that itself.",
+        "operationId": "open_page_hub_open_post",
+        "parameters": [
+          {
+            "name": "repo",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Repo"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/downloads": {
+      "get": {
+        "summary": "List Downloads",
+        "description": "List running, paused and finished downloads. Asks nobody on the internet.",
+        "operationId": "list_downloads_downloads_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsResponse"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start",
+        "description": "Start a download in the background.",
+        "operationId": "start_downloads_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DownloadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/downloads/{download_id}/pause": {
+      "post": {
+        "summary": "Pause",
+        "description": "Stop a download for now and keep what is there.",
+        "operationId": "pause_downloads__download_id__pause_post",
+        "parameters": [
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/downloads/{download_id}/continue": {
+      "post": {
+        "summary": "Go On",
+        "description": "Go on with a paused download, or try a failed one again.",
+        "operationId": "go_on_downloads__download_id__continue_post",
+        "parameters": [
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/downloads/{download_id}": {
+      "delete": {
+        "summary": "Remove",
+        "description": "Take a download off the list. An unfinished one is cancelled and its files are deleted.",
+        "operationId": "remove_downloads__download_id__delete",
+        "parameters": [
+          {
+            "name": "download_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Download Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DownloadsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/skills": {
       "get": {
         "summary": "List Skills",
@@ -3238,6 +3599,282 @@
         "title": "DeleteSessionResponse",
         "description": "Confirmation payload after deleting a chat session."
       },
+      "Download": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "repo": {
+            "type": "string",
+            "title": "Repo"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "option": {
+            "type": "string",
+            "title": "Option"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/DownloadFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "paused",
+              "failed",
+              "done"
+            ],
+            "title": "State",
+            "default": "paused"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "speed": {
+            "type": "integer",
+            "title": "Speed",
+            "default": 0
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Left"
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          },
+          "outdated": {
+            "type": "boolean",
+            "title": "Outdated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "repo",
+          "revision",
+          "option",
+          "name",
+          "label",
+          "folder",
+          "files"
+        ],
+        "title": "Download",
+        "description": "One model that is being downloaded, or was."
+      },
+      "DownloadFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          },
+          "done": {
+            "type": "boolean",
+            "title": "Done",
+            "default": false
+          },
+          "ours": {
+            "type": "boolean",
+            "title": "Ours",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "size",
+          "sha256"
+        ],
+        "title": "DownloadFile",
+        "description": "One of the files a model consists of."
+      },
+      "DownloadOption": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "model",
+              "helper"
+            ],
+            "title": "Kind",
+            "default": "model"
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/HubFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "vision": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HubFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size_bytes": {
+            "type": "integer",
+            "title": "Size Bytes",
+            "default": 0
+          },
+          "fits": {
+            "type": "string",
+            "enum": [
+              "now",
+              "alone",
+              "no",
+              ""
+            ],
+            "title": "Fits",
+            "default": ""
+          },
+          "on_gpu": {
+            "type": "boolean",
+            "title": "On Gpu",
+            "default": false
+          },
+          "recommended": {
+            "type": "boolean",
+            "title": "Recommended",
+            "default": false
+          },
+          "here": {
+            "type": "boolean",
+            "title": "Here",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "label",
+          "files"
+        ],
+        "title": "DownloadOption",
+        "description": "Files that belong together: one version of a model, or a helper."
+      },
+      "DownloadRequest": {
+        "properties": {
+          "repo": {
+            "type": "string",
+            "title": "Repo"
+          },
+          "option": {
+            "type": "string",
+            "title": "Option"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo",
+          "option"
+        ],
+        "title": "DownloadRequest",
+        "description": "Which version of which model to download."
+      },
+      "DownloadsResponse": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Download"
+            },
+            "type": "array",
+            "title": "Items"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder"
+          },
+          "free_bytes": {
+            "type": "integer",
+            "title": "Free Bytes"
+          },
+          "reserve_bytes": {
+            "type": "integer",
+            "title": "Reserve Bytes",
+            "default": 3000000000
+          }
+        },
+        "type": "object",
+        "required": [
+          "items",
+          "folder",
+          "free_bytes"
+        ],
+        "title": "DownloadsResponse",
+        "description": "All downloads, and the disk they go to."
+      },
       "EngineDownloadStatus": {
         "properties": {
           "running": {
@@ -3425,6 +4062,98 @@
         "title": "EnginesResponse",
         "description": "All engines, and the one used unless a model has its own."
       },
+      "FoundModel": {
+        "properties": {
+          "repo": {
+            "type": "string",
+            "title": "Repo"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "downloads": {
+            "type": "integer",
+            "title": "Downloads",
+            "default": 0
+          },
+          "likes": {
+            "type": "integer",
+            "title": "Likes",
+            "default": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          },
+          "parameters": {
+            "type": "string",
+            "title": "Parameters",
+            "default": ""
+          },
+          "architecture": {
+            "type": "string",
+            "title": "Architecture",
+            "default": ""
+          },
+          "vision": {
+            "type": "boolean",
+            "title": "Vision",
+            "default": false
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          },
+          "needs_account": {
+            "type": "boolean",
+            "title": "Needs Account",
+            "default": false
+          },
+          "about_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About Bytes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo",
+          "name",
+          "publisher"
+        ],
+        "title": "FoundModel",
+        "description": "One model on Hugging Face, as far as it is known without its files."
+      },
       "GraphBuildResult": {
         "properties": {
           "ok": {
@@ -3551,6 +4280,30 @@
         ],
         "title": "HealthResponse",
         "description": "Daemon liveness and auth status."
+      },
+      "HubFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "sha256": {
+            "type": "string",
+            "title": "Sha256"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "size",
+          "sha256"
+        ],
+        "title": "HubFile",
+        "description": "A file that can be downloaded, and how to know that it arrived in one piece."
       },
       "ImportSkillRequest": {
         "properties": {
@@ -3708,6 +4461,10 @@
             "type": "array",
             "title": "Folders"
           },
+          "download_folder": {
+            "type": "string",
+            "title": "Download Folder"
+          },
           "models": {
             "items": {
               "$ref": "#/components/schemas/LibraryItem"
@@ -3719,6 +4476,7 @@
         "type": "object",
         "required": [
           "folders",
+          "download_folder",
           "models"
         ],
         "title": "LibraryResponse",
@@ -4291,6 +5049,158 @@
         "title": "MemoryEstimate",
         "description": "How much memory a model will need, in bytes, as worked out by the engine."
       },
+      "ModelCard": {
+        "properties": {
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          },
+          "had_pictures": {
+            "type": "boolean",
+            "title": "Had Pictures",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "ModelCard",
+        "description": "The description of a model."
+      },
+      "ModelDetails": {
+        "properties": {
+          "repo": {
+            "type": "string",
+            "title": "Repo"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "publisher": {
+            "type": "string",
+            "title": "Publisher"
+          },
+          "downloads": {
+            "type": "integer",
+            "title": "Downloads",
+            "default": 0
+          },
+          "likes": {
+            "type": "integer",
+            "title": "Likes",
+            "default": 0
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          },
+          "parameters": {
+            "type": "string",
+            "title": "Parameters",
+            "default": ""
+          },
+          "architecture": {
+            "type": "string",
+            "title": "Architecture",
+            "default": ""
+          },
+          "vision": {
+            "type": "boolean",
+            "title": "Vision",
+            "default": false
+          },
+          "tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tools"
+          },
+          "thinking": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Thinking"
+          },
+          "needs_account": {
+            "type": "boolean",
+            "title": "Needs Account",
+            "default": false
+          },
+          "about_bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "About Bytes"
+          },
+          "revision": {
+            "type": "string",
+            "title": "Revision"
+          },
+          "license": {
+            "type": "string",
+            "title": "License",
+            "default": ""
+          },
+          "made_from": {
+            "type": "string",
+            "title": "Made From",
+            "default": ""
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          },
+          "page": {
+            "type": "string",
+            "title": "Page",
+            "default": ""
+          },
+          "options": {
+            "items": {
+              "$ref": "#/components/schemas/DownloadOption"
+            },
+            "type": "array",
+            "title": "Options"
+          }
+        },
+        "type": "object",
+        "required": [
+          "repo",
+          "name",
+          "publisher",
+          "revision"
+        ],
+        "title": "ModelDetails",
+        "description": "Everything about one model, with the files it can be downloaded as."
+      },
       "ModelDialect": {
         "type": "string",
         "enum": [
@@ -4755,6 +5665,10 @@
             ],
             "title": "Model Folders"
           },
+          "download_folder": {
+            "type": "string",
+            "title": "Download Folder"
+          },
           "default_engine": {
             "type": "string",
             "title": "Default Engine"
@@ -4850,6 +5764,7 @@
           "custom_url",
           "custom_api_key_preview",
           "model_folders",
+          "download_folder",
           "default_engine",
           "custom_engines",
           "prefer_anthropic_endpoint",
@@ -4968,6 +5883,54 @@
         ],
         "title": "ScratchListResponse",
         "description": "List of `.harness/scratch/` logs and cached web pages."
+      },
+      "SearchResponse": {
+        "properties": {
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/FoundModel"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "next": {
+            "type": "string",
+            "title": "Next",
+            "default": ""
+          },
+          "for_other_programs": {
+            "type": "integer",
+            "title": "For Other Programs",
+            "default": 0
+          },
+          "too_big": {
+            "type": "integer",
+            "title": "Too Big",
+            "default": 0
+          },
+          "limit_bytes": {
+            "type": "integer",
+            "title": "Limit Bytes",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "models"
+        ],
+        "title": "SearchResponse",
+        "description": "Found models, and what was left out on the way."
+      },
+      "SearchSort": {
+        "type": "string",
+        "enum": [
+          "best",
+          "likes",
+          "downloads",
+          "updated"
+        ],
+        "title": "SearchSort",
+        "description": "How found models are ordered."
       },
       "SessionInfo": {
         "properties": {
@@ -6209,6 +7172,17 @@
               }
             ],
             "title": "Model Folders"
+          },
+          "download_folder": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Download Folder"
           },
           "default_engine": {
             "anyOf": [

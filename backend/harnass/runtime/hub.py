@@ -11,7 +11,7 @@ from typing import Any, Literal
 import httpx
 from pydantic import BaseModel, Field
 
-from harnass.runtime.library import PART_RE, friendly_name, split_name
+from harnass.runtime.library import PART_RE, friendly_name, helper_kind, split_name
 from harnass.runtime.model_card import ModelCard, read_card
 
 
@@ -29,10 +29,6 @@ _TASKS = frozenset({
     "text-ranking", "text-classification", "token-classification", "zero-shot-classification", "fill-mask",
 })
 _EMBEDDING_TASKS = ("feature-extraction", "sentence-similarity")
-_HELPER_NAMES = {"mtp": "MTP", "dflash": "DFlash", "dspark": "DSpark", "eagle": "Eagle", "draft": "Draft"}
-_HELPER_RE = re.compile(r"(?:^|[-_.])(dflash|dspark|eagle(?=-?[13])|draft)(?:er)?-?\d*(?=$|[-_.])", re.IGNORECASE)
-# Only at the start of a name: elsewhere it says that the model has these layers built in
-_MTP_FILE_RE = re.compile(r"^mtp(?=[-_.])", re.IGNORECASE)
 # Pieces for other programs. None of them is a model on its own
 _ADD_ON_RE = re.compile(
     r"(?:^|[-_./])(?:lora|imatrix|ngram|engram|ple|adapter|control-?vector|refusal-direction)(?=$|[-_./])",
@@ -164,14 +160,8 @@ def safe_file_name(path: str) -> str | None:
 
 
 def _helper_kind(path: str) -> str:
-    """Return which way of guessing ahead a file is for, or an empty string."""
-    *folders, name = path.split("/")
-    for text in (name, *reversed(folders)):
-        if match := _HELPER_RE.search(text):
-            return _HELPER_NAMES[match[1].lower()]
-        if _MTP_FILE_RE.match(text) or (text != name and text.lower() == "mtp"):
-            return _HELPER_NAMES["mtp"]
-    return ""
+    """Return which way of guessing ahead a file is for. Its folder can say it too."""
+    return next((kind for part in reversed(path.split("/")) if (kind := helper_kind(part))), "")
 
 
 def _is_vision_file(path: str) -> bool:
@@ -224,6 +214,8 @@ def read_options(files: list[HubFile]) -> list[DownloadOption]:
 
     whole = {stem: parts for stem, parts in groups.items() if sorted(parts) == list(range(1, expected[stem] + 1))}
     models = [stem for stem in whole if not _helper_kind(stem)]
+    if not models:  # nothing to help, so "draft" is a part of the model's name
+        models = [stem for stem in whole if _helper_kind(stem) == "Draft"]
     names = [PurePosixPath(stem).name for stem in models]
     labels = dict(zip(models, _labels(names), strict=True)) if models else {}
     options = []

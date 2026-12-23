@@ -27,6 +27,12 @@ _GGUF_SUFFIX_RE = re.compile(r"[-_.]?gguf$", re.IGNORECASE)
 _NAME_NOISE_RE = re.compile(r"^(?:a\d+(?:\.\d+)?b|it|qat|instruct|\d+bit)$", re.IGNORECASE)
 _SIZE_WORD_RE = re.compile(r"^\d+(?:\.\d+)?[bm]$", re.IGNORECASE)
 
+# Ways of guessing ahead, as they are written in names of files
+_HELPER_NAMES = {"mtp": "MTP", "dflash": "DFlash", "dspark": "DSpark", "eagle": "Eagle", "draft": "Draft"}
+_HELPER_RE = re.compile(r"(?:^|[-_.])(dflash|dspark|eagle(?=-?[13])|draft)(?:er)?-?\d*(?=$|[-_.])", re.IGNORECASE)
+# Only at the start of a name: elsewhere it says that the model has these layers built in
+_MTP_FILE_RE = re.compile(r"^mtp(?=$|[-_.])", re.IGNORECASE)
+
 _EMBEDDING_FAMILIES = ("bert", "nomic-bert", "jina-bert", "gemma-embedding", "t5encoder")
 _DRAFTER_FAMILIES = ("dflash", "dspark", "eagle", "lilicorr")
 _MAX_DEPTH = 6
@@ -148,7 +154,8 @@ def friendly_name(raw: str) -> str:
     """Turn `Qwen-AgentWorld-35B-A3B` into `Qwen AgentWorld 35B`."""
     words = [w for w in re.split(r"[-_\s]+", raw) if w and not _NAME_NOISE_RE.match(w)]
     shown = [
-        w.upper() if _SIZE_WORD_RE.match(w) else w if re.search(r"[A-Z]|^v\d", w) else w.capitalize()
+        _HELPER_NAMES.get(w.lower())
+        or (w.upper() if _SIZE_WORD_RE.match(w) else w if re.search(r"[A-Z]|^v\d", w) else w.capitalize())
         for w in words
     ]
     return " ".join(shown) or raw
@@ -158,6 +165,13 @@ def split_name(stem: str) -> tuple[str, str]:
     """Return a file's model name and how it was compressed."""
     match = _QUANT_RE.search(stem)
     return (stem[: match.start()], match["quant"]) if match else (stem, "")
+
+
+def helper_kind(name: str) -> str:
+    """Return which way of guessing ahead a file is for, judged by its name. Empty for a whole model."""
+    if match := _HELPER_RE.search(name):
+        return _HELPER_NAMES[match[1].lower()]
+    return _HELPER_NAMES["mtp"] if _MTP_FILE_RE.match(name) else ""
 
 
 def _plain(name: str) -> str:
@@ -272,6 +286,8 @@ class ModelLibrary:
             if facts.architecture == "clip":  # a vision file with an unusual name
                 vision.append(first)
                 continue
+            if facts.kind is ModelKind.CHAT and helper_kind(stem) == "MTP":  # its header looks like the model's
+                facts = facts.model_copy(update={"kind": ModelKind.DRAFTER})
             missing = expected[stem] - len(parts)
             if missing:
                 facts = facts.model_copy(
