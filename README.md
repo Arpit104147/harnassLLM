@@ -178,10 +178,11 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - Loading the model took 4 to 12 seconds.
 - Of 20 small coding tasks, each run once, it solved 14. The version before solved 16, and an older one with longer tool descriptions 10. With one run each, a difference of one or two can be chance.
 - It answered 10 of 10 questions about messages that the app had put away, five in each mode.
-- Before your first message, Code mode makes the model read 546 tokens with a Qwen model and 287 with Gemma 4 26B.
+- A smaller model, Qwen3-VL-4B (Q4), solved 2 of 8 small editing tasks at first. After the app began to catch the mistakes of small models, it solved all 8, each run once and two of them with a slightly newer version. It wrote 6 to 8 tokens per second.
+- Before your first message, Code mode makes the model read about 550 tokens with a Qwen model and about 290 with Gemma 4 26B.
 - The app chose the right skill for 29 of 42 long messages it had never seen, so about two of three.
 
-Models of 35B and MTP (another way of guessing ahead, with a second small file) have not been measured.
+Not measured yet: whether a long job gets further than one long message, models of 35B, and MTP (another way of guessing ahead, with a second small file).
 
 ## How it works inside
 
