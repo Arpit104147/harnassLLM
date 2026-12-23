@@ -994,6 +994,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/update": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** App Update */
+        get: operations["app_update_app_update_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hub/search": {
         parameters: {
             query?: never;
@@ -1611,6 +1628,34 @@ export interface components {
              * @default true
              */
             estimated: boolean;
+        };
+        /**
+         * AppUpdate
+         * @description The version in use, and the newest one as far as it is known.
+         */
+        AppUpdate: {
+            /** Current */
+            current: string;
+            /**
+             * Latest
+             * @default
+             */
+            latest: string;
+            /**
+             * Newer
+             * @default false
+             */
+            newer: boolean;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
         };
         /**
          * ApprovalScope
@@ -3374,6 +3419,8 @@ export interface components {
             engine_channel: "stable" | "nightly";
             /** Engine Auto Update */
             engine_auto_update: boolean;
+            /** Check App Updates */
+            check_app_updates: boolean;
             /** Prefer Anthropic Endpoint */
             prefer_anthropic_endpoint: boolean;
             /** Soft Token Cap */
@@ -4142,6 +4189,8 @@ export interface components {
             engine_channel?: ("stable" | "nightly") | null;
             /** Engine Auto Update */
             engine_auto_update?: boolean | null;
+            /** Check App Updates */
+            check_app_updates?: boolean | null;
         };
         /** ValidationError */
         ValidationError: {
@@ -6273,6 +6322,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArgumentOverride"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_update_app_update_get: {
+        parameters: {
+            query?: {
+                refresh?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppUpdate"];
                 };
             };
             /** @description Validation Error */

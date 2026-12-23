@@ -60,6 +60,7 @@ USER_SETTINGS = (
     "custom_engines",
     "engine_channel",
     "engine_auto_update",
+    "check_app_updates",
     "prefer_anthropic_endpoint",
     "soft_token_cap",
     "rollover_floor_tokens",
@@ -143,6 +144,9 @@ class HarnessConfig(BaseModel):
     engine_channel: Literal["stable", "nightly"] = "stable"
     engine_auto_update: bool = False
     releases_url: str = "https://api.github.com/repos/ggml-org/llama.cpp/releases"  # tests use a stand-in
+    # Whether the app looks once a day for a newer version of itself, and where
+    check_app_updates: bool = True
+    app_releases_url: str = "https://api.github.com/repos/Arpit104147/harnassLLM/releases/latest"
     request_timeout_s: float = 300.0
     # Unlimited per-chunk streaming read wait (`None`) so CPU/iGPU prefill on long prompts never aborts at 300s
     stream_read_timeout_s: float | None = None

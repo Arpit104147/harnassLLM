@@ -55,6 +55,7 @@ from harnass.permissions.broker import (
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
 from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
+from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
@@ -272,6 +273,7 @@ class RuntimeSettingsResponse(BaseModel):
     custom_engines: list[str]
     engine_channel: Literal["stable", "nightly"]
     engine_auto_update: bool
+    check_app_updates: bool
     prefer_anthropic_endpoint: bool
     soft_token_cap: int
     rollover_floor_tokens: int
@@ -335,6 +337,7 @@ class UpdateSettingsRequest(BaseModel):
     custom_engines: list[str] | None = None
     engine_channel: Literal["stable", "nightly"] | None = None
     engine_auto_update: bool | None = None
+    check_app_updates: bool | None = None
 
     @field_validator("profile_name", "profile_call", "profile_work", "chat_instructions", mode="before")
     @classmethod
@@ -1481,6 +1484,7 @@ def create_app(
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
     app.include_router(build_engine_router(engine_manager))
+    app.include_router(build_app_updates_router(cfg))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     app.include_router(build_mcp_router(bundle.mcp))

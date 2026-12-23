@@ -526,6 +526,7 @@ def main() -> None:
         default_engine=llama_server.__file__,
         hub_url=_HUB.url,
         releases_url=github.url,
+        app_releases_url=f"{github.address}/app/latest",  # no newer version of the app
     )
     app = create_app(
         cfg,

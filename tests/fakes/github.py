@@ -59,6 +59,7 @@ class FakeGitHub:
         self.damaged: set[str] = set()  # files that arrive with wrong content
         self.cut: set[str] = set()  # files whose download breaks off
         self.delay = 0.0  # seconds between the pieces of a file
+        self.app: dict[str, object] | None = None  # the newest release of the app itself
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.address = f"http://127.0.0.1:{self._server.server_port}"
@@ -87,6 +88,8 @@ class FakeGitHub:
 
     def _answer(self, path: str) -> bytes | None:
         name = path.rpartition("/")[2]
+        if path == "/app/latest":
+            return None if self.app is None else json.dumps(self.app).encode()
         if path == "/releases":
             return json.dumps([self._release(b) for b in self.builds]).encode()
         if path == "/releases/latest":

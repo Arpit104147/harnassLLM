@@ -2738,6 +2738,46 @@
         }
       }
     },
+    "/app/update": {
+      "get": {
+        "summary": "App Update",
+        "operationId": "app_update_app_update_get",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppUpdate"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hub/search": {
       "get": {
         "summary": "Search",
@@ -4337,6 +4377,40 @@
         "type": "object",
         "title": "AnswerTiming",
         "description": "How much a model read and wrote for one reply, and how long it took."
+      },
+      "AppUpdate": {
+        "properties": {
+          "current": {
+            "type": "string",
+            "title": "Current"
+          },
+          "latest": {
+            "type": "string",
+            "title": "Latest",
+            "default": ""
+          },
+          "newer": {
+            "type": "boolean",
+            "title": "Newer",
+            "default": false
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "default": ""
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "current"
+        ],
+        "title": "AppUpdate",
+        "description": "The version in use, and the newest one as far as it is known."
       },
       "ApprovalScope": {
         "type": "string",
@@ -7770,6 +7844,10 @@
             "type": "boolean",
             "title": "Engine Auto Update"
           },
+          "check_app_updates": {
+            "type": "boolean",
+            "title": "Check App Updates"
+          },
           "prefer_anthropic_endpoint": {
             "type": "boolean",
             "title": "Prefer Anthropic Endpoint"
@@ -7888,6 +7966,7 @@
           "custom_engines",
           "engine_channel",
           "engine_auto_update",
+          "check_app_updates",
           "prefer_anthropic_endpoint",
           "soft_token_cap",
           "rollover_floor_tokens",
@@ -9572,6 +9651,17 @@
               }
             ],
             "title": "Engine Auto Update"
+          },
+          "check_app_updates": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Check App Updates"
           }
         },
         "type": "object",
