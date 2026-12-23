@@ -22,6 +22,7 @@ class ShellWord:
     text: str = ""
     expands: bool = False  # holds $VAR, $(...), `...`, <(...) or {a,b}: the shell rewrites it
     globs: bool = False  # holds an unquoted * ? or [
+    quoted: bool = False  # holds a quote or a backslash
 
 
 @dataclass
@@ -50,7 +51,7 @@ class _Parser:
         self.command = ShellCommand()
         self.word: ShellWord | None = None
         self.redirect: str | None = None  # operator still waiting for its target
-        self.heredocs: list[tuple[ShellCommand, str, bool]] = []
+        self.heredocs: list[tuple[ShellCommand, ShellWord, bool]] = []
 
     def parse(self, *, until_paren: bool = False) -> list[ShellCommand]:
         """Parse to the end, or with `until_paren` to the `)` that closes a substitution."""
@@ -65,13 +66,13 @@ class _Parser:
                 self.pos = len(text) if newline == -1 else newline
             elif ch == "\\":
                 if text[self.pos + 1 : self.pos + 2] != "\n":  # else a continued line
-                    self._add(text[self.pos + 1 : self.pos + 2] or "\\")
+                    self._add(text[self.pos + 1 : self.pos + 2] or "\\", quoted=True)
                 self.pos += 2
             elif ch == "'":
                 end = text.find("'", self.pos + 1)
                 if end == -1:
                     raise ValueError("No closing quotation")
-                self._add(text[self.pos + 1 : end])
+                self._add(text[self.pos + 1 : end], quoted=True)
                 self.pos = end + 1
             elif ch == '"':
                 self._double_quoted()
@@ -104,13 +105,14 @@ class _Parser:
     def _match(self, operators: tuple[str, ...]) -> str | None:
         return next((op for op in operators if self.text.startswith(op, self.pos)), None)
 
-    def _add(self, text: str) -> None:
+    def _add(self, text: str, *, quoted: bool = False) -> None:
         if self.word is None:
             self.word = ShellWord()
         self.word.text += text
+        self.word.quoted |= quoted
 
     def _double_quoted(self) -> None:
-        self._add("")
+        self._add("", quoted=True)
         self.pos += 1
         while self.pos < len(self.text):
             ch = self.text[self.pos]
@@ -121,13 +123,13 @@ class _Parser:
                 self._add(self.text[self.pos + 1].replace("\n", ""))
                 self.pos += 2
             elif ch in "$`":
-                self._expansion()
+                self._expansion(in_quotes=True)
             else:
                 self._add(ch)
                 self.pos += 1
         raise ValueError("No closing quotation")
 
-    def _expansion(self) -> None:
+    def _expansion(self, *, in_quotes: bool = False) -> None:
         text, start = self.text, self.pos
         following = text[start + 1 : start + 2]
         if text[start] == "`":
@@ -139,10 +141,10 @@ class _Parser:
             self._substitution(start + 1)
             return
         elif following == "{":
-            end = text.find("}", start)
-            if end == -1:
+            end = self._find_code(self.command, text, start + 2, until="}", in_quotes=in_quotes)
+            if end == len(text):
                 raise ValueError("No closing brace")
-        elif following == "'":
+        elif following == "'" and not in_quotes:
             end = text.find("'", start + 2)
             if end == -1:
                 raise ValueError("No closing quotation")
@@ -158,6 +160,20 @@ class _Parser:
         assert self.word is not None
         self.word.expands = True
         self.pos = end + 1
+
+    @staticmethod
+    def _find_code(
+        command: ShellCommand, text: str, start: int, *, until: str = "", in_quotes: bool = True
+    ) -> int:
+        """List the commands that bash runs inside `${x:-$(...)}` or a text block. Returns its end."""
+        inner = _Parser(text, start)
+        inner.command = command
+        while inner.pos < len(text) and text[inner.pos] != until:
+            if text[inner.pos] in "$`":
+                inner._expansion(in_quotes=in_quotes)
+            else:
+                inner.pos += 2 if text[inner.pos] == "\\" else 1
+        return min(inner.pos, len(text))
 
     def _substitution(self, paren: int) -> None:
         """Handle `$(...)`, `<(...)` and `>(...)`; `paren` is the index of the `(`."""
@@ -191,7 +207,7 @@ class _Parser:
             return
         operator, self.redirect = self.redirect, None
         if operator.lstrip("0123456789") in ("<<", "<<-"):
-            self.heredocs.append((self.command, word.text, operator.endswith("-")))
+            self.heredocs.append((self.command, word, operator.endswith("-")))
         else:
             self.command.redirects.append((operator, word.text))
 
@@ -206,7 +222,10 @@ class _Parser:
             current.joined_by = operator
 
     def _read_heredocs(self) -> None:
-        """Skip here-document bodies: they are text for a program, not commands."""
+        """Read here-document bodies. They are text for a program, but bash still runs `$(...)` in them.
+
+        Only a quoted end word, as in `<<'EOF'`, keeps the text as it is.
+        """
         for command, delimiter, strip_tabs in self.heredocs:
             body: list[str] = []
             while self.pos < len(self.text):
@@ -214,10 +233,12 @@ class _Parser:
                 end = len(self.text) if newline == -1 else newline
                 line = self.text[self.pos : end]
                 self.pos = end + 1
-                if (line.lstrip("\t") if strip_tabs else line) == delimiter:
+                if (line.lstrip("\t") if strip_tabs else line) == delimiter.text:
                     break
                 body.append(line)
             command.heredocs.append("\n".join(body))
+            if not delimiter.quoted:
+                self._find_code(command, command.heredocs[-1], 0)
         self.heredocs.clear()
 
 

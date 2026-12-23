@@ -432,17 +432,22 @@ def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str) -
 # ---------------------------------------------------------- runs by itself, without asking
 
 _READERS = frozenset(
-    "ls pwd head tail wc rg grep cat stat file which echo find".split()
+    "ls pwd head tail wc rg grep cat stat file which echo find sort uniq cut tr".split()
 )
 _READ_ONLY_GIT = frozenset({"status", "diff", "log", "show"})
-_SYSTEM_PROGRAMS = _READERS | {"cd", "git", "cargo", "node", "npx", "tsc"}
+_SYSTEM_PROGRAMS = _READERS | {"cd", "sed", "git", "cargo", "node", "npx", "tsc"}
+# `sed -n 10,40p file` shows lines. Any other script could write files or start programs
+_SED_SHOWS_LINES_RE = re.compile(r"\d+(?:,(?:\d+|\$))?p")
 # Options that make a reading command write files or start other programs
 _ACTIVE_OPTIONS: dict[str, tuple[str, ...]] = {
     "rg": ("--pre", "--hostname-bin"),
     "find": ("-exec", "-ok", "-delete", "-fprint", "-fls"),
     "file": ("-C", "--compile"),
     "git": ("--ou", "--ext-diff"),  # git accepts shortened options such as --outpu=x
+    "sort": ("--o", "--co", "--fi"),  # --output, --compress-program, --files0-from
 }
+# Tests, and a check of the syntax that runs nothing
+_HARMLESS_MODULES = (["pytest"], ["unittest"], ["py_compile"])
 _TOOL_IN_PROJECT_RE = re.compile(
     r"(?:.*/)?(?:\.?venv/bin/(?:pytest|python3?|ruff)|node_modules/\.bin/tsc)"
 )
@@ -461,7 +466,7 @@ class _Problem:
     protected: bool = False  # it would touch secrets or files outside the project
 
 
-def _protected_in_search(head: str, args: list[str], cwd: Path) -> str | None:
+def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: Path) -> str | None:
     """Name a protected file that a recursive grep or rg would read, if there is one."""
     options, operands = [], []
     includes: list[str] = []
@@ -493,7 +498,9 @@ def _protected_in_search(head: str, args: list[str], cwd: Path) -> str | None:
         recursive = _has_short_flag(options, "rR") or any("recursive" in o for o in options)
         if not recursive:
             return None
+        follows = _has_short_flag(options, "R") or any(o.startswith("--d") for o in options)
     else:
+        follows = _has_short_flag(options, "L") or any(o.startswith("--fol") for o in options)
         hidden = "--hidden" in options or any(o.startswith("-") and "uu" in o for o in options)
         hidden = hidden or "-." in options
 
@@ -509,6 +516,9 @@ def _protected_in_search(head: str, args: list[str], cwd: Path) -> str | None:
             seen += len(files) + len(dirs)
             if seen > _MAX_SEARCH_ENTRIES:
                 return "a very large folder"
+            for name in [*dirs, *files] if follows else ():
+                if not is_within_workspace(Path(folder) / name, workspace_root):
+                    return f"`{name}`, a link to a place outside the workspace"
             for name in files:
                 if not hidden and name.startswith("."):
                     continue
@@ -543,13 +553,19 @@ def _check_auto_run(
                     candidate = cwd / candidate
                 if cand != "/dev/null" and not is_within_workspace(candidate, workspace_root):
                     return _Problem(f"Path `{tok}` escapes workspace `{workspace_root}`.")
-        if tok.startswith("-"):
-            continue
         if in_shell and word.expands:
             return _Problem(f"`{tok}` is only known once the command runs.")
+        if tok.startswith("-") and not (in_shell and word.globs):
+            continue
         found = [tok]
         if in_shell and word.globs:
             found = list(itertools.islice(glob.iglob(tok, root_dir=cwd), _MAX_SEARCH_ENTRIES))
+            if odd := next((name for name in found if name.startswith("-")), None):
+                return _Problem(f"The program would take the file `{odd}` for an option.")
+        # One name of each folder is enough to see whether a link on the way leads out
+        for name in {os.path.dirname(name): name for name in (*found, tok)}.values():
+            if not is_within_workspace(cwd / name, workspace_root):
+                return _Problem(f"`{name}` leads to a place outside the workspace.", protected=True)
         for name in found:
             target = cwd / name
             linked = os.path.islink(target)  # `target.is_symlink()` fails if the text is too long for a name
@@ -572,8 +588,20 @@ def _check_auto_run(
     if active := next((a for a in args if a.startswith(_ACTIVE_OPTIONS.get(head, ("\0",)))), None):
         return _Problem(f"`{head} {active}` can write files or start other programs.")
 
+    if head == "sort" and _has_short_flag([a for a in args if a.startswith("-")], "o"):
+        return _Problem("`sort -o` writes a file.")
+    if head == "uniq" and (
+        sum(a == "-" or not a.startswith("-") for a in args) > 1
+        or (in_shell and any(w.globs for w in command.words))
+    ):
+        return _Problem("`uniq` writes into the second file.")
+    if head == "sed" and args[:1] == ["-n"] and _SED_SHOWS_LINES_RE.fullmatch("".join(args[1:2])):
+        if not any(a.startswith("-") for a in args[2:]):
+            return None
     if head in _READERS:
-        if head in ("grep", "rg") and (secret := _protected_in_search(head, args, cwd)):
+        if head in ("grep", "rg") and (
+            secret := _protected_in_search(head, args, cwd, workspace_root)
+        ):
             return _Problem(
                 f"This search would also read {secret}. Limit it with `--include`, or use the "
                 "file search tool, which skips protected files.",
@@ -586,7 +614,7 @@ def _check_auto_run(
         return _Problem("Only `git status|diff|log|show` are allowed in Basic mode.")
     if (
         head == "pytest"
-        or (head in ("python", "python3") and args[:2] == ["-m", "pytest"])
+        or (head in ("python", "python3") and args[:1] == ["-m"] and args[1:2] in _HARMLESS_MODULES)
         or (head == "uv" and args[:2] == ["run", "pytest"])
         or (head == "cargo" and args[:1] in (["check"], ["test"]))
         or (head == "ruff" and args[:1] == ["check"] and "--fix" not in args)
@@ -707,11 +735,14 @@ def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -
 
 def _after_cd(
     commands: list[ShellCommand], cwd: Path, workspace_root: Path
-) -> tuple[ShellCommand, Path] | None:
-    """Read `cd sub && pytest` as `pytest` started in `sub`, if `sub` is in the project."""
-    if len(commands) != 2 or commands[1].joined_by != "&&" or commands[1].nested:
+) -> tuple[list[ShellCommand], Path] | None:
+    """Read `cd sub && pytest` as `pytest` started in `sub`, if `sub` is in the project.
+
+    Only `&&` and `|` may follow, so that nothing runs in the wrong folder if `cd` fails.
+    """
+    first, rest = commands[0], commands[1:]
+    if not rest or rest[0].joined_by != "&&" or any(c.joined_by not in ("&&", "|", "|&") for c in rest):
         return None
-    first = commands[0]
     if len(first.words) != 2 or first.words[0].text != "cd" or first.redirects or first.nested:
         return None
     target = first.words[1]
@@ -720,7 +751,22 @@ def _after_cd(
     folder = _full_path(cwd / target.text)
     if not os.path.isdir(folder) or not is_within_workspace(folder, workspace_root):
         return None
-    return commands[1], folder
+    return rest, folder
+
+
+def _check_in_shell(commands: list[ShellCommand], cwd: Path, workspace_root: Path) -> _Problem | None:
+    """Return None if every command of a line is harmless, else what is not."""
+    if not commands:
+        return _Problem("Empty command.")
+    if moved := _after_cd(commands, cwd, workspace_root):
+        commands, cwd = moved
+    problems = []
+    for command in commands:
+        if command.nested or command.joined_by not in ("", "&&", "||", "|", "|&", ";", "\n"):
+            problems.append(_Problem("Workspace command requires user approval."))
+        elif problem := _check_auto_run(command, cwd, workspace_root, in_shell=True):
+            problems.append(problem)
+    return next((p for p in problems if p.protected), problems[0] if problems else None)
 
 
 def uses_only_system_programs(command: str) -> bool:
@@ -814,18 +860,14 @@ class TerminalPolicyEngine:
         # 4. ADVANCED and ACCEPT_EDITS: refuse privileged commands, ask unless it is harmless
         if reason := _advanced_block_reason(commands, workspace_root):
             return _refuse(f"[Advanced mode] {reason}")
-        problem = _Problem("Workspace command requires user approval.")
-        if single is None and (moved := _after_cd(commands, cwd, workspace_root)):
-            single, cwd = moved
-        if single is not None:
-            problem = _check_auto_run(single, cwd, workspace_root, in_shell=True)
-            if problem is None:
-                return CommandDecision(
-                    allowed=True,
-                    requires_approval=False,
-                    risk="safe",
-                    reason="Allowed by Basic read/test allowlist.",
-                )
+        problem = _check_in_shell(commands, cwd, workspace_root)
+        if problem is None:
+            return CommandDecision(
+                allowed=True,
+                requires_approval=False,
+                risk="safe",
+                reason="Allowed by Basic read/test allowlist.",
+            )
         return CommandDecision(
             allowed=True,
             requires_approval=True,

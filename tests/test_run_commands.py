@@ -79,6 +79,8 @@ async def test_the_projects_own_python_is_used(shop: Project) -> None:
         ("ls -la", True),
         ("cd src && git status", True),
         ("PAGER=cat /usr/bin/git log", True),
+        ("cat a.txt | sort | uniq -c", True),
+        ("sed -n 1,5p a.txt | cut -c1-9 | tr a b", True),
         ("pytest -q", False),
         ("ls; python x.py", False),
         ("grep x a.txt | python x.py", False),

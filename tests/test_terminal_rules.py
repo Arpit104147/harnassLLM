@@ -58,6 +58,10 @@ def _judge(command: str, ws: Path, mode: TerminalMode) -> str:
         "cd ~; rm -rf ./*",
         "(cd / && rm -rf .)",
         "if true; then rm -rf /; fi",
+        "cat <<EOF\n$(rm -rf ~)\nEOF",  # bash runs what is in an unquoted text block
+        "cat <<EOF\nhello `rm -rf ~`\nEOF",
+        "ls ${x:-$(rm -rf ~)}",
+        "ls \"$'\" ; rm -rf ~ #'\"",  # not one long text, as it may look
         "sudo -u root rm -rf /usr",
         "env A=1 nice -n 5 rm -rf /",
         "bash -c 'rm -rf /'",
@@ -169,7 +173,30 @@ def test_reading_and_testing_needs_no_question(project: Path, command: str) -> N
         "cat notes.txt >& out.txt",
         "echo hi > out.txt",
         "GIT_EXTERNAL_DIFF=./x git diff",
-        "ls && ls",
+        "sort -o out.txt notes.txt",
+        "sort -uo out.txt",
+        "sort --outp=out.txt notes.txt",
+        "sort --compress-program=./x notes.txt",
+        "uniq notes.txt out.txt",
+        "uniq - out.txt",
+        "sed -i s/a/b/ notes.txt",
+        "sed -n 1p -i notes.txt",
+        "sed -n '1p;w out.txt' notes.txt",
+        "python3 -m json.tool notes.txt out.txt",
+        "ls; rm notes.txt",
+        "ls | xargs cat",
+        "cat notes.txt | sh",
+        "ls & ls",
+        "(ls; ls)",
+        "ls() { rm notes.txt; }; ls",
+        "cat <<EOF\n$(rm notes.txt)\nEOF",
+        "cat <<-EOF | head\n\t`rm notes.txt`\n\tEOF",
+        "ls -${x:-$(rm notes.txt)}",
+        "cd src; ls",
+        "cd src || ls",
+        "cd src && ls; ls",  # the last one would run in the wrong folder if `cd` fails
+        "ls && cd src && ls",
+        "# only a remark",
     ],
 )
 def test_commands_that_could_change_something_ask_first(project: Path, command: str) -> None:
@@ -249,6 +276,56 @@ def test_more_credential_files_are_protected() -> None:
         assert is_sensitive_path(Path(name)), name
     for name in (".env.example", ".env.sample", "environment.py", "secrets.py", "docker/config.json"):
         assert not is_sensitive_path(Path(name)), name
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cd src && python3 -m pytest --tb=short 2>&1 | head -100",
+        "cat missing.txt 2>/dev/null || echo 'nothing there'",
+        "git log --oneline | head -5; git status",
+        "grep -rn x src | sort | uniq -c | sort -rn",
+        "cut -d, -f1 notes.txt | tr a-z A-Z",
+        "sed -n '10,40p' src/app.py",
+        "python3 -m py_compile src/app.py && echo ok",
+        "python3 -m unittest discover src",
+        "ls\npwd",
+        "cat <<'EOF' | head\nonly text: $(rm notes.txt)\nEOF",
+        "cat <<EOF\n5 \\$(each)\nEOF",
+    ],
+)
+def test_harmless_commands_in_a_row_run_without_a_question(project: Path, command: str) -> None:
+    assert _judge(command, project, TerminalMode.ADVANCED) == "runs"
+    assert _judge(command, project, TerminalMode.ACCEPT_EDITS) == "runs"
+
+
+def test_the_whole_path_of_the_project_is_as_good_as_a_short_one(project: Path) -> None:
+    for command in (f"cd {project} && pytest -q 2>&1 | tail -5", f"ls {project}", f"cat {project}/src/app.py | head"):
+        assert _judge(command, project, TerminalMode.ADVANCED) == "runs", command
+
+
+def test_what_the_shell_turns_into_several_words_asks(project: Path) -> None:
+    for command in ("uniq *.txt", "ls -{a,l}", "sort -{o,}notes.txt"):
+        assert _judge(command, project, TerminalMode.ADVANCED) == "asks", command
+
+
+def test_a_file_whose_name_looks_like_an_option_is_not_passed_on(project: Path) -> None:
+    for command in ("find *", "sort *", "sort -*", "git diff *"):
+        assert _judge(command, project, TerminalMode.ADVANCED) == "runs", command
+    (project / "-delete").write_text("", encoding="utf-8")
+    for command in ("find *", "sort *", "sort -*", "git diff *"):
+        assert _judge(command, project, TerminalMode.ADVANCED) == "asks", command
+
+
+def test_a_link_inside_the_project_does_not_open_the_way_out(project: Path) -> None:
+    outside = project.parent / "outside"
+    outside.mkdir()
+    (outside / "diary.txt").write_text("x\n", encoding="utf-8")
+    (project / "way").symlink_to(outside)
+    for command in ("cat way/diary.txt", "head way/*", "ls src | grep x way/diary.txt", "grep -R x .", "rg -L x ."):
+        decision = TerminalPolicyEngine.evaluate(command, project, project, TerminalMode.ADVANCED)
+        assert decision.requires_approval and decision.risk == "sensitive", command
+    assert _judge("grep -r x .", project, TerminalMode.ADVANCED) == "runs"  # does not follow links
 
 
 @pytest.mark.parametrize(
