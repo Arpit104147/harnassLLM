@@ -18,7 +18,9 @@ The pictures show invented demo data. Most of the models in them do not exist.
 
 ### Chat
 
-Normal chatting, without a project. You can attach text files, and pictures if the model can read them, switch web search on, edit a question, try an answer again, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
+Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them, switch web search on, edit a question, try an answer again, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
+
+A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. It cannot read scanned pages (pictures of text), files locked with a password, old `.doc` files, or pictures inside a document, and tables arrive as plain lines.
 
 ### Code
 

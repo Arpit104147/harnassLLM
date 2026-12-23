@@ -16,6 +16,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 
+sys.path.append(str(Path(__file__).parents[1]))  # for the little PDF writer of the tests
+from tests.fakes.pdf import make_pdf
+
+
 SKILLS = Path(__file__).parents[1] / "backend" / "harnass" / "builtin_skills"
 
 # One small file for each language that the code map knows. Every one declares hello_<ending>.
@@ -143,6 +147,16 @@ def use(url: str, project: Path, model_url: str) -> None:
             },
         )
     )
+    # An installed app reads a document with its own program, in a process of its own
+    upload = urllib.request.Request(
+        f"{url}/sessions/{chat['id']}/attachments?name=check.pdf",
+        make_pdf(["A page to read."]),
+        {"Authorization": "Bearer check", "Content-Type": "application/octet-stream"},
+    )
+    with urllib.request.urlopen(upload, timeout=120) as response:
+        attached = json.loads(response.read())
+    assert attached["pages"] == 1 and attached["tokens"], attached
+
     built = json.loads(ask(f"/sessions/{chat['id']}/graph/refresh", {}))
     assert built["ok"], built
     code_map = (project / "graphify-out" / "graph.json").read_text().lower()

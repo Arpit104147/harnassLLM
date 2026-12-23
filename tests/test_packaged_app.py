@@ -14,6 +14,7 @@ import pytest
 import harnass
 from harnass import __main__ as program
 from harnass import build_map
+from harnass.tools import documents
 
 
 _SERVE = [
@@ -45,6 +46,14 @@ def test_an_installed_app_builds_the_code_map_with_its_own_program(
     assert build_map.command(tmp_path, **options)[:3] == [sys.executable, "-m", "harnass"]
     monkeypatch.setattr(sys, "frozen", True, raising=False)
     assert build_map.command(tmp_path, **options) == [sys.executable, "build-map", str(tmp_path), "--incremental"]
+
+
+def test_an_installed_app_reads_documents_with_its_own_program(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    assert documents.command(tmp_path, "pdf")[:3] == [sys.executable, "-m", "harnass"]
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    assert documents.command(tmp_path, "pdf") == [sys.executable, "read-document", "pdf", str(tmp_path)]
 
 
 def test_the_program_builds_a_code_map(tmp_path: Path) -> None:
