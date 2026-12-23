@@ -213,11 +213,13 @@ _CHAT_ASKS_FOR = {
         r"|(?:laptop|computer|pc)\b.*\b(?:slow\w*|hot|freez\w*|hangs?|sound)|speed up my (?:laptop|computer|pc)|sound is gone"
         r"|screen stays black)\b|\.deb\b|\bdeb file"
     ),
-    "study-helper": re.compile(
+    "study-plan": re.compile(
         r"\b(?:(?:time ?table|schedule|routine|plan)\b.*\b(?:exams?|study\w*|revis\w+|school|semester|subjects?|test|finals|learn)"
         r"|(?:exams?|study|revision|semester|subjects?|finals|test|syllabus|learn)\b.*\b(?:time ?table|schedule|plan|routine|weeks)"
-        r"|(?:short|exam|revision|study|class|school) notes|notes (?:on|about|for)|important points\b.*\b(?:exam|class|test)"
         r"|(?:how|when) should i (?:study|revise|learn)|(?:hours|what) (?:should i|to) study)\b"
+    ),
+    "short-notes": re.compile(
+        r"\b(?:(?:short|quick|exam|revision|study|class|school) notes|notes (?:on|about|for|of)|important points)\b"
     ),
     "translate": re.compile(
         rf"\b(?:translat\w*|english version|how would an? \w+ say|into {_LANGUAGES})\b"

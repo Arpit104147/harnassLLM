@@ -7,7 +7,7 @@ Chat and code with language models that run on your own Linux computer. Everythi
 - A short file goes to the model whole. Of a long one, the app looks up the pages that fit your question and gives only those, so it also works with a small model. Under the answer it says where they are from, and a click shows them.
 - At the file you see how large it is, and you can choose between **Fitting pages** and **Whole document**.
 - The app finds pages by their words, not their meaning. It cannot read scanned pages, locked files or old `.doc` files.
-- Two new skills in Chat: **Linux help** looks for the cause first and warns before a risky command, and **Study helper** makes timetables, study plans and short notes.
+- Three new skills in Chat: **Linux help** looks for the cause first and warns before a risky command, **Study plan** makes timetables for exams and plans for learning, and **Short notes** writes notes to learn from.
 
 New in 0.4.1: after a model was unloaded, it does not have to read your whole chat again. It keeps what it has read on the disk (switch and limit under **Settings**, **Long chats**).
 

@@ -3706,32 +3706,40 @@ grub does not show windows any more
 how do i add a user in ubuntu
 how do i install docker on ubuntu
 
-[study-helper]
-words: timetable, study plan, exam plan, revision plan, study schedule, short notes, revision notes, exam notes, syllabus
+[study-plan]
+words: timetable, study plan, exam plan, revision plan, study schedule, exam timetable
 make a timetable for my exams
 make a study plan for my maths exam in two weeks
 i have 5 days for 3 subjects, how should i study
-make notes on photosynthesis
-short notes on the french revolution for my exam
 plan my week, i have school until 3 and an exam on friday
 how should i revise chemistry in 3 days
-make revision notes about newtons laws
 i have to learn 200 words until monday, make a plan
-important points of the second world war for class 10
 give me a daily routine for studying
 make a schedule for my semester exams
-i need notes for my biology test tomorrow
 divide my syllabus over the next 4 weeks
 how many hours should i study each day for the finals
 a plan to learn the driving test questions in one week
-write exam notes for chapter 4, electricity
 make a table with what to study on which day
 i have no plan for my exams, help me
-notes about the human heart, short, for school
 revision plan for physics and english
 when should i study what, my exams start on the 12th
 make me a study timetable with breaks
+
+[short-notes]
+words: short notes, revision notes, exam notes, study notes, important points
+make notes on photosynthesis
+short notes on the french revolution for my exam
+make revision notes about newtons laws
+important points of the second world war for class 10
+i need notes for my biology test tomorrow
+write exam notes for chapter 4, electricity
+notes about the human heart, short, for school
 short notes on the water cycle
+make short notes from my lesson about cells
+quick notes on trigonometry before my test
+give me notes on the indian constitution
+notes for class 9 history, the french revolution
+important points about global warming for my exam
 
 [chat-recall]
 words: earlier, before, last time, we decided, we agreed, remember, you said, as discussed
