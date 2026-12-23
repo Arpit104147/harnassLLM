@@ -61,7 +61,7 @@ _ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
 def _full_path(path: Path) -> Path:
     """Fill in `~` and links. Text such as `~5` names no user and stays as it is, like in bash."""
-    return Path(os.path.expanduser(path)).resolve()
+    return Path(os.path.realpath(os.path.expanduser(path)))
 
 
 def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
@@ -553,7 +553,7 @@ def _check_auto_run(
         for name in found:
             target = cwd / name
             linked = os.path.islink(target)  # `target.is_symlink()` fails if the text is too long for a name
-            if is_sensitive_path(target) or (linked and is_sensitive_path(target.resolve())):
+            if is_sensitive_path(target) or (linked and is_sensitive_path(_full_path(target))):
                 return _Problem(f"`{tok}` includes the protected file `{name}`.", protected=True)
             if linked and not is_within_workspace(target, workspace_root):
                 return _Problem(f"`{name}` is a link to a place outside the workspace.", protected=True)
@@ -717,7 +717,7 @@ def _after_cd(
     target = first.words[1]
     if target.expands or target.globs or target.text.startswith(("-", "~")):
         return None
-    folder = (cwd / target.text).resolve()
+    folder = _full_path(cwd / target.text)
     if not os.path.isdir(folder) or not is_within_workspace(folder, workspace_root):
         return None
     return commands[1], folder
