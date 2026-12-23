@@ -435,11 +435,9 @@ textarea.input-line {
   padding: 0 0 0 6px;
   font-weight: 600;
 }
-.brand-dot {
-  width: 9px;
-  height: 9px;
-  border-radius: 2px;
-  background: var(--accent);
+.brand-mark {
+  width: 16px;
+  height: 16px;
 }
 .mode-switch {
   display: grid;

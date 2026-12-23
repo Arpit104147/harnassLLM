@@ -222,7 +222,7 @@ export function Sidebar(props: SidebarProps) {
   return (
     <aside className="sidebar" aria-label="Sidebar">
       <div className="brand">
-        <span className="brand-dot" />
+        <img className="brand-mark" src="/icon.svg" alt="" />
         harnassLLM
         <span className="grow" />
         <button
