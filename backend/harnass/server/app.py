@@ -9,8 +9,8 @@ import secrets
 import shutil
 import time
 import uuid
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal
@@ -57,6 +57,7 @@ from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
+from harnass.server.routes_job import Busy, JobWork, build_job_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_skills import build_skill_router
@@ -67,6 +68,7 @@ from harnass.tools import (
     attach_phase2_tools,
     build_phase2_bundle,
 )
+from harnass.tools.save_points import SavePointError, SavePoints
 
 
 def _mask_key(secret: str) -> str:
@@ -386,6 +388,8 @@ def _host_name(header: str) -> str:
     return name.lower()
 
 
+# How long a question to the user stays open. In a long job it waits until the user is back
+_ANSWER_TIMEOUT_S = 300.0
 # How long a stopped turn may take to save its partial answer and clean up
 _STOP_GRACE_S = 8.0
 # How much of a saved file the side panel shows. The model gets far less at once
@@ -394,12 +398,17 @@ _LINES_TO_SHOW = 2_000
 
 @dataclass
 class _LiveTurn:
-    """A chat turn that is being answered, and the events waiting to reach the client."""
+    """A message that is being answered or a job that runs, and the events waiting to reach the client."""
 
     session_id: str
+    is_job: bool = False
     events: asyncio.Queue[StreamEvent | None] = field(default_factory=asyncio.Queue)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] = field(init=False)
+
+
+#: Prepares a turn and returns its events, ready to run
+_Begin = Callable[[_LiveTurn], Awaitable[AsyncIterator[StreamEvent]]]
 
 
 def create_app(
@@ -445,7 +454,7 @@ def create_app(
         pending_approvals[req_id] = (req.session_id, payload, fut)
         await turn.events.put(StreamEvent(type="permission_request", data=payload))
         try:
-            return await asyncio.wait_for(fut, timeout=300.0)
+            return await asyncio.wait_for(fut, timeout=None if turn.is_job else _ANSWER_TIMEOUT_S)
         except asyncio.TimeoutError:
             return PermissionDecision(
                 allowed=False,
@@ -493,22 +502,22 @@ def create_app(
         stopping_tasks.add(task)
         task.add_done_callback(stopping_tasks.discard)
 
-    async def _start_turn(
-        session_id: str, body: ChatTurnRequest, attachments: list[Attachment]
-    ) -> _LiveTurn:
+    async def _start_turn(session_id: str, begin: _Begin, *, is_job: bool = False) -> _LiveTurn:
         """Start answering, first letting a turn that was just stopped finish saving."""
         while (previous := live_turns.get(session_id)) is not None:
             if not previous.cancel.is_set():
                 raise HTTPException(
                     status_code=409,
-                    detail="This chat is still answering. Stop it or wait for it to finish.",
+                    detail="The job is running. Pause it first."
+                    if previous.is_job
+                    else "This chat is still answering. Stop it or wait for it to finish.",
                 )
             await _finish_stopped_turn(previous)
             if live_turns.get(session_id) is previous:
                 live_turns.pop(session_id)
         # No await from the check above to here, so two requests cannot both get through
-        turn = _LiveTurn(session_id=session_id)
-        turn.task = asyncio.create_task(_drive_turn(turn, body, attachments))
+        turn = _LiveTurn(session_id=session_id, is_job=is_job)
+        turn.task = asyncio.create_task(_drive_turn(turn, begin))
         live_turns[session_id] = turn
         return turn
 
@@ -725,8 +734,10 @@ def create_app(
             _stop_turn(turn, reason)
             await _finish_stopped_turn(turn)
 
-    def _remove_session_dir(ws_root: Path | str, session_id: str) -> None:
+    async def _remove_session_files(ws_root: Path | str, session_id: str) -> None:
         ws_layout = WorkspaceLayout(Path(ws_root), cfg.global_config_dir)
+        with suppress(SavePointError, ValueError):
+            await SavePoints(ws_layout, session_id).forget()
         session_dir = (ws_layout.sessions_dir / session_id).resolve()
         if session_dir.parent == ws_layout.sessions_dir.resolve() and session_dir.exists():
             shutil.rmtree(session_dir, ignore_errors=True)
@@ -745,7 +756,7 @@ def create_app(
                 await _abort_session_runtime(s.id, "Workspace deleted.")
             deleted_sessions = await store.delete_sessions_for_workspace(target_path)
             for s in deleted_sessions:
-                _remove_session_dir(s.workspace_root, s.id)
+                await _remove_session_files(s.workspace_root, s.id)
 
         cfg.saved_workspaces = [
             ws for ws in cfg.saved_workspaces if _normalize_workspace_str(ws) != target
@@ -947,7 +958,7 @@ def create_app(
         deleted = await store.delete_session(session_id)
         if deleted is None:
             raise HTTPException(status_code=404, detail="Session not found")
-        _remove_session_dir(deleted.workspace_root, session_id)
+        await _remove_session_files(deleted.workspace_root, session_id)
         return DeleteSessionResponse(
             deleted=True,
             id=session_id,
@@ -1308,6 +1319,33 @@ def create_app(
             Path(session.workspace_root), force=True
         )
 
+    def _new_loop(
+        turn: _LiveTurn, session: SessionInfo, terminal_mode: TerminalMode | None = None
+    ) -> AgentLoop:
+        """Create the loop for a message, with all tools. A mode given here overrides the session's."""
+        loop = AgentLoop(
+            config=cfg,
+            layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
+            store=store,
+            adapter=get_adapter(session.provider),
+        )
+
+        async def _on_terminal_output(delta: str) -> None:
+            await turn.events.put(
+                StreamEvent(type="terminal_delta", data={"delta": delta})
+            )
+
+        attach_phase2_tools(
+            loop,
+            lambda: session,
+            bundle,
+            store,
+            cancel_event=turn.cancel,
+            on_terminal_output=_on_terminal_output,
+            terminal_mode=terminal_mode,
+        )
+        return loop
+
     async def _prepare_turn(
         turn: _LiveTurn, body: ChatTurnRequest, attachments: list[Attachment]
     ) -> AsyncIterator[StreamEvent]:
@@ -1345,27 +1383,7 @@ def create_app(
                 chat_only=body.chat_only,
             )
 
-        loop = AgentLoop(
-            config=cfg,
-            layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
-            store=store,
-            adapter=get_adapter(session.provider),
-        )
-
-        async def _on_terminal_output(delta: str) -> None:
-            await turn.events.put(
-                StreamEvent(type="terminal_delta", data={"delta": delta})
-            )
-
-        attach_phase2_tools(
-            loop,
-            lambda: session,
-            bundle,
-            store,
-            cancel_event=turn.cancel,
-            on_terminal_output=_on_terminal_output,
-        )
-        return loop.run_turn(
+        return _new_loop(turn, session).run_turn(
             session=session,
             attachments=attachments,
             user_text=body.message,
@@ -1375,12 +1393,10 @@ def create_app(
             engine_context_length=body.engine_context_length,
         )
 
-    async def _drive_turn(
-        turn: _LiveTurn, body: ChatTurnRequest, attachments: list[Attachment]
-    ) -> None:
+    async def _drive_turn(turn: _LiveTurn, begin: _Begin) -> None:
         """Run a turn to its end, independent of whether the client is still connected."""
         try:
-            async for ev in await _prepare_turn(turn, body, attachments):
+            async for ev in await begin(turn):
                 turn.events.put_nowait(ev)
         except asyncio.CancelledError:
             turn.events.put_nowait(
@@ -1406,7 +1422,13 @@ def create_app(
             raise HTTPException(status_code=404, detail="Session not found")
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
         folder = ws_layout.session_paths(session_id).attachments_dir
-        turn = await _start_turn(session_id, body, load_attachments(folder, body.attachments))
+        attachments = load_attachments(folder, body.attachments)
+        return _stream(
+            await _start_turn(session_id, lambda turn: _prepare_turn(turn, body, attachments))
+        )
+
+    def _stream(turn: _LiveTurn) -> StreamingResponse:
+        """Send the events of a turn to the client. The turn stops when the client goes away."""
 
         async def event_generator() -> AsyncIterator[str]:
             finished = False
@@ -1430,7 +1452,22 @@ def create_app(
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
+    async def _start_job(session_id: str, work: JobWork) -> StreamingResponse:
+        """Let a job take the place of a message, so that Stop and questions work the same way."""
+
+        async def begin(turn: _LiveTurn) -> AsyncIterator[StreamEvent]:
+            return work(lambda session, mode: _new_loop(turn, session, mode), turn.cancel)
+
+        return _stream(await _start_turn(session_id, begin, is_job=True))
+
+    def _busy_with(session_id: str) -> Busy | None:
+        turn = live_turns.get(session_id)
+        if turn is None or not turn.is_job:
+            return "message" if turn else None
+        return "stopping" if turn.cancel.is_set() else "job"
+
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
+    app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
     app.include_router(build_engine_router(engine_manager))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))

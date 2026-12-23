@@ -132,7 +132,8 @@ class SavePoints:
 
     async def forget(self) -> None:
         """Drop the save points of this session."""
-        await asyncio.to_thread(self._locked, self._forget)
+        if self.meta_dir.is_dir():  # otherwise there are none
+            await asyncio.to_thread(self._locked, self._forget)
 
     # ------------------------------------------------------------------ one at a time
 
