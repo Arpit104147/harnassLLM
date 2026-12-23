@@ -138,7 +138,8 @@ SYSTEM_PROMPT = (
 )
 
 CHAT_SYSTEM_PROMPT = (
-    "Concise assistant. Reason carefully; answer directly, cite only verified facts."
+    "Do exactly what the latest message asks, in its language and form. "
+    "Be brief and direct; say if unsure."
 )
 
 
