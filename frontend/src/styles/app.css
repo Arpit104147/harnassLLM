@@ -3082,6 +3082,10 @@ fieldset .field-row > .field {
 .library tbody tr[aria-selected="true"] td.col-actions {
   background: color-mix(in srgb, var(--accent) 10%, var(--bg-canvas));
 }
+/* Each sticky cell lies over the ones above it, also over a menu that hangs down from one */
+.library td.col-actions:has(.menu) {
+  z-index: 3;
+}
 .col-actions > div {
   display: flex;
   gap: 6px;
@@ -3183,7 +3187,7 @@ button.row-button:hover {
 }
 .lw-memory {
   flex: none;
-  margin: 0 12px 12px;
+  margin: 0 18px 12px;
   padding: 8px 12px;
   border: 1px solid var(--border-hairline);
   border-radius: 8px;
@@ -3242,6 +3246,8 @@ button.row-button:hover {
   display: flex;
   align-items: center;
   gap: 8px;
+  /* In the narrow panel the pill of a long name goes below it */
+  flex-wrap: wrap;
   min-height: 25px;
 }
 .lw-name {
@@ -3285,6 +3291,9 @@ button.row-button:hover {
   color: var(--text-secondary);
   font: 11px/1.7 "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
   overflow-wrap: anywhere;
+}
+.lw-line > .lw-pill {
+  flex: none;
 }
 .lw-reset {
   display: inline-flex;
@@ -3593,7 +3602,7 @@ button.row-button:hover {
   flex: none;
   align-items: center;
   gap: 10px;
-  padding: 10px 15px 12px 18px;
+  padding: 10px 18px 12px;
   font-size: 13.5px;
 }
 .lw-choices {
