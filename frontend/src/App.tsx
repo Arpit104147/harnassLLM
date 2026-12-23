@@ -11,7 +11,7 @@ import { DetailsPanel } from "./features/details/DetailsPanel";
 import { DownloadsButton } from "./features/models/DownloadsButton";
 import { ModelsNav } from "./features/models/ModelsNav";
 import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
-import { useEngineOverview } from "./features/models/useModels";
+import { useEngineOverview, useOfficialEngines } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
@@ -68,6 +68,7 @@ export function App() {
   const [page, setPage] = useState<ModelsPage | "skills" | null>(null);
   const modelsPage = page === "skills" ? null : page;
   const [overview, askEngine] = useEngineOverview(h.client);
+  const official = useOfficialEngines(h.client, modelsPage !== null);
   const search = useModelSearch(h.client, page === "search");
   const downloads = useDownloads(h.client);
   const [wanted, setWanted] = useState<string | null>(null);
@@ -256,6 +257,7 @@ export function App() {
             <ModelsNav
               page={modelsPage ?? "all"}
               search={search}
+              engineUpdate={official.official?.updates}
               onOpen={(next) => {
                 setWanted(null);
                 setPage(next);
@@ -313,6 +315,7 @@ export function App() {
                 downloads={downloads}
                 downloadsButton={downloadsButton}
                 wanted={wanted}
+                official={official}
                 onEngineChanged={askEngine}
                 onUse={(id) => {
                   setPage(null);

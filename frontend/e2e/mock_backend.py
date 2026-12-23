@@ -17,6 +17,7 @@ import uvicorn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.fakes import llama_server  # noqa: E402
+from tests.fakes.github import FakeGitHub  # noqa: E402
 from tests.fakes.hub import FakeHub  # noqa: E402
 from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
 
@@ -500,6 +501,16 @@ class _E2EMockAdapter(BaseProviderAdapter):
 
 
 def main() -> None:
+    from harnass.runtime import hardware, official
+
+    # Made-up releases of llama.cpp, and the same computer wherever the tests run
+    github = FakeGitHub()
+    github.publish("b7", stable="v1.0.0", machine=hardware.machine_name())
+    official.detect = lambda: hardware.Hardware(
+        machine=hardware.machine_name(),
+        chips=[hardware.Chip(vendor="intel", name="Intel Iris Xe")],
+        vulkan=True,
+    )
     cfg = HarnessConfig(
         workspace_root=_WS,
         global_config_dir=_GLOBAL_CFG,
@@ -509,6 +520,7 @@ def main() -> None:
         custom_engines=[llama_server.__file__],
         default_engine=llama_server.__file__,
         hub_url=_HUB.url,
+        releases_url=github.url,
     )
     app = create_app(
         cfg,
@@ -518,6 +530,11 @@ def main() -> None:
         },
         auth_token="e2e-secret-token",
     )
+
+    async def publish(build: str, version: str) -> None:
+        github.publish(build, stable=version, machine=hardware.machine_name())
+
+    app.add_api_route("/e2e/publish", publish, methods=["POST"])
     port = int(os.environ.get("HARNASS_E2E_PORT", "18765"))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 

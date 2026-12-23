@@ -8,6 +8,7 @@ import type {
   MemoryEstimate,
   ModelSettings,
   ModelSettingsResponse,
+  OfficialEngines,
 } from "../../api/client";
 
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
@@ -64,6 +65,30 @@ export function useLibrary(client: HarnassClient | null) {
   useEffect(() => void refresh(), [refresh]);
   return { library, engines, error, refresh };
 }
+
+/** The official builds. They are asked for when the Models screen is opened. */
+export function useOfficialEngines(client: HarnassClient | null, open: boolean) {
+  const [official, setOfficial] = useState<OfficialEngines | null>(null);
+  const [checking, setChecking] = useState(false);
+
+  const load = useCallback(
+    async (again = false) => {
+      if (!client) return;
+      if (again) setChecking(true);
+      // Without an answer the page shows what it showed before
+      const next = await client.officialEngines(again).catch(() => null);
+      if (next) setOfficial(next);
+      if (again) setChecking(false);
+    },
+    [client],
+  );
+  useEffect(() => {
+    if (open) void load();
+  }, [open, load]);
+  return { official, checking, load };
+}
+
+export type Official = ReturnType<typeof useOfficialEngines>;
 
 export interface ModelDraft {
   model: LibraryItem;

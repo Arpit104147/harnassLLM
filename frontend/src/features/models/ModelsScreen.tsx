@@ -10,7 +10,7 @@ import { ModelPanel } from "./ModelPanel";
 import { formatBytes } from "./parts";
 import { SearchPage } from "./SearchPage";
 import type { Downloads, ModelSearch } from "./useModelSearch";
-import { useLibrary, useModelDraft } from "./useModels";
+import { type Official, useLibrary, useModelDraft } from "./useModels";
 
 export type ModelsPage = "search" | "all" | LibraryItem["kind"] | "engine" | "folders";
 
@@ -30,6 +30,7 @@ export function ModelsScreen({
   search,
   downloads,
   downloadsButton,
+  official,
   wanted = null,
   onEngineChanged,
   onUse,
@@ -41,6 +42,8 @@ export function ModelsScreen({
   downloads: Downloads;
   /** Shown at the top right */
   downloadsButton: ReactNode;
+  /** The official engine builds */
+  official: Official;
   /** A model to open right away, such as one that was just downloaded */
   wanted?: string | null;
   /** Ask for the state of the engine right away */
@@ -57,7 +60,9 @@ export function ModelsScreen({
   const selected = models.find((m) => m.id === selectedId) ?? null;
   const draftState = useModelDraft(h.client, selected, () => void refresh());
   const { draft } = draftState;
+  const downloaded = overview?.download.finished ?? 0;
   const downloading = overview?.download.running ?? false;
+  const reloadOfficial = official.load;
   const tuningDone = overview?.tuning.best ?? null;
 
   useEffect(() => {
@@ -66,8 +71,10 @@ export function ModelsScreen({
   }, [page]);
   // A finished download is an engine the list does not have yet
   useEffect(() => {
-    if (!downloading) void refresh();
-  }, [downloading, refresh]);
+    if (downloading) return;
+    void refresh();
+    if (downloaded) void reloadOfficial();
+  }, [downloading, downloaded, refresh, reloadOfficial]);
   // A downloaded model is already in the library of the server
   const { finished } = downloads;
   useEffect(() => {
@@ -97,7 +104,10 @@ export function ModelsScreen({
   };
   const engineChoices = (engines?.engines ?? [])
     .filter((e) => !e.problem)
-    .map((e): [string, string] => [e.path, `${e.name}${e.gpu ? "" : ", processor only"}`]);
+    .map((e): [string, string] => [e.path, [e.name, e.release].filter(Boolean).join(" ")]);
+  // What changes the engines is followed by reading both lists again
+  const changeEngines = (work: Promise<unknown> | undefined) =>
+    act(work?.finally(() => Promise.all([refresh(), official.load()])));
 
   if (page === "search") {
     if (!h.client) return null;
@@ -107,12 +117,19 @@ export function ModelsScreen({
     return (
       <EnginePage
         engines={engines}
-        chosen={h.settings?.default_engine ?? ""}
+        official={official.official}
+        checking={official.checking}
         custom={h.settings?.custom_engines ?? []}
+        autoUpdate={h.settings?.engine_auto_update ?? false}
         download={overview?.download ?? null}
-        onChoose={(path) => act(h.saveSettings({ default_engine: path }).then(() => refresh()))}
+        onChoose={(path) => changeEngines(h.saveSettings({ default_engine: path }))}
         onChangeCustom={(paths) => h.saveSettings({ custom_engines: paths }).then(() => refresh())}
-        onDownload={() => act(h.client?.downloadEngine())}
+        onDownload={(build) => act(h.client?.downloadEngine(build))}
+        onBack={(build) => changeEngines(h.client?.goBackEngine(build))}
+        onRemove={(build) => changeEngines(h.client?.removeEngine(build))}
+        onCheck={() => void official.load(true)}
+        onChannel={(channel) => changeEngines(h.saveSettings({ engine_channel: channel }))}
+        onAutoUpdate={(on) => act(h.saveSettings({ engine_auto_update: on }))}
       />
     );
   }

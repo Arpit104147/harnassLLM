@@ -2375,6 +2375,117 @@ div.task-title {
 .models-page p {
   margin: 0;
 }
+.engine-box {
+  border: 1px solid var(--border-hairline);
+  border-radius: 11px;
+  background: var(--bg-elevated);
+  font-size: 13.5px;
+}
+.engine-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 11px 15px;
+}
+.engine-line + .engine-line {
+  border-top: 1px solid var(--border-hairline);
+}
+.engine-line > .card-text {
+  flex-basis: 240px;
+}
+.engine-line .mode-switch button,
+.field-row > .mode-switch button {
+  padding-inline: 12px;
+}
+.engine-box .mode-switch [aria-checked="true"] {
+  border: 1px solid var(--border-hairline);
+}
+.models-page h2 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.engine-label {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.tag.version {
+  font-family: var(--font-mono);
+}
+.tag.accent {
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.engine-menu {
+  position: relative;
+}
+.engine-menu > .menu {
+  top: calc(100% + 4px);
+  right: 0;
+  width: max-content;
+  min-width: 200px;
+  max-width: min(360px, 80vw);
+  max-height: 45vh;
+  overflow-y: auto;
+  text-align: left;
+}
+.engine-menu .menu-item[aria-disabled="true"] {
+  opacity: 0.55;
+  cursor: default;
+}
+.engine-rows {
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.engine-rows li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 11px 0;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 13.5px;
+}
+.engine-rows li:last-child {
+  border-bottom: 1px solid var(--border-hairline);
+}
+.engine-rows .engine-label > svg {
+  color: var(--text-muted);
+}
+.engine-rows .progress-track,
+.engine-rows .progress-fill {
+  display: block;
+}
+.engine-rows .unfit strong {
+  color: var(--text-muted);
+}
+.latest {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 5px;
+  color: var(--ok);
+  font-size: 13px;
+}
+.row-menu {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+  width: 26px;
+}
+.update-dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
 .cards {
   display: flex;
   flex-direction: column;

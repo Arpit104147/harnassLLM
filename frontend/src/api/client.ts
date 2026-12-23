@@ -23,6 +23,8 @@ export type ArgumentOverride = Complete<Schema["ArgumentOverride"]>;
 export type EngineOverview = Complete<Schema["EngineOverview"]>;
 export type EngineStatus = Complete<Schema["EngineStatus"]>;
 export type EnginesResponse = Schema["EnginesResponse"];
+export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
+export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
 export type FoundModel = Complete<Schema["FoundModel"]>;
 export type HubSearch = Complete<Schema["SearchResponse"]>;
@@ -393,8 +395,23 @@ export class HarnassClient {
     return this.req<EnginesResponse>("/engine/engines");
   }
 
-  downloadEngine() {
-    return this.req<EngineOverview["download"]>("/engine/download", { method: "POST" });
+  /** The official llama.cpp builds. `again` asks GitHub even if it was asked today */
+  officialEngines(again = false) {
+    return this.req<OfficialEngines>(`/engine/official${again ? "?refresh=true" : ""}`);
+  }
+
+  downloadEngine(build: string) {
+    return this.req<EngineOverview["download"]>(`/engine/download?build=${encodeURIComponent(build)}`, {
+      method: "POST",
+    });
+  }
+
+  goBackEngine(build: string) {
+    return this.req<OfficialEngines>(`/engine/official/back?build=${encodeURIComponent(build)}`, { method: "POST" });
+  }
+
+  removeEngine(build: string) {
+    return this.req<OfficialEngines>(`/engine/official?build=${encodeURIComponent(build)}`, { method: "DELETE" });
   }
 
   library(refresh = false) {

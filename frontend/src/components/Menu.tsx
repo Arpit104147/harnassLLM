@@ -7,6 +7,7 @@ export function Choice({
   children,
   hint,
   tall = false,
+  disabled = false,
   onChoose,
 }: {
   checked: boolean;
@@ -14,6 +15,8 @@ export function Choice({
   hint?: ReactNode;
   /** Has a second line that explains it */
   tall?: boolean;
+  /** Cannot be chosen, but the keyboard can still reach it and read why */
+  disabled?: boolean;
   onChoose: () => void;
 }) {
   return (
@@ -21,8 +24,9 @@ export function Choice({
       type="button"
       role="menuitemradio"
       aria-checked={checked}
+      aria-disabled={disabled || undefined}
       className={`menu-item ${tall ? "tall" : ""}`}
-      onClick={onChoose}
+      onClick={disabled ? undefined : onChoose}
     >
       <span className="menu-label">{children}</span>
       {checked ? <Check size={15} className="menu-check" /> : hint}

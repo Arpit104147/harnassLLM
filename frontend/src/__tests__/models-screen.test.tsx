@@ -69,7 +69,7 @@ function planFor(settings: ModelSettings): ModelSettingsResponse {
 const idle: EngineOverview = {
   status: { state: "empty", model_id: "", model_name: "", progress: null, context_length: null, engine: "", error: "", ignored: [] },
   system: { memory_total: 32e9, memory_used: 8e9, cpu_percent: 5, engine_memory: 0, engine_cpu_percent: 0 },
-  download: { running: false, version: "", received: 0, size: 0, error: "" },
+  download: { running: false, version: "", received: 0, size: 0, error: "", build: "", finished: 0 },
   tuning: { running: false, model_id: "", current: 0, trials: [], best: null, error: "" },
 };
 
@@ -78,9 +78,11 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty 
     library: vi.fn(async () => ({ folders: ["/m"], download_folder: "/own", models: MODELS })),
     listEngines: vi.fn(async () => ({
       active: "/e/gpu",
+      chosen: "",
+      best: "/e/gpu",
       engines: [
-        { path: "/e/gpu", name: "Good", source: "official", version: "b7", gpu: true, problem: "" },
-        { path: "/e/bad", name: "Bad", source: "custom", version: "", gpu: false, problem: "The file is missing." },
+        { path: "/e/gpu", name: "Good", source: "official", version: "b7", kind: "vulkan", release: "b7", gpu: true, problem: "" },
+        { path: "/e/bad", name: "Bad", source: "custom", version: "", kind: "", release: "", gpu: false, problem: "The file is missing." },
       ],
     })),
     modelSettings: vi.fn(async () => planFor(STANDARD)),
@@ -92,7 +94,6 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty 
     saveModelSettings: vi.fn(async (_id: string, s: ModelSettings) => planFor(s)),
     loadIntoEngine: vi.fn(async () => idle.status),
     unloadEngine: vi.fn(async () => idle.status),
-    downloadEngine: vi.fn(async () => idle.download),
     readArguments: vi.fn(async () => [{ flag: "--threads", value: "4", enabled: true }]),
     chatTemplate: vi.fn(async () => "{{ messages }}"),
     startTuning: vi.fn(async () => {}),
@@ -107,7 +108,7 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty 
   };
   if (empty) {
     client.library.mockResolvedValue({ folders: [], download_folder: "/own", models: [] });
-    client.listEngines.mockResolvedValue({ active: "", engines: [] });
+    client.listEngines.mockResolvedValue({ active: "", chosen: "", best: "", engines: [] });
   }
   const onUse = vi.fn();
   render(
@@ -118,6 +119,7 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty 
       search={{} as ModelSearch}
       downloads={{ items: [], finished: 0 } as unknown as Downloads}
       downloadsButton={null}
+      official={{ official: null, checking: false, load: vi.fn(async () => {}) }}
       onEngineChanged={vi.fn()}
       onUse={onUse}
     />,
@@ -291,16 +293,7 @@ describe("all load settings", () => {
   });
 });
 
-describe("engine and folders", () => {
-  it("chooses an engine, says what is wrong with others, and shows a download", async () => {
-    const download = { running: true, version: "b9", received: 15e6, size: 30e6, error: "" };
-    const { h } = setup("engine", { ...idle, download });
-    expect(await screen.findByText("The file is missing.")).toBeInTheDocument();
-    expect(screen.getByText("Downloading b9: 50% of 30 MB")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
-    expect(h.saveSettings).toHaveBeenCalledWith({ custom_engines: [] });
-  });
-
+describe("folders", () => {
   it("adds and removes folders", async () => {
     const { h } = setup("folders");
     await screen.findByText("4 models found");

@@ -61,10 +61,13 @@ function SearchFilters({ search }: { search: ModelSearch }) {
 export function ModelsNav({
   page,
   search,
+  engineUpdate = false,
   onOpen,
 }: {
   page: ModelsPage;
   search: ModelSearch;
+  /** A newer version of an installed engine is out */
+  engineUpdate?: boolean;
   onOpen: (page: ModelsPage) => void;
 }) {
   return (
@@ -81,6 +84,9 @@ export function ModelsNav({
             >
               <Icon size={15} />
               {label}
+              {id === "engine" && engineUpdate && (
+                <span className="update-dot" role="img" aria-label="Update available" title="Update available" />
+              )}
             </button>
           ))}
         </div>

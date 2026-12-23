@@ -370,6 +370,38 @@ test("a model can be set up, loaded, used in a chat and unloaded", async ({ page
   await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
 });
 
+test("the recommended engine is downloaded, updated, and swapped for processor only", async ({ page, request }) => {
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Engine", exact: true }).click();
+  const vulkan = page.getByRole("listitem", { name: "Vulkan" });
+  const cpu = page.getByRole("listitem", { name: "Processor only" });
+  const inUse = page.getByRole("button", { name: /^Engine in use:/ });
+  await expect(page.getByText("Intel Iris Xe, works with Vulkan")).toBeVisible();
+  await expect(vulkan.getByText("Recommended")).toBeVisible();
+  await vulkan.getByRole("button", { name: /^Download .* Vulkan$/ }).click();
+  await expect(vulkan.getByText("Latest version")).toBeVisible();
+  await expect(inUse).toHaveAccessibleName("Engine in use: llama.cpp Vulkan b7");
+
+  await request.post("http://127.0.0.1:18765/e2e/publish?build=b8&version=v1.1.0", {
+    headers: { Authorization: "Bearer e2e-secret-token" },
+  });
+  await page.getByRole("button", { name: "Check for updates" }).click();
+  await expect(page.getByRole("img", { name: "Update available" })).toBeVisible();
+  await vulkan.getByRole("button", { name: "Update Vulkan to b8" }).click();
+  await expect(vulkan.getByText("Latest version")).toBeVisible();
+  await expect(inUse).toHaveAccessibleName("Engine in use: llama.cpp Vulkan b8");
+  await expect(page.getByRole("img", { name: "Update available" })).toHaveCount(0);
+
+  await cpu.getByRole("button", { name: /^Download .* Processor only$/ }).click();
+  await expect(inUse).toHaveAccessibleName("Engine in use: llama.cpp, processor only b8");
+
+  // Back to how it was, for the other tests, with the keyboard
+  await inUse.press("Enter");
+  await page.getByRole("menuitemradio", { name: /^fakes/ }).press("Enter");
+  await expect(inUse).toHaveAccessibleName(/^Engine in use: fakes/);
+});
+
 test("a model can be found, read about and downloaded with the keyboard alone", async ({ page }) => {
   const outside: string[] = [];
   page.on("request", (r) => {
