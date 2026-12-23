@@ -2136,7 +2136,7 @@
     "/engine/load": {
       "post": {
         "summary": "Load",
-        "description": "Start loading a model with its saved settings. Progress is in the engine's state.",
+        "description": "Start loading a model, with its saved settings or the ones sent along.\n\nProgress is in the engine's state.",
         "operationId": "load_engine_load_post",
         "requestBody": {
           "content": {
@@ -5652,6 +5652,16 @@
             "type": "boolean",
             "title": "Force",
             "default": false
+          },
+          "settings": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -6520,6 +6530,21 @@
             "type": "string",
             "title": "Problem",
             "default": ""
+          },
+          "in_use": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LoadSettings"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "threads": {
+            "type": "integer",
+            "title": "Threads",
+            "default": 1
           }
         },
         "type": "object",

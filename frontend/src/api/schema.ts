@@ -731,7 +731,9 @@ export interface paths {
         put?: never;
         /**
          * Load
-         * @description Start loading a model with its saved settings. Progress is in the engine's state.
+         * @description Start loading a model, with its saved settings or the ones sent along.
+         *
+         *     Progress is in the engine's state.
          */
         post: operations["load_engine_load_post"];
         delete?: never;
@@ -2386,6 +2388,7 @@ export interface components {
              * @default false
              */
             force: boolean;
+            settings?: components["schemas"]["LoadSettings"] | null;
         };
         /**
          * LoadSettings
@@ -2759,6 +2762,12 @@ export interface components {
              * @default
              */
             problem: string;
+            in_use?: components["schemas"]["LoadSettings"] | null;
+            /**
+             * Threads
+             * @default 1
+             */
+            threads: number;
         };
         /**
          * NewJobRequest

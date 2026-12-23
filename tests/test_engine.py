@@ -445,6 +445,57 @@ async def test_a_model_that_is_too_big_is_only_loaded_on_purpose(
     await adapter.close()
 
 
+async def test_settings_for_one_load_are_used_but_not_saved(manager: EngineManager) -> None:
+    async def ready(model_id: str = "maker/tiny") -> int | None:
+        async for _ in manager.prepare(model_id):
+            pass
+        return manager.status().context_length
+
+    await manager.load("maker/tiny", settings=LoadSettings(context_length=4096))
+    assert await ready() == 4096
+    assert manager.in_use("maker/tiny") == LoadSettings(context_length=4096)
+    assert manager.in_use("maker/other") is None
+    assert manager.settings.get("maker/Tiny-GGUF/Tiny-Q4_0").load == LoadSettings()
+    assert not manager.settings.changed_models()
+
+    # The app starts the model again by itself after a crash: the same settings
+    process = manager.process
+    assert process is not None and process.pid
+    os.kill(process.pid, signal.SIGKILL)
+    while manager.status().state != "failed":
+        await asyncio.sleep(0.05)
+    assert manager.in_use("maker/tiny") is None
+    assert await ready() == 4096
+
+    # Unloading by hand or loading another model forgets them
+    await manager.unload()
+    assert await ready() == 16384
+    await manager.load("maker/tiny", settings=LoadSettings(context_length=4096))
+    assert await ready("maker/other") == 16384
+    assert await ready() == 16384
+    # A plain load on purpose uses the saved ones again
+    await manager.load("maker/tiny", settings=LoadSettings(context_length=4096))
+    await manager.load("maker/tiny")
+    assert await ready() == 16384
+
+
+async def test_what_was_loaded_on_purpose_into_little_memory_starts_again(
+    manager: EngineManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("harnass.runtime.manager.read_memory", lambda: Memory(total=10**4, available=10**3))
+    await manager.load("maker/tiny", settings=LoadSettings(load_mode="mmap"), force=True)
+    async for _ in manager.prepare("maker/tiny"):
+        pass
+    process = manager.process
+    assert process is not None and process.pid
+    os.kill(process.pid, signal.SIGKILL)
+    while manager.status().state != "failed":
+        await asyncio.sleep(0.05)
+    async for _ in manager.prepare("maker/tiny"):
+        pass
+    assert manager.status().state == "ready"
+
+
 async def test_the_search_for_speed_can_be_stopped(manager: EngineManager) -> None:
     await manager.scanned()
     await manager.start_tuning("maker/slow-load")
@@ -584,6 +635,12 @@ async def test_the_interface_can_use_all_of_it(config: HarnessConfig, tmp_path: 
         pid = next(p for p in _children() if _alive(p))
         assert (await c.post("/engine/unload")).json()["state"] == "empty"
         assert not _alive(pid)
+        once = {"model_id": "maker/tiny", "settings": {"context_length": 8192}}
+        assert (await c.post("/engine/load", json=once)).json()["context_length"] == 8192
+        seen = (await c.get("/library/settings", params=where)).json()
+        assert seen["in_use"]["context_length"] == 8192 and seen["settings"]["load"]["context_length"] == 4096
+        assert seen["threads"] >= 1
+
         await c.post("/engine/load", json={"model_id": "maker/other"})
     assert not any(_alive(p) for p in _children())  # closing the app ends the engine
 

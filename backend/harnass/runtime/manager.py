@@ -121,6 +121,10 @@ class EngineManager:
         self._tuner: asyncio.Task[None] | None = None
         self._scan: asyncio.Task[None] | None = None
         self._lock = asyncio.Lock()
+        # Settings the user chose for one load only: model key, settings, and whether it may fill the memory
+        self._once: tuple[str, LoadSettings, bool] | None = None
+        # The settings the engine was last started with
+        self._used = LoadSettings()
         self._changed = asyncio.Event()
         # The loaded model guesses ahead with App Engram, which can be switched per answer
         self.uses_engram = False
@@ -217,15 +221,24 @@ class EngineManager:
         self._changed.set()
         self._changed = asyncio.Event()
 
-    async def load(self, model_id: str, *, again: bool = True, force: bool = False) -> None:
+    async def load(
+        self, model_id: str, *, again: bool = True, force: bool = False, settings: LoadSettings | None = None
+    ) -> None:
         """Start loading a model with its saved settings. The one loaded before is replaced.
 
         With `again=False`, nothing happens if the model is already there or on its way. A model
         that does not fit into the free memory is refused unless `force` is set.
+
+        `settings` hold for this time only and are not saved. They stay when the app starts the
+        same model again by itself, until another load or an unload.
         """
         await self.scanned()
         model = self.model(model_id)
-        settings = self.settings.get(model.key).load
+        once = None if settings is None else (model.key, settings, force)
+        if not again and self._once and self._once[0] == model.key:
+            once = self._once
+            force = force or once[2]
+        settings = once[1] if once else self.settings.get(model.key).load
         plan = self.plan(model, settings)
         engine = self.engine_for(settings)
         async with self._lock:
@@ -235,6 +248,7 @@ class EngineManager:
             if not force:
                 self._check_memory(model, settings)
             await self._stop_current()
+            self._once, self._used = once, settings
             process = EngineProcess(engine, plan.command_line(), self.data_dir / "engine.log")
             self._process = process
             self.uses_engram = any(
@@ -311,10 +325,17 @@ class EngineManager:
             yield status
             await changed.wait()
 
+    def in_use(self, model_id: str) -> LoadSettings | None:
+        """Return the settings the model is running with, if it is loaded or on its way."""
+        status = self._status
+        running = status.model_id == model_id and status.state not in ("empty", "failed")
+        return self._used if running else None
+
     async def unload(self) -> None:
         """Free the memory of the loaded model."""
         async with self._lock:
             await self._stop_current()
+            self._once = None
             self._set(EngineStatus())
 
     async def _stop_current(self) -> None:

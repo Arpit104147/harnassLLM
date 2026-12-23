@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import os
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
@@ -99,6 +101,9 @@ class ModelSettingsResponse(BaseModel):
     unknown: list[str] = Field(default_factory=list)
     context_length: int | None = None
     problem: str = ""
+    # What the model runs with right now, if it is loaded. It can differ from the saved settings
+    in_use: LoadSettings | None = None
+    threads: int = 1  # of this computer's processor
 
 
 class LoadRequest(BaseModel):
@@ -106,6 +111,7 @@ class LoadRequest(BaseModel):
 
     model_id: str
     force: bool = False  # even if it does not fit into the free memory
+    settings: LoadSettings | None = None  # for this time only, nothing is saved
 
 
 class PasteRequest(BaseModel):
@@ -132,7 +138,9 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
         return model
 
     def _describe(model: LibraryModel, settings: ModelSettings) -> ModelSettingsResponse:
-        response = ModelSettingsResponse(settings=settings, standard=ModelSettings())
+        response = ModelSettingsResponse(
+            settings=settings, standard=ModelSettings(), in_use=manager.in_use(model.id), threads=os.cpu_count() or 1
+        )
         try:
             plan = manager.plan(model, settings.load)
         except EngineError as exc:
@@ -163,9 +171,12 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
 
     @router.post("/engine/load", response_model=EngineStatus)
     async def load(body: LoadRequest) -> EngineStatus:
-        """Start loading a model with its saved settings. Progress is in the engine's state."""
+        """Start loading a model, with its saved settings or the ones sent along.
+
+        Progress is in the engine's state.
+        """
         try:
-            await manager.load(body.model_id, force=body.force)
+            await manager.load(body.model_id, force=body.force, settings=body.settings)
         except EngineError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         return manager.status()
