@@ -492,6 +492,16 @@ async def test_settings_for_one_load_are_used_but_not_saved(manager: EngineManag
     assert await ready() == 16384
 
 
+async def test_the_context_is_known_before_the_model_is_loaded(manager: EngineManager) -> None:
+    await manager.scanned()
+    assert manager.context_of("maker/tiny") == 16384
+    manager.settings.save("maker/Tiny-GGUF/Tiny-Q4_0", ModelSettings(load=LoadSettings(context_length=4096)))
+    assert manager.context_of("maker/tiny") == 4096
+    await manager.load("maker/tiny", settings=LoadSettings(context_length=8192))
+    assert manager.context_of("maker/tiny") == 8192
+    assert manager.context_of("maker/unknown") is None
+
+
 async def test_what_was_loaded_on_purpose_into_little_memory_starts_again(
     manager: EngineManager, monkeypatch: pytest.MonkeyPatch
 ) -> None:

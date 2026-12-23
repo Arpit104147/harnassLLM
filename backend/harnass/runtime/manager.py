@@ -212,6 +212,17 @@ class EngineManager:
         """The running engine, if a model is loaded."""
         return self._process if self._process and self._process.running else None
 
+    def context_of(self, model_id: str) -> int | None:
+        """Return the context a model runs with, or the one it would be loaded with."""
+        if self._status.model_id == model_id and self._status.context_length:
+            return self._status.context_length
+        try:
+            model = self.model(model_id)
+            once = self._once if self._once and self._once[0] == model.key else None
+            return self.plan(model, once[1] if once else self.settings.get(model.key).load).context_length
+        except EngineError:
+            return None
+
     def status(self) -> EngineStatus:
         """Return what the engine is doing right now."""
         return self._status

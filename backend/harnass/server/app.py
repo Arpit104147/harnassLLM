@@ -1395,7 +1395,13 @@ def create_app(
             cancel_event=turn.cancel,
             forced_skill=body.skill,
             plan_mode=body.plan_mode,
-            engine_context_length=body.engine_context_length,
+            # The app does not know it yet if this message is what loads the model
+            engine_context_length=body.engine_context_length
+            or (
+                engine_manager.context_of(session.active_model_id)
+                if session.provider == ProviderType.LLAMA_CPP
+                else None
+            ),
         )
 
     async def _drive_turn(turn: _LiveTurn, begin: _Begin) -> None:
