@@ -167,7 +167,7 @@ _CHAT_ASKS_FOR = {
         r"|clarify)\b"
     ),
     "quiz-me": re.compile(
-        r"\b(?:quiz\w*|test (?:me|my)|(?:little|quick|mock) test"
+        r"\b(?:quiz\w*|test (?:me|my|of me)|(?:little|small|short|quick|mock) test"
         r"|ask(?:ing)? me (?:\w+ ){0,3}(?:questions?|about|something|things)"
         r"|(?:mock interview|interview me|take my interview|interview (?:prep\w*|practi[cs]e|questions))"
         r"|(?:prepare|practi[cs]e|ready)\b.*\binterview|flash ?cards?|mock (?:viva|exam)|exam questions?"
@@ -177,7 +177,8 @@ _CHAT_ASKS_FOR = {
         r"|help me (?:to )?(?:revise|practi[cs]e|study for))\b"
     ),
     "rewrite": re.compile(
-        r"\b(?:rewrit\w*|reword\w*|rephras\w*|paraphras\w*|proof ?read\w*|grammar|spelling|shorten|polish\b(?! to)"
+        r"\b(?:rewrit\w*|reword\w*|rephras\w*|paraphras\w*|proof ?read\w*|spelling|shorten|polish\b(?! to)"
+        r"|(?:check|correct|fix|improve|wrong)\b.*\bgrammar|grammar (?:check|mistakes?|errors?|right|ok)|(?:my|the|this) grammar"
         r"|correct (?:my|this|the|these|it)\b|simpl(?:e|er) (?:words|english|language)|simplify|tone|soften"
         r"|tighten|wordy|filler words|repetition|less formal|easier to read|full sentences"
         r"|write (?:this|it) (?:\w+ ){0,3}(?:better|way)"
