@@ -27,6 +27,7 @@ _TARGET = r"\((?:[^()\s]|\([^()]{0,300}\)){0,2000}(?:\s{1,9}\"[^\"]{0,300}\")?\)
 _PICTURE_RE = re.compile(rf"!\[[^\]]{{0,500}}\]{_TARGET}|<img{_ATTRIBUTES}", re.IGNORECASE)
 _BLOCK_TAGS = "div|p|center|details|summary|section|article|header|footer|figure|figcaption|picture|source|ul|ol|br|hr"
 _BLOCK_RE = re.compile(rf"</?(?:{_BLOCK_TAGS}){_ATTRIBUTES}", re.IGNORECASE)
+_BLOCK_START_RE = re.compile(rf"\s*</?(?:{_BLOCK_TAGS}|table|h[1-6])\b", re.IGNORECASE)
 _INLINE_RE = re.compile(rf"</?(?:a|span|font|small|big|sub|sup|u|i|em|b|strong|kbd|mark|code|li|h[1-6]){_ATTRIBUTES}", re.IGNORECASE)
 # A link without words, which is what is left of a badge
 _EMPTY_LINK_RE = re.compile(rf"\[\s{{0,99}}\]{_TARGET}")
@@ -86,8 +87,18 @@ def _link(tag: str, inside: str) -> str:
     return f"[{words}]({address[1].strip()})" if words and address else words
 
 
+def _outdent(text: str) -> str:
+    """Move HTML to the left. Without its tags, an indented line would turn into code."""
+    lines, inside = [], False
+    for line in text.split("\n"):
+        inside = bool(line.strip()) and (inside or bool(_BLOCK_START_RE.match(line)))  # until an empty line
+        lines.append(line.strip() if inside else line)
+    return "\n".join(lines)
+
+
 def _tidy(text: str, page: str) -> str:
     """Replace the HTML in a piece of Markdown that has no code blocks."""
+    text = _outdent(text)
     text = _replace(text, _HIDDEN_RE, lambda _tag, _inside: "")
     text = _PICTURE_RE.sub("", text)
     text = _replace(text, _TABLE_RE, _table)

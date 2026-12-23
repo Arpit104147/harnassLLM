@@ -243,6 +243,16 @@ def test_turns_a_description_into_plain_text() -> None:
     assert read_card("", PAGE).text == ""
 
 
+def test_indented_html_does_not_turn_into_code() -> None:
+    card = read_card(
+        '<div>\n  <p style="x">\n    Runs at <b>200 tokens</b> with <a href="https://x.io">this app</a>!\n'
+        "    Second line\n  </p>\n</div>\n\n- one\n    - inner\n\n    real code\n",
+        PAGE,
+    )
+    assert "\nRuns at **200 tokens** with [this app](https://x.io)!\nSecond line\n" in f"\n{card.text}\n"
+    assert "- one\n    - inner\n\n    real code" in card.text
+
+
 @pytest.mark.parametrize(
     "piece",
     ['<a href="', "![", "<a href='x'>", "<b>", "<!--", "<table>", "<h1>", "[ ](", "---\n", "<script>", "<div ", "[a",
