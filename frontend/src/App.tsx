@@ -22,6 +22,7 @@ import { type InspectorTab, useHarness } from "./state/useHarness";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
+import { userNames } from "./utils/profile";
 import { workspaceDisplayName } from "./utils/workspace";
 
 type OpenDialog = { kind: "palette" | "project" } | { kind: "settings"; section: SettingsSection };
@@ -72,6 +73,7 @@ export function App() {
   const { mode, live, activeSession, timeline } = h;
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSettings = (section: SettingsSection) => setDialog({ kind: "settings", section });
+  const user = userNames(h.settings);
   const title = activeSession?.title || (mode === "chat" ? "New chat" : "New session");
   const use = contextUse(h.telemetry);
   const changedFiles = new Set(h.snapshots.map((s) => s.target_path)).size;
@@ -181,7 +183,7 @@ export function App() {
     { id: "engine", label: "Choose or download an engine", run: () => setPage("engine") },
     { id: "export", label: "Save this conversation as Markdown", hint: "/export", run: exportChat },
     { id: "skills", label: "Skills", run: () => setPage("skills") },
-    { id: "settings", label: "Settings", run: () => openSettings("general") },
+    { id: "settings", label: "Settings", run: () => openSettings("profile") },
     { id: "tools", label: "Extra tools (MCP)", run: () => openSettings("tools") },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
   ];
@@ -276,7 +278,9 @@ export function App() {
             setPage("skills");
             if (isNarrow()) setSidebarOpen(false);
           }}
-          onOpenSettings={() => openSettings("general")}
+          onOpenSettings={() => openSettings("profile")}
+          user={user}
+          onOpenProfile={() => openSettings("profile")}
           onToggleTheme={toggleTheme}
           onHide={() => setSidebarOpen(false)}
         />
@@ -373,6 +377,7 @@ export function App() {
                   <Welcome
                     mode={mode}
                     project={h.project}
+                    name={user?.greeting}
                     notes={h.notes}
                     noModels={h.modelsError !== null}
                     onIdea={(text) => setDraft({ id: Date.now(), text })}

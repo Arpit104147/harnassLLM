@@ -14,7 +14,7 @@ from typing import Any
 
 from harnass.config import HarnessConfig
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
-from harnass.engine.session_start import SessionStart
+from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.models import (
     IMAGE_TOKENS,
@@ -313,13 +313,19 @@ class PromptAssembler:
         """Return the arguments of `assemble` that stay the same while a session goes on."""
         use_notes = str(layout.workspace_root) not in config.ignored_notes
         is_new = session.last_prefix_len == 0
-        start = SessionStart.of(layout, session.id, use_notes=use_notes, is_new=is_new)
+        profile = profile_text(config) if session.chat_only or config.profile_in_code else ""
+        start = SessionStart.of(layout, session.id, use_notes=use_notes, is_new=is_new, profile=profile)
+        if start.profile is not None:
+            profile = start.profile
+        else:
+            # A session from before the profile goes on as it did: instructions in Chat, nothing in Code
+            profile = config.chat_instructions if session.chat_only else ""
         same = {
             "workspace_root": layout.workspace_root,
             "web_enabled": session.web_enabled,
             "chat_only": session.chat_only,
             "preserve_thinking": session.preserve_thinking,
-            "chat_instructions": config.chat_instructions,
+            "profile": profile,
             "extra_tools": start.extra_tools,
         }
         if session.chat_only:
@@ -347,7 +353,7 @@ class PromptAssembler:
         project_notes: str = "",
         project_rules: str = "",
         project_brief: str = "",
-        chat_instructions: str = "",
+        profile: str = "",
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
         previous_prefix_len: int = 0,
@@ -361,10 +367,8 @@ class PromptAssembler:
             has_map=has_map,
             extra=[t.definition for t in extra_tools],
         )
-        parts = [system_prompt]
-        if chat_only:
-            parts.append(chat_instructions)
-        else:
+        parts = [system_prompt, profile]
+        if not chat_only:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)
             parts.extend(cls.format_project_sections(project_rules, project_brief))

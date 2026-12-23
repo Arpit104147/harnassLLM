@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LoadedModelInfo, PermissionPrompt, SessionInfo } from "../api/client";
 import { Composer } from "../features/composer/Composer";
@@ -8,6 +8,8 @@ import { AnswerStats } from "../features/conversation/AnswerStats";
 import { Conversation } from "../features/conversation/Conversation";
 import { PermissionCard } from "../features/conversation/PermissionCard";
 import { TurnStatus } from "../features/conversation/TurnStatus";
+import type { RuntimeSettingsResponse } from "../api/client";
+import { userNames } from "../utils/profile";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { Sidebar } from "../features/sidebar/Sidebar";
 import type { LiveTurn } from "../state/liveTurn";
@@ -539,6 +541,8 @@ describe("sidebar", () => {
       onDeleteProject: vi.fn(),
       onOpenSkills: vi.fn(),
       onOpenSettings: vi.fn(),
+      user: null,
+      onOpenProfile: vi.fn(),
       onToggleTheme: vi.fn(),
       onHide: vi.fn(),
       ...over,
@@ -546,6 +550,15 @@ describe("sidebar", () => {
     render(<Sidebar {...props} />);
     return props;
   };
+
+  it("shows who the user is at the bottom, once a name is given", () => {
+    setup();
+    expect(screen.queryByTitle("Open your profile")).toBeNull();
+    cleanup();
+    const props = setup({ user: { full: "Sam Rivera", initials: "SR" } });
+    fireEvent.click(screen.getByRole("button", { name: "Sam Rivera" }));
+    expect(props.onOpenProfile).toHaveBeenCalled();
+  });
 
   it("keeps chats out of the project list and puts sessions under their project", () => {
     setup();
@@ -592,6 +605,11 @@ describe("settings", () => {
         rollover_mode: "auto",
         terminal_mode: "advanced",
         chat_instructions: "",
+        profile_name: "",
+        profile_call: "",
+        profile_work: "",
+        profile_in_code: true,
+        profile_tokens: 0,
       },
       projectPrompts: { project_rules: "", project_brief: "A shop" },
       project: "/w/shop",
@@ -606,7 +624,7 @@ describe("settings", () => {
       changeProvider: vi.fn(async () => {}),
       ...over,
     } as unknown as Harness;
-    render(<SettingsDialog h={h} section="general" onClose={vi.fn()} />);
+    render(<SettingsDialog h={h} section="profile" onClose={vi.fn()} />);
     return h;
   };
 
@@ -634,7 +652,7 @@ describe("settings", () => {
     const h = setup();
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
-    fireEvent.change(screen.getByLabelText("Your instructions for every chat"), { target: { value: "Be brief" } });
+    fireEvent.change(screen.getByLabelText("How do you like your answers, and what should the model know about you?"), { target: { value: "Be brief" } });
     fireEvent.click(screen.getByRole("tab", { name: "This project" }));
     fireEvent.change(screen.getByLabelText("Rules the model must follow"), { target: { value: "Run tests" } });
     fireEvent.click(save);
@@ -649,10 +667,20 @@ describe("settings", () => {
         throw new Error("The address is not valid.");
       }),
     });
-    fireEvent.change(screen.getByLabelText("Your instructions for every chat"), { target: { value: "x" } });
+    fireEvent.change(screen.getByLabelText("How do you like your answers, and what should the model know about you?"), { target: { value: "x" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("The address is not valid.")).toBeInTheDocument();
-    expect(screen.getByLabelText("Your instructions for every chat")).toHaveValue("x");
+    expect(screen.getByLabelText("How do you like your answers, and what should the model know about you?")).toHaveValue("x");
+  });
+
+  it("counts the profile and can leave Code mode out", async () => {
+    const h = setup();
+    expect(screen.getByRole("tab", { name: "Profile" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.getByText(/An empty profile adds no tokens.*only sent to the model server/)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("What should the model call you?"), { target: { value: "Sam" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Also in Code mode" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ profile_call: "Sam", profile_in_code: false }));
   });
 
   it("lists saved permissions and takes them back", () => {
@@ -660,5 +688,17 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Permissions" }));
     fireEvent.click(screen.getByRole("button", { name: "Stop allowing npm test" }));
     expect(h.revokeRule).toHaveBeenCalledWith(7);
+  });
+});
+
+describe("names", () => {
+  const names = (profile_name: string, profile_call = "") =>
+    userNames({ profile_name, profile_call } as RuntimeSettingsResponse);
+
+  it("greets by the chosen name, or else by the first one", () => {
+    expect(names("Sam Rivera")).toEqual({ full: "Sam Rivera", greeting: "Sam", initials: "SR" });
+    expect(names("Sam Rivera", "Sammy")?.greeting).toBe("Sammy");
+    expect(names("", "sam")).toEqual({ full: "sam", greeting: "sam", initials: "S" });
+    expect(names("  ")).toBeNull();
   });
 });

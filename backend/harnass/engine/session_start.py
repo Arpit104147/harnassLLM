@@ -1,4 +1,4 @@
-"""What the prompt of a session starts with: the project's own notes, whether it has a map, and extra tools.
+"""What the prompt of a session starts with: the user's profile, the project's own notes and map, extra tools.
 
 This is decided with the first message and then stays the same. The engine keeps what it has
 already read, but only up to the first difference. A change at the start of the prompt would make
@@ -7,10 +7,12 @@ it read the whole conversation again.
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError
 
+from harnass.config import HarnessConfig
 from harnass.engine.extra_tools import ExtraTool, ticked_tools
 from harnass.permissions.policy import is_sensitive_path, is_within_workspace
 from harnass.scrubber import SecretScrubber
@@ -59,20 +61,46 @@ def read_project_notes(workspace_root: Path) -> ProjectNotes | None:
     return None
 
 
+def profile_text(config: HarnessConfig) -> str:
+    """Return what the prompt says about the user. Empty fields add nothing."""
+    lines = [
+        f"{label}: {' '.join(value.split())}"
+        for label, value in (
+            ("Name", config.profile_name),
+            ("Call them", config.profile_call),
+            ("They do", config.profile_work),
+        )
+        if value.strip()
+    ]
+    about = re.sub(r"\n{3,}", "\n\n", "\n".join(line.rstrip() for line in config.chat_instructions.splitlines())).strip()
+    if not lines:
+        # The text alone stands as it is, like the chat instructions before there was a profile
+        return about
+    return "\n".join(["[ABOUT THE USER]", *lines, *([about] if about else [])])
+
+
 class SessionStart(BaseModel):
     """What was decided with the first message of a session."""
 
     has_map: bool = False
     notes: str = ""
     extra_tools: list[ExtraTool] = Field(default_factory=list)
+    # None in a session from before there was a profile
+    profile: str | None = None
 
     @classmethod
     def of(
-        cls, layout: WorkspaceLayout, session_id: str, *, use_notes: bool = True, is_new: bool = True
+        cls,
+        layout: WorkspaceLayout,
+        session_id: str,
+        *,
+        use_notes: bool = True,
+        is_new: bool = True,
+        profile: str = "",
     ) -> SessionStart:
         """Return what this session starts with, deciding it now if that did not happen yet.
 
-        A chat from before there were extra tools is not new. It goes on without them.
+        A chat from before there were extra tools or a profile is not new. It goes on without them.
         """
         saved = layout.session_paths(session_id).start_path
         try:
@@ -84,6 +112,7 @@ class SessionStart(BaseModel):
             has_map=layout.graph_json_path.exists(),
             notes=notes.section if notes else "",
             extra_tools=ticked_tools(layout.global_config_dir) if is_new else [],
+            profile=profile if is_new else None,
         )
         saved.write_text(start.model_dump_json(), encoding="utf-8")
         return start

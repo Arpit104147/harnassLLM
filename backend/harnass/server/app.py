@@ -18,7 +18,7 @@ from typing import Any, Literal
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from harnass import __version__
 from harnass.config import (
@@ -32,7 +32,7 @@ from harnass.config import (
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
-from harnass.engine.session_start import read_project_notes
+from harnass.engine.session_start import profile_text, read_project_notes
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
@@ -281,7 +281,12 @@ class RuntimeSettingsResponse(BaseModel):
     auto_index_graph: bool
     terminal_mode: TerminalMode
     saved_workspaces: list[str] = Field(default_factory=list)
+    profile_name: str = ""
+    profile_call: str = ""
+    profile_work: str = ""
     chat_instructions: str = ""
+    profile_in_code: bool = True
+    profile_tokens: int = 0  # what the profile adds to every new chat
     ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
 
@@ -308,7 +313,11 @@ class UpdateSettingsRequest(BaseModel):
     auto_index_graph: bool | None = None
     terminal_mode: TerminalMode | None = None
     saved_workspaces: list[str] | None = None
-    chat_instructions: str | None = Field(default=None, max_length=8_000)
+    profile_name: str | None = Field(default=None, max_length=100)
+    profile_call: str | None = Field(default=None, max_length=50)
+    profile_work: str | None = Field(default=None, max_length=200)
+    chat_instructions: str | None = Field(default=None, max_length=2_000)
+    profile_in_code: bool | None = None
     disabled_skills: list[str] | None = None
     ignored_notes: list[str] | None = None
     custom_url: str | None = None
@@ -317,6 +326,11 @@ class UpdateSettingsRequest(BaseModel):
     download_folder: str | None = None  # empty means the app's own folder
     default_engine: str | None = None
     custom_engines: list[str] | None = None
+
+    @field_validator("profile_name", "profile_call", "profile_work", "chat_instructions", mode="before")
+    @classmethod
+    def _trim(cls, value: object) -> object:
+        return value.strip() if isinstance(value, str) else value
 
 
 class WorkspaceRegisterRequest(BaseModel):
@@ -589,6 +603,7 @@ def create_app(
             unsloth_api_key_preview=_mask_key(cfg.unsloth_api_key),
             custom_api_key_preview=_mask_key(cfg.custom_api_key),
             settings_path=str(cfg.settings_json_path),
+            profile_tokens=estimate_tokens(profile_text(cfg)),
         )
 
     def _normalize_workspace_str(raw: str | Path) -> str:

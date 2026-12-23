@@ -2700,10 +2700,35 @@ export interface components {
             /** Saved Workspaces */
             saved_workspaces?: string[];
             /**
+             * Profile Name
+             * @default
+             */
+            profile_name: string;
+            /**
+             * Profile Call
+             * @default
+             */
+            profile_call: string;
+            /**
+             * Profile Work
+             * @default
+             */
+            profile_work: string;
+            /**
              * Chat Instructions
              * @default
              */
             chat_instructions: string;
+            /**
+             * Profile In Code
+             * @default true
+             */
+            profile_in_code: boolean;
+            /**
+             * Profile Tokens
+             * @default 0
+             */
+            profile_tokens: number;
             /** Ignored Notes */
             ignored_notes?: string[];
             /** Settings Path */
@@ -3320,8 +3345,16 @@ export interface components {
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
             /** Saved Workspaces */
             saved_workspaces?: string[] | null;
+            /** Profile Name */
+            profile_name?: string | null;
+            /** Profile Call */
+            profile_call?: string | null;
+            /** Profile Work */
+            profile_work?: string | null;
             /** Chat Instructions */
             chat_instructions?: string | null;
+            /** Profile In Code */
+            profile_in_code?: boolean | null;
             /** Disabled Skills */
             disabled_skills?: string[] | null;
             /** Ignored Notes */

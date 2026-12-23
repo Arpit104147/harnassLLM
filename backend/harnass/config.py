@@ -64,6 +64,10 @@ USER_SETTINGS = (
     "rollover_keep_recent_turns",
     "max_output_tokens",
     "chat_instructions",
+    "profile_name",
+    "profile_call",
+    "profile_work",
+    "profile_in_code",
     "disabled_skills",
     "ignored_notes",
     "fs_read_line_cap",
@@ -154,7 +158,12 @@ class HarnessConfig(BaseModel):
     max_steps_per_turn: int = 12
     doom_loop_threshold: int = 2
     saved_workspaces: list[str] = Field(default_factory=list)
-    chat_instructions: str = ""  # the user's standing instructions for Chat mode
+    # The user's profile. The longer text keeps its old name, so that saved instructions stay
+    profile_name: str = ""
+    profile_call: str = ""  # what the model should call the user
+    profile_work: str = ""
+    chat_instructions: str = ""  # how to answer, and what else the model should know
+    profile_in_code: bool = True
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     auth_token: str | None = Field(default=None, repr=False, exclude=True)

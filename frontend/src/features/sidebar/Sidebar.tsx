@@ -52,6 +52,9 @@ export interface SidebarProps {
   skillsOpen: boolean;
   onOpenSkills: () => void;
   onOpenSettings: () => void;
+  /** Set when the user gave a name */
+  user: { full: string; initials: string } | null;
+  onOpenProfile: () => void;
   onToggleTheme: () => void;
   onHide: () => void;
 }
@@ -312,6 +315,14 @@ export function Sidebar(props: SidebarProps) {
           {props.theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
         </button>
       </div>
+      {props.user && (
+        <button type="button" className="btn plain sidebar-user" title="Open your profile" onClick={props.onOpenProfile}>
+          <span className="initials" aria-hidden="true">
+            {props.user.initials}
+          </span>
+          <span className="name">{props.user.full}</span>
+        </button>
+      )}
     </aside>
   );
 }

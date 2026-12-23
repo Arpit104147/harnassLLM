@@ -22,6 +22,7 @@ const IDEAS: Record<AppMode, [string, string][]> = {
 export function Welcome({
   mode,
   project,
+  name,
   notes,
   noModels,
   onIdea,
@@ -31,6 +32,8 @@ export function Welcome({
 }: {
   mode: AppMode;
   project: string;
+  /** What to call the user, if they said */
+  name?: string;
   /** The project's own AGENTS.md or CLAUDE.md, if the model gets it */
   notes: { file: string; tokens: number } | null;
   noModels: boolean;
@@ -56,7 +59,11 @@ export function Welcome({
   return (
     <div className="welcome">
       <h2>
-        {mode === "chat" ? "What can I help with?" : `What should we do in ${workspaceDisplayName(project)}?`}
+        {mode === "code"
+          ? `What should we do in ${workspaceDisplayName(project)}?`
+          : name
+            ? `What can I do for you, ${name}?`
+            : "What can I help with?"}
       </h2>
       <div className="ideas">
         {IDEAS[mode].map(([label, text]) => (

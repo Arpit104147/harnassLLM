@@ -15,9 +15,10 @@ import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
 import { workspaceDisplayName } from "../../utils/workspace";
 import { McpPage } from "../mcp/McpPage";
 
-export type SettingsSection = "general" | "servers" | "tools" | "project" | "length" | "permissions";
+export type SettingsSection = "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions";
 
 const SECTIONS: [SettingsSection, string][] = [
+  ["profile", "Profile"],
   ["general", "General"],
   ["servers", "Model servers"],
   ["tools", "Extra tools (MCP)"],
@@ -44,7 +45,11 @@ const ACTION_WORDS: Record<string, string> = {
 /** The settings this window can change, as they are now. */
 function editable(s: RuntimeSettingsResponse) {
   return {
+    profile_name: s.profile_name ?? "",
+    profile_call: s.profile_call ?? "",
+    profile_work: s.profile_work ?? "",
     chat_instructions: s.chat_instructions ?? "",
+    profile_in_code: s.profile_in_code ?? true,
     default_provider: s.default_provider,
     lmstudio_url: s.lmstudio_url,
     unsloth_url: s.unsloth_url,
@@ -122,26 +127,67 @@ export function SettingsDialog({
       onChange={(e) => set({ [key]: Number(e.target.value) })}
     />
   );
+  const line = (key: "profile_name" | "profile_call" | "profile_work", maxLength: number, placeholder = "") => (
+    <input
+      type="text"
+      className="input-line"
+      maxLength={maxLength}
+      autoComplete="off"
+      placeholder={placeholder}
+      value={draft[key]}
+      onChange={(e) => set({ [key]: e.target.value })}
+    />
+  );
+  const tokens = h.settings?.profile_tokens ?? 0;
   const own = h.projectPrompts?.notes_file ? h.projectPrompts : null;
   const usesNotes = own !== null && !draft.ignored_notes.includes(own.workspace_root);
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
   const hasCustomKey = !["", "none"].includes(h.settings?.custom_api_key_preview ?? "");
 
   const pages: Record<Exclude<SettingsSection, "tools">, ReactNode> = {
-    general: (
+    profile: (
       <>
+        <p className="hint">
+          The model reads this before each new chat, so keep it short. A change counts from your next
+          new chat or session.
+        </p>
+        <Field label="Full name">{line("profile_name", 100)}</Field>
+        <Field label="What should the model call you?">{line("profile_call", 50)}</Field>
+        <Field label="What do you do?">{line("profile_work", 200, "For example: student")}</Field>
         <Field
-          label="Your instructions for every chat"
-          hint="Used in Chat mode only. The model reads this before each new chat, so keep it short."
+          label="How do you like your answers, and what should the model know about you?"
+          hint={`${draft.chat_instructions.length} of 2,000 characters`}
         >
           <textarea
             className="input-line"
             rows={5}
+            maxLength={2000}
             placeholder="For example: Answer in simple English. I study computer science."
             value={draft.chat_instructions}
             onChange={(e) => set({ chat_instructions: e.target.value })}
           />
         </Field>
+        <div className="field-row">
+          <span className="grow" id="profile-in-code">
+            Also in Code mode
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={draft.profile_in_code}
+            aria-labelledby="profile-in-code"
+            className={`switch ${draft.profile_in_code ? "on" : ""}`}
+            onClick={() => set({ profile_in_code: !draft.profile_in_code })}
+          />
+        </div>
+        <p className="hint">
+          {tokens ? `Your saved profile adds about ${tokens} tokens to every new chat.` : "An empty profile adds no tokens."}{" "}
+          It stays on this computer and is only sent to the model server you have chosen.
+        </p>
+      </>
+    ),
+    general: (
+      <>
         <Field label="Longest answer, in tokens" hint="One token is about three quarters of a word.">
           {number("max_output_tokens", 256)}
         </Field>

@@ -6213,10 +6213,35 @@
             "type": "array",
             "title": "Saved Workspaces"
           },
+          "profile_name": {
+            "type": "string",
+            "title": "Profile Name",
+            "default": ""
+          },
+          "profile_call": {
+            "type": "string",
+            "title": "Profile Call",
+            "default": ""
+          },
+          "profile_work": {
+            "type": "string",
+            "title": "Profile Work",
+            "default": ""
+          },
           "chat_instructions": {
             "type": "string",
             "title": "Chat Instructions",
             "default": ""
+          },
+          "profile_in_code": {
+            "type": "boolean",
+            "title": "Profile In Code",
+            "default": true
+          },
+          "profile_tokens": {
+            "type": "integer",
+            "title": "Profile Tokens",
+            "default": 0
           },
           "ignored_notes": {
             "items": {
@@ -7605,17 +7630,64 @@
             ],
             "title": "Saved Workspaces"
           },
+          "profile_name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Name"
+          },
+          "profile_call": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 50
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Call"
+          },
+          "profile_work": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile Work"
+          },
           "chat_instructions": {
             "anyOf": [
               {
                 "type": "string",
-                "maxLength": 8000
+                "maxLength": 2000
               },
               {
                 "type": "null"
               }
             ],
             "title": "Chat Instructions"
+          },
+          "profile_in_code": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Profile In Code"
           },
           "disabled_skills": {
             "anyOf": [

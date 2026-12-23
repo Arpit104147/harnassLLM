@@ -86,8 +86,9 @@ async def test_a_chat_needs_no_project_and_leaves_the_project_list_alone(tmp_pat
         assert user == {"role": "user", "content": "hi"}
 
 
-async def test_standing_instructions_reach_chats_only(tmp_path: Path) -> None:
+async def test_standing_instructions_can_be_kept_to_chats(tmp_path: Path) -> None:
     async with _App(tmp_path) as app:
+        await app.http.patch("/settings", json={"profile_in_code": False})
         await app.http.patch("/settings", json={"chat_instructions": "Answer in Hindi."})
         await app.say("hi")
         assert app.engine.requests[0].messages[0]["content"].endswith("Answer in Hindi.")
