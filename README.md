@@ -2,6 +2,8 @@
 
 An app for chatting and coding with language models that run on your own computer. It is made for laptops without a big graphics card, so it keeps what the model has to read as short as possible. It runs on Linux.
 
+This project was made with the help of two AI models: **Claude Opus 5.6** and **Gemini 4 Hydrogen** ([who helped with what](#made-with-the-help-of-ai)).
+
 ![A chat with a table and a piece of code](docs/pictures/chat.png)
 
 A few words used below:
@@ -202,6 +204,11 @@ The `.deb` and the AppImage are built and tried out on clean systems by [the rel
 ## Problems
 
 Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and say what you did, what you expected and what happened.
+
+## Made with the help of AI
+
+- **Chat mode**: Claude Opus 5.6
+- **Code mode**: Gemini 4 Hydrogen, with small fixes in the skills and the testing by Claude Opus 5.6
 
 ## License
 
