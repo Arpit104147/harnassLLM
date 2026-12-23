@@ -65,6 +65,7 @@ USER_SETTINGS = (
     "rollover_mode",
     "rollover_keep_recent_turns",
     "max_output_tokens",
+    "max_steps_per_turn",
     "chat_instructions",
     "profile_name",
     "profile_call",
@@ -169,7 +170,7 @@ class HarnessConfig(BaseModel):
     # Safety & loop defaults
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
-    max_steps_per_turn: int = 12
+    max_steps_per_turn: int = 60  # only a safety limit: a message that goes in circles ends sooner
     doom_loop_threshold: int = 2
     saved_workspaces: list[str] = Field(default_factory=list)
     # The user's profile. The longer text keeps its old name, so that saved instructions stay

@@ -364,8 +364,6 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         print(
                             f"\n[skill] {ev.data.get('name')} ({ev.data.get('reason')})"
                         )
-                    elif ev.type == "doom_loop":
-                        print(f"\n[DOOM LOOP BREAKER] {ev.data.get('message')}")
                     elif ev.type == "rollover":
                         print(
                             f"\n[{ev.data.get('kind', 'rollover').upper()}] {ev.data.get('reason')} "
@@ -377,6 +375,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         print("\n[the text above was the model thinking]\n")
                     elif ev.type == "done" and ev.data.get("cut_off"):
                         print("\n[stopped at the length limit; type 'continue' for the rest]")
+                    elif ev.type == "done" and ev.data.get("stopped_by"):
+                        print(f"\n[{ev.data['message']} Type 'continue' to go on.]")
                     elif ev.type == "aborted":
                         print("\n[Aborted]")
                     elif ev.type == "error":

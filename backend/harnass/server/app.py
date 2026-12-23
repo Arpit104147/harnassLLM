@@ -274,6 +274,7 @@ class RuntimeSettingsResponse(BaseModel):
     rollover_mode: RolloverMode
     rollover_keep_recent_turns: int
     max_output_tokens: int
+    max_steps_per_turn: int
     fs_read_line_cap: int
     scratch_line_cap: int
     recall_line_cap: int
@@ -306,6 +307,7 @@ class UpdateSettingsRequest(BaseModel):
     rollover_mode: RolloverMode | None = None
     rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
+    max_steps_per_turn: int | None = Field(default=None, ge=10, le=500)
     fs_read_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     scratch_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     recall_line_cap: int | None = Field(default=None, ge=20, le=5_000)

@@ -1,0 +1,186 @@
+"""A message keeps working while it gets somewhere, and the app says why it ended one."""
+
+import re
+from pathlib import Path
+
+import httpx
+import pytest
+
+from harnass.config import HarnessConfig
+from harnass.engine.progress import TurnProgress
+from harnass.models import StreamEvent, ToolCall, ToolExecutionResult
+from harnass.server import create_app
+from test_stopping_turns import _Engine, _tool_call
+from tests.fakes.project import Project
+
+LIMIT = "Stopped after {} steps."
+CIRCLE = "Stopped, because it was going in circles."
+SAME_ERROR = "Stopped, because the same error kept coming back."
+
+
+# ---------------------------------------------------------------- the class alone
+
+
+def _step(progress: TurnProgress, *calls: tuple[str, str, str], diff: str = "", ok: bool = True) -> bool:
+    """Add one step of (tool, argument, result) and return whether it goes in circles now."""
+    made = [ToolCall(id=str(n), name=name, arguments={"path": arg}) for n, (name, arg, _) in enumerate(calls)]
+    came_back = [
+        ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=ok, output=output, diff=diff)
+        for tc, (_, _, output) in zip(made, calls)
+    ]
+    progress.add_step(made, came_back)
+    return progress.circling
+
+
+def test_six_steps_without_anything_new_are_a_circle() -> None:
+    progress = TurnProgress()
+    steps = [("read", "a", "text"), ("read", "b", "text")] * 4
+    assert [_step(progress, step) for step in steps] == [False] * 7 + [True]
+
+
+def test_a_new_result_or_one_new_call_among_known_ones_is_progress() -> None:
+    progress = TurnProgress()
+    assert not any(_step(progress, ("run", "pytest", f"{n} failed")) for n in range(20))
+    assert not any(_step(progress, ("read", "a", "text"), ("read", f"b{n}", "text")) for n in range(20))
+
+
+def test_an_edit_makes_everything_new_again() -> None:
+    progress = TurnProgress()
+    for _ in range(3):
+        assert not any(_step(progress, ("run", "pytest", "1 failed")) for _ in range(6))
+        assert not _step(progress, ("edit", "a", "Edited"), diff="--- a\n+++ a\n-1\n+2\n")
+    failed_edits = [_step(progress, ("edit", "a", "not found"), ok=False) for _ in range(7)]
+    assert failed_edits == [False] * 6 + [True]
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        "1 failed in 0.{n}s",
+        "Ran 3 tests in 1{n} ms",
+        "Start at 10:15:{n}",
+        "<Shop object at 0x7f{n}>",
+        "(4 lines omitted; full log: .harness/scratch/cmd_0{n}.log)",
+    ],
+)
+def test_what_differs_on_every_run_is_nothing_new(result: str) -> None:
+    progress = TurnProgress()
+    seen = [_step(progress, ("run", "pytest", result.replace("{n}", str(n)))) for n in range(10, 17)]
+    assert seen == [False] * 6 + [True]
+
+
+def test_the_reminder_comes_every_12_steps_without_an_edit() -> None:
+    progress = TurnProgress()
+    reminders = {}
+    for n in range(1, 41):
+        _step(progress, ("edit", "a", "Edited") if n == 26 else ("read", str(n), "text"))
+        if progress.reminder:
+            reminders[n] = progress.reminder
+    line = "[{} steps without a change. If you know enough, make the change or give your answer now.]"
+    assert reminders == {12: line.format(12), 24: line.format(24), 38: line.format(12)}
+
+
+# ---------------------------------------------------------------- a scripted model with the real tools
+
+
+@pytest.fixture
+async def project(tmp_path: Path):
+    shop = Project(tmp_path)
+    await shop.open()
+    for n in range(30):
+        shop.write(f"f{n}.txt", f"text {n}\n")
+    yield shop
+    await shop.close()
+
+
+async def _say(project: Project, *steps: tuple) -> tuple[_Engine, list[StreamEvent]]:
+    """Let a model take these steps of (tool, arguments). After the last one it answers "ok"."""
+    engine = _Engine(*([_tool_call(name, f"c{n}", **args)] for n, (name, args) in enumerate(steps)))
+    project.loop.adapter = engine
+    events = [e async for e in project.loop.run_turn(session=project.session, user_text="go")]
+    return engine, events
+
+
+def _read(n: int) -> tuple:
+    return "read", {"path": f"f{n}.txt"}
+
+
+def _edit(old: str, new: str) -> tuple:
+    return "edit", {"path": "f0.txt", "old": old, "new": new}
+
+
+async def _ended(project: Project, events: list[StreamEvent]) -> tuple[str, str, int]:
+    """Return why the app ended the message, as the event and the saved message say it."""
+    done = events[-1]
+    saved = (await project.store.get_active_messages(project.session.id))[-1]
+    assert (done.type, saved.name) == ("done", "stream_stopped")
+    assert saved.content == f"[{done.data['message']}]"
+    return done.data["stopped_by"], done.data["message"], done.data["steps_executed"]
+
+
+async def test_twenty_different_steps_get_to_the_answer(project: Project) -> None:
+    engine, events = await _say(project, *map(_read, range(20)))
+    assert (events[-1].type, events[-1].data["content"]) == ("done", "ok")
+    assert "stopped_by" not in events[-1].data and len(engine.requests) == 21
+
+
+async def test_a_model_that_repeats_itself_is_stopped(project: Project) -> None:
+    engine, events = await _say(project, *[_read(n % 2) for n in range(40)])
+    assert (await _ended(project, events))[:2] == ("circling", CIRCLE)
+    assert len(engine.requests) < 12
+    # The next message starts afresh, and the model can read why the last one ended
+    engine, events = await _say(project, _read(0), _read(0))
+    assert events[-1].data["content"] == "ok"
+    assert engine.requests[0].messages[-2] == {"role": "assistant", "content": f"[{CIRCLE}]"}
+
+
+async def test_the_same_test_after_an_edit_is_no_circle(project: Project) -> None:
+    test = ("run", {"command": "echo 3 tests passed"})
+    rounds = [[*[test] * 5, _edit(f"text {n}", f"text {n + 1}")] for n in range(4)]
+    _, events = await _say(project, *sum(rounds, []))
+    assert events[-1].data["content"] == "ok"
+    assert (project.root / "f0.txt").read_text() == "text 4\n"
+
+
+async def test_an_edit_that_changes_nothing_is_no_progress(project: Project) -> None:
+    _, events = await _say(project, _read(0), *[_edit("text 0", "text 0")] * 40)
+    assert (await _ended(project, events))[0] == "circling"
+
+
+async def test_the_model_is_reminded_and_the_prompt_only_grows(project: Project) -> None:
+    engine, _ = await _say(
+        project, *map(_read, range(25)), _edit("text 0", "new"), *[("search", {"pattern": f"x{n}"}) for n in range(12)]
+    )
+    results = [m["content"] for m in engine.requests[-1].messages if m["role"] == "tool"]
+    found = {n: said[1] for n, text in enumerate(results, 1) if (said := re.search(r"\n\[(\d+) steps without", text))}
+    assert found == {12: "12", 24: "24", 38: "12"}
+    assert not project.asked
+    for earlier, later in zip(engine.requests, engine.requests[1:]):
+        assert later.messages[: len(earlier.messages)] == earlier.messages  # what the engine has read already
+
+
+async def test_the_limit_can_be_set(project: Project) -> None:
+    project.cfg.max_steps_per_turn = 15
+    _, events = await _say(project, *map(_read, range(30)))
+    assert await _ended(project, events) == ("max_steps_per_turn", LIMIT.format(15), 15)
+
+
+async def test_an_error_that_keeps_coming_back_is_saved_as_the_reason(project: Project) -> None:
+    _, events = await _say(project, *[("read", {"path": "missing.txt"})] * 5)
+    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 3)
+
+
+async def test_the_most_steps_are_a_setting(tmp_path: Path) -> None:
+    def load() -> HarnessConfig:
+        return HarnessConfig.load_with_user_settings(workspace_root=tmp_path, global_config_dir=tmp_path / ".g")
+
+    assert load().max_steps_per_turn == 60
+    app = create_app(load())
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
+    ):
+        assert (await client.get("/settings")).json()["max_steps_per_turn"] == 60
+        for steps, status in ((9, 422), (10, 200), (501, 422), (500, 200)):
+            assert (await client.patch("/settings", json={"max_steps_per_turn": steps})).status_code == status
+    assert load().max_steps_per_turn == 500

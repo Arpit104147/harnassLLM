@@ -2686,6 +2686,8 @@ export interface components {
             rollover_keep_recent_turns: number;
             /** Max Output Tokens */
             max_output_tokens: number;
+            /** Max Steps Per Turn */
+            max_steps_per_turn: number;
             /** Fs Read Line Cap */
             fs_read_line_cap: number;
             /** Scratch Line Cap */
@@ -3337,6 +3339,8 @@ export interface components {
             rollover_keep_recent_turns?: number | null;
             /** Max Output Tokens */
             max_output_tokens?: number | null;
+            /** Max Steps Per Turn */
+            max_steps_per_turn?: number | null;
             /** Fs Read Line Cap */
             fs_read_line_cap?: number | null;
             /** Scratch Line Cap */

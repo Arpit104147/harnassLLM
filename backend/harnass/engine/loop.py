@@ -24,6 +24,7 @@ from harnass.engine.archive import (
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.parser import StreamSegmenter, parse_model_output
+from harnass.engine.progress import TurnProgress, call_signature
 from harnass.engine.prompt import (
     AssembledPrompt,
     PromptAssembler,
@@ -61,6 +62,13 @@ _T = TypeVar("_T")
 
 # Tokens per second each model last read prompts with, to estimate the next wait
 _READ_SPEED: dict[str, float] = {}
+
+# Why the app ended a message before the model was done. The user reads this below the answer
+_STOP_REASONS = {
+    "max_steps_per_turn": "Stopped after {steps} steps.",
+    "circling": "Stopped, because it was going in circles.",
+    "doom_loop_breaker": "Stopped, because the same error kept coming back.",
+}
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
@@ -118,15 +126,6 @@ async def _until_cancelled(
         for task in tasks:
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-
-
-def _tool_signature(tc: ToolCall) -> str:
-    """Deterministic hash key for doom-loop detection."""
-    try:
-        args_norm = json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False)
-    except TypeError:
-        args_norm = str(tc.arguments)
-    return f"{tc.name}:{args_norm}"
 
 
 def _error_signature(res: ToolExecutionResult) -> str:
@@ -214,6 +213,35 @@ class AgentLoop:
         message_id = await self.store.append_message(session_id, message, turn_index)
         TranscriptLogger.append_message(transcript_path, turn_index, message)
         return message_id
+
+    async def _record_stop(
+        self,
+        *,
+        session: SessionInfo,
+        paths: Any,
+        turn_index: int,
+        stopped_by: str,
+        steps: int,
+        content: str = "",
+    ) -> StreamEvent:
+        """Save why the app ended this message, and return the event that says so."""
+        reason = _STOP_REASONS[stopped_by].format(steps=steps)
+        stop_msg = ChatMessage(
+            role="assistant",
+            name="stream_stopped",
+            content=f"[{reason}]",
+            model_id=session.active_model_id,
+        )
+        await self._persist_message(paths.transcript_path, session.id, stop_msg, turn_index)
+        return StreamEvent(
+            type="done",
+            data={
+                "content": content,
+                "stopped_by": stopped_by,
+                "message": reason,
+                "steps_executed": steps,
+            },
+        )
 
     async def _record_stream_error(
         self,
@@ -499,6 +527,7 @@ class AgentLoop:
 
         failure_counts: dict[str, int] = {}
         recent_err_cycle: list[str] = []
+        steps_so_far = TurnProgress()
         prev_prefix_hash = session.last_prefix_hash
         prev_prefix_len = session.last_prefix_len
         pending_skill_note = ""
@@ -506,7 +535,8 @@ class AgentLoop:
         pruned_tool_stubs: dict[str, str] = {}
         seen_call_ids = {tc.id for m in prior_messages for tc in m.tool_calls}
 
-        for loop_idx in range(1, self.config.max_steps_per_turn + 1):
+        max_steps = self.config.max_steps_per_turn
+        for loop_idx in range(1, max_steps + 1):
             if cancel_event is not None and cancel_event.is_set():
                 abort_msg = ChatMessage(
                     role="assistant",
@@ -1034,7 +1064,7 @@ class AgentLoop:
 
             # Check Doom-Loop breaker BEFORE executing repeated identical failures
             for tc in parsed.tool_calls:
-                sig = _tool_signature(tc)
+                sig = call_signature(tc)
                 if failure_counts.get(sig, 0) >= self.config.doom_loop_threshold:
                     blocked_calls.add(tc.id)
                     msg = (
@@ -1082,11 +1112,12 @@ class AgentLoop:
             # Record worklog, check error cycles, persist tool results, inject mistake hook
             stopped = cancel_event is not None and cancel_event.is_set()
             doom_tripped = False
+            steps_so_far.add_step(parsed.tool_calls, [results_by_id[tc.id] for tc in parsed.tool_calls])
             for tc in parsed.tool_calls:
                 res = results_by_id[tc.id]
                 yield StreamEvent(type="tool_result", data=res.model_dump())
 
-                sig = _tool_signature(tc)
+                sig = call_signature(tc)
                 if not res.ok:
                     failure_counts[sig] = failure_counts.get(sig, 0) + 1
                     recent_err_cycle.append(_error_signature(res))
@@ -1171,6 +1202,9 @@ class AgentLoop:
                 ):
                     doom_tripped = True
 
+                if tc is parsed.tool_calls[-1] and steps_so_far.reminder:
+                    tool_payload += f"\n{steps_so_far.reminder}"
+
                 tool_msg = ChatMessage(
                     role="tool",
                     content=tool_payload,
@@ -1189,27 +1223,21 @@ class AgentLoop:
                         "recent_errors": recent_err_cycle[-3:],
                     },
                 )
-                yield StreamEvent(
-                    type="done",
-                    data={
-                        "content": parsed.content,
-                        "stopped_by": "doom_loop_breaker",
-                        "steps_executed": loop_idx,
-                    },
+            if doom_tripped or (steps_so_far.circling and not stopped):
+                yield await self._record_stop(
+                    session=session,
+                    paths=paths,
+                    turn_index=turn_idx,
+                    stopped_by="doom_loop_breaker" if doom_tripped else "circling",
+                    steps=loop_idx,
+                    content=parsed.content,
                 )
                 return
 
-        stop_msg = ChatMessage(
-            role="assistant",
-            name="stream_stopped",
-            content=f"[Stopped: reached max_steps_per_turn ({self.config.max_steps_per_turn}) limit.]",
-            model_id=session.active_model_id,
-        )
-        await self._persist_message(paths.transcript_path, session.id, stop_msg, turn_idx)
-        yield StreamEvent(
-            type="done",
-            data={
-                "stopped_by": "max_steps_per_turn",
-                "steps_executed": self.config.max_steps_per_turn,
-            },
+        yield await self._record_stop(
+            session=session,
+            paths=paths,
+            turn_index=turn_idx,
+            stopped_by="max_steps_per_turn",
+            steps=max_steps,
         )
