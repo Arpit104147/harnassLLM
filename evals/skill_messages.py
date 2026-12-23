@@ -496,7 +496,17 @@ COVERAGE: dict[str, list[Case]] = {
             ("this service class is a mess, refactor it", "safe-edit"),
             ("make this function easier to read", "safe-edit"),
         ],
-        "rename": [("rename the user model to account everywhere", "safe-edit"), ("change the name of parseX to parse_x", "safe-edit")],
+        "small change": [
+            ("Change the timeout in config.py from 30 to 45 seconds.", "small-change"),
+            ("Update compute_tax in billing.py to apply 0.15 rate and verify syntax.", "small-change"),
+            ('In settings.json, add the key "workers" with the value 4 to the server section.', "small-change"),
+            ("pls chnage teh max login tries to 5", "small-change"),
+        ],
+        "rename": [
+            ("rename the user model to account everywhere", "safe-edit"),
+            ("change the name of parseX to parse_x", "safe-edit"),
+            ("rename total to sum_all in cart.py", "safe-edit"),
+        ],
         "move": [("move the date helpers to utils/dates.ts", "safe-edit"), ("put the routes into ther own files", "safe-edit")],
         "remove dead code": [("delete all functions nobody uses", "safe-edit"), ("remove unused css and js", "safe-edit")],
         "upgrade packages": [("upgrade django from 4 to 5", "dependencies"), ("our packages are ancient, update them pls", "dependencies")],

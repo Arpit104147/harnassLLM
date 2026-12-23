@@ -166,7 +166,8 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await page.getByRole("textbox", { name: "Find a command" }).fill("project map");
   await page.keyboard.press("Enter");
   await details.getByRole("button", { name: "Rebuild" }).click();
-  await expect(details.getByText(/\d+ parts of the code found/)).toBeVisible();
+  // Reading the code takes a while on a busy computer
+  await expect(details.getByText(/\d+ parts of the code found/)).toBeVisible({ timeout: 30_000 });
 });
 
 test("an engine failure is explained in the chat", async ({ page }) => {

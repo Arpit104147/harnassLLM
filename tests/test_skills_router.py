@@ -93,6 +93,21 @@ def test_everything_a_developer_does_is_covered(topic: str) -> None:
     assert any(got[case.text] in case.right for case in COVERAGE[topic]), got
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Update compute_tax in billing.py to apply 0.15 rate and verify syntax.",
+        "fix the findings from the code review",
+        "edit the login check and look over the other routes",
+        "change the plan limits for free users, then check the diff",
+        "please correct the total in cart.py and double check the callers",
+    ],
+)
+def test_who_asks_for_an_edit_gets_no_skill_that_only_looks(text: str) -> None:
+    """`review-changes` ends with "Change nothing", and small models obey."""
+    assert _chosen(text) not in ("repo-explore", "plan-task", "review-changes")
+
+
 def test_every_example_gets_its_own_skill() -> None:
     """A wrong choice can be put right for good with one more line in the examples."""
     for name, found in example_messages().items():

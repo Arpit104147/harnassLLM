@@ -58,7 +58,7 @@ _LEAVE_ALONE_RE = re.compile(
     r"|(?:no|without) (?:changes|edits))\b"
     # "Without changing the logic" is how people ask for a clean-up
     r"(?! (?:to |in |of |any )*(?:the |its |my |our |any )?(?:logic|behaviou?r|function|functionality|features?|output|result|api|what|how))"
-    r"|\b(?:only|just) (?:explain|tell|describe|look|show)\b"
+    r"|\b(?:only|just) (?:explain|tell|describe|look|show)\b|\bchange nothing\b"
 )
 # Something in this project, not programming in general
 _HERE_RE = re.compile(r"\b(?:the|this|these|our|my|we|it|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
@@ -98,6 +98,13 @@ _ADDS_RE = re.compile(rf"\b{_ASK} {_ADDS}(?:ing)?\b|^{_ADDS}\b")
 _MAKES_RE = re.compile(
     rf"\b{_ASK} {_MAKES}(?:ing)?\b|\bi (?:need|want) (?:a|an|some) (?:new|quick|simple|small|custom)?\b"
 )
+# "Update the rate in billing.py". Skills that only look would keep the model from doing it
+_EDITS_RE = re.compile(
+    r"^(?:(?:quickly|just|only) )?(?:add|adjust|change|correct|decrease|delete|disable|edit|enable|fix|increase"
+    r"|insert|lower|raise|remove|rename|replace|set|swap|switch|turn|update)\b(?! (?:nothing|me)\b)"
+)
+# "Rename total to sum_all". The names themselves say nothing
+_RENAMES_RE = re.compile(r"^(?:rename|change the name of) \S+ (?:to|into) \S")
 _ACTIONS = frozenset(
     """add build change check clean commit convert connect copy create delete deploy document draft edit
     extract fix format generate get give implement improve increase install integrate let link make
@@ -120,6 +127,9 @@ _GENERAL_QUESTION, _QUESTION, _NOT_HERE = 2.0, 0.5, 0.5
 # Points for skills that fix when something is broken, and for skills that make something when that is asked
 _FIXES, _NOT_BROKEN = 0.8, 0.4
 _ADDS_SOMETHING, _MAKES_SOMETHING, _NOT_TALK = 1.0, 0.5, 1.0
+# More than words can weigh, but an example of the skill still wins
+_NOT_ONLY_LOOK = 10.0
+_RENAMES = 1.5
 # Most new things are features, so without better signs it is one
 _A_FEATURE = 0.5
 # Long messages have much background: only so many words count, the others not at all
@@ -374,6 +384,8 @@ class _Message:
     broken: bool
     adds: bool
     makes: bool
+    edits: bool
+    renames: bool
     asks: bool
     in_general: bool
     about_project: bool
@@ -427,6 +439,8 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         broken=bool(_BROKEN_RE.search(plain)),
         adds=bool(_ADDS_RE.search(plain)),
         makes=bool(_MAKES_RE.search(plain)),
+        edits=bool(_EDITS_RE.match(request)),
+        renames=bool(_RENAMES_RE.match(request)),
         asks=asks,
         in_general=in_general,
         about_project=bool(_HERE_RE.search(plain)) and not in_general,
@@ -572,6 +586,11 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
                 match.score += _A_FEATURE if name == "build-feature" else 0
             elif name in ("repo-explore", "plan-task"):
                 match.score -= _NOT_TALK
+        only_looks = name in ("repo-explore", "review-changes") or (name == "plan-task" and "plan" not in message.words)
+        if message.edits and not message.leave_alone and only_looks and match.skill.source == "builtin":
+            match.score -= _NOT_ONLY_LOOK
+        if message.renames and name == "safe-edit":
+            match.score += _RENAMES
     if message.leave_alone:
         if match.skill.changes:
             match.score -= _NEVER

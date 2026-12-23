@@ -901,6 +901,12 @@ make the function pure
 drop support for the old format and delete its code
 rename the project
 change the name of the button component in all files
+change the name of this function to load_user
+change the name of the class, the old one is misleading
+change the name of x to y
+rename foo to bar
+rename getUser to fetchUser
+rename this variable
 pull the sql out of the views
 make this neat, no changes to logic
 clean this mess up please
@@ -974,6 +980,104 @@ My loop has six levels of indentation, how can I flatten that?
 Please pull the texts out of the code and put them into one file.
 I'd like to get this script into a shape where somebody else can work on it.
 The two clients share 80 percent of their code, can we give them a common base?
+
+[small-change]
+words: change the value, change the default, set it to, set the value, new value, to true, to false
+words: raise the limit, lower the limit, increase the, decrease the, the constant, turn on the flag
+words: turn off the flag, feature flag, threshold, fix the typo, spelling of, change the text
+words: change the label, change the title, change the message, this line, one line, change line
+words: just change, only change, small change, quick change, tiny change, hardcode, second parameter
+words: default argument, new key, it should say, instead of 10, from 10 to 20, nothing else
+change the timeout to 45 seconds
+change the timeout in the config from 30 to 60
+set the default page size to 50
+set debug to false in the settings file
+update the tax rate in the billing file to 0.19
+raise the upload limit to 20 mb
+bump the timeout to 60
+the value of max items should be 100
+lower the number of retries to 3
+increase the max items from 50 to 100
+decrease the delay to half a second
+change the default port to 8080
+change the constant for the max size
+make german the default language
+turn the beta flag on
+switch the feature flag off
+flip the default of verbose to true
+enable the new checkout flag in the config
+disable the debug mode
+the limit should be 500 not 50
+it should say save instead of submit
+use 0.2 instead of 0.15 for the discount
+change the label of the button to send
+change the title of the page to my shop
+change the placeholder text in the search box
+change the error message to something friendlier
+change the welcome text
+update the text in the footer
+update the support address in the config
+update the year in the footer
+fix the typo in the error message
+fix the typo in the heading
+there is a typo in the label, it should be received
+fix the spelling of the menu entry
+change line 12 to return an empty list
+in utils.py return none instead of false
+make the function return a list instead of a tuple
+make this parameter optional
+give this parameter a default value
+give the function a second parameter with a default
+add a default value for the currency
+add a key for the workers to the settings json
+add one more entry to the list of countries
+add the word beta to the title
+add a line to the config that sets the region
+edit the settings file and set the log level to info
+edit the constant in flags.py
+edit the threshold in the cache settings
+edit this line so it uses the new name
+just change the one value
+only change this line
+quick change, the button should say buy now
+small change, the date should come first
+can you change the number of results to 10
+can you set the cache time to one hour
+please change the sender name in the mail template
+pls set the max length to 120
+i want the default to be 20
+the page should show 25 rows instead of 10
+swap the two arguments in this call
+swap the order of these two lines
+remove this one line
+remove the print in this function
+remove the extra space in the label
+delete the todo comment
+add a comment to this function
+change the import path in this file
+change the url of the api in the settings
+change the date format to day month year
+replace the old url with the new one
+replace the placeholder name with the real one
+hardcode the value for now
+make the cache last 10 minutes
+set the interval to 5 minutes
+change the type hint to int
+change the condition to greater or equal
+change the loop to start at 1
+change the sort order to newest first
+update the function so it applies the new rate
+update the threshold and check the syntax
+edit the flag and confirm the change
+in the settings the session timeout is 15 minutes, please change it to 30 and leave everything else as it is
+our support address changed, update it in the footer and in the mail template
+the free shipping limit is 50 right now, i need it to be 75, its a constant somewhere in the cart code
+could you change the text on the login button from sign in to log in, nothing else
+i only need one thing, set the default currency to euro
+marketing wants the banner to say summer sale, can you update the text
+the list shows 10 per page and the boss wants 25, please adjust it
+we agreed on a maximum of 5 login attempts, the code still says 3, update it
+the helper takes only the amount now, give it a second argument for the unit and use it in the text
 
 [migrate-code]
 words: convert from, convert this project, from javascript to, javascript to typescript, migrate from
@@ -1336,6 +1440,8 @@ My arduino prints random characters and then restarts, is that a memory problem?
 The command ends with "killed" after a few minutes and there is no result.
 I get a warning about a failed assertion in the physics engine and then nothing moves.
 Node prints an unhandled promise rejection when the file does not exist.
+remove the bug in the login
+get rid of this bug
 
 [wrong-result]
 words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
