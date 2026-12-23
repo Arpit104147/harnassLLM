@@ -68,8 +68,8 @@ class WorkspaceLayout:
 
         if not self.handoff_path.exists():
             self.handoff_path.write_text(
-                "# Workspace Model Handoff\n\n"
-                "_Automatically maintained by harnassLLM after each step._\n",
+                "# Notes for the next model\n\n"
+                "_The app writes these after each step._\n",
                 encoding="utf-8",
             )
 
@@ -122,8 +122,8 @@ class WorkspaceLayout:
         worklog_path = session_dir / "WORKLOG.md"
         if not worklog_path.exists():
             worklog_path.write_text(
-                f"# Session Worklog (`{session_id}`)\n\n"
-                "_Every step, active model, mistake diagnosis, and error is logged here._\n\n",
+                f"# What was done (`{session_id}`)\n\n"
+                "_Every step and every error is written down here._\n\n",
                 encoding="utf-8",
             )
 

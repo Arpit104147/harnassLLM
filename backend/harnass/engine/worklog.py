@@ -1,4 +1,4 @@
-"""Per-step disk worklog (WORKLOG.md / HANDOFF.md), and iGPU preflight."""
+"""Notes on disk after each step (WORKLOG.md / HANDOFF.md), and iGPU preflight."""
 
 from __future__ import annotations
 
@@ -31,6 +31,11 @@ _SERVERS: dict[ProviderType, tuple[str, str]] = {
 }
 
 
+def _short(path: Path, project: Path) -> str:
+    """The path as written from the project folder, which the model can open as it is."""
+    return path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)
+
+
 class WorklogManager:
     """Maintains disk-only per-step `WORKLOG.md` and rolling `HANDOFF.md` (<2 ms)."""
 
@@ -53,19 +58,19 @@ class WorklogManager:
 
         lines = [
             f"### Step {step.step_number} | {step.timestamp} | Model: `{step.model_id}`",
-            f"- **Intent:** {intent or 'N/A'}",
+            f"- **Goal:** {intent or 'none'}",
             f"- **Action:** `{step.action}` -> `{target}`",
             f"- **Status:** `{step.status}`",
         ]
         if diag:
-            lines.append(f"- **Mistake / Diagnosis:** {diag}")
+            lines.append(f"- **What went wrong:** {diag}")
         if err:
-            lines.append("- **Error Captured:**")
+            lines.append("- **Error:**")
             lines.append("```text")
             lines.append(err[:800])
             lines.append("```")
         if step.scratch_log_path:
-            lines.append(f"- **Full Log:** `{step.scratch_log_path}`")
+            lines.append(f"- **Full output:** `{step.scratch_log_path}`")
         lines.append("")
 
         worklog_path.parent.mkdir(parents=True, exist_ok=True)
@@ -80,13 +85,13 @@ class WorklogManager:
         unresolved = [s for s in tail if s.status in ("ERROR", "BLOCKED", "ABORTED")]
 
         handoff_lines = [
-            "# Workspace Model Handoff",
+            "# Notes for the next model",
             "",
-            f"- **Last Active Model:** `{step.model_id}`",
-            f"- **Last Step:** `Step {step.step_number}` (`{step.status}`) at `{step.timestamp}`",
-            f"- **Session Worklog:** `{worklog_path}`",
+            f"- **Model used last:** `{step.model_id}`",
+            f"- **Last step:** `Step {step.step_number}` (`{step.status}`) at `{step.timestamp}`",
+            f"- **All steps:** `{_short(worklog_path, handoff_path.parent.parent)}`",
             "",
-            "## Recent Steps",
+            "## Last steps",
         ]
         for s in tail:
             s_intent = SecretScrubber.scrub(s.intent).replace("\n", " ")[:120]
@@ -101,7 +106,7 @@ class WorklogManager:
             )
 
         if unresolved:
-            handoff_lines.extend(["", "## Unresolved Errors / Blockers"])
+            handoff_lines.extend(["", "## Errors not solved yet"])
             for u in unresolved[-3:]:
                 snippet = SecretScrubber.scrub(u.error_snippet or "").splitlines()
                 first_err = snippet[0][:180] if snippet else "See WORKLOG.md"
