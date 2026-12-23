@@ -168,6 +168,8 @@ describe("wording", () => {
     const now = [today("read", { path: "c" }), today("run", { command: "pwd" }), today("map", { query: "" })];
     expect(describeTools([...items, run, ...now])).toBe("Read 3 files, ran 2 commands, looked at the project map");
     expect(describeTool(today("search", { pattern: "total", path: "src" }))).toBe("Search total in src");
+    expect(describeTool(today("recall", { query: "server port" }))).toBe("Look up earlier messages: server port");
+    expect(describeTools([today("recall", { query: "server port" })])).toBe("Looked up earlier messages");
     // An extra tool can have any name and any arguments
     const extra = today("calendar_add", { title: "Dentist", day: 24, guests: ["ann"] });
     expect(describeTool(extra)).toBe('calendar_add title: Dentist, day: 24, guests: ["ann"]');

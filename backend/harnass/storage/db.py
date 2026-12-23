@@ -661,7 +661,7 @@ class SessionStore:
             async with conn.execute(
                 f"""
                 SELECT chunk_name, file_path, line_no, turn_index, role,
-                       content, bm25(turns_fts) AS rank_score
+                       snippet(turns_fts, 6, '', '', '…', 40) AS excerpt, bm25(turns_fts) AS rank_score
                 FROM turns_fts
                 WHERE {where}
                 ORDER BY rank_score ASC
@@ -678,7 +678,7 @@ class SessionStore:
                         line_no=int(r["line_no"]),
                         turn_index=int(r["turn_index"]),
                         role=str(r["role"]),
-                        snippet=str(r["content"]).strip()[:180],
+                        snippet=str(r["excerpt"]).strip()[:400],
                         score=float(r["rank_score"]),
                     )
                     for r in rows

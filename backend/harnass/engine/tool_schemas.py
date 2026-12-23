@@ -39,6 +39,7 @@ _CODE_TOOLS = (
     _tool("run", "Run a shell command", "command", command="string"),
 )  # fmt: skip
 _MAP_TOOL = _tool("map", "Who uses a name and what it uses, or a -> b. Empty: overview", query="string")
+_RECALL_TOOL = _tool("recall", "Read earlier messages of this chat that fit a few words", "query", query="string")
 _WEB_TOOL = _tool("web", "Search the web, or open a URL", "target", target="string", start="integer")
 
 # The app's earlier names. Saved sessions are full of them, and models repeat what they see
@@ -54,7 +55,7 @@ _EARLIER_NAMES = {
 # These hold text, also when it looks like a number or like JSON
 TEXT_ARGUMENTS = frozenset(
     key
-    for tool in (*_CODE_TOOLS, _MAP_TOOL, _WEB_TOOL)
+    for tool in (*_CODE_TOOLS, _MAP_TOOL, _RECALL_TOOL, _WEB_TOOL)
     for key, value in tool["function"]["parameters"]["properties"].items()
     if value["type"] == "string"
 ) | {"content", "old_string", "new_string"}
@@ -69,7 +70,8 @@ def _with_earlier_names(*names: str) -> frozenset[str]:
     return frozenset({*names, *(old for old, new in _EARLIER_NAMES.items() if new in names)})
 
 
-READ_ONLY_TOOLS = _with_earlier_names("read", "search", "map", "web")
+READ_ONLY_TOOLS = _with_earlier_names("read", "search", "map", "recall", "web")
+CHAT_TOOLS = _with_earlier_names("recall", "web")
 MUTATING_TOOLS = _with_earlier_names("edit", "run")
 COMMAND_TOOLS = _with_earlier_names("run")
 
@@ -79,7 +81,16 @@ def build_tool_schemas(
     chat_only: bool = False,
     has_map: bool = False,
     extra: Sequence[dict[str, Any]] = (),
+    *,
+    can_recall: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return the tools a model is told about. The web comes last, because it can be switched at any time."""
-    tools = [] if chat_only else [*_CODE_TOOLS, *([_MAP_TOOL] if has_map else [])]
+    """Return the tools a model is told about. The web comes last, because it can be switched at any time.
+
+    A chat gets `recall` once it has messages that were put away. In Code mode, `search` and
+    `read` find those too.
+    """
+    if chat_only:
+        tools = [_RECALL_TOOL] if can_recall else []
+    else:
+        tools = [*_CODE_TOOLS, *([_MAP_TOOL] if has_map else [])]
     return [*tools, *extra, *([_WEB_TOOL] if web_enabled else [])]

@@ -32,7 +32,7 @@ from harnass.engine.prompt import (
 )
 from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
 from harnass.engine.skills import SkillRegistry
-from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
+from harnass.engine.tool_schemas import CHAT_TOOLS, COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     AnswerTiming,
@@ -277,7 +277,7 @@ class AgentLoop:
 
         `extra` are the names of the session's tools from MCP servers.
         """
-        if chat_only and tc.name != "web" and tc.name not in extra:
+        if chat_only and tc.name not in CHAT_TOOLS and tc.name not in extra:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
@@ -535,7 +535,7 @@ class AgentLoop:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
 
             archive_manifest = rollover.manifest or build_archive_manifest(
-                await self.store.list_archive_chunks(session.id)
+                await self.store.list_archive_chunks(session.id), chat_only=session.chat_only
             )
 
             def _assemble(messages: list[ChatMessage], cached_messages: int) -> AssembledPrompt:

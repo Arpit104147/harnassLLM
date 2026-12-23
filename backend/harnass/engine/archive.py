@@ -47,14 +47,15 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
     errors: list[str] = []
     seen_errs: set[str] = set()
     pins: list[str] = []
+    topics: list[str] = []
 
     for row in turns:
         msg = row.message
         cleaned = SecretScrubber.scrub(msg.content or "").strip()
         if msg.role == "user" and cleaned:
-            if not topic:
-                first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
-                topic = first_line[:96]
+            first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+            topic = topic or first_line[:96]
+            topics.append(first_line[:60])
             for line in cleaned.splitlines():
                 s = line.strip()
                 if s and _CONSTRAINT_RE.search(s) and len(pins) < 4 and s[:110] not in pins:
@@ -83,6 +84,7 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
         "commands": commands,
         "errors": errors,
         "pins": pins,
+        "topics": topics,
     }
 
 
@@ -166,14 +168,33 @@ def _shown(path: Path) -> str:
     return f".harness/{rest}" if found else str(path)
 
 
+def _chat_headlines(chunks: list[ArchiveChunkRecord]) -> str:
+    """List how the messages that were put away begin, as far as about 200 tokens reach."""
+    topics = [t for ch in chunks for t in (ch.metadata or {}).get("topics") or [ch.summary]]
+    shown: list[str] = []
+    room = 800
+    for topic in reversed(topics):
+        room -= len(topic) + 3
+        if room < 0:
+            break
+        shown.insert(0, f"- {topic}")
+    if older := len(topics) - len(shown):
+        shown.insert(0, f"- ({older} older messages)")
+    head = "[EARLIER IN THIS CHAT. Only how each message begins. Call recall to read what was said]"
+    return "\n".join([head, *shown])
+
+
 def build_archive_manifest(
     chunks: list[ArchiveChunkRecord],
     *,
+    chat_only: bool = False,
     max_recent: int = 5,
 ) -> str:
     """Build compact Slot 3 `[COMPRESSED HISTORY MANIFEST]` (<250 tokens)."""
     if not chunks:
         return ""
+    if chat_only:
+        return _chat_headlines(chunks)
     archive_dir = _shown(Path(chunks[-1].file_path).parent)
     lines = [
         f"[COMPRESSED HISTORY MANIFEST — DIR: `{archive_dir}`]",
@@ -221,7 +242,7 @@ class ChunkArchiver:
     ) -> int:
         layout = WorkspaceLayout(Path(session.workspace_root), self.config.global_config_dir)
         basis = PromptAssembler.basis(self.config, layout, session)
-        manifest = build_archive_manifest(chunks)
+        manifest = build_archive_manifest(chunks, chat_only=session.chat_only)
 
         def _count(turns: list[StoredMessage]) -> int:
             assembled = PromptAssembler.assemble(
@@ -350,7 +371,7 @@ class ChunkArchiver:
                 reason="No active messages to compress.",
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         if not force and before_tokens <= self.config.soft_token_cap:
@@ -360,7 +381,7 @@ class ChunkArchiver:
                 reason="Hot prompt is within soft token cap.",
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         if not force and session.rollover_mode == RolloverMode.OFF:
@@ -370,7 +391,7 @@ class ChunkArchiver:
                 reason="Auto-rollover is OFF.",
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         if not force and session.rollover_mode == RolloverMode.ASK:
@@ -383,7 +404,7 @@ class ChunkArchiver:
                 ),
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         groups = group_turns(active_turns)
@@ -417,7 +438,7 @@ class ChunkArchiver:
                 reason="Too few completed older turns to archive safely.",
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         # Estimate base token overhead with current manifest + kept groups
@@ -492,7 +513,7 @@ class ChunkArchiver:
             handoff_block=session.active_handoff_note if preserve_handoff_note else "",
             active_turn_index=protect_turn_index,
         )
-        manifest = build_archive_manifest(new_chunks)
+        manifest = build_archive_manifest(new_chunks, chat_only=session.chat_only)
         return RolloverOutcome(
             triggered=True,
             kind="rollover",
@@ -530,7 +551,7 @@ class ChunkArchiver:
                 reason="No active turns to checkpoint.",
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks),
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
         seq = await self.store.next_archive_sequence(session.id, kind="checkpoint")
@@ -576,7 +597,7 @@ class ChunkArchiver:
         after_tokens = self._estimate_active_tokens(
             session, [], new_chunks
         )
-        manifest = build_archive_manifest(new_chunks)
+        manifest = build_archive_manifest(new_chunks, chat_only=session.chat_only)
         return RolloverOutcome(
             triggered=True,
             kind="checkpoint",

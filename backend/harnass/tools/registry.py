@@ -18,6 +18,7 @@ from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphManager
 from harnass.tools.mcp_servers import McpServers
 from harnass.tools.pty_runner import PtyTerminalRunner
+from harnass.tools.recall import recall
 from harnass.tools.snapshots import SnapshotManager
 from harnass.tools.web import WebTools
 
@@ -182,6 +183,9 @@ def attach_phase2_tools(
         sess = await get_session()
         return await bundle.graph_manager.graph_query(sess, tc)
 
+    async def _recall(tc: ToolCall) -> ToolExecutionResult:
+        return await recall(store, await get_session(), tc)
+
     async def _web(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
@@ -198,6 +202,7 @@ def attach_phase2_tools(
     loop.register_tool("edit", _fs_edit)
     loop.register_tool("run", _exec_cmd)
     loop.register_tool("map", _graph_query)
+    loop.register_tool("recall", _recall)
     loop.register_tool("web", _web)
     loop.register_tool(EXTRA_TOOLS, _extra)
 

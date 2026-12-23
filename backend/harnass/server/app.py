@@ -1059,7 +1059,7 @@ def create_app(
         return ArchivesResponse(
             session_id=session_id,
             chunks=chunks,
-            manifest=build_archive_manifest(chunks),
+            manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
         )
 
     @app.get("/sessions/{session_id}/archives/read", response_model=TextSliceResponse)

@@ -366,6 +366,7 @@ class PromptAssembler:
             chat_only=chat_only,
             has_map=has_map,
             extra=[t.definition for t in extra_tools],
+            can_recall=bool(archive_manifest),
         )
         parts = [system_prompt, profile]
         if not chat_only:

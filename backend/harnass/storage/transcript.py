@@ -11,7 +11,8 @@ from harnass.models import ChatMessage, utc_now_iso
 from harnass.scrubber import SecretScrubber
 
 
-_FTS_TOKEN_RE = re.compile(r"[A-Za-z0-9_]+")
+# Words of any language: everything between spaces and punctuation marks
+_FTS_TOKEN_RE = re.compile(r"[^\s!-/:-@\[-^`{-~]+")
 
 
 def _scrub_value(val: Any) -> Any:
@@ -29,7 +30,7 @@ def build_fts_queries(raw_query: str) -> list[str]:
 
     Returns `[strict_and_query]` followed by `[relaxed_or_query]` when multiple terms exist.
     """
-    tokens = _FTS_TOKEN_RE.findall(raw_query.strip())
+    tokens = [t for t in _FTS_TOKEN_RE.findall(raw_query) if any(c.isalnum() for c in t)]
     if not tokens:
         return []
     # Deduplicate preserving order cleanly

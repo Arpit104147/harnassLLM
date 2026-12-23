@@ -44,6 +44,7 @@ const ROW_VERBS: Record<string, string> = {
   search: "Search",
   run: "Run",
   map: "Look at the project map",
+  recall: "Look up earlier messages:",
   web: "Web",
 };
 
@@ -78,6 +79,8 @@ export function describeTools(items: ToolItem[]): string {
         return `used the web ${times(list.length)}`;
       case "map":
         return "looked at the project map";
+      case "recall":
+        return "looked up earlier messages";
       default:
         return `used ${name}`;
     }

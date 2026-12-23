@@ -7,6 +7,7 @@ import {
   FilePen,
   FileText,
   Globe,
+  History,
   Map as MapIcon,
   RotateCcw,
   Search,
@@ -24,6 +25,7 @@ const ICONS: Record<string, typeof Search> = {
   search: Search,
   run: SquareTerminal,
   map: MapIcon,
+  recall: History,
   web: Globe,
 };
 
