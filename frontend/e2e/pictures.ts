@@ -49,7 +49,7 @@ test("code asks before it changes a file", async ({ page }) => {
 
 test("models", async ({ page }) => {
   await open(page, "Models");
-  await page.getByRole("button", { name: "Big Builder 35B" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B" }).click();
   await expect(page.getByText("Memory needed")).toBeVisible();
   await picture(page, "models");
 
