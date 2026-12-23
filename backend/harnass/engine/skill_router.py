@@ -203,6 +203,21 @@ _CHAT_ASKS_FOR = {
         r"|what did they|what happens in this|overview of this|pull out|conclusion|arguments of|notes from"
         r"|(?:no|dont have|don't have) time|things i (?:have|need) to know|what do i need to know|what the .{1,30} want)\b"
     ),
+    "linux-help": re.compile(
+        r"\b(?:linux|ubuntu|debian|fedora|gnome|terminal|sudo|apt(?:-get)?|snap|flatpak|appimage|systemctl|cron\w*|chmod|chown"
+        r"|grub|kernel|command not found|permission denied|bootable|tar\.gz"
+        # Things of a computer count when something is wrong with them or somebody asks how
+        r"|(?:my|the|no|how|which)\b.*\b(?:wi-?fi|bluetooth|drivers?|printer|touchpad|usb)"
+        r"|(?:un)?install\w*|disk (?:space|is full)|(?:free|more) (?:up )?space|running processes|kill a process|ip address"
+        r"|(?:laptop|computer|pc)\b.*\b(?:slow\w*|hot|freez\w*|hangs?|sound)|speed up my (?:laptop|computer|pc)|sound is gone"
+        r"|screen stays black)\b|\.deb\b|\bdeb file"
+    ),
+    "study-helper": re.compile(
+        r"\b(?:(?:time ?table|schedule|routine|plan)\b.*\b(?:exams?|study\w*|revis\w+|school|semester|subjects?|test|finals|learn)"
+        r"|(?:exams?|study|revision|semester|subjects?|finals|test|syllabus|learn)\b.*\b(?:time ?table|schedule|plan|routine|weeks)"
+        r"|(?:short|exam|revision|study|class|school) notes|notes (?:on|about|for)|important points\b.*\b(?:exam|class|test)"
+        r"|(?:how|when) should i (?:study|revise|learn)|(?:hours|what) (?:should i|to) study)\b"
+    ),
     "translate": re.compile(
         rf"\b(?:translat\w*|english version|how would an? \w+ say|into {_LANGUAGES})\b"
         rf"|^{_LANGUAGES} please|\bwhat does \w+ mean\b"
