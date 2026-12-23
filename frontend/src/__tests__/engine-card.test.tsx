@@ -1,7 +1,15 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { EngineCard } from "../features/sidebar/EngineCard";
+import { EngineCard, useCanStepIn } from "../features/sidebar/EngineCard";
 import type { Harness } from "../state/useHarness";
+
+/** Like in the app, which also offers it on the empty start page */
+function Card({ h }: { h: Harness }) {
+  const canStepIn = useCanStepIn(h);
+  return (
+    <EngineCard h={h} overview={null} showBuiltIn={false} canStepIn={canStepIn} onSetUp={() => {}} onEngineChanged={() => {}} />
+  );
+}
 
 function setup(engines: { problem: string }[], modelsError: string | null = "LM Studio is not running") {
   const h = {
@@ -14,7 +22,7 @@ function setup(engines: { problem: string }[], modelsError: string | null = "LM 
     useOwnEngine: vi.fn(async () => {}),
     setBanner: vi.fn(),
   } as unknown as Harness;
-  render(<EngineCard h={h} overview={null} showBuiltIn={false} onSetUp={() => {}} onEngineChanged={() => {}} />);
+  render(<Card h={h} />);
   return h;
 }
 

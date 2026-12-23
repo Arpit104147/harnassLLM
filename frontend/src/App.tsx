@@ -14,7 +14,7 @@ import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
-import { EngineCard } from "./features/sidebar/EngineCard";
+import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
@@ -54,6 +54,7 @@ function useTheme(): [Theme, () => void] {
 
 export function App() {
   const h = useHarness();
+  const canStepIn = useCanStepIn(h);
   const [theme, toggleTheme] = useTheme();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [panel, setPanel] = useState<InspectorTab | null>(null);
@@ -264,6 +265,7 @@ export function App() {
               h={h}
               overview={overview}
               showBuiltIn={modelsPage !== null}
+              canStepIn={canStepIn}
               onSetUp={() => openSettings("servers")}
               onEngineChanged={askEngine}
             />
@@ -386,6 +388,7 @@ export function App() {
                     onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
+                    onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
                     onOpenModels={() => setPage("all")}
                     onShowNotes={() => openSettings("project")}
                   />

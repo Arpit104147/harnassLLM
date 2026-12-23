@@ -81,7 +81,7 @@ function external(h: Harness, onSetUp: () => void): CardState {
 const OTHER_PROGRAMS: ProviderType[] = ["lmstudio", "unsloth"];
 
 /** Whether LM Studio or Unsloth does not answer while the app's own engine could step in. */
-function useCanStepIn(h: Harness): boolean {
+export function useCanStepIn(h: Harness): boolean {
   const down = Boolean(h.modelsError) && OTHER_PROGRAMS.includes(h.provider);
   const [installed, setInstalled] = useState(false);
   useEffect(() => {
@@ -103,6 +103,7 @@ export function EngineCard({
   h,
   overview,
   showBuiltIn,
+  canStepIn,
   onSetUp,
   onEngineChanged,
 }: {
@@ -110,6 +111,8 @@ export function EngineCard({
   overview: EngineOverview | null;
   /** The Models screen is about the built-in engine, whatever the chat uses */
   showBuiltIn: boolean;
+  /** See `useCanStepIn` */
+  canStepIn: boolean;
   onSetUp: () => void;
   onEngineChanged: () => void;
 }) {
@@ -117,7 +120,6 @@ export function EngineCard({
     void work?.catch((err) => h.setBanner(String(err?.message ?? err))).finally(onEngineChanged);
   const card =
     overview && (showBuiltIn || h.provider === "llamacpp") ? builtIn(h, overview, run) : external(h, onSetUp);
-  const canStepIn = useCanStepIn(h) && !showBuiltIn;
   const system = overview?.system;
   return (
     <>
@@ -145,7 +147,7 @@ export function EngineCard({
               {card.action.label}
             </button>
           ))}
-        {canStepIn && (
+        {canStepIn && !showBuiltIn && (
           <div className="engine-offer">
             <button type="button" className="btn small" onClick={() => run(h.useOwnEngine())}>
               Use the app's own engine

@@ -28,6 +28,7 @@ export function Welcome({
   onIdea,
   onOpenProject,
   onSetUp,
+  onUseOwnEngine,
   onOpenModels,
   onShowNotes,
 }: {
@@ -42,6 +43,8 @@ export function Welcome({
   onIdea: (text: string) => void;
   onOpenProject: () => void;
   onSetUp: () => void;
+  /** Given when the app's own engine is there and could step in */
+  onUseOwnEngine?: () => void;
   onOpenModels: () => void;
   onShowNotes: () => void;
 }) {
@@ -63,12 +66,20 @@ export function Welcome({
       <div className="welcome">
         <h2>First, start a model</h2>
         <p className="welcome-text">
-          Open LM Studio or Unsloth Studio and turn on its local server. This page notices it by
-          itself.
+          {onUseOwnEngine
+            ? "The program you chose for your models does not answer. Start it and turn on its local server, or let this app run the models itself."
+            : "Open LM Studio or Unsloth Studio and turn on its local server. This page notices it by itself."}
         </p>
-        <button type="button" className="btn" onClick={onSetUp}>
-          Choose another server
-        </button>
+        <div className="ideas">
+          {onUseOwnEngine && (
+            <button type="button" className="btn primary" onClick={onUseOwnEngine}>
+              Use the app's own engine
+            </button>
+          )}
+          <button type="button" className="btn" onClick={onSetUp}>
+            Choose another server
+          </button>
+        </div>
       </div>
     );
   }

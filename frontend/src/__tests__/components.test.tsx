@@ -533,6 +533,12 @@ describe("first screen", () => {
     rerender(<Welcome {...props} missing="server" />);
     fireEvent.click(screen.getByRole("button", { name: "Choose another server" }));
     expect(props.onSetUp).toHaveBeenCalled();
+    expect(screen.queryByRole("button", { name: "Use the app's own engine" })).toBeNull();
+
+    const onUseOwnEngine = vi.fn();
+    rerender(<Welcome {...props} missing="server" onUseOwnEngine={onUseOwnEngine} />);
+    fireEvent.click(screen.getByRole("button", { name: "Use the app's own engine" }));
+    expect(onUseOwnEngine).toHaveBeenCalledOnce();
 
     rerender(<Welcome {...props} missing={null} />);
     expect(screen.getByRole("heading", { name: "What can I help with?" })).toBeDefined();
