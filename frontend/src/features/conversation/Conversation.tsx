@@ -208,6 +208,7 @@ export function Conversation({
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const atBottom = useRef(true);
+  const lastTop = useRef(0);
   const lastEntry = timeline[timeline.length - 1];
   const lastId = lastEntry?.id;
   const days = dayLines(timeline);
@@ -218,7 +219,9 @@ export function Conversation({
   }, [lastId]);
   useEffect(() => {
     const el = scrollRef.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+    if (!el || !atBottom.current) return;
+    el.scrollTop = el.scrollHeight;
+    lastTop.current = el.scrollTop;
   }, [timeline, live]);
 
   return (
@@ -227,7 +230,10 @@ export function Conversation({
       className="chat-scroll"
       onScroll={(e) => {
         const el = e.currentTarget;
-        atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+        // Much may have been added since the last scrolling, so only going up ends the following
+        atBottom.current = near || (atBottom.current && el.scrollTop >= lastTop.current);
+        lastTop.current = el.scrollTop;
       }}
     >
       <div className="chat-column">

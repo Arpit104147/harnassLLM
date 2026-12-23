@@ -447,6 +447,34 @@ describe("conversation", () => {
     expect(actions.continueAnswer).toHaveBeenCalledOnce();
   });
 
+  it("follows the end also when much is added at once, until the reader scrolls up", () => {
+    const line = (id: string): TimelineEntry => ({ kind: "divider", id, text: `Task ${id}` });
+    const show = (count: number) => (
+      <Conversation
+        timeline={Array.from({ length: count }, (_, i) => line(String(i)))}
+        live={null}
+        project="/p"
+        canRewrite={false}
+        actions={{} as never}
+        empty={null}
+      />
+    );
+    const { container, rerender } = render(show(1));
+    const area = container.querySelector(".chat-scroll")!;
+    let height = 1000;
+    Object.defineProperties(area, { scrollHeight: { get: () => height }, clientHeight: { get: () => 500 } });
+    area.scrollTop = 500;
+    fireEvent.scroll(area);
+    height = 1300; // grew before the browser told about the last scrolling
+    fireEvent.scroll(area);
+    rerender(show(2));
+    expect(area.scrollTop).toBe(1300);
+    area.scrollTop = 600;
+    fireEvent.scroll(area);
+    rerender(show(3));
+    expect(area.scrollTop).toBe(600);
+  });
+
   it("cannot rewrite history in Code, where files were already changed", () => {
     setup({ canRewrite: false });
     expect(screen.queryByRole("button", { name: /Try again|Edit message/ })).toBeNull();
