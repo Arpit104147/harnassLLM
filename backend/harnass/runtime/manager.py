@@ -13,6 +13,7 @@ import httpx
 from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
+from harnass.runtime import read_chats
 from harnass.runtime.downloads import DownloadManager
 from harnass.runtime.engines import (
     Engine,
@@ -37,6 +38,8 @@ from harnass.runtime.tuning import TuningStatus, everyday_seconds, measure, ways
 
 _MIB = 1024 * 1024
 _ESTIMATE_TIMEOUT_S = 20.0
+# The desktop program gives the whole backend 15 seconds to end (STOP_LIMIT in lib.rs)
+_CLOSE_STOP_S = 12.0
 _AUTO_UPDATE_EVERY_S = 24 * 3600
 _AUTO_UPDATE_LOOK_S = 600
 _FIT_DONE_RE = re.compile(r"fitting params to (?:free|device) memory took|(?:un)?successfully fit params|failed to fit")
@@ -61,6 +64,15 @@ class EngineStatus(BaseModel):
     error: str = ""
     # Settings this engine version does not know, so they had no effect
     ignored: list[str] = []
+
+
+class ReadChats(BaseModel):
+    """The read chats that the engine keeps on the disk."""
+
+    engine_can: bool  # whether the engine in use is able to
+    used_bytes: int
+    limit_bytes: int  # what the engine gets: the chosen size, or less on a full disk
+    problem: str = ""  # why none are kept although the engine could
 
 
 class MemoryEstimate(BaseModel):
@@ -94,6 +106,7 @@ class EngineManager:
         self._config = config
         self._home = home
         self.data_dir = config.global_config_dir.expanduser().resolve() / "runtime"
+        read_chats.empty_if_noted(self.data_dir)  # the app may have ended before its engine did
         self.library = ModelLibrary(self.folders, self.data_dir / "library.json")
         self.registry = EngineRegistry(self.data_dir, home)
         self.settings = SettingsStore(self.data_dir / "model_settings.json")
@@ -115,6 +128,7 @@ class EngineManager:
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=5))
         self._status = EngineStatus()
         self._process: EngineProcess | None = None
+        self._stopping: EngineProcess | None = None
         self._loader: asyncio.Task[None] | None = None
         self._downloader: asyncio.Task[None] | None = None
         self._updater: asyncio.Task[None] | None = None
@@ -191,8 +205,8 @@ class EngineManager:
         """Return the engine a model is loaded with."""
         return self.registry.choose(settings.engine or self._config.default_engine)
 
-    def plan(self, model: LibraryModel, settings: LoadSettings) -> LaunchPlan:
-        """Work out the arguments for loading a model."""
+    def plan(self, model: LibraryModel, settings: LoadSettings, *, keep_chats: bool = True) -> LaunchPlan:
+        """Work out the arguments for loading a model. A trial run keeps no chats."""
         draft = self.library.find(settings.draft_model) if settings.draft_model else None
         try:
             return plan_launch(
@@ -201,6 +215,7 @@ class EngineManager:
                 self.engine_for(settings),
                 data_dir=self.data_dir,
                 draft_path=draft.path if draft else settings.draft_model,
+                read_chats_gb=self._config.keep_read_chats_gb if keep_chats and self._config.keep_read_chats else 0,
             )
         except SettingsProblem as exc:
             raise EngineError(str(exc)) from exc
@@ -293,9 +308,14 @@ class EngineManager:
             while process.running:
                 await asyncio.sleep(2)
                 await self._notice_sleep(process)
+                # A sleeping engine has written its chats, the deleted ones too
+                if self._status.state == "sleeping" and read_chats.waits_to_be_emptied(self.data_dir):
+                    read_chats.empty(self.data_dir)
             problem = await process.failure()
         except EngineError as exc:
             problem = str(exc)
+        if not process.running:
+            read_chats.empty_if_noted(self.data_dir)
         if self._process is process:
             self._process = None
             self._set(self._status.model_copy(update={"state": "failed", "progress": None, "error": problem}))
@@ -342,21 +362,47 @@ class EngineManager:
         running = status.model_id == model_id and status.state not in ("empty", "failed")
         return self._used if running else None
 
-    async def unload(self) -> None:
+    async def unload(self, *, at_most_s: float | None = None) -> None:
         """Free the memory of the loaded model."""
         async with self._lock:
-            await self._stop_current()
+            await self._stop_current(at_most_s)
             self._once = None
             self._set(EngineStatus())
 
-    async def _stop_current(self) -> None:
+    async def _stop_current(self, at_most_s: float | None = None) -> None:
         process, self._process = self._process, None
+        self._stopping = process
         if self._loader is not None:
             self._loader.cancel()
             await asyncio.wait({self._loader})
             self._loader = None
         if process is not None:
-            await process.stop()
+            await process.stop(at_most_s=at_most_s)
+            self._stopping = None
+        read_chats.empty_if_noted(self.data_dir)
+
+    # ------------------------------------------------------------ read chats on the disk
+
+    def forget_read_chats(self) -> None:
+        """Delete the read chats on the disk, and once more when the running engine has ended."""
+        read_chats.empty(self.data_dir)
+        if self._process is not None or self._stopping is not None:
+            read_chats.empty_again_later(self.data_dir)
+
+    async def read_chats(self) -> ReadChats:
+        """Say how much room the read chats take, and whether new ones can be kept."""
+        await self.scanned()
+        try:
+            engine = self.engine_for(LoadSettings())
+        except EngineError:
+            engine = None
+        limit = read_chats.limit_bytes(self.data_dir, self._config.keep_read_chats_gb)
+        return ReadChats(
+            engine_can=engine is not None and all(engine.knows(flag) for flag in read_chats.FLAGS),
+            used_bytes=read_chats.used_bytes(self.data_dir),
+            limit_bytes=limit,
+            problem="" if limit else read_chats.NO_ROOM,
+        )
 
     # ------------------------------------------------------------ memory
 
@@ -364,7 +410,7 @@ class EngineManager:
         """Ask the engine how much memory a model needs. It stops before loading anything."""
         await self.scanned()
         model = self.model(model_id)
-        plan = self.plan(model, settings)
+        plan = self.plan(model, settings, keep_chats=False)
         process = EngineProcess(
             self.engine_for(settings), plan.command_line(), self.data_dir / "estimate.log"
         )
@@ -463,7 +509,7 @@ class EngineManager:
                 for index, trial in enumerate(status.trials):
                     status.current = index
                     settings = saved.load.model_copy(update=trial.settings)
-                    plan = self.plan(model, settings)
+                    plan = self.plan(model, settings, keep_chats=False)
                     process = EngineProcess(
                         self.engine_for(settings), plan.command_line(), self.data_dir / "tuning.log"
                     )
@@ -564,7 +610,7 @@ class EngineManager:
             if task is not None and not task.done():
                 task.cancel()
                 await asyncio.wait({task})
-        await self.unload()
+        await self.unload(at_most_s=_CLOSE_STOP_S)
         await self._client.aclose()
 
 

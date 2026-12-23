@@ -62,6 +62,7 @@ from harnass.server.routes_files import build_files_router
 from harnass.server.routes_job import Busy, JobWork, build_job_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
+from harnass.server.routes_read_chats import build_read_chats_router
 from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
@@ -274,6 +275,8 @@ class RuntimeSettingsResponse(BaseModel):
     engine_channel: Literal["stable", "nightly"]
     engine_auto_update: bool
     check_app_updates: bool
+    keep_read_chats: bool
+    keep_read_chats_gb: int
     prefer_anthropic_endpoint: bool
     soft_token_cap: int
     rollover_floor_tokens: int
@@ -338,6 +341,8 @@ class UpdateSettingsRequest(BaseModel):
     engine_channel: Literal["stable", "nightly"] | None = None
     engine_auto_update: bool | None = None
     check_app_updates: bool | None = None
+    keep_read_chats: bool | None = None
+    keep_read_chats_gb: int | None = Field(default=None, ge=1, le=100)
 
     @field_validator("profile_name", "profile_call", "profile_work", "chat_instructions", mode="before")
     @classmethod
@@ -766,6 +771,8 @@ def create_app(
             deleted_sessions = await store.delete_sessions_for_workspace(target_path)
             for s in deleted_sessions:
                 await _remove_session_files(s.workspace_root, s.id)
+            if deleted_sessions:
+                engine_manager.forget_read_chats()
 
         cfg.saved_workspaces = [
             ws for ws in cfg.saved_workspaces if _normalize_workspace_str(ws) != target
@@ -968,6 +975,7 @@ def create_app(
         if deleted is None:
             raise HTTPException(status_code=404, detail="Session not found")
         await _remove_session_files(deleted.workspace_root, session_id)
+        engine_manager.forget_read_chats()
         return DeleteSessionResponse(
             deleted=True,
             id=session_id,
@@ -1485,6 +1493,7 @@ def create_app(
     app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
     app.include_router(build_engine_router(engine_manager))
     app.include_router(build_app_updates_router(cfg))
+    app.include_router(build_read_chats_router(engine_manager))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     app.include_router(build_mcp_router(bundle.mcp))

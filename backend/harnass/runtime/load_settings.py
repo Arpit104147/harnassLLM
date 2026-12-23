@@ -12,6 +12,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from harnass.runtime import read_chats
 from harnass.runtime.engines import Engine
 from harnass.runtime.library import AnswerSettings, LibraryModel
 
@@ -186,6 +187,7 @@ def plan_launch(
     *,
     data_dir: Path,
     draft_path: str = "",
+    read_chats_gb: int = 0,  # 0 keeps no read chats on the disk
 ) -> LaunchPlan:
     """Turn a model and its settings into arguments for one version of the engine."""
     limit = model.context_length or DEFAULT_CONTEXT
@@ -226,6 +228,10 @@ def plan_launch(
     # Keeps earlier chats ready in memory. The engine's standard of 8 GB is too much for a laptop
     arguments.append(LaunchArgument("--cache-ram", "auto" if engine.auto_cache_ram else "1024"))
     arguments.append(LaunchArgument("--jinja"))
+    if read_chats_gb and all(engine.knows(flag) for flag in read_chats.FLAGS):
+        if limit_bytes := read_chats.limit_bytes(data_dir, read_chats_gb):
+            values_of_flags = (str(read_chats.make_folder(data_dir)), str(limit_bytes // 1024**2))
+            arguments += [LaunchArgument(*pair) for pair in zip(read_chats.FLAGS, values_of_flags)]
 
     for override in settings.arguments:
         flag = engine.long_name(override.flag)
@@ -234,6 +240,11 @@ def plan_launch(
         arguments = [a for a in arguments if _subject(a.flag) != _subject(flag)]
         if override.enabled:
             arguments.append(LaunchArgument(flag, override.value.strip(), by_hand=True))
+
+    # The engine refuses to keep chats on the disk without any in memory, and a size alone is no use
+    set_to = {a.flag: a.value for a in arguments}
+    if set_to.get("--cache-ram") == "0" or "--cache-disk" not in set_to:
+        arguments = [a for a in arguments if a.by_hand or a.flag not in read_chats.FLAGS]
 
     known = [a for a in arguments if engine.knows(a.flag)]
     size = next((a.value for a in known if a.flag == "--ctx-size"), "")

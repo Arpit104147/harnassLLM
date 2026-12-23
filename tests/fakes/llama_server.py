@@ -6,6 +6,10 @@ Special words in the chat template file or alias change what it does:
   "crash-on-load"   ends with an out-of-memory message
   "crash-on-ask"    ends in the middle of an answer
   "slow-load"       takes a second to load
+  "slow-save"       takes a moment to write its chats when it ends
+  "sleepy"          says that it is asleep
+
+With --cache-disk it writes a file there when it is asked to end, as the real one does.
 """
 
 import json
@@ -41,6 +45,8 @@ HELP = """----- common params -----
 --jinja, --no-jinja                     use jinja
 -cram, --cache-ram N|auto               set the maximum cache size in MiB
 --sleep-idle-seconds SECONDS            idle seconds before sleeping
+--cache-disk PATH                       save prompts to disk
+--cache-disk-max-size N                 set the maximum disk cache size in MiB
 --chat-template-file FILE               custom template
 --spec-type none,draft-simple,draft-mtp,ngram-mod,ngram-cache
 -md,   --spec-draft-model FNAME         draft model
@@ -98,7 +104,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         elif self.path == "/props":
             size = int(ARGS.get("--ctx-size", "0"))
-            self._json({"default_generation_settings": {"n_ctx": size}, "is_sleeping": False})
+            self._json({"default_generation_settings": {"n_ctx": size}, "is_sleeping": "sleepy" in ARGS["--alias"]})
         elif self.path == "/models/sse":
             self._stream()
             while not LOADED.is_set():
@@ -176,6 +182,10 @@ def main() -> None:
         if table := ARGS.get("--lookup-cache-dynamic"):
             with open(table, "ab") as file:
                 file.write(b"x")
+        if folder := ARGS.get("--cache-disk"):
+            time.sleep(0.5 if "slow-save" in ARGS["--alias"] else 0)
+            with open(os.path.join(folder, "written-at-the-end.bin"), "wb") as file:
+                file.write(b"the chat")
         os._exit(0)
 
     signal.signal(signal.SIGTERM, finish)

@@ -21,6 +21,8 @@ from harnass.runtime.engines import Engine, EngineError
 
 
 _STOP_GRACE_S = 10.0
+# An engine that keeps read chats on the disk writes them first, which can be gigabytes
+_STOP_WRITE_S = 60.0
 _POLL_S = 0.15
 _KEPT_LINES = 400
 _FAILURE_RE = re.compile(r"\b(?:error|failed|fail|unable|cannot|invalid|exception)\b", re.IGNORECASE)
@@ -210,13 +212,14 @@ class EngineProcess:
             await asyncio.sleep(0.05)
         return None
 
-    async def stop(self) -> None:
-        """End the engine. It saves its App Engram table first, so it gets some time."""
+    async def stop(self, *, at_most_s: float | None = None) -> None:
+        """End the engine. It saves its App Engram table and read chats first, so it gets some time."""
         if self._process is not None and self.running:
             with contextlib.suppress(ProcessLookupError):
                 self._process.send_signal(signal.SIGTERM)
             with contextlib.suppress(TimeoutError):
-                async with asyncio.timeout(_STOP_GRACE_S):
+                grace = _STOP_WRITE_S if "--cache-disk" in self.arguments else _STOP_GRACE_S
+                async with asyncio.timeout(grace if at_most_s is None else min(grace, at_most_s)):
                     await self._process.wait()
         await self.kill()
 
