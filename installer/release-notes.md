@@ -2,16 +2,16 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-**Chat answers what you asked.**
+**An editor of its own**, next to Chat, Code and Models, to write code by hand. No model takes part in it.
 
-- **The right skill, or none:** Chat sometimes sent the rules of a wrong skill along with a message. The small Qwen3-VL-4B then answered "make a timetable for my exams" with a quiz question. Now a skill is added only when your message clearly asks for what it does, such as "summarize this" or "quiz me". Of 75 everyday messages that were new to the app, 69 were handled right, before it was 56.
-- **Shorter answers:** in Chat, the model is told to do exactly what the latest message asks, briefly and in its language. For the same seven questions, Qwen3-VL-4B needed 93 seconds instead of 153.
-- **Long chats:** two sliders under **Settings**, **Long chats** set when older messages are put away and how much stays. A chat is now always shortened before the context of your model is full. Until now, a model with a small context could reach its limit first.
-- Your own skills and skills you choose yourself work as before.
+- **Your project:** a tree of its files; make, rename and delete files and folders; open several files as tabs.
+- **Writing:** line numbers, colours for many languages, Tab and Shift+Tab, comments with Ctrl+/, find and replace, go to a line, find a file by its name. Undo works for all of it.
+- **Nothing gets lost:** unsaved text is kept when you change the mode or restart the app, and closing asks first. A file that changed on disk is never overwritten without your yes.
+- Encoding, line endings and rights of a file stay as they were.
 
-New in 0.3.2: the load window with all settings in one place, a gear for each model, the same window in Chat and Code, the settings for models with experts, and **Memory-map (mmap)** for models bigger than your memory.
+![The editor](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/editor.png)
 
-![The load window](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/load-window.png)
+New in 0.3.3: Chat adds a skill only when your message clearly asks for it and answers more briefly, and two sliders under **Settings**, **Long chats** set when older messages are put away.
 
 CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) how it goes.
 

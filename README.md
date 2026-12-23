@@ -41,6 +41,24 @@ If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of i
 
 Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
 
+### Editor
+
+For writing code by hand, in a mode of its own. No model takes part in it.
+
+![A Python file open in the editor, with the files of the project at the side](docs/pictures/editor.png)
+
+Choose a project, open files from its tree and save with **Save** or Ctrl+S. New, renamed and deleted files and folders are in the menu of each row. Deleted files go to the trash of your system; where there is none, the app asks again before it deletes for good.
+
+| Keys | What happens |
+|---|---|
+| Ctrl+P | Find a file by its name |
+| Ctrl+F, Ctrl+H | Find, and replace |
+| Ctrl+G | Go to a line |
+| Tab, Shift+Tab | Indent and outdent. Press Escape first to move to the next control |
+| Ctrl+/ | Comment lines out and back in |
+
+Unsaved text stays when you change the mode or close the app, and closing a file or the window asks first. A file that another program or the model changed is read again; if you have unsaved text, you choose which one to keep. Pictures are shown. Other binary files, and files over 2 MB, cannot be edited here, and files of more than 5,000 lines are shown without colours.
+
 ### Long jobs
 
 A big piece of work is too much for one message, above all for a small model. Switch on **Long job** at the message box and describe all of it. Then:

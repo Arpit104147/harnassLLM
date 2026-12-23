@@ -1,5 +1,7 @@
 // Takes the pictures in docs/pictures from invented demo data. Run with `npm run pictures`.
-import { resolve } from "node:path";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
 
 const FOLDER = resolve("../docs/pictures");
@@ -109,4 +111,58 @@ test("profile", async ({ page }) => {
   await settings.getByRole("button", { name: "Save" }).click();
   await expect(settings.getByText(/adds about \d+ tokens/)).toBeVisible();
   await picture(page, "profile-dark");
+});
+
+const CART = `"""The shopping cart of a small shop."""
+
+from dataclasses import dataclass, field
+
+from shop.prices import PRICES, with_tax
+
+
+@dataclass
+class Cart:
+    """What was chosen, and how often."""
+
+    lines: dict[str, int] = field(default_factory=dict)
+
+    def add(self, name: str, count: int = 1) -> None:
+        if name not in PRICES:
+            raise KeyError(f"We do not sell {name!r}")
+        self.lines[name] = self.lines.get(name, 0) + count
+
+    def total(self) -> int:
+        """The price of everything, in cents."""
+        net = sum(PRICES[name] * count for name, count in self.lines.items())
+        return with_tax(net)  # one rounding, at the end
+`;
+
+test("editor", async ({ page, request }) => {
+  const around = mkdtempSync(join(tmpdir(), "harnass-pictures-"));
+  const root = join(around, "shop");
+  for (const folder of ["shop", "tests"]) mkdirSync(join(root, folder), { recursive: true });
+  writeFileSync(join(root, "shop", "__init__.py"), "");
+  writeFileSync(join(root, "shop", "cart.py"), CART);
+  writeFileSync(join(root, "shop", "prices.py"), 'PRICES = {"apple": 40, "bread": 320}\n');
+  writeFileSync(join(root, "tests", "test_cart.py"), "from shop.cart import Cart\n");
+  writeFileSync(join(root, "README.md"), "# Shop\n");
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  await request.post("http://127.0.0.1:18765/sessions", {
+    headers,
+    data: { workspace_root: root, title: "Add a cart", active_model_id: "gemma-4-26b" },
+  });
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Editor" }).click();
+  await page.getByRole("combobox", { name: "Project" }).click();
+  await page.getByRole("option", { name: "shop" }).click();
+  const files = page.getByRole("navigation", { name: "Files" });
+  for (const name of ["shop", "tests", "prices.py", "cart.py"]) {
+    await files.getByRole("button", { name, exact: true }).click();
+  }
+  await expect(page.locator(".code-field:not([hidden]) .hljs-keyword").first()).toBeVisible();
+  await picture(page, "editor");
+
+  await request.delete(`http://127.0.0.1:18765/workspaces?${new URLSearchParams({ workspace_root: root })}`, { headers });
+  rmSync(around, { recursive: true, force: true });
 });
