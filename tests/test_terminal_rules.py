@@ -251,6 +251,20 @@ def test_more_credential_files_are_protected() -> None:
         assert not is_sensitive_path(Path(name)), name
 
 
+@pytest.mark.parametrize(
+    ("command", "answer"),
+    [
+        ("python3 -c \"" + "\n".join(f"print({i})" for i in range(90)) + '"', "asks"),  # longer than any file name
+        ("ls " + "x" * 300, "runs"),
+        ("cd " + "x" * 300 + " && ls", "asks"),
+        ("echo '~100 MB'", "runs"),  # names no user
+        ("rm ~nobody-here/notes.txt", "refused"),
+    ],
+)
+def test_text_that_is_no_file_name_does_not_break_the_check(project: Path, command: str, answer: str) -> None:
+    assert _judge(command, project, TerminalMode.ADVANCED) == answer
+
+
 async def test_the_question_says_when_protected_files_are_involved(project: Path) -> None:
     (project / ".env").write_text("SECRET=1\n", encoding="utf-8")
     asked = []

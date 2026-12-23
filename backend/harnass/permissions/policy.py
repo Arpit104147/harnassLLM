@@ -59,13 +59,18 @@ _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kd
 _ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
 
+def _full_path(path: Path) -> Path:
+    """Fill in `~` and links. Text such as `~5` names no user and stays as it is, like in bash."""
+    return Path(os.path.expanduser(path)).resolve()
+
+
 def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
     """Return True for folders in a project whose files change what the computer or the model does.
 
     A file in `.git/hooks` runs with the next commit, and `.harness` holds rules and skills.
     """
     try:
-        inside = path.expanduser().resolve().relative_to(workspace_root.expanduser().resolve())
+        inside = _full_path(path).relative_to(_full_path(workspace_root))
     except (OSError, ValueError):
         return False
     return any(part in (".git", ".harness") for part in inside.parts)
@@ -74,8 +79,8 @@ def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
 def is_within_workspace(path: Path, workspace_root: Path) -> bool:
     """Return True if resolved `path` is inside or equal to `workspace_root`."""
     try:
-        resolved_ws = workspace_root.expanduser().resolve()
-        resolved_target = path.expanduser().resolve()
+        resolved_ws = _full_path(workspace_root)
+        resolved_target = _full_path(path)
         return resolved_target == resolved_ws or resolved_ws in resolved_target.parents
     except OSError:
         return False
@@ -90,7 +95,7 @@ def _is_env_file(name: str) -> bool:
 def is_sensitive_path(path: Path) -> bool:
     """Return True if `path` points to credentials, keys, `.env*`, or system secrets."""
     raw = str(path)
-    expanded = str(path.expanduser())
+    expanded = os.path.expanduser(raw)
     name = path.name.lower()
 
     if name in _SENSITIVE_FILENAMES or _is_env_file(name):
@@ -532,7 +537,7 @@ def _check_auto_run(
             return _Problem(f"Sensitive path reference `{tok}` is blocked.", protected=True)
         for cand in _extract_path_candidates(tok):
             if cand.startswith(("/", "~")) or ".." in Path(cand).parts:
-                candidate = Path(cand).expanduser()
+                candidate = Path(os.path.expanduser(cand))
                 if not candidate.is_absolute():
                     candidate = cwd / candidate
                 if cand != "/dev/null" and not is_within_workspace(candidate, workspace_root):
@@ -546,9 +551,10 @@ def _check_auto_run(
             found = list(itertools.islice(glob.iglob(tok, root_dir=cwd), _MAX_SEARCH_ENTRIES))
         for name in found:
             target = cwd / name
-            if is_sensitive_path(target) or (target.is_symlink() and is_sensitive_path(target.resolve())):
+            linked = os.path.islink(target)  # `target.is_symlink()` fails if the text is too long for a name
+            if is_sensitive_path(target) or (linked and is_sensitive_path(target.resolve())):
                 return _Problem(f"`{tok}` includes the protected file `{name}`.", protected=True)
-            if target.is_symlink() and not is_within_workspace(target, workspace_root):
+            if linked and not is_within_workspace(target, workspace_root):
                 return _Problem(f"`{name}` is a link to a place outside the workspace.", protected=True)
 
     for operator, target in command.redirects:
@@ -711,7 +717,7 @@ def _after_cd(
     if target.expands or target.globs or target.text.startswith(("-", "~")):
         return None
     folder = (cwd / target.text).resolve()
-    if not folder.is_dir() or not is_within_workspace(folder, workspace_root):
+    if not os.path.isdir(folder) or not is_within_workspace(folder, workspace_root):
         return None
     return commands[1], folder
 
@@ -754,8 +760,8 @@ class TerminalPolicyEngine:
             return _refuse(f"Unparseable command syntax: {exc}")
 
         # 1. Never allowed, not even in Bypass mode
-        workspace = os.path.normpath(workspace_root.expanduser())
-        here = os.path.normpath(cwd.expanduser())
+        workspace = os.path.normpath(os.path.expanduser(workspace_root))
+        here = os.path.normpath(os.path.expanduser(cwd))
         if _FORK_BOMB_RE.search(cmd):
             return _refuse("Blocked fork bomb pattern.", "harmful")
         if harm := _find_harm(commands, here, workspace):
