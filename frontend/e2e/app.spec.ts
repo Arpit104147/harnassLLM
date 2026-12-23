@@ -340,20 +340,18 @@ test("a model can be set up, loaded, used in a chat and unloaded", async ({ page
   await page.goto("/");
   await page.getByRole("tab", { name: "Models" }).click();
   await page.getByRole("button", { name: "Text embedding" }).click();
-  await expect(page.getByRole("button", { name: "Word Finder" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Tiny Talker 3B" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Word Finder", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Tiny Talker 3B", exact: true })).toHaveCount(0);
   await page.getByRole("button", { name: "All models" }).click();
-  await page.getByRole("button", { name: "Tiny Talker 3B" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
   await expect(page.getByText("Memory needed")).toBeVisible();
 
-  await page.getByRole("button", { name: /^All \d+ settings/ }).click();
-  await page.getByRole("spinbutton", { name: /^Context length/ }).fill("8192");
-  await page.getByRole("spinbutton", { name: /^Context length/ }).press("Enter");
-  const settings = page.getByRole("region", { name: "llama.cpp arguments" });
-  await expect(settings.getByText("8192")).toBeVisible();
-  await page.getByRole("button", { name: /^Load (model|again)$/ }).click();
+  await page.getByRole("button", { name: "Load model" }).click();
+  const dialog = page.getByRole("dialog", { name: "Load Tiny Talker 3B" });
+  await dialog.getByRole("textbox", { name: "Context Length" }).fill("8192");
+  await dialog.getByRole("textbox", { name: "Context Length" }).press("Control+Enter");
+  await expect(dialog).toHaveCount(0);
   await expect(card).toContainText("Loaded · 8k context");
-  await page.getByRole("button", { name: "Back to the library" }).click();
   await expect(page.getByRole("img", { name: "Has its own settings" })).toBeVisible();
 
   await page.getByRole("button", { name: "Use in new chat" }).click();
@@ -368,6 +366,71 @@ test("a model can be set up, loaded, used in a chat and unloaded", async ({ page
   await box.fill("and once more");
   await box.press("Enter"); // loads again by itself
   await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
+});
+
+const BACKEND = "http://127.0.0.1:18765";
+
+test("a model is loaded from the chat with settings for this time only", async ({ page, request }) => {
+  const { box, modelButton } = parts(page);
+  const card = page.locator(".engine-card");
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  const settings = async () =>
+    (
+      await request.get(`${BACKEND}/library/settings?model_id=demo/big-builder-35b-a3b`, { headers })
+    ).json();
+  await page.goto("/");
+  // This chat shall run on the app's own engine
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
+  await page.getByRole("button", { name: "Use in new chat" }).click();
+  await expect(box).toBeVisible();
+  await modelButton.click();
+  await page.getByRole("menuitem", { name: /^Load settings of Big Builder/ }).click();
+  const dialog = page.getByRole("dialog", { name: /^Load Big Builder/ });
+  const context = dialog.getByRole("textbox", { name: "Context Length" });
+  await expect(context).toHaveValue("16384");
+  await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+  await expect(dialog.getByRole("slider", { name: "Number of Experts slider" })).toBeVisible();
+
+  // Dragging stays smooth: no task may hold up the screen
+  const slider = dialog.getByRole("slider", { name: "Context Length slider" });
+  const at = (await slider.boundingBox())!;
+  await page.evaluate(() => {
+    const seen: number[] = [];
+    (window as unknown as { longest: number[] }).longest = seen;
+    new PerformanceObserver((list) => seen.push(...list.getEntries().map((e) => e.duration))).observe({
+      type: "longtask",
+    });
+  });
+  const y = at.y + at.height / 2;
+  await page.mouse.move(at.x + 6, y);
+  await page.mouse.down();
+  for (let step = 0; step <= 120; step++) {
+    await page.mouse.move(at.x + 6 + ((at.width - 12) * (step % 61)) / 60, y);
+    await page.waitForTimeout(16);
+  }
+  const tasks = await page.evaluate(() => (window as unknown as { longest: number[] }).longest);
+  console.log(`longest task while dragging: ${Math.max(0, ...tasks)} ms`);
+  expect(Math.max(0, ...tasks)).toBeLessThan(200);
+  await page.mouse.move(at.x + at.width - 2, y);
+  await page.mouse.up();
+  await expect(context).toHaveValue("32768");
+
+  // The menu lies over the window, and Escape closes only the menu
+  await dialog.getByRole("combobox", { name: "Flash Attention" }).click();
+  await expect(page.getByRole("option", { name: "On", exact: true })).toBeInViewport();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("listbox")).toHaveCount(0);
+  await expect(dialog).toBeVisible();
+
+  await dialog.getByRole("checkbox", { name: /Remember settings/ }).uncheck();
+  await dialog.getByRole("button", { name: /^Load (Model|anyway)$/ }).click();
+  await expect(card).toContainText("Loaded · 32k context");
+  await expect(modelButton).toHaveAccessibleName(/Big Builder/);
+  const found = await settings();
+  expect(found.in_use.context_length).toBe(32768);
+  expect(found.settings.load.context_length).toBeNull();
+  await page.getByRole("button", { name: "Unload the model" }).click();
 });
 
 test("the recommended engine is downloaded, updated, and swapped for processor only", async ({ page, request }) => {

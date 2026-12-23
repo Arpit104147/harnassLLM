@@ -28,7 +28,7 @@ export function choicesFor(
 /** The memory the model would need. The numbers of before stay, paler, until new ones are there. */
 function Memory({ draft, memory, mapped }: { draft: ModelDraft | null; memory: MemoryEstimate | null; mapped: boolean }) {
   const problem = draft?.plan.problem || draft?.memoryError;
-  const tooBig = memory?.fits === false;
+  const tooBig = Boolean(memory && (!memory.fits || (draft && draft.model.size_bytes > memory.available)));
   const gb = (bytes: number | undefined) => (bytes === undefined ? "…" : formatBytes(bytes));
   return (
     <div className={`lw-memory ${tooBig && !mapped ? "over" : ""}`}>
@@ -95,7 +95,8 @@ export function LoadWindow({
   const remember = chosen ?? (!running || JSON.stringify(running) === JSON.stringify(draft?.saved.load));
   const load = draft?.settings.load;
   const mapped = load?.load_mode === "mmap";
-  const tooBig = memory?.fits === false;
+  // The engine refuses a model whose file alone is larger than the free memory
+  const tooBig = Boolean(memory && (!memory.fits || (draft && draft.model.size_bytes > memory.available)));
   const anyway = !mapped && (tooBig || Boolean(refused));
   const ready = Boolean(draft && !draft.plan.problem && !busy && !tuning);
   const differs = draft && JSON.stringify(draft.settings.load) !== JSON.stringify(draft.plan.standard.load);

@@ -29,8 +29,11 @@ export function useFloating(
       maxHeight: up ? above : below,
       ...(up ? { bottom: view.clientHeight - at.top + GAP } : { top: at.bottom + GAP }),
     });
-    const moved = (e: Event) => {
-      if (!floating.current?.contains(e.target as Node)) onAway();
+    // A scroll event also arrives a moment after whatever made room for the click, so look
+    // whether the element really moved
+    const moved = () => {
+      const now = anchor.current?.getBoundingClientRect();
+      if (!now || Math.abs(now.top - at.top) > 1 || Math.abs(now.left - at.left) > 1) onAway();
     };
     window.addEventListener("scroll", moved, true);
     window.addEventListener("resize", onAway);
