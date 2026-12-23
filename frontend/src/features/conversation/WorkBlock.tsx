@@ -1,5 +1,6 @@
 import { type ReactNode, memo, useState } from "react";
 import {
+  Blocks,
   Brain,
   ChevronDown,
   ChevronRight,
@@ -45,7 +46,7 @@ function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
 }
 
 function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) => void }) {
-  const Icon = ICONS[toolName(item)] ?? SquareTerminal;
+  const Icon = ICONS[toolName(item)] ?? Blocks;
   const { result } = item;
   const edited = toolName(item) === "edit" && result?.ok ? result.output : "";
   const snapshot = edited.match(/snapshot=step_(\d+)/);

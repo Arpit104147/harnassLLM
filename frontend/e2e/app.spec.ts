@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { type Page, expect, test as base } from "@playwright/test";
 
 const PIXEL = Buffer.from(
@@ -497,4 +498,56 @@ test("an approval waits in its own session, and switching modes keeps your place
   await approval.getByPlaceholder(/instead/).fill("leave it");
   await approval.getByRole("button", { name: "Deny" }).click();
   await expect(chat.getByText(/Edit cancelled as requested/)).toBeVisible();
+});
+
+test("an extra tool can be added, used after a question, and removed again", async ({ page }) => {
+  const { chat } = parts(page);
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  const approval = page.getByRole("dialog", { name: "Permission Required" });
+  const openTools = async () => {
+    await page.getByRole("button", { name: "Settings", exact: true }).click();
+    await settings.getByRole("tab", { name: "Extra tools (MCP)" }).click();
+  };
+  await start(page, "Chat");
+  await openTools();
+  await expect(settings.getByText(/MCP servers are programs/)).toBeVisible();
+  await settings.getByRole("button", { name: "Add a server" }).click();
+  const calc = { command: resolve("../.venv/bin/python"), args: [resolve("../tests/fakes/mcp_server.py")] };
+  const mcpServers = { calc: { ...calc, env: { TEST_KEY: "<your key>" } }, broken: { command: "no-such-program" } };
+  await settings.getByLabel("Text from the guide of the server").fill(JSON.stringify({ mcpServers }));
+  await settings.getByRole("button", { name: "Add", exact: true }).click();
+
+  // A server that does not work only says so
+  await settings.getByRole("switch", { name: "Use broken" }).click();
+  await expect(settings.getByText('The program "no-such-program" was not found.')).toBeVisible();
+
+  await settings.getByRole("button", { name: "calc", exact: true }).click();
+  await settings.getByRole("button", { name: "Fill in" }).click();
+  await settings.getByLabel("Value 1").fill("key-12345678");
+  await settings.getByRole("button", { name: "Save" }).click();
+  await settings.getByRole("switch", { name: "Use calc" }).click();
+  await settings.getByRole("checkbox", { name: "add", exact: true }).check();
+  await expect(settings.getByText(/The ticked tools have about \d+ tokens/)).toBeVisible();
+  await page.keyboard.press("Escape");
+
+  await ask(page, "add 2 and 40");
+  await expect(approval.getByText("Use add from calc?")).toBeVisible();
+  await expect(approval.getByText("40", { exact: true })).toBeVisible();
+  await approval.getByRole("button", { name: "Always allow" }).click();
+  await expect(chat.getByText("The tool says: 42")).toBeVisible();
+  await ask(page, "add 1 and 2");
+  await expect(chat.getByText("The tool says: 3")).toBeVisible();
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("tab", { name: "Permissions" }).click();
+  await expect(settings.getByText("calc/add")).toBeVisible();
+  await settings.getByRole("tab", { name: "Extra tools (MCP)" }).click();
+  for (const name of ["calc", "broken"]) {
+    await settings.getByRole("button", { name, exact: true }).click();
+    await settings.getByRole("button", { name: `Delete ${name}` }).click();
+    await settings.getByRole("button", { name: `Confirm delete ${name}` }).click();
+    await expect(settings.getByRole("listitem", { name })).toHaveCount(0);
+  }
+  await settings.getByRole("tab", { name: "Permissions" }).click();
+  await expect(settings.getByText("calc/add")).toHaveCount(0);
 });

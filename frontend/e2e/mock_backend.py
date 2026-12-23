@@ -244,6 +244,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
                     )
                 return
 
+            if tool_name.endswith("_add"):
+                yield ProviderStreamChunk(content_delta=f"The tool says: {content}", finish_reason="stop")
+                return
+
         user_text, pictures = _question(request.messages)
         if pictures:
             yield ProviderStreamChunk(
@@ -293,6 +297,15 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 prompt_tokens=140,
                 completion_tokens=30,
                 finish_reason="stop",
+            )
+            return
+
+        # Only a session with a ticked tool of an MCP server can do this
+        extra = next((t["function"]["name"] for t in request.tools if t["function"]["name"].endswith("_add")), None)
+        if extra and (numbers := re.match(r"add (\d+) and (\d+)", user_text)):
+            call = {"name": extra, "arguments": json.dumps({"a": int(numbers[1]), "b": int(numbers[2])})}
+            yield ProviderStreamChunk(
+                tool_call_deltas=[{"index": 0, "id": "call_extra", "function": call}], finish_reason="tool_calls"
             )
             return
 

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { FileLock2, FilePen, FileText, Globe, SquareTerminal } from "lucide-react";
+import { Blocks, FileLock2, FilePen, FileText, Globe, SquareTerminal } from "lucide-react";
 import type { ApprovalScope, PermissionPrompt } from "../../api/client";
 import { readDiff } from "../../utils/describe";
 import { DiffView } from "./DiffView";
@@ -8,7 +8,7 @@ function shortPath(path: string, project: string): string {
   return path.startsWith(`${project}/`) ? path.slice(project.length + 1) : path;
 }
 
-/** Asks before the model edits a file, runs a command or opens something protected. */
+/** Asks before the model edits a file, runs a command, opens something protected or uses an extra tool. */
 export function PermissionCard({
   prompt,
   project,
@@ -23,11 +23,14 @@ export function PermissionCard({
   const target = shortPath(prompt.target, project);
   const diff = prompt.diff_preview ? readDiff(prompt.diff_preview) : null;
   const sensitive = prompt.risk_level === "sensitive";
+  const [server, tool] = prompt.target.split("/", 2);
+  const given = Object.entries(prompt.arguments ?? {});
   const [Icon, title] = {
     fs_edit: [FilePen, `Edit ${target}?`] as const,
     fs_read: [sensitive ? FileLock2 : FileText, `Read ${target}?`] as const,
     cmd_exec: [SquareTerminal, "Run this command?"] as const,
     network: [Globe, "Use the web?"] as const,
+    mcp_tool: [Blocks, `Use ${tool} from ${server}?`] as const,
   }[prompt.action];
   const reason = prompt.action === "cmd_exec" && sensitive
     ? prompt.summary.match(/\(([^()]*(?:`[^`]*`[^()]*)*)\)$/)?.[1]
@@ -47,6 +50,19 @@ export function PermissionCard({
         )}
       </div>
       {prompt.action === "cmd_exec" && <pre className="permission-command">{prompt.target}</pre>}
+      {given.length > 0 && (
+        <dl className="permission-command permission-arguments">
+          {given.map(([name, value]) => (
+            <div key={name}>
+              <dt>{name}</dt>
+              <dd>{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+      {prompt.action === "mcp_tool" && (
+        <p className="hint permission-note">This tool belongs to another program. The app cannot check what it does.</p>
+      )}
       {(sensitive || prompt.risk_level === "outside_workspace") && (
         <p className="permission-warning">
           {reason ??
@@ -86,7 +102,12 @@ export function PermissionCard({
           <button type="button" className="btn" onClick={() => onResolve("session")}>
             Allow in this session
           </button>
-          <button type="button" className="btn" onClick={() => onResolve("always")}>
+          <button
+            type="button"
+            className="btn"
+            title={prompt.action === "mcp_tool" ? "Only this tool. Settings, Permissions takes it back" : undefined}
+            onClick={() => onResolve("always")}
+          >
             Always allow
           </button>
           <span className="grow" />

@@ -182,6 +182,7 @@ export function App() {
     { id: "export", label: "Save this conversation as Markdown", hint: "/export", run: exportChat },
     { id: "skills", label: "Skills", run: () => setPage("skills") },
     { id: "settings", label: "Settings", run: () => openSettings("general") },
+    { id: "tools", label: "Extra tools (MCP)", run: () => openSettings("tools") },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
   ];
 

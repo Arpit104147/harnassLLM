@@ -38,6 +38,8 @@ export type SkillDocument = Schema["SkillDocument"];
 /** The parts of a skill that can be changed */
 export type SkillParts = Schema["SaveSkillRequest"];
 export type SkillTry = Schema["TrySkillsResponse"];
+export type McpServer = Complete<Schema["McpServerInfo"]>;
+export type ChangeMcpServer = Schema["ChangeServerRequest"];
 export type StoredMessage = Schema["StoredMessage"];
 export type StoredPermissionRule = Schema["StoredPermissionRule"];
 export type WorklogResponse = Schema["WorklogResponse"];
@@ -62,10 +64,12 @@ export type ApprovalScope = Schema["ApprovalScope"];
 
 export interface PermissionPrompt {
   request_id: string;
-  action: "fs_read" | "fs_edit" | "cmd_exec" | "network";
+  action: "fs_read" | "fs_edit" | "cmd_exec" | "network" | "mcp_tool";
   target: string;
   summary: string;
   diff_preview?: string | null;
+  /** What a tool of another program gets */
+  arguments?: Record<string, string>;
   risk_level: string;
 }
 
@@ -567,6 +571,40 @@ export class HarnassClient {
       `/permissions/rules/${ruleId}`,
       { method: "DELETE" },
     );
+  }
+
+  // Each of these returns all servers as they are afterwards
+
+  private mcp(method: string, path = "", body?: object) {
+    return this.req<McpServer[]>(`/mcp/servers${path}`, { method, body: body && JSON.stringify(body) });
+  }
+
+  listMcpServers() {
+    return this.mcp("GET");
+  }
+
+  addMcpServers(text: string) {
+    return this.mcp("POST", "", { text });
+  }
+
+  changeMcpServer(name: string, parts: ChangeMcpServer) {
+    return this.mcp("PUT", `/${encodeURIComponent(name)}`, parts);
+  }
+
+  removeMcpServer(name: string) {
+    return this.mcp("DELETE", `/${encodeURIComponent(name)}`);
+  }
+
+  switchMcpServer(name: string, enabled: boolean) {
+    return this.mcp("PUT", `/${encodeURIComponent(name)}/enabled`, { enabled });
+  }
+
+  restartMcpServer(name: string) {
+    return this.mcp("POST", `/${encodeURIComponent(name)}/restart`);
+  }
+
+  tickMcpTools(name: string, tools: string[]) {
+    return this.mcp("PUT", `/${encodeURIComponent(name)}/tools`, { tools });
   }
 
   private skillUrl(path: string, workspaceRoot?: string) {

@@ -684,7 +684,7 @@ export function useHarness() {
         setLiveStatus((prev) => ({ ...prev, [id]: "running" }));
         if (viewedId.current === id) setLive(next);
       }
-      if (scope === "always") setRules(await api.listPermissionRules());
+      if (scope === "always") await refreshRules();
     } catch (err) {
       setBanner(message(err));
     }
@@ -815,6 +815,10 @@ export function useHarness() {
     return found?.matches.find((m) => m.name === found.chosen) ?? null;
   }, []);
 
+  const refreshRules = useCallback(async () => {
+    const api = now.current.client;
+    if (api) setRules(await api.listPermissionRules());
+  }, []);
   const revokeRule = useCallback(async (id: number) => {
     await now.current.client?.deletePermissionRule(id);
     setRules((prev) => prev.filter((r) => r.id !== id));
@@ -934,7 +938,7 @@ export function useHarness() {
     send, stop, resend, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn,
-    refreshInspector, runInTerminal, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule,
+    refreshInspector, runInTerminal, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,
     searchChats, findFiles, loadAttachment,
   };
 }

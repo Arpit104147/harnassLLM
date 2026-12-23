@@ -20,6 +20,11 @@ export function toolName(item: ToolItem): string {
 /** The file, command or search a tool call is about. */
 export function toolTarget(item: ToolItem): string {
   const args = item.call.arguments ?? {};
+  if (!(toolName(item) in ROW_VERBS)) {
+    // An extra tool. Nobody knows which of its arguments matters most
+    const all = Object.entries(args).map(([key, value]) => `${key}: ${text(value) || JSON.stringify(value)}`);
+    return all.join(", ").slice(0, 200);
+  }
   if (toolName(item) === "search") return [text(args.pattern), text(args.path)].filter(Boolean).join(" in ");
   return text(args.path) || text(args.command) || text(args.query) || text(args.target);
 }

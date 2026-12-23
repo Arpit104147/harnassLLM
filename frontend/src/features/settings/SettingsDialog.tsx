@@ -13,12 +13,14 @@ import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
 import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
 import { workspaceDisplayName } from "../../utils/workspace";
+import { McpPage } from "../mcp/McpPage";
 
-export type SettingsSection = "general" | "servers" | "project" | "length" | "permissions";
+export type SettingsSection = "general" | "servers" | "tools" | "project" | "length" | "permissions";
 
 const SECTIONS: [SettingsSection, string][] = [
   ["general", "General"],
   ["servers", "Model servers"],
+  ["tools", "Extra tools (MCP)"],
   ["project", "This project"],
   ["length", "Long chats"],
   ["permissions", "Permissions"],
@@ -36,6 +38,7 @@ const ACTION_WORDS: Record<string, string> = {
   fs_edit: "Edit",
   cmd_exec: "Run",
   network: "Web",
+  mcp_tool: "Use",
 };
 
 /** The settings this window can change, as they are now. */
@@ -124,7 +127,7 @@ export function SettingsDialog({
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
   const hasCustomKey = !["", "none"].includes(h.settings?.custom_api_key_preview ?? "");
 
-  const pages: Record<SettingsSection, ReactNode> = {
+  const pages: Record<Exclude<SettingsSection, "tools">, ReactNode> = {
     general: (
       <>
         <Field
@@ -406,31 +409,40 @@ export function SettingsDialog({
             </button>
           ))}
         </nav>
-        <form
-          className="settings-page"
-          role="tabpanel"
-          onSubmit={(e) => {
-            e.preventDefault();
-            void save();
-          }}
-        >
-          <div className="settings-fields">{pages[section]}</div>
-          <footer className="dialog-foot">
-            {status && (
-              <span role="status" className={status.ok ? "ok-text" : "error-text"}>
-                {status.text}
-              </span>
-            )}
-            <span className="grow" />
-            <button
-              type="submit"
-              className="btn primary"
-              disabled={busy || (!settingsChanged && !promptsChanged)}
-            >
-              {busy ? "Saving" : "Save"}
-            </button>
-          </footer>
-        </form>
+        {section === "tools" ? (
+          // Every change here counts at once, so there is nothing to save
+          <div className="settings-page" role="tabpanel">
+            <div className="settings-fields">
+              {h.client && <McpPage client={h.client} onRulesChanged={() => void h.refreshRules()} />}
+            </div>
+          </div>
+        ) : (
+          <form
+            className="settings-page"
+            role="tabpanel"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void save();
+            }}
+          >
+            <div className="settings-fields">{pages[section]}</div>
+            <footer className="dialog-foot">
+              {status && (
+                <span role="status" className={status.ok ? "ok-text" : "error-text"}>
+                  {status.text}
+                </span>
+              )}
+              <span className="grow" />
+              <button
+                type="submit"
+                className="btn primary"
+                disabled={busy || (!settingsChanged && !promptsChanged)}
+              >
+                {busy ? "Saving" : "Save"}
+              </button>
+            </footer>
+          </form>
+        )}
       </div>
     </Dialog>
   );

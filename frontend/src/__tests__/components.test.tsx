@@ -323,6 +323,29 @@ describe("approvals", () => {
     expect(screen.getByText("cat .env")).toBeInTheDocument();
     expect(screen.getByText("reads a protected file")).toBeInTheDocument();
   });
+
+  it("shows the server, the tool and everything an extra tool gets", () => {
+    const onResolve = vi.fn();
+    render(
+      <PermissionCard
+        prompt={{
+          ...prompt,
+          action: "mcp_tool",
+          target: "calendar/add_event",
+          diff_preview: null,
+          arguments: { title: "Dentist", guests: '[\n  "ann@example.com"\n]' },
+        }}
+        project="/p"
+        onResolve={onResolve}
+      />,
+    );
+    expect(screen.getByText("Use add_event from calendar?")).toBeInTheDocument();
+    expect(screen.getAllByRole("term").map((e) => e.textContent)).toEqual(["title", "guests"]);
+    expect(screen.getAllByRole("definition").map((e) => e.textContent)).toEqual(["Dentist", '[\n  "ann@example.com"\n]']);
+    expect(screen.getByText(/The app cannot check what it does/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Always allow" }));
+    expect(onResolve).toHaveBeenLastCalledWith("always");
+  });
 });
 
 const turn = (over: Partial<LiveTurn>): LiveTurn => ({

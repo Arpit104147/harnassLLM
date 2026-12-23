@@ -463,7 +463,8 @@ textarea.input-line {
 .mode-switch button:hover {
   color: var(--text-primary);
 }
-.mode-switch button[aria-selected="true"] {
+.mode-switch button[aria-selected="true"],
+.mode-switch button[aria-checked="true"] {
   background: var(--bg-elevated);
   color: var(--text-primary);
   font-weight: 500;
@@ -1167,6 +1168,18 @@ textarea.input-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+.permission-arguments > div + div {
+  margin-top: 8px;
+}
+.permission-arguments dt {
+  color: var(--text-muted);
+}
+.permission-arguments dd {
+  margin: 0;
+}
+.permission-note {
+  padding: 9px 15px 0;
+}
 .permission-warning {
   margin: 0;
   padding: 8px 15px;
@@ -1571,6 +1584,77 @@ pre.text-box {
   min-height: 0;
   padding: 18px;
   overflow-y: auto;
+}
+.mcp-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.mcp-form > strong {
+  font-weight: 600;
+}
+.mcp-server {
+  padding: 9px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.mcp-server strong {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.mcp-server .muted {
+  font-size: 12.5px;
+}
+.mcp-body {
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+  padding: 7px 0 8px 21px;
+  font-size: 13px;
+}
+.mcp-body p {
+  margin: 0;
+}
+.mcp-body summary {
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.mcp-what {
+  color: var(--text-secondary);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.mcp-tools {
+  max-height: 330px;
+  border-top: 1px solid var(--border-hairline);
+  overflow-y: auto;
+}
+.mcp-tool {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  padding: 7px 4px 7px 0;
+  border-bottom: 1px solid var(--border-hairline);
+  cursor: pointer;
+}
+.mcp-tool input {
+  position: relative;
+  top: 2px;
+  flex: none;
+  accent-color: var(--accent-fill);
+}
+.mcp-tool-text {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.mcp-tool-text small {
+  display: -webkit-box;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
 }
 .check-report {
   padding: 10px 13px;
@@ -2229,7 +2313,8 @@ ul.skill-words {
   padding-left: 17px;
 }
 /* In a list it shows up under the mouse. Here it stands alone, so it is always there */
-.model-panel .row-action {
+.model-panel .row-action,
+.mcp-body .row-action {
   align-items: center;
   justify-content: center;
   width: 36px;

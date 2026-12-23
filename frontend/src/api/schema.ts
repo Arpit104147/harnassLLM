@@ -1120,6 +1120,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/mcp/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Servers
+         * @description List the servers with their tools. Keys are never part of it.
+         */
+        get: operations["list_servers_mcp_servers_get"];
+        put?: never;
+        /**
+         * Add Servers
+         * @description Add servers. They stay switched off, so nothing runs and nothing is sent yet.
+         */
+        post: operations["add_servers_mcp_servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/servers/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change Server
+         * @description Change a server. It starts again if it is switched on.
+         */
+        put: operations["change_server_mcp_servers__name__put"];
+        post?: never;
+        /**
+         * Remove Server
+         * @description Forget a server with its keys and permissions, and end it.
+         */
+        delete: operations["remove_server_mcp_servers__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/servers/{name}/enabled": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Switch Server
+         * @description Switch a server on or off. It starts in the background.
+         */
+        put: operations["switch_server_mcp_servers__name__enabled_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/servers/{name}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Restart Server
+         * @description Start a server again in the background and read its tools.
+         */
+        post: operations["restart_server_mcp_servers__name__restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/mcp/servers/{name}/tools": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Tick Tools
+         * @description Choose the tools that the model may use in new sessions.
+         */
+        put: operations["tick_tools_mcp_servers__name__tools_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -1129,7 +1237,15 @@ export interface components {
          * @description Capability categories gated by PermissionManager.
          * @enum {string}
          */
-        ActionKind: "fs_read" | "fs_edit" | "cmd_exec" | "network";
+        ActionKind: "fs_read" | "fs_edit" | "cmd_exec" | "network" | "mcp_tool";
+        /**
+         * AddServersRequest
+         * @description Servers as guides show them: {"mcpServers": {"name": {"command", "args", "env"} or {"url", "headers"}}}.
+         */
+        AddServersRequest: {
+            /** Text */
+            text: string;
+        };
         /**
          * AnswerSettings
          * @description How a model picks its words. `None` leaves it to the model.
@@ -1268,6 +1384,30 @@ export interface components {
             size: number;
             /** Path */
             path: string;
+        };
+        /**
+         * ChangeServerRequest
+         * @description A command line or an address, and the values it gets. An empty value keeps the saved one.
+         */
+        ChangeServerRequest: {
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /** Env */
+            env?: {
+                [key: string]: string;
+            };
+            /** Headers */
+            headers?: {
+                [key: string]: string;
+            };
         };
         /**
          * ChatMessage
@@ -2121,6 +2261,66 @@ export interface components {
             display_name?: string | null;
         };
         /**
+         * McpKeyInfo
+         * @description A value that a server gets. The value itself stays in the file.
+         */
+        McpKeyInfo: {
+            /** Name */
+            name: string;
+            /** Missing */
+            missing: boolean;
+        };
+        /**
+         * McpServerInfo
+         * @description A server as the settings show it.
+         */
+        McpServerInfo: {
+            /** Name */
+            name: string;
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /** Keys */
+            keys?: components["schemas"]["McpKeyInfo"][];
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "off" | "waiting" | "starting" | "ready" | "failed";
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /** Notes */
+            notes?: string[];
+            /** Tools */
+            tools?: components["schemas"]["McpToolInfo"][];
+        };
+        /**
+         * McpToolInfo
+         * @description A tool, what the model reads about it, and what that costs.
+         */
+        McpToolInfo: {
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Tokens */
+            tokens: number;
+            /** Ticked */
+            ticked: boolean;
+        };
+        /**
          * MemoryEstimate
          * @description How much memory a model will need, in bytes, as worked out by the engine.
          */
@@ -2814,6 +3014,14 @@ export interface components {
             created_at?: string;
         };
         /**
+         * SwitchServerRequest
+         * @description Whether the server may run.
+         */
+        SwitchServerRequest: {
+            /** Enabled */
+            enabled: boolean;
+        };
+        /**
          * SwitchSkillRequest
          * @description Whether the app may choose the skill.
          */
@@ -2927,6 +3135,14 @@ export interface components {
              * @default false
              */
             can_keep: boolean;
+        };
+        /**
+         * TickToolsRequest
+         * @description The tools that new sessions get.
+         */
+        TickToolsRequest: {
+            /** Tools */
+            tools: string[];
         };
         /**
          * ToolCall
@@ -5351,6 +5567,226 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_servers_mcp_servers_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+        };
+    };
+    add_servers_mcp_servers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AddServersRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_server_mcp_servers__name__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeServerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_server_mcp_servers__name__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    switch_server_mcp_servers__name__enabled_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SwitchServerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_server_mcp_servers__name__restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    tick_tools_mcp_servers__name__tools_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TickToolsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["McpServerInfo"][];
                 };
             };
             /** @description Validation Error */

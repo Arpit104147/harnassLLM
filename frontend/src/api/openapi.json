@@ -2929,6 +2929,318 @@
           }
         }
       }
+    },
+    "/mcp/servers": {
+      "get": {
+        "summary": "List Servers",
+        "description": "List the servers with their tools. Keys are never part of it.",
+        "operationId": "list_servers_mcp_servers_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "type": "array",
+                  "title": "Response List Servers Mcp Servers Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Servers",
+        "description": "Add servers. They stay switched off, so nothing runs and nothing is sent yet.",
+        "operationId": "add_servers_mcp_servers_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddServersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "type": "array",
+                  "title": "Response Add Servers Mcp Servers Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/servers/{name}": {
+      "put": {
+        "summary": "Change Server",
+        "description": "Change a server. It starts again if it is switched on.",
+        "operationId": "change_server_mcp_servers__name__put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeServerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "title": "Response Change Server Mcp Servers  Name  Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Server",
+        "description": "Forget a server with its keys and permissions, and end it.",
+        "operationId": "remove_server_mcp_servers__name__delete",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "title": "Response Remove Server Mcp Servers  Name  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/servers/{name}/enabled": {
+      "put": {
+        "summary": "Switch Server",
+        "description": "Switch a server on or off. It starts in the background.",
+        "operationId": "switch_server_mcp_servers__name__enabled_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SwitchServerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "title": "Response Switch Server Mcp Servers  Name  Enabled Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/servers/{name}/restart": {
+      "post": {
+        "summary": "Restart Server",
+        "description": "Start a server again in the background and read its tools.",
+        "operationId": "restart_server_mcp_servers__name__restart_post",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "title": "Response Restart Server Mcp Servers  Name  Restart Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/mcp/servers/{name}/tools": {
+      "put": {
+        "summary": "Tick Tools",
+        "description": "Choose the tools that the model may use in new sessions.",
+        "operationId": "tick_tools_mcp_servers__name__tools_put",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Name"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TickToolsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/McpServerInfo"
+                  },
+                  "title": "Response Tick Tools Mcp Servers  Name  Tools Put"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -2939,10 +3251,26 @@
           "fs_read",
           "fs_edit",
           "cmd_exec",
-          "network"
+          "network",
+          "mcp_tool"
         ],
         "title": "ActionKind",
         "description": "Capability categories gated by PermissionManager."
+      },
+      "AddServersRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 200000,
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "AddServersRequest",
+        "description": "Servers as guides show them: {\"mcpServers\": {\"name\": {\"command\", \"args\", \"env\"} or {\"url\", \"headers\"}}}."
       },
       "AnswerSettings": {
         "properties": {
@@ -3255,6 +3583,39 @@
         ],
         "title": "Attachment",
         "description": "A file added to a message. The file itself is kept in the chat's own folder."
+      },
+      "ChangeServerRequest": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Command",
+            "default": ""
+          },
+          "url": {
+            "type": "string",
+            "maxLength": 8000,
+            "title": "Url",
+            "default": ""
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Env"
+          },
+          "headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Headers"
+          }
+        },
+        "type": "object",
+        "title": "ChangeServerRequest",
+        "description": "A command line or an address, and the values it gets. An empty value keeps the saved one."
       },
       "ChatMessage": {
         "properties": {
@@ -5010,6 +5371,121 @@
         "title": "LoadedModelInfo",
         "description": "Discovered model instance from LM Studio or Unsloth Studio."
       },
+      "McpKeyInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "missing": {
+            "type": "boolean",
+            "title": "Missing"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "missing"
+        ],
+        "title": "McpKeyInfo",
+        "description": "A value that a server gets. The value itself stays in the file."
+      },
+      "McpServerInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command",
+            "default": ""
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "default": ""
+          },
+          "keys": {
+            "items": {
+              "$ref": "#/components/schemas/McpKeyInfo"
+            },
+            "type": "array",
+            "title": "Keys"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "off",
+              "waiting",
+              "starting",
+              "ready",
+              "failed"
+            ],
+            "title": "State"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          },
+          "tools": {
+            "items": {
+              "$ref": "#/components/schemas/McpToolInfo"
+            },
+            "type": "array",
+            "title": "Tools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "enabled",
+          "state"
+        ],
+        "title": "McpServerInfo",
+        "description": "A server as the settings show it."
+      },
+      "McpToolInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          },
+          "ticked": {
+            "type": "boolean",
+            "title": "Ticked"
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "description",
+          "tokens",
+          "ticked"
+        ],
+        "title": "McpToolInfo",
+        "description": "A tool, what the model reads about it, and what that costs."
+      },
       "MemoryEstimate": {
         "properties": {
           "gpu": {
@@ -6311,6 +6787,20 @@
         "title": "StoredPermissionRule",
         "description": "Persisted `always` permission rule stored in SQLite."
       },
+      "SwitchServerRequest": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          }
+        },
+        "type": "object",
+        "required": [
+          "enabled"
+        ],
+        "title": "SwitchServerRequest",
+        "description": "Whether the server may run."
+      },
       "SwitchSkillRequest": {
         "properties": {
           "enabled": {
@@ -6529,6 +7019,24 @@
         "type": "object",
         "title": "ThinkingControl",
         "description": "The thinking levels a chat template knows and what to send for each."
+      },
+      "TickToolsRequest": {
+        "properties": {
+          "tools": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 1000,
+            "title": "Tools"
+          }
+        },
+        "type": "object",
+        "required": [
+          "tools"
+        ],
+        "title": "TickToolsRequest",
+        "description": "The tools that new sessions get."
       },
       "ToolCall": {
         "properties": {

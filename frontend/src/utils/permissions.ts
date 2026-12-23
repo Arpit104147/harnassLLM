@@ -15,12 +15,12 @@ export const PERMISSIONS: { id: TerminalMode; label: string; hint: string }[] = 
   {
     id: "bypass",
     label: "Full access",
-    hint: "Runs every command without asking, also ones that reach your other files. Only for projects you trust.",
+    hint: "Runs every command and extra tool without asking, also ones that reach your other files. Only for projects you trust.",
   },
   {
     id: "basic",
     label: "Only read and test",
-    hint: "Cannot change files. It describes what it would do.",
+    hint: "Cannot change files or use extra tools. It describes what it would do.",
   },
 ];
 
