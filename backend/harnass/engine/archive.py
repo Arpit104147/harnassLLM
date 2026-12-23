@@ -303,13 +303,14 @@ class ChunkArchiver:
             if layout.handoff_path.exists()
             else "# Workspace Model Handoff\n"
         )
-        marker = "\n## Latest Subtask Checkpoint\n"
-        base = existing.split(marker, 1)[0].rstrip()
+        marker = "\n## Last saved step\n"
+        # Notes of an earlier version have the older heading, which this one replaces
+        base = existing.split(marker, 1)[0].split("\n## Latest Subtask Checkpoint\n", 1)[0].rstrip()
         meta = record.metadata or {}
         lines = [
             base,
             marker.strip("\n"),
-            f"- **Archive Chunk:** `{record.file_path}` (Turns {record.turn_start}-{record.turn_end}, {record.line_count} lines)",
+            f"- **Saved messages:** `{record.file_path}` (Turns {record.turn_start}-{record.turn_end}, {record.line_count} lines)",
             f"- **Summary:** {record.summary}",
         ]
         if note.strip():
