@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
-from harnass.engine import token_scale
+from harnass.engine import doc_lookup, token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -44,6 +44,7 @@ from harnass.models import (
     JOB_TASK,
     AnswerTiming,
     Attachment,
+    DocumentSource,
     ChatMessage,
     SessionInfo,
     StepRecord,
@@ -508,6 +509,20 @@ class AgentLoop:
             return await find_earlier(self.store, session.id, about or user_text, shown=shown)
 
         earlier = await _look_up() if existing_chunks else ""
+
+        # Attached files: whole in the message, or the passages that fit this question
+        turn_idx = await self.store.next_turn_index(session.id)
+        attached = doc_lookup.decide(attachments or [], about or user_text, engine_context_length)
+        await doc_lookup.index(self.store, session.id, attached, turn_idx)
+        rows_before = await self.store.get_all_messages(session.id, include_archived=True)
+
+        async def _look_in_files(rows: list[StoredMessage]) -> tuple[str, list[DocumentSource]]:
+            if name == JOB_CHECK:
+                return "", []
+            question = about or user_text
+            return await doc_lookup.look_up(self.store, session.id, question, engine_context_length, rows, attached)
+
+        from_files, sources = await _look_in_files(rows_before)
         routed = choose_skill(
             about or user_text,
             SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
@@ -540,14 +555,14 @@ class AgentLoop:
         persisted_skill_note = "\n\n".join(part for part in (persisted_skill_note, closing) if part)
 
         # Persist user message (with skill_note stored separately from display content)
-        turn_idx = await self.store.next_turn_index(session.id)
         user_msg = ChatMessage(
             role="user",
             content=user_text,
             name=name,
             model_id=session.active_model_id,
-            skill_note="\n\n".join(part for part in (persisted_skill_note, earlier) if part),
-            attachments=attachments or [],
+            skill_note="\n\n".join(part for part in (persisted_skill_note, from_files, earlier) if part),
+            attachments=attached,
+            sources=sources,
         )
         user_message_id = await self._persist_message(
             paths.transcript_path, session.id, user_msg, turn_idx
@@ -606,8 +621,13 @@ class AgentLoop:
 
             if loop_idx == 1 and rollover.triggered:  # this message itself made the chat too long
                 earlier = await _look_up()
-                note = "\n\n".join(part for part in (persisted_skill_note, earlier) if part)
-                await self.store.set_note(user_message_id, note)
+                # A file that was whole in an older message may be out of sight now
+                rows_now = await self.store.get_all_messages(session.id, include_archived=True)
+                from_files, sources = await _look_in_files([r for r in rows_now if r.id != user_message_id])
+                note = "\n\n".join(part for part in (persisted_skill_note, from_files, earlier) if part)
+                await self.store.set_note(user_message_id, note, sources)
+            if loop_idx == 1 and sources:
+                yield StreamEvent(type="sources", data={"sources": [s.model_dump() for s in sources]})
             if loop_idx == 1 and earlier:
                 # Shown like a step of the model, so that the user sees what was added
                 look_up = ToolCall(id="earlier", name="recall")

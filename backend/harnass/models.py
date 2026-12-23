@@ -121,10 +121,33 @@ class Attachment(BaseModel):
 
     id: str
     name: str
-    kind: Literal["image", "text"]
+    kind: Literal["image", "text", "document"]
     mime: str
     size: int
     path: str
+    # Of text files and documents. Pages are known for PDF only
+    pages: int = 0
+    tokens: int = 0
+    # How the model gets it: whole in the message, or the passages that fit each question.
+    # Empty before the app has decided, and in chats from before there was the choice
+    use: Literal["", "whole", "parts"] = ""
+
+
+class Passage(BaseModel):
+    """A passage of a file that was given to the model with a question."""
+
+    place: str  # the page, the heading or the lines
+    text: str
+
+
+class DocumentSource(BaseModel):
+    """What of one attached file was looked up for a question."""
+
+    file: str
+    unit: Literal["page", "section", "lines"]
+    # Fitting the question, from all over the file for a summary, or its beginning
+    how: Literal["found", "spread", "beginning"]
+    passages: list[Passage]
 
 
 class AnswerTiming(BaseModel):
@@ -188,6 +211,8 @@ class ChatMessage(BaseModel):
     timing: AnswerTiming | None = None
     # What an edit changed, for the user. The model does not have to read it
     diff: str = ""
+    # On a user's message: which passages of attached files the app added to it
+    sources: list[DocumentSource] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -284,6 +309,7 @@ class StreamEvent(BaseModel):
         "thinking_delta",
         "content_delta",
         "content_recalled",
+        "sources",
         "tool_call",
         "tool_result",
         "permission_request",

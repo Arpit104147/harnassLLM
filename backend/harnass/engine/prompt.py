@@ -14,6 +14,7 @@ from typing import Any
 
 from harnass.config import HarnessConfig
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
+from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
 from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
@@ -161,6 +162,9 @@ def _content_with_attachments(
     texts = [text]
     images: list[dict[str, Any]] = []
     for item in attachments:
+        if item.kind == "document":
+            texts.append(in_message(item))
+            continue
         try:
             raw = Path(item.path).read_bytes()
         except OSError:
@@ -169,6 +173,9 @@ def _content_with_attachments(
         if item.kind == "image":
             url = f"data:{item.mime};base64,{base64.b64encode(raw).decode('ascii')}"
             images.append({"type": "image_url", "image_url": {"url": url}})
+            continue
+        if item.use:
+            texts.append(in_message(item))
             continue
         body = raw.decode("utf-8", errors="replace")
         if len(body) > MAX_ATTACHED_TEXT_CHARS:

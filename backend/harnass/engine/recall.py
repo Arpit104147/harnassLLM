@@ -21,6 +21,8 @@ _ENOUGH_CHARS = 300
 _MAX_WORDS = 40
 _SPEAKERS = {"user": "The user", "assistant": "You"}
 _HEAD = "[From earlier in this chat, already looked up for you]"
+# What the app looked up in attached files, see `doc_lookup`
+FILES_HEAD = "[From the attached files, already looked up for you. Answer from this and name the place]"
 # Words that say nothing about the subject. Those of other languages only cost a few tokens
 _COMMON = frozenset(
     """
@@ -63,8 +65,10 @@ def with_note(text: str, note: str) -> str:
     What was said earlier comes first. At the end, a small model would take an old request in it
     for the new one.
     """
-    skill, head, earlier = note.partition(_HEAD)
-    return "\n\n".join(part.strip() for part in (head + earlier, text, skill) if part.strip())
+    before, head, earlier = note.partition(_HEAD)
+    skill, files_head, files = before.partition(FILES_HEAD)
+    parts = (head + earlier, files_head + files, text, skill)
+    return "\n\n".join(part.strip() for part in parts if part.strip())
 
 
 async def find_earlier(store: SessionStore, session_id: str, message: str, *, shown: str = "") -> str:

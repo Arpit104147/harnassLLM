@@ -2,19 +2,25 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
+import tempfile
 import uuid
+from collections import OrderedDict
 from collections.abc import Callable
 from pathlib import Path
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
+from harnass.engine import doc_lookup, doc_text
 from harnass.models import Attachment
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools import documents
 
 
 _MAX_IMAGE_BYTES = 20 * 1024 * 1024
@@ -26,6 +32,23 @@ _IMAGE_SIGNATURES = (
     (b"GIF8", "image/gif"),
     (b"BM", "image/bmp"),
 )
+_DOCUMENT_MIMES = {
+    "pdf": "application/pdf",
+    "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "odt": "application/vnd.oasis.opendocument.text",
+}
+_WHAT_WORKS = "Only PDF, Word and LibreOffice texts, pictures (PNG, JPEG, GIF, BMP) and text files work here."
+
+
+class FileFacts(BaseModel):
+    """What the app knows about a file before it is sent."""
+
+    problem: str = ""  # why it cannot be used
+    pages: int = 0  # known for PDF only
+    tokens: int = 0  # 0 for a picture
+    use: Literal["", "whole", "parts"] = ""  # what the app would do
+    fits_whole: bool = True
+    why_not: str = ""
 
 
 class RewindRequest(BaseModel):
@@ -92,35 +115,105 @@ def build_chat_router(
         layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
         return layout.session_paths(session_id).attachments_dir
 
-    @router.post("/sessions/{session_id}/attachments", response_model=Attachment)
-    async def add_attachment(
-        session_id: str, request: Request, name: str = Query(min_length=1, max_length=200)
-    ) -> Attachment:
-        """Store a file for the next message. The request body is the file itself."""
-        folder = await _attachments_dir(session_id)
+    # What was read last, so that a file is not read once for its size and again when it is sent
+    documents_read: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+    async def _read_body(request: Request) -> bytes:
         raw = b""
         async for chunk in request.stream():
             raw += chunk
-            if len(raw) > _MAX_IMAGE_BYTES:
-                raise HTTPException(status_code=413, detail="Pictures can be up to 20 MB.")
+            if len(raw) > documents.MAX_BYTES:
+                raise HTTPException(status_code=413, detail="Files can be up to 50 MB.")
+        return raw
+
+    async def _read_document(raw: bytes, kind: str, name: str) -> dict[str, Any]:
+        key = f"{hashlib.sha256(raw).hexdigest()} {kind}"
+        if key not in documents_read:
+            suffix = Path(name).suffix.lower()
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / f"file{suffix if suffix == '.doc' else ''}"
+                file.write_bytes(raw)
+                documents_read[key] = await documents.read(file, kind)
+            while len(documents_read) > 4:
+                documents_read.popitem(last=False)
+        documents_read.move_to_end(key)
+        return documents_read[key]
+
+    async def _take(raw: bytes, name: str) -> tuple[str, str, dict[str, Any] | None]:
+        """Return `(kind, mime, what was read)` of a file, or say why it cannot be used."""
+        if document := documents.kind_of(raw, name):
+            try:
+                doc = await _read_document(raw, document, name)
+            except documents.DocumentProblem as problem:
+                raise HTTPException(status_code=415, detail=str(problem)) from None
+            return "document", _DOCUMENT_MIMES[document], doc
         kind = _detect_kind(raw) if raw else None
         if kind is None:
-            raise HTTPException(
-                status_code=415, detail="Only pictures (PNG, JPEG, GIF, BMP) and text files work here."
-            )
+            raise HTTPException(status_code=415, detail=_WHAT_WORKS)
         if kind[0] == "text" and len(raw) > _MAX_TEXT_BYTES:
             raise HTTPException(status_code=413, detail="Text files can be up to 2 MB.")
+        if kind[0] == "image" and len(raw) > _MAX_IMAGE_BYTES:
+            raise HTTPException(status_code=413, detail="Pictures can be up to 20 MB.")
+        if kind[0] == "text":
+            body = raw.decode("utf-8")
+            return "text", kind[1], {"pages": 0, "blocks": [["", body]]}
+        return kind[0], kind[1], None
+
+    @router.post("/documents/inspect", response_model=FileFacts)
+    async def inspect_file(
+        request: Request,
+        name: str = Query(min_length=1, max_length=200),
+        context: int | None = Query(default=None, ge=0),
+    ) -> FileFacts:
+        """Say how large a file is before it is sent. The request body is the file itself."""
+        try:
+            _, _, doc = await _take(await _read_body(request), name)
+        except HTTPException as refused:
+            return FileFacts(problem=str(refused.detail))
+        if doc is None:  # a picture
+            return FileFacts()
+        tokens = doc_text.size(doc)
+        limit = doc_lookup.whole_fits_up_to(context)
+        fits = tokens <= limit
+        attached = Attachment(
+            id="", name=name, kind="text", mime="", size=0, path="", tokens=tokens, pages=doc["pages"]
+        )
+        [decided] = doc_lookup.decide([attached], "", context)
+        return FileFacts(
+            pages=doc["pages"],
+            tokens=tokens,
+            use=decided.use or "whole",
+            fits_whole=fits,
+            why_not="" if fits else f"Too long: this model takes about {limit:,} tokens at once.",
+        )
+
+    @router.post("/sessions/{session_id}/attachments", response_model=Attachment)
+    async def add_attachment(
+        session_id: str,
+        request: Request,
+        name: str = Query(min_length=1, max_length=200),
+        use: Literal["", "whole", "parts"] = "",
+    ) -> Attachment:
+        """Store a file for the next message. The request body is the file itself."""
+        folder = await _attachments_dir(session_id)
+        raw = await _read_body(request)
+        kind, mime, doc = await _take(raw, name)
         attachment_id = uuid.uuid4().hex[:12]
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / attachment_id
         path.write_bytes(raw)
+        if kind == "document":
+            Path(f"{path}.doc.json").write_text(json.dumps(doc, ensure_ascii=False), encoding="utf-8")
         item = Attachment(
             id=attachment_id,
             name=Path(name.replace("\\", "/")).name or "file",
-            kind=kind[0],  # type: ignore[arg-type]
-            mime=kind[1],
+            kind=kind,  # type: ignore[arg-type]
+            mime=mime,
             size=len(raw),
             path=str(path),
+            pages=doc["pages"] if doc else 0,
+            tokens=doc_text.size(doc) if doc else 0,
+            use=use if doc else "",
         )
         (folder / f"{attachment_id}.json").write_text(
             json.dumps(item.model_dump(), ensure_ascii=False), encoding="utf-8"

@@ -7,6 +7,7 @@ import os
 import sys
 
 from harnass import build_map
+from harnass.tools import documents
 
 
 def give_back_library_path() -> None:
@@ -23,12 +24,14 @@ def give_back_library_path() -> None:
 
 
 def main() -> None:
-    """Run the command line, or the small job of building a code map."""
+    """Run the command line, or a small job in a process of its own."""
     if getattr(sys, "frozen", False):
         multiprocessing.freeze_support()
         give_back_library_path()
     if sys.argv[1:2] == [build_map.NAME]:
         raise SystemExit(build_map.main(sys.argv[2:]))
+    if sys.argv[1:2] == [documents.NAME]:
+        raise SystemExit(documents.main(sys.argv[2:]))
     from harnass.cli import main as run_command_line
 
     run_command_line()

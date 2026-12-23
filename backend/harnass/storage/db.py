@@ -14,6 +14,7 @@ from harnass.models import (
     AnswerTiming,
     ArchiveChunkRecord,
     Attachment,
+    DocumentSource,
     ChatMessage,
     FtsHit,
     SessionInfo,
@@ -114,6 +115,17 @@ CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
     tokenize = 'porter unicode61'
 );
 
+-- The passages of attached files. Marks such as Hindi vowel signs belong to their word
+CREATE VIRTUAL TABLE IF NOT EXISTS doc_fts USING fts5(
+    session_id UNINDEXED,
+    doc_id UNINDEXED,
+    turn_index UNINDEXED,
+    passage UNINDEXED,
+    place UNINDEXED,
+    content,
+    tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co'"
+);
+
 CREATE INDEX IF NOT EXISTS idx_messages_session_active
     ON messages(session_id, is_archived, id);
 CREATE INDEX IF NOT EXISTS idx_steps_session
@@ -177,6 +189,8 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN timing_json TEXT")
         if "diff" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN diff TEXT NOT NULL DEFAULT ''")
+        if "sources_json" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -303,6 +317,7 @@ class SessionStore:
         await conn.execute(
             "DELETE FROM turns_fts WHERE session_id = ?", (session_id,)
         )
+        await conn.execute("DELETE FROM doc_fts WHERE session_id = ?", (session_id,))
         await conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         await conn.commit()
         return existing
@@ -321,6 +336,7 @@ class SessionStore:
             f"DELETE FROM turns_fts WHERE session_id IN ({placeholders})",
             tuple(session_ids),
         )
+        await conn.execute(f"DELETE FROM doc_fts WHERE session_id IN ({placeholders})", tuple(session_ids))
         await conn.execute(
             "DELETE FROM sessions WHERE workspace_root = ?",
             (str(workspace_root.resolve()),),
@@ -392,8 +408,8 @@ class SessionStore:
             INSERT INTO messages (
                 session_id, turn_index, role, content, thinking, thinking_tokens,
                 tool_calls_json, tool_call_id, tool_name, model_id,
-                skill_note, attachments_json, timing_json, diff, is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                skill_note, attachments_json, timing_json, diff, is_archived, created_at, sources_json
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
             """,
             (
                 session_id,
@@ -411,6 +427,7 @@ class SessionStore:
                 message.timing.model_dump_json() if message.timing else None,
                 message.diff,
                 message.created_at,
+                json.dumps([s.model_dump() for s in message.sources], ensure_ascii=False),
             ),
         )
         await conn.execute(
@@ -442,6 +459,7 @@ class SessionStore:
                 AnswerTiming.model_validate_json(row["timing_json"]) if row["timing_json"] else None
             ),
             diff=row["diff"],
+            sources=[DocumentSource.model_validate(s) for s in json.loads(row["sources_json"])],
             created_at=row["created_at"],
         )
         return StoredMessage(
@@ -493,11 +511,16 @@ class SessionStore:
         """
         conn = self._require_conn()
         async with conn.execute(
-            "SELECT 1 FROM messages WHERE id = ? AND session_id = ? AND role = 'user' AND is_archived = 0",
+            "SELECT turn_index FROM messages WHERE id = ? AND session_id = ? AND role = 'user' AND is_archived = 0",
             (message_id, session_id),
         ) as cur:
-            if await cur.fetchone() is None:
+            row = await cur.fetchone()
+            if row is None:
                 raise KeyError(message_id)
+        await conn.execute(
+            "DELETE FROM doc_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
+            (session_id, row["turn_index"]),
+        )
         cur = await conn.execute(
             "DELETE FROM messages WHERE session_id = ? AND id >= ?", (session_id, message_id)
         )
@@ -694,10 +717,43 @@ class SessionStore:
                 ]
         return []
 
-    async def set_note(self, message_id: int, note: str) -> None:
-        """Change the text that the app adds to a user's message for the model."""
+    async def index_document(
+        self, session_id: str, doc_id: str, turn_index: int, passages: list[tuple[str, str]]
+    ) -> None:
+        """Keep the passages `(place, text)` of an attached file for the search."""
         conn = self._require_conn()
-        await conn.execute("UPDATE messages SET skill_note = ? WHERE id = ?", (note, message_id))
+        await conn.execute("DELETE FROM doc_fts WHERE session_id = ? AND doc_id = ?", (session_id, doc_id))
+        await conn.executemany(
+            "INSERT INTO doc_fts (session_id, doc_id, turn_index, passage, place, content) VALUES (?, ?, ?, ?, ?, ?)",
+            [(session_id, doc_id, turn_index, n, place, text) for n, (place, text) in enumerate(passages)],
+        )
+        await conn.commit()
+
+    async def document_passages(self, session_id: str, doc_id: str) -> list[tuple[str, str]]:
+        """Return the passages of an attached file in their order."""
+        async with self._require_conn().execute(
+            "SELECT place, content FROM doc_fts WHERE session_id = ? AND doc_id = ? ORDER BY CAST(passage AS INTEGER)",
+            (session_id, doc_id),
+        ) as cur:
+            return [(str(r["place"]), str(r["content"])) for r in await cur.fetchall()]
+
+    async def search_documents(self, session_id: str, doc_ids: list[str], query: str) -> list[tuple[str, int]]:
+        """Return `(document, passage)` of what fits an FTS5 query, the best first."""
+        marks = ",".join("?" for _ in doc_ids)
+        async with self._require_conn().execute(
+            f"SELECT doc_id, passage FROM doc_fts WHERE doc_fts MATCH ? AND session_id = ? "
+            f"AND doc_id IN ({marks}) ORDER BY bm25(doc_fts) LIMIT 60",
+            (query, session_id, *doc_ids),
+        ) as cur:
+            return [(str(r["doc_id"]), int(r["passage"])) for r in await cur.fetchall()]
+
+    async def set_note(self, message_id: int, note: str, sources: list[DocumentSource]) -> None:
+        """Change what the app adds to a user's message for the model."""
+        conn = self._require_conn()
+        await conn.execute(
+            "UPDATE messages SET skill_note = ?, sources_json = ? WHERE id = ?",
+            (note, json.dumps([s.model_dump() for s in sources], ensure_ascii=False), message_id),
+        )
         await conn.commit()
 
     async def next_turn_index(self, session_id: str) -> int:

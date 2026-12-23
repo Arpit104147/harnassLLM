@@ -295,7 +295,7 @@ def _split(text: str) -> list[str]:
     return _WORD_RE.findall(_HYPHEN_RE.sub(" ", text.lower()))
 
 
-def _stem(word: str) -> str:
+def stem(word: str) -> str:
     """Cut endings, so that `tests`, `testing` and `tested` count as the same word."""
     word = word.replace("'", "")
     for ending in ("ing", "ed", "es", "s"):
@@ -344,7 +344,7 @@ def _is_slip(typed: str, meant: str) -> bool:
     return (abs(row - other_row) <= 1 and abs(key - other_key) <= 1) or {*a[:1], *b[:1]} <= set("aeiou")
 
 
-def _nearest(word: str, known: Iterable[str]) -> str | None:
+def nearest_word(word: str, known: Iterable[str]) -> str | None:
     """Return the known word that was probably meant. `known` starts with the most frequent ones."""
     if len(word) < 4 or not word.isalpha():
         return None
@@ -391,13 +391,13 @@ class _Examples:
             self.by_group[self.group[name]].update(self.by_skill[name])
         words = Counter(w for _, text in texts for w in _split(text))
         self.words = [w for w, _ in words.most_common()]
-        self.known = frozenset(self.words) | {_stem(w) for w in self.words}
+        self.known = frozenset(self.words) | {stem(w) for w in self.words}
         self._weighed: dict[str, dict[str, float]] = {}
         self._corrected: dict[str, str] = {}
 
     @staticmethod
     def _stems(text: str) -> list[str]:
-        return [_stem(w) for w in _split(text) if w not in _FILLERS]
+        return [stem(w) for w in _split(text) if w not in _FILLERS]
 
     def _parts(self, text: str) -> list[str]:
         stems = self._stems(text)
@@ -408,7 +408,7 @@ class _Examples:
         if word not in self._corrected:
             if len(self._corrected) > 5_000:  # the app runs for days
                 self._corrected.clear()
-            self._corrected[word] = _nearest(word, self.words) or word
+            self._corrected[word] = nearest_word(word, self.words) or word
         return self._corrected[word]
 
     def _weigh(self, part: str, skip_name: str | None, skipped: bool) -> dict[str, float]:
@@ -522,8 +522,8 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         found = []
         for word in _split(part):
             if word not in _FILLERS:
-                known = word in learned.known or word in own or _stem(word) in learned.known
-                found.append(word if known else (_nearest(word, own) or learned.correct(word)))
+                known = word in learned.known or word in own or stem(word) in learned.known
+                found.append(word if known else (nearest_word(word, own) or learned.correct(word)))
         return found
 
     words = corrected(plain)
@@ -562,7 +562,7 @@ def _read(text: str, own: Sequence[str]) -> _Message:
 
 
 def _phrase(text: str) -> list[tuple[str, str]]:
-    words = [(w, _stem(w)) for w in _split(text)]
+    words = [(w, stem(w)) for w in _split(text)]
     # "fix the login" also fits "fix login"
     return [w for w in words if w[0] not in _GLUE] or words
 
@@ -571,9 +571,9 @@ def _contains(phrase: Sequence[tuple[str, str]], stems: Sequence[str]) -> bool:
     """Look for the words of a phrase in order, with at most two other words between them."""
     for start in range(len(stems)):
         at = start
-        for index, (_, stem) in enumerate(phrase):
+        for index, (_, wanted) in enumerate(phrase):
             window = range(at, min(at + (1 if index == 0 else 3), len(stems)))
-            hit = next((i for i in window if stems[i] == stem), None)
+            hit = next((i for i in window if stems[i] == wanted), None)
             if hit is None:
                 break
             at = hit + 1
@@ -628,10 +628,10 @@ def rank_skills(
     message = _read(text, own)
     if message.empty:
         return []
-    stems = [_stem(w) for w in message.words]
+    stems = [stem(w) for w in message.words]
     scores = learned.scores(stems, leave_out)
     if len(message.clauses) > 1:  # what is wanted is often said in one part of a long message
-        parts = [learned.scores([_stem(w) for w in c], leave_out) for c in message.clauses]
+        parts = [learned.scores([stem(w) for w in c], leave_out) for c in message.clauses]
         scores = {
             name: (score + max(part[name][0] - part[NO_SKILL][0] for part in parts), added)
             for name, (score, added) in scores.items()
@@ -639,7 +639,7 @@ def rank_skills(
     known_as = learned.whole.get(tuple(stems)) if leave_out is None and stems else None
     if known_as:
         scores[known_as] = (scores[known_as][0] + _KNOWN_MESSAGE, scores[known_as][1])
-    typed = {_stem(w): w for w in reversed(message.words) if w not in _GLUE}
+    typed = {stem(w): w for w in reversed(message.words) if w not in _GLUE}
     # As typed for signs such as `%`, and with typos put right
     said = (message.plain, " ".join(message.words))
 
