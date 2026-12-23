@@ -489,13 +489,20 @@ export function useHarness() {
         id: `u_${Date.now()}`,
         text,
         attachments: opts.attachments ?? [],
+        createdAt: new Date().toISOString(),
       };
       // A new conversation gets its real ID once the server has saved it
       let id = existing?.id ?? `new_${Date.now()}`;
       let turn: LiveTurn = {
         controller,
         timeline: [...timelineRef.current, question],
-        answer: { kind: "assistant", id: `a_${Date.now()}`, parts: [], notices: [] },
+        answer: {
+          kind: "assistant",
+          id: `a_${Date.now()}`,
+          parts: [],
+          notices: [],
+          createdAt: question.createdAt,
+        },
         stage: "preparing",
         startedAt: started,
         stageStartedAt: started,

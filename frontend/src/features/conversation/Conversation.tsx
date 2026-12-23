@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Pencil, RefreshCw } from "lucide-react";
 import type { ApprovalScope, Attachment } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
@@ -9,6 +9,7 @@ import {
   type UserEntry,
   answerText,
 } from "../../state/timeline";
+import { dayLines } from "../../utils/days";
 import { AttachmentList } from "../composer/AttachmentList";
 import { AnswerStats } from "./AnswerStats";
 import { CopyButton, Markdown } from "./Markdown";
@@ -199,6 +200,7 @@ export function Conversation({
   const atBottom = useRef(true);
   const lastEntry = timeline[timeline.length - 1];
   const lastId = lastEntry?.id;
+  const days = dayLines(timeline);
 
   // Follow the answer unless the reader scrolled up; a new question always scrolls down
   useEffect(() => {
@@ -221,6 +223,13 @@ export function Conversation({
       <div className="chat-column">
         {timeline.length === 0 && !live && empty}
         {timeline.map((entry, idx) => {
+          const day = days.get(entry.id);
+          const dated = (message: React.ReactNode) => (
+            <Fragment key={entry.id}>
+              {day && <div className="divider">{day}</div>}
+              {message}
+            </Fragment>
+          );
           if (entry.kind === "divider") {
             return (
               <div key={entry.id} className="divider">
@@ -230,13 +239,12 @@ export function Conversation({
           }
           const editable = canRewrite && !live && !entry.archived;
           if (entry.kind === "user") {
-            return (
+            return dated(
               <UserMessage
-                key={entry.id}
                 entry={entry}
                 canEdit={editable && entry.messageId !== undefined}
                 actions={actions}
-              />
+              />,
             );
           }
           const isLast = idx === timeline.length - 1 && !live;
@@ -245,14 +253,13 @@ export function Conversation({
             isLast && editable && question?.kind === "user" && question.messageId !== undefined
               ? () => actions.resend(question, question.text)
               : undefined;
-          return (
+          return dated(
             <Answer
-              key={entry.id}
               entry={entry}
               onRetry={retry}
               onContinue={isLast ? actions.continueAnswer : undefined}
               actions={actions}
-            />
+            />,
           );
         })}
         {live && (

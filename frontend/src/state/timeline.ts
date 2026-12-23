@@ -27,6 +27,7 @@ export interface UserEntry {
   messageId?: number;
   text: string;
   attachments: Attachment[];
+  createdAt?: string;
   archived?: boolean;
 }
 
@@ -40,6 +41,7 @@ export interface AssistantEntry {
   cutOff?: boolean;
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
+  createdAt?: string;
   archived?: boolean;
 }
 
@@ -156,6 +158,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         messageId: row.id,
         text: msg.content ?? "",
         attachments: msg.attachments ?? [],
+        createdAt: row.created_at,
         archived: row.is_archived,
       });
       continue;
@@ -193,6 +196,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         modelId: msg.model_id ?? undefined,
         parts: [],
         notices: [],
+        createdAt: row.created_at,
         archived: row.is_archived,
       };
       entries.push(answer);
