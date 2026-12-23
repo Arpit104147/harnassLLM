@@ -23,11 +23,16 @@ def _value(value: Any) -> bytes:
     return struct.pack("<I", 8) + _text(value)
 
 
+def model_bytes(values: dict[str, Any], *, padding: int = 0) -> bytes:
+    """Return a small but valid GGUF file with the given facts."""
+    body = b"".join(_text(k) + _value(v) for k, v in values.items())
+    return b"GGUF" + struct.pack("<IQQ", 3, 0, len(values)) + body + b"\0" * padding
+
+
 def write_model(path: Path, values: dict[str, Any], *, padding: int = 0) -> Path:
     """Write a small but valid GGUF file with the given facts."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    body = b"".join(_text(k) + _value(v) for k, v in values.items())
-    path.write_bytes(b"GGUF" + struct.pack("<IQQ", 3, 0, len(values)) + body + b"\0" * padding)
+    path.write_bytes(model_bytes(values, padding=padding))
     return path
 
 

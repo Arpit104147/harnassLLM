@@ -71,6 +71,8 @@ class LibraryResponse(BaseModel):
     """All models in the chosen folders."""
 
     folders: list[str]
+    # Where new models are saved. It is always looked through, like the app's own folder
+    download_folder: str
     models: list[LibraryItem]
 
 
@@ -207,7 +209,8 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
         await (manager.rescan() if refresh else manager.scanned())
         changed = manager.settings.changed_models()
         return LibraryResponse(
-            folders=[str(f) for f in manager.folders()],
+            folders=[str(f) for f in manager.chosen_folders()],
+            download_folder=str(manager.download_folder()),
             models=[
                 LibraryItem(**m.model_dump(), changed=m.key in changed) for m in manager.library.models
             ],

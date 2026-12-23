@@ -13,13 +13,16 @@ import httpx
 from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
+from harnass.runtime.downloads import DownloadManager
 from harnass.runtime.engines import (
     Engine,
     EngineError,
     EngineRegistry,
     download_engine,
     find_official_build,
+    graphics_memory,
 )
+from harnass.runtime.hub import HubClient, Room
 from harnass.runtime.library import LibraryModel, ModelLibrary, default_model_folders
 from harnass.runtime.load_settings import (
     LaunchPlan,
@@ -94,6 +97,11 @@ class EngineManager:
         self.cpu = CpuMeter()
         self.download = EngineDownloadStatus()
         self.tuning = TuningStatus()
+        self.hub = HubClient(config.hub_url)
+        self.model_downloads = DownloadManager(
+            self.hub, self.download_folder, self.data_dir / "downloads.json", self._take_in
+        )
+        self._graphics: dict[str, int] = {}
         self._client = httpx.AsyncClient(timeout=httpx.Timeout(30, connect=5))
         self._status = EngineStatus()
         self._process: EngineProcess | None = None
@@ -108,12 +116,30 @@ class EngineManager:
 
     # ------------------------------------------------------------ models and engines
 
-    def folders(self) -> list[Path]:
-        """Return the folders to look for models in."""
+    def chosen_folders(self) -> list[Path]:
+        """Return the folders that the user wants to look for models in."""
         chosen = self._config.model_folders
         if chosen is None:
             return default_model_folders(self._home)
         return [Path(f).expanduser() for f in chosen]
+
+    def download_folder(self) -> Path:
+        """Return the folder that new models are saved in."""
+        chosen = self._config.download_folder
+        return Path(chosen).expanduser() if chosen else self.data_dir / "models"
+
+    def folders(self) -> list[Path]:
+        """Return all folders with models: the chosen ones, and those with downloads of the app."""
+        folders = self.chosen_folders()
+        for own in (self.data_dir / "models", self.download_folder()):
+            if not any(own.is_relative_to(f) for f in folders):
+                folders = [*folders, own]
+        return folders
+
+    async def _take_in(self, path: Path) -> str:
+        """Add a downloaded model to the library and return its ID there."""
+        await self.rescan()
+        return next((m.id for m in self.library.models if m.path == str(path)), "")
 
     async def scanned(self) -> None:
         """Make sure models and engines were looked up at least once."""
@@ -306,25 +332,39 @@ class EngineManager:
         gpu, computer = read_memory_table(list(process.lines))
         vision = Path(model.vision_path).stat().st_size if model.vision_path and settings.use_vision else 0
         total = gpu + computer + vision
-        memory = read_memory()
-        available = memory.available + self._held_by_loaded_model()
+        available, _ = self._free_memory()
         return MemoryEstimate(
             gpu=gpu,
             computer=computer,
             vision=vision,
             total=total,
-            available=min(available, memory.total),
+            available=available,
             fits=total <= available,
         )
+
+    async def room(self) -> Room:
+        """Return how much memory there is for a model, as far as the computer and the engine say."""
+        await self.scanned()
+        free, total = self._free_memory()
+        with contextlib.suppress(EngineError):
+            engine = self.engine_for(LoadSettings())
+            if engine.path not in self._graphics:
+                self._graphics[engine.path] = await graphics_memory(engine)
+            return Room(free=free, total=total, graphics=self._graphics[engine.path])
+        return Room(free=free, total=total)
+
+    def _free_memory(self) -> tuple[int, int]:
+        """Return the memory a model could use now, and all there is, in bytes."""
+        memory = read_memory()
+        return min(memory.total, memory.available + self._held_by_loaded_model()), memory.total
 
     def _check_memory(self, model: LibraryModel, settings: LoadSettings) -> None:
         """Refuse a model whose files alone are larger than the free memory."""
         need = model.size_bytes
         if model.vision_path and settings.use_vision:
             need += Path(model.vision_path).stat().st_size
-        memory = read_memory()
-        free = min(memory.total, memory.available + self._held_by_loaded_model())
-        if memory.total and need > free:
+        free, total = self._free_memory()
+        if total and need > free:
             raise EngineError(
                 f"{model.name} needs at least {need / 1e9:.1f} GB, but only {free / 1e9:.1f} GB are free. "
                 "Close other programs or choose a smaller model. You can still load it on the Models screen."
@@ -419,6 +459,8 @@ class EngineManager:
 
     async def close(self) -> None:
         """Stop everything. The engine never outlives the app."""
+        await self.model_downloads.close()
+        await self.hub.close()
         await self.stop_tuning()
         for task in (self._downloader, self._scan):
             if task is not None and not task.done():

@@ -53,6 +53,7 @@ USER_SETTINGS = (
     "custom_url",
     "custom_api_key",
     "model_folders",
+    "download_folder",
     "default_engine",
     "custom_engines",
     "prefer_anthropic_endpoint",
@@ -104,6 +105,8 @@ class HarnessConfig(BaseModel):
 
     # Built-in engine
     model_folders: list[str] | None = None  # None means the folders of other apps on this computer
+    download_folder: str = ""  # where new models are saved; empty means the app's own folder
+    hub_url: str = "https://huggingface.co"  # tests use a stand-in
     default_engine: str = ""  # path of a llama-server; empty picks the best one
     custom_engines: list[str] = Field(default_factory=list)
     request_timeout_s: float = 300.0

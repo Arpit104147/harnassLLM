@@ -23,6 +23,7 @@ _RELEASES = "https://api.github.com/repos/ggml-org/llama.cpp/releases"
 _FLAG_GROUP_RE = re.compile(r"^(-{1,2}[A-Za-z][\w-]*(?:,\s*-{1,2}[A-Za-z][\w-]*)*)")
 _VERSION_RE = re.compile(r"version:\s*(\S+)")
 _KINDS_RE = re.compile(r"^--spec-type\s+(\S+)", re.MULTILINE)
+_GRAPHICS_RE = re.compile(r"\((\d+) MiB, \d+ MiB free\)")
 _CHECK_TIMEOUT_S = 15.0
 _MAX_DOWNLOAD_BYTES = 400 * 1024 * 1024
 
@@ -105,6 +106,17 @@ async def _output_of(engine: Engine, *arguments: str) -> str:
             process.kill()
             await process.wait()
     return output.decode("utf-8", "replace")
+
+
+async def graphics_memory(engine: Engine) -> int:
+    """Ask an engine how much memory the graphics chip can use, in bytes. Loads no model."""
+    if not engine.knows("--list-devices"):
+        return 0
+    try:
+        found = _GRAPHICS_RE.findall(await _output_of(engine, "--list-devices"))
+    except (EngineError, OSError):
+        return 0
+    return max((int(size) for size in found), default=0) * 1024 * 1024
 
 
 def _candidates(app_dir: Path, custom: list[str], home: Path) -> list[Engine]:

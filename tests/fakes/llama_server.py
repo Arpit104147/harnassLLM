@@ -46,6 +46,7 @@ HELP = """----- common params -----
 -md,   --spec-draft-model FNAME         draft model
 -lcd,  --lookup-cache-dynamic FNAME     path to dynamic lookup cache
 --no-webui                              disable the page
+--list-devices                          print list of available devices and exit
 --host HOST                             address
 --port PORT                             port
 -m,    --model FNAME                    model
@@ -145,6 +146,9 @@ def main() -> None:
     words = sys.argv[1:]
     if "--version" in words:
         log("version: b1 (fake)")
+        return
+    if "--list-devices" in words:
+        print("Available devices:\n  Vulkan0: Stand-in Graphics (ADL GT2) (8192 MiB, 4096 MiB free)")
         return
     if "--help" in words:
         log(HELP)

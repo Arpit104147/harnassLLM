@@ -53,9 +53,11 @@ from harnass.permissions.broker import (
     StoredPermissionRule,
 )
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
+from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
+from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
@@ -261,6 +263,7 @@ class RuntimeSettingsResponse(BaseModel):
     custom_url: str
     custom_api_key_preview: str
     model_folders: list[str] | None
+    download_folder: str
     default_engine: str
     custom_engines: list[str]
     prefer_anthropic_endpoint: bool
@@ -310,6 +313,7 @@ class UpdateSettingsRequest(BaseModel):
     custom_url: str | None = None
     custom_api_key: str | None = None
     model_folders: list[str] | None = None
+    download_folder: str | None = None  # empty means the app's own folder
     default_engine: str | None = None
     custom_engines: list[str] | None = None
 
@@ -611,8 +615,15 @@ def create_app(
 
     @app.patch("/settings", response_model=RuntimeSettingsResponse)
     async def update_settings(body: UpdateSettingsRequest) -> RuntimeSettingsResponse:
+        if body.download_folder:
+            try:
+                body.download_folder = str(usable_folder(body.download_folder))
+            except DownloadError as exc:
+                raise HTTPException(status_code=422, detail=str(exc)) from exc
         endpoint_changed = False
-        library_changed = body.model_folders is not None or body.custom_engines is not None
+        library_changed = any(
+            changed is not None for changed in (body.model_folders, body.custom_engines, body.download_folder)
+        )
         for field_name in USER_SETTINGS:
             val = getattr(body, field_name)
             if val is None:
@@ -1400,5 +1411,6 @@ def create_app(
 
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_engine_router(engine_manager))
+    app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     return app

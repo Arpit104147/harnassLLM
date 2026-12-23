@@ -17,9 +17,9 @@ from harnass.runtime.gguf import GgufError, GgufHeader, read_header
 from harnass.runtime.thinking import ThinkingControl, read_thinking_control
 
 
-_PART_RE = re.compile(r"^(?P<stem>.+)-(?P<part>\d{5})-of-(?P<parts>\d{5})$")
+PART_RE = re.compile(r"^(?P<stem>.+)-(?P<part>\d{5})-of-(?P<parts>\d{5})$")
 _QUANT_RE = re.compile(
-    r"[-_.](?P<quant>(?:UD-|Mixed-)?(?:I?Q\d+(?:_[A-Z0-9]+)*|TQ\d+(?:_\d+)?|MXFP\d+(?:_MOE)?|[BF]F?16|F32))$",
+    r"[-_.](?P<quant>(?:UD-|Mixed-)?(?:I?Q\d+(?:_[A-Z0-9]+)*|P?TQ\d+(?:_\d+)?|PQ\d+(?:_\d+)?|(?:MX|NV)FP\d+(?:_MOE)?|[BF]F?16|F32))$",
     re.IGNORECASE,
 )
 _GGUF_SUFFIX_RE = re.compile(r"[-_.]?gguf$", re.IGNORECASE)
@@ -154,7 +154,7 @@ def friendly_name(raw: str) -> str:
     return " ".join(shown) or raw
 
 
-def _split_name(stem: str) -> tuple[str, str]:
+def split_name(stem: str) -> tuple[str, str]:
     """Return a file's model name and how it was compressed."""
     match = _QUANT_RE.search(stem)
     return (stem[: match.start()], match["quant"]) if match else (stem, "")
@@ -195,7 +195,7 @@ def _walk(root: Path) -> Iterable[_File]:
 def _best_vision_file(files: list[_File]) -> str | None:
     """Pick the vision file for a model. Half precision is as good as full and half the size."""
     order = {"f16": 0, "bf16": 1}
-    ranked = sorted(files, key=lambda f: order.get(_split_name(f.path.stem)[1].lower(), 2))
+    ranked = sorted(files, key=lambda f: order.get(split_name(f.path.stem)[1].lower(), 2))
     return str(ranked[0].path) if ranked else None
 
 
@@ -259,7 +259,7 @@ class ModelLibrary:
             if file.path.name.lower().startswith("mmproj"):
                 vision.append(file)
                 continue
-            split = _PART_RE.match(file.path.stem)
+            split = PART_RE.match(file.path.stem)
             stem = split["stem"] if split else file.path.stem
             groups.setdefault(stem, {})[int(split["part"]) if split else 1] = file
             expected[stem] = int(split["parts"]) if split else 1
@@ -279,7 +279,7 @@ class ModelLibrary:
                 )
             publisher, collection = _origin(first.path, root)
             collection = _GGUF_SUFFIX_RE.sub("", collection)
-            own_name, quant = _split_name(stem)
+            own_name, quant = split_name(stem)
             a, b = _plain(collection), _plain(own_name)
             # A folder is either one model in several sizes, or a mix of different models
             name = collection if a and b and (a.startswith(b) or b.startswith(a)) else own_name
