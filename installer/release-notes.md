@@ -2,15 +2,13 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-A new way to load a model:
+**Chat answers what you asked.**
 
-- **List and side panel:** each model in the list has a gear and a "…" menu. The gear opens a side panel with the settings remembered for the model. They are saved as you change them.
-- **Load window:** **Load model** opens a window with all settings, with sliders, switches and menus. The memory the model will need stays in view. **Show advanced settings** shows or hides the rest.
-- **Remember settings:** ticked, they are kept for the model. Not ticked, they hold for this load only.
-- **From Chat and Code:** the gear in the model menu opens the load window, so you do not have to leave your chat.
-- **Models bigger than your memory:** with **Memory-map (mmap)** they can be loaded and are read from the disk, which is slow. Saved that way, they load by themselves with your next message.
-- **Models with experts** (mixture of experts) get their three settings. Other models do not show them.
-- **New in 0.3.1:** the Engine page recommends and updates an official llama.cpp build for your graphics chip, and poems and stories no longer get the instructions for letters.
+- **The right skill, or none:** Chat sometimes sent the rules of a wrong skill along with a message. The small Qwen3-VL-4B then answered "make a timetable for my exams" with a quiz question. Now a skill is added only when your message clearly asks for what it does, such as "summarize this" or "quiz me". Of 75 everyday messages that were new to the app, 69 were handled right, before it was 56.
+- **Shorter answers:** in Chat, the model is told to do exactly what the latest message asks, briefly and in its language. For the same seven questions, Qwen3-VL-4B needed 93 seconds instead of 153.
+- Code mode, your own skills and skills you choose yourself work as before.
+
+New in 0.3.2: the load window with all settings in one place, a gear for each model, the same window in Chat and Code, the settings for models with experts, and **Memory-map (mmap)** for models bigger than your memory.
 
 ![The load window](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/load-window.png)
 

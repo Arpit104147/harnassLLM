@@ -107,7 +107,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.3.2_amd64.deb
+sudo apt install ./harnassLLM_0.3.3_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
@@ -187,6 +187,7 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - A smaller model, Qwen3-VL-4B (Q4), solved 2 of 8 small editing tasks at first. After the app began to catch the mistakes of small models, it solved all 8, each run once and two of them with a slightly newer version. It wrote 6 to 8 tokens per second.
 - Before your first message, Code mode makes the model read about 550 tokens with a Qwen model and about 290 with Gemma 4 26B.
 - The app chose the right skill for 29 of 42 long messages it had never seen, so about two of three.
+- In Chat, it handled 69 of 75 everyday messages right that were new to it: the right skill, or none. Before 0.3.3 it was 56.
 
 Not measured yet: whether a long job gets further than one long message, models of 35B, and MTP (another way of guessing ahead, with a second small file).
 
