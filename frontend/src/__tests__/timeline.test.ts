@@ -4,7 +4,7 @@ import { type LiveTurn, applyTurnEvent } from "../state/liveTurn";
 import { type AssistantEntry, answerText, buildTimeline } from "../state/timeline";
 import {
   dayGroup,
-  describeTools,
+  describeTool, describeTools,
   effortName,
   formatSeconds,
   modelName,
@@ -163,6 +163,11 @@ describe("wording", () => {
     const items = [read("1", "a"), read("2", "b"), read("3", "a")].map((call) => ({ call }));
     const run = { call: { id: "4", name: "exec_cmd", arguments: { command: "ls" } } };
     expect(describeTools([...items, run])).toBe("Read 2 files, ran 1 command");
+    // Today's names and the ones in saved sessions count as the same steps
+    const today = (name: string, args: object) => ({ call: { id: name, name, arguments: args as Record<string, unknown> } });
+    const now = [today("read", { path: "c" }), today("run", { command: "pwd" }), today("map", { query: "" })];
+    expect(describeTools([...items, run, ...now])).toBe("Read 3 files, ran 2 commands, looked at the project map");
+    expect(describeTool(today("search", { pattern: "total", path: "src" }))).toBe("Search total in src");
   });
 
   it("numbers diff lines and hides the headers", () => {

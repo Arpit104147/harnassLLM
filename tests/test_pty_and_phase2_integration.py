@@ -381,7 +381,6 @@ async def test_fastapi_interactive_sse_permission_and_snapshot_endpoints(tmp_pat
     app = create_app(
         cfg,
         adapter_overrides={ProviderType.LM_STUDIO: adapter},
-        auto_allow_workspace_edits=False,
     )
 
     async with app.router.lifespan_context(app):

@@ -3,40 +3,40 @@
 import json
 from pathlib import Path
 
-from harnass.engine.prompt import (
-    CHAT_SYSTEM_PROMPT,
-    SYSTEM_PROMPT,
-    PromptAssembler,
-    build_tool_schemas,
-)
+from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler
+from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.models import ChatMessage
 
 
-def test_minimal_offline_preprompt_budget(tmp_path: Path) -> None:
-    assert len(SYSTEM_PROMPT.split()) <= 60
-    offline_tools = build_tool_schemas(web_enabled=False)
-    online_tools = build_tool_schemas(web_enabled=True)
-    assert [t["function"]["name"] for t in offline_tools] == [
-        "fs_read",
-        "fs_edit",
-        "fs_search",
-        "exec_cmd",
-        "graph_query",
-    ]
-    assert len(online_tools) == 6
-    assert online_tools[-1]["function"]["name"] == "web"
+def _names(tools: list[dict]) -> list[str]:
+    return [t["function"]["name"] for t in tools]
+
+
+def test_the_prompt_stays_small(tmp_path: Path) -> None:
+    """Each word here is read again in every new session, on a laptop that reads 50 tokens a second.
+
+    The limits fit the wording that did well with a real model. Make it longer only when a run
+    of the live tasks shows that answers get better.
+    """
+    assert len(SYSTEM_PROMPT.split()) <= 30
+    tools = build_tool_schemas()
+    assert _names(tools) == ["read", "edit", "search", "run"]
+    assert _names(build_tool_schemas(web_enabled=True, has_map=True)) == [*_names(tools), "map", "web"]
+    assert _names(build_tool_schemas(web_enabled=True, chat_only=True)) == ["web"]
+
+    def size(value: object) -> int:
+        return len(json.dumps(value, separators=(",", ":")))
+
+    assert size(tools) <= 960
+    assert size(build_tool_schemas(has_map=True)) - size(tools) <= 200
 
     last_prompt = tmp_path / "last_prompt.json"
     assembled = PromptAssembler.assemble(
         workspace_root=tmp_path,
         active_messages=[],
-        web_enabled=False,
-        graph_ready=False,
         last_prompt_path=last_prompt,
     )
-    # Offline Slots 0+1+3 conservative char/3.7 ceiling must stay ultra-lean (<= 500 tokens)
-    assert len(json.dumps(offline_tools, separators=(",", ":"))) <= 1450
-    assert assembled.estimated_tokens <= 500
+    assert assembled.estimated_tokens <= 350
     assert last_prompt.exists()
     raw_dumped = last_prompt.read_text(encoding="utf-8")
     assert "\n" not in raw_dumped  # Compact single-line serialization avoids disk bloat
@@ -48,8 +48,6 @@ def test_minimal_offline_preprompt_budget(tmp_path: Path) -> None:
     PromptAssembler.assemble(
         workspace_root=tmp_path,
         active_messages=[],
-        web_enabled=False,
-        graph_ready=False,
         last_prompt_path=last_prompt,
     )
     assert last_prompt.stat().st_mtime_ns == mtime_ns_1
@@ -103,7 +101,7 @@ def test_chat_only_prompt_omits_coding_tools_and_cwd_header(tmp_path: Path) -> N
         active_messages=[m1],
         web_enabled=False,
         chat_only=True,
-        graph_ready=True,
+        has_map=True,
     )
     assert chat_prompt.tools == []
     assert chat_prompt.messages == [
@@ -115,10 +113,10 @@ def test_chat_only_prompt_omits_coding_tools_and_cwd_header(tmp_path: Path) -> N
         active_messages=[m1],
         web_enabled=False,
         chat_only=False,
-        graph_ready=True,
+        has_map=True,
     )
     assert chat_prompt.estimated_tokens <= 60
-    assert chat_prompt.estimated_tokens < agent_prompt.estimated_tokens - 300
+    assert chat_prompt.estimated_tokens < agent_prompt.estimated_tokens - 200
     assert chat_prompt.static_prefix_hash != agent_prompt.static_prefix_hash
 
 
@@ -186,66 +184,3 @@ def test_per_project_rules_and_brief_isolated_and_kv_stable(tmp_path: Path) -> N
     )
     assert len(p_chat.messages) == 2
     assert "PROJECT RULES" not in json.dumps(p_chat.messages)
-
-
-async def test_omits_graph_query_schema_when_unavailable_or_non_code(tmp_path: Path) -> None:
-    from harnass.config import HarnessConfig, ProviderType
-    from harnass.engine.loop import AgentLoop
-    from harnass.models import LoadedModelInfo
-    from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
-    from harnass.storage import SessionStore, WorkspaceLayout
-
-    full = PromptAssembler.assemble(workspace_root=tmp_path, active_messages=[], include_graph=True)
-    no_graph = PromptAssembler.assemble(
-        workspace_root=tmp_path, active_messages=[], include_graph=False
-    )
-    assert [t["function"]["name"] for t in no_graph.tools] == [
-        "fs_read",
-        "fs_edit",
-        "fs_search",
-        "exec_cmd",
-    ]
-    assert no_graph.estimated_tokens <= full.estimated_tokens - 60
-
-    ws = tmp_path / "docs_only"
-    ws.mkdir()
-    (ws / "notes.md").write_text("# Docs\nNo code files here.\n", encoding="utf-8")
-    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / ".g")
-    layout = WorkspaceLayout(ws, cfg.global_config_dir)
-    layout.ensure_initialized()
-    store = SessionStore(layout.sessions_db_path)
-    await store.initialize()
-
-    class _ProbeAdapter(BaseProviderAdapter):
-        def __init__(self) -> None:
-            self.requests: list[ProviderRequest] = []
-
-        async def list_models(self) -> list[LoadedModelInfo]:
-            return []
-
-        async def health_check(self) -> bool:
-            return True
-
-        async def stream_chat(self, request: ProviderRequest, cancel_event=None):
-            self.requests.append(request)
-            yield ProviderStreamChunk(content_delta="Checked docs.")
-
-    adapter = _ProbeAdapter()
-    try:
-        sess = await store.create_session(
-            workspace_root=ws,
-            provider=ProviderType.LM_STUDIO,
-            active_model_id="google/gemma-4-26b-a4b-qat",
-        )
-        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
-        _ = [ev async for ev in loop.run_turn(session=sess, user_text="Summarize notes.md")]
-        tool_names = [t["function"]["name"] for t in adapter.requests[0].tools]
-        assert "graph_query" not in tool_names
-
-        # Adding a code file makes graph_query schema available when auto_index_graph=True
-        (ws / "app.py").write_text("def main():\n    return 1\n", encoding="utf-8")
-        _ = [ev async for ev in loop.run_turn(session=sess, user_text="Check app.py")]
-        tool_names_code = [t["function"]["name"] for t in adapter.requests[1].tools]
-        assert "graph_query" in tool_names_code
-    finally:
-        await store.close()

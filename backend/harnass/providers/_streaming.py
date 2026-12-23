@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from harnass.models import IMAGE_TOKENS
 from harnass.providers.base import (
     EngineTiming,
     PromptProgress,
@@ -300,6 +301,33 @@ async def _iter_sse_json(
             continue
         if isinstance(parsed, dict):
             yield event_name, parsed
+
+
+async def count_prompt_tokens(
+    client: httpx.AsyncClient, url: str, headers: dict[str, str], request: ProviderRequest
+) -> int | None:
+    """Let a llama.cpp server count a prompt with the model's own template and tokenizer.
+
+    It only splits the text, which takes milliseconds. None means the server does not offer this.
+    """
+    pictures = 0
+    messages = []
+    for message in request.messages:
+        if isinstance(parts := message.get("content"), list):
+            texts = [part for part in parts if part.get("type") == "text"]
+            pictures += len(parts) - len(texts)
+            message = {**message, "content": texts}
+        messages.append(message)
+    body = {"messages": messages, **request.extra_body}
+    if request.tools:
+        body["tools"] = request.tools
+    try:
+        filled = await client.post(f"{url}/apply-template", json=body, headers=headers, timeout=5)
+        text = {"content": filled.json()["prompt"], "add_special": True, "parse_special": True}
+        split = await client.post(f"{url}/tokenize", json=text, headers=headers, timeout=5)
+        return len(split.json()["tokens"]) + pictures * IMAGE_TOKENS
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return None
 
 
 async def stream_openai_chat(

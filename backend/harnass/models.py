@@ -97,6 +97,10 @@ class ToolCall(BaseModel):
     repaired: bool = False
     repair_reason: str | None = None
 
+    def argument(self, *names: str) -> Any:
+        """Return the first of these arguments that was given. Models mix up their names."""
+        return next((self.arguments[n] for n in names if self.arguments.get(n) is not None), None)
+
 
 class ParsedModelOutput(BaseModel):
     """Structured separation of thinking, visible content, intent, and tools."""
@@ -107,6 +111,9 @@ class ParsedModelOutput(BaseModel):
     intent: str | None = None
     mistake_diagnosis: str | None = None
     raw_content: str = ""
+
+
+IMAGE_TOKENS = 1_000  # typical for the size the interface scales pictures to
 
 
 class Attachment(BaseModel):
@@ -171,6 +178,8 @@ class ChatMessage(BaseModel):
     skill_note: str = ""
     attachments: list[Attachment] = Field(default_factory=list)
     timing: AnswerTiming | None = None
+    # What an edit changed, for the user. The model does not have to read it
+    diff: str = ""
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -223,6 +232,7 @@ class ToolExecutionResult(BaseModel):
     exit_code: int | None = None
     scratch_path: str | None = None
     is_mutating: bool = False
+    diff: str = ""  # only shown to the user
 
 
 class TelemetrySnapshot(BaseModel):
@@ -235,7 +245,7 @@ class TelemetrySnapshot(BaseModel):
     prompt_tokens: int = 0
     completion_tokens: int = 0
     thinking_tokens: int = 0
-    hot_tokens_estimate: int = 0
+    hot_tokens_estimate: int = 0  # the whole prompt, counted by the engine if it can
     soft_token_cap: int = 10_000
     engine_context_length: int | None = None
     kv_cache_status: Literal["Warm", "Re-prefilled", "Cold"] = "Cold"

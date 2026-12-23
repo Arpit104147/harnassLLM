@@ -11,6 +11,7 @@ import type {
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
+import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
 import { workspaceDisplayName } from "../../utils/workspace";
 
 export type SettingsSection = "general" | "servers" | "project" | "length" | "permissions";
@@ -52,6 +53,7 @@ function editable(s: RuntimeSettingsResponse) {
     max_output_tokens: s.max_output_tokens,
     rollover_mode: s.rollover_mode,
     terminal_mode: s.terminal_mode,
+    ignored_notes: s.ignored_notes ?? [],
   };
 }
 type Draft = ReturnType<typeof editable>;
@@ -117,6 +119,8 @@ export function SettingsDialog({
       onChange={(e) => set({ [key]: Number(e.target.value) })}
     />
   );
+  const own = h.projectPrompts?.notes_file ? h.projectPrompts : null;
+  const usesNotes = own !== null && !draft.ignored_notes.includes(own.workspace_root);
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
   const hasCustomKey = !["", "none"].includes(h.settings?.custom_api_key_preview ?? "");
 
@@ -289,6 +293,33 @@ export function SettingsDialog({
             }}
           />
         </Field>
+        {own && (
+          <div className="field">
+            <div className="field-row">
+              <strong>The project's own {own.notes_file}</strong>
+              <span className="grow" />
+              <button
+                type="button"
+                role="switch"
+                aria-checked={usesNotes}
+                aria-label={`Let the model read ${own.notes_file}`}
+                className={`switch ${usesNotes ? "on" : ""}`}
+                onClick={() => {
+                  const others = draft.ignored_notes.filter((path) => path !== own.workspace_root);
+                  set({ ignored_notes: usesNotes ? [...others, own.workspace_root] : others });
+                }}
+              />
+            </div>
+            <small>
+              {usesNotes
+                ? `Every new session starts with this, about ${own.notes_tokens} tokens.`
+                : "The model does not get this."}
+              {usesNotes && own.notes_shortened && " The file is longer. The model reads the rest when it needs it."}
+              {" It informs the model, but cannot change what the model may do."}
+            </small>
+            <pre className="text-box">{own.notes}</pre>
+          </div>
+        )}
       </>
     ),
     length: (
@@ -315,17 +346,19 @@ export function SettingsDialog({
     permissions: (
       <>
         <Field
-          label="What new sessions may do"
-          hint="Commands that could destroy your system stay blocked in every mode."
+          label="What the model may do in new sessions"
+          hint={`${PERMISSIONS.find((p) => p.id === draft.terminal_mode)?.hint} ${ALWAYS_SAFE}`}
         >
           <select
             className="input-line"
             value={draft.terminal_mode}
             onChange={(e) => set({ terminal_mode: e.target.value as TerminalMode })}
           >
-            <option value="basic">Only read and test</option>
-            <option value="advanced">Ask before changes</option>
-            <option value="bypass">Full access</option>
+            {PERMISSIONS.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label}
+              </option>
+            ))}
           </select>
         </Field>
         <div className="field">

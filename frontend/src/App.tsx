@@ -341,10 +341,12 @@ export function App() {
                   <Welcome
                     mode={mode}
                     project={h.project}
+                    notes={h.notes}
                     noModels={h.modelsError !== null}
                     onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
+                    onShowNotes={() => openSettings("project")}
                   />
                 }
               />

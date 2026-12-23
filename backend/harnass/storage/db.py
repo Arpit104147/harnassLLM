@@ -65,6 +65,7 @@ CREATE TABLE IF NOT EXISTS messages (
     skill_note TEXT NOT NULL DEFAULT '',
     attachments_json TEXT NOT NULL DEFAULT '[]',
     timing_json TEXT,
+    diff TEXT NOT NULL DEFAULT '',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -174,6 +175,8 @@ class SessionStore:
             )
         if "timing_json" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN timing_json TEXT")
+        if "diff" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN diff TEXT NOT NULL DEFAULT ''")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -345,114 +348,35 @@ class SessionStore:
         last_prefix_len: int | None = None,
     ) -> SessionInfo:
         """Update mutable session settings or KV tracking state."""
-        existing = await self.get_session(session_id)
-        if existing is None:
-            raise KeyError(f"Unknown session: {session_id}")
-
-        updated = existing.model_copy(
-            update={
-                "title": title if title is not None else existing.title,
-                "provider": provider if provider is not None else existing.provider,
-                "active_model_id": (
-                    active_model_id
-                    if active_model_id is not None
-                    else existing.active_model_id
-                ),
-                "web_enabled": (
-                    web_enabled if web_enabled is not None else existing.web_enabled
-                ),
-                "chat_only": (
-                    chat_only if chat_only is not None else existing.chat_only
-                ),
-                "terminal_mode": (
-                    terminal_mode
-                    if terminal_mode is not None
-                    else existing.terminal_mode
-                ),
-                "reasoning_mode": (
-                    reasoning_mode
-                    if reasoning_mode is not None
-                    else existing.reasoning_mode
-                ),
-                "reasoning_level": (
-                    reasoning_level
-                    if reasoning_level is not None
-                    else existing.reasoning_level
-                ),
-                "preserve_thinking": (
-                    preserve_thinking
-                    if preserve_thinking is not None
-                    else existing.preserve_thinking
-                ),
-                "rollover_mode": (
-                    rollover_mode
-                    if rollover_mode is not None
-                    else existing.rollover_mode
-                ),
-                "active_handoff_note": (
-                    active_handoff_note
-                    if active_handoff_note is not None
-                    else existing.active_handoff_note
-                ),
-                "last_prompt_tokens": (
-                    last_prompt_tokens
-                    if last_prompt_tokens is not None
-                    else existing.last_prompt_tokens
-                ),
-                "last_prefix_hash": (
-                    last_prefix_hash
-                    if last_prefix_hash is not None
-                    else existing.last_prefix_hash
-                ),
-                "last_prefix_len": (
-                    last_prefix_len
-                    if last_prefix_len is not None
-                    else existing.last_prefix_len
-                ),
-                "updated_at": utc_now_iso(),
-            }
-        )
+        given = {
+            "title": title,
+            "provider": provider,
+            "active_model_id": active_model_id,
+            "web_enabled": web_enabled,
+            "chat_only": chat_only,
+            "terminal_mode": terminal_mode,
+            "reasoning_mode": reasoning_mode,
+            "reasoning_level": reasoning_level,
+            "preserve_thinking": preserve_thinking,
+            "rollover_mode": rollover_mode,
+            "active_handoff_note": active_handoff_note,
+            "last_prompt_tokens": last_prompt_tokens,
+            "last_prefix_hash": last_prefix_hash,
+            "last_prefix_len": last_prefix_len,
+        }
+        # Only what was given is written. A running answer saves its progress here, and must not
+        # undo a permission that the user has just taken back
+        changes = {name: value for name, value in given.items() if value is not None}
+        changes["updated_at"] = utc_now_iso()
         conn = self._require_conn()
         await conn.execute(
-            """
-            UPDATE sessions SET
-                title = ?,
-                provider = ?,
-                active_model_id = ?,
-                web_enabled = ?,
-                chat_only = ?,
-                terminal_mode = ?,
-                reasoning_mode = ?,
-                reasoning_level = ?,
-                preserve_thinking = ?,
-                rollover_mode = ?,
-                active_handoff_note = ?,
-                last_prompt_tokens = ?,
-                last_prefix_hash = ?,
-                last_prefix_len = ?,
-                updated_at = ?
-            WHERE id = ?
-            """,
-            (
-                updated.title,
-                updated.provider.value,
-                updated.active_model_id,
-                int(updated.web_enabled),
-                int(updated.chat_only),
-                updated.terminal_mode.value,
-                updated.reasoning_mode.value,
-                updated.reasoning_level,
-                int(updated.preserve_thinking),
-                updated.rollover_mode.value,
-                updated.active_handoff_note,
-                updated.last_prompt_tokens,
-                updated.last_prefix_hash,
-                updated.last_prefix_len,
-                updated.updated_at,
-                session_id,
-            ),
+            f"UPDATE sessions SET {', '.join(f'{name} = ?' for name in changes)} WHERE id = ?",
+            (*changes.values(), session_id),
         )
         await conn.commit()
+        updated = await self.get_session(session_id)
+        if updated is None:
+            raise KeyError(f"Unknown session: {session_id}")
         return updated
 
     async def append_message(
@@ -468,8 +392,8 @@ class SessionStore:
             INSERT INTO messages (
                 session_id, turn_index, role, content, thinking, thinking_tokens,
                 tool_calls_json, tool_call_id, tool_name, model_id,
-                skill_note, attachments_json, timing_json, is_archived, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+                skill_note, attachments_json, timing_json, diff, is_archived, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
             """,
             (
                 session_id,
@@ -485,6 +409,7 @@ class SessionStore:
                 message.skill_note,
                 json.dumps([a.model_dump() for a in message.attachments], ensure_ascii=False),
                 message.timing.model_dump_json() if message.timing else None,
+                message.diff,
                 message.created_at,
             ),
         )
@@ -516,6 +441,7 @@ class SessionStore:
             timing=(
                 AnswerTiming.model_validate_json(row["timing_json"]) if row["timing_json"] else None
             ),
+            diff=row["diff"],
             created_at=row["created_at"],
         )
         return StoredMessage(

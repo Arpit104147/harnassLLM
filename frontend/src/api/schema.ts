@@ -1143,6 +1143,11 @@ export interface components {
             /** Attachments */
             attachments?: components["schemas"]["Attachment"][];
             timing?: components["schemas"]["AnswerTiming"] | null;
+            /**
+             * Diff
+             * @default
+             */
+            diff: string;
             /** Created At */
             created_at?: string;
         };
@@ -1856,6 +1861,26 @@ export interface components {
             brief_path: string;
             /** Estimated Tokens */
             estimated_tokens: number;
+            /**
+             * Notes File
+             * @default
+             */
+            notes_file: string;
+            /**
+             * Notes
+             * @default
+             */
+            notes: string;
+            /**
+             * Notes Shortened
+             * @default false
+             */
+            notes_shortened: boolean;
+            /**
+             * Notes Tokens
+             * @default 0
+             */
+            notes_tokens: number;
         };
         /**
          * ProviderType
@@ -1990,6 +2015,8 @@ export interface components {
              * @default
              */
             chat_instructions: string;
+            /** Ignored Notes */
+            ignored_notes?: string[];
             /** Settings Path */
             settings_path: string;
         };
@@ -2334,10 +2361,10 @@ export interface components {
         };
         /**
          * TerminalMode
-         * @description Three-tier deterministic terminal isolation policies.
+         * @description What the model may do without asking. Commands that could destroy the system never run.
          * @enum {string}
          */
-        TerminalMode: "basic" | "advanced" | "bypass";
+        TerminalMode: "basic" | "advanced" | "accept_edits" | "bypass";
         /**
          * TextSliceResponse
          * @description Bounded line slice read from a scratch or archive file.
@@ -2558,6 +2585,8 @@ export interface components {
             chat_instructions?: string | null;
             /** Disabled Skills */
             disabled_skills?: string[] | null;
+            /** Ignored Notes */
+            ignored_notes?: string[] | null;
             /** Custom Url */
             custom_url?: string | null;
             /** Custom Api Key */

@@ -8,6 +8,7 @@ import httpx
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import estimate_messages_tokens
 from harnass.models import ArchiveChunkRecord, ChatMessage, LoadedModelInfo, ToolCall
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
@@ -34,7 +35,7 @@ class _MultiTurnAdapter(BaseProviderAdapter):
         filler = f"token_{self.idx} " * max(1, self.reply_chars // 10)
         yield ProviderStreamChunk(
             content_delta=f"Step reply {self.idx}: {filler.strip()}",
-            prompt_tokens=300 + self.idx * 50,
+            prompt_tokens=estimate_messages_tokens(request.messages, request.tools),
             completion_tokens=40,
         )
 
@@ -291,10 +292,9 @@ async def test_intra_turn_tool_pruning_keeps_hot_tokens_bounded_and_kv_warm(tmp_
                             "function": {"name": "fs_read", "arguments": json.dumps({"path": f"f{self.step}.py"})},
                         }
                     ],
-                    prompt_tokens=300,
                 )
             else:
-                yield ProviderStreamChunk(content_delta="All steps complete.", prompt_tokens=320)
+                yield ProviderStreamChunk(content_delta="All steps complete.")
 
     adapter = _MultiStepReadAdapter()
 
@@ -374,7 +374,6 @@ async def test_stale_thinking_trimmed_past_80_pct_keeps_active_turn_warm_and_sql
                 yield ProviderStreamChunk(
                     thinking_delta=heavy_thought.strip(),
                     content_delta=f"Finished completed turn {self.call_idx}.",
-                    prompt_tokens=400,
                 )
             elif self.call_idx == 3:
                 yield ProviderStreamChunk(
@@ -386,12 +385,10 @@ async def test_stale_thinking_trimmed_past_80_pct_keeps_active_turn_warm_and_sql
                             "function": {"name": "fs_read", "arguments": '{"path":"a.py"}'},
                         }
                     ],
-                    prompt_tokens=450,
                 )
             else:
                 yield ProviderStreamChunk(
                     content_delta="Active turn 3 completed cleanly.",
-                    prompt_tokens=470,
                 )
 
     async def fake_read(tc: ToolCall):

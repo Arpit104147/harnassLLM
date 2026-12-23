@@ -170,7 +170,7 @@ async def test_web_fetch_trafilatura_fallback_windowing_and_scratch_cache(tmp_pa
             assert "(lines 1-80 of" in page1.output
             assert page1.scratch_path is not None
             assert Path(page1.scratch_path).exists()
-            assert "start_line=81" in page1.output
+            assert "start=81" in page1.output
 
             # Page 2 reads from scratch cache without triggering second HTTP download
             page2 = await web.web(
@@ -243,10 +243,10 @@ async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
         loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
         attach_phase2_tools(loop, lambda: sess, bundle, store)
 
-        # Turn 1: web OFF -> omits `web` (and `graph_query` in non-code workspace) & blocks unauthorized web call
+        # Turn 1: web OFF -> omits `web` & blocks unauthorized web call
         ev1 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff")]
         offline_names = [t["function"]["name"] for t in adapter.requests[0].tools]
-        assert offline_names == ["fs_read", "fs_edit", "fs_search", "exec_cmd"]
+        assert offline_names == ["read", "edit", "search", "run"]
         tr1 = next(e for e in ev1 if e.type == "tool_result")
         assert tr1.data["ok"] is False and "currently OFF" in tr1.data["error"]
 
@@ -254,7 +254,7 @@ async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
         sess = await store.update_session_settings(sess.id, web_enabled=True)
         ev2 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff now")]
         online_names = [t["function"]["name"] for t in adapter.requests[2].tools]
-        assert online_names == ["fs_read", "fs_edit", "fs_search", "exec_cmd", "web"]
+        assert online_names == ["read", "edit", "search", "run", "web"]
         tr2 = next(e for e in ev2 if e.type == "tool_result")
         assert tr2.data["ok"] is True and "Found ruff flags" in tr2.data["output"]
     finally:

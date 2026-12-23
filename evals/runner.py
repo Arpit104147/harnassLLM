@@ -24,7 +24,8 @@ from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import estimate_messages_tokens, estimate_tokens
 from harnass.models import ChatMessage, LoadedModelInfo, SessionInfo
 from harnass.permissions import ApprovalScope, PermissionDecision, PermissionPromptRequest
-from harnass.providers import LMStudioAdapter, UnslothStudioAdapter
+from harnass.engine.tool_schemas import tool_name
+from harnass.providers import create_provider_adapter
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import attach_phase2_tools, build_phase2_bundle, line_hash
@@ -617,6 +618,7 @@ async def _run_single_task(
     provider: ProviderType,
     override_model: str | None,
     config: HarnessConfig,
+    live_adapter: BaseProviderAdapter | None = None,
 ) -> EvalTaskResult:
     t0 = time.perf_counter()
     with tempfile.TemporaryDirectory(prefix=f"harnass_eval_{task.task_id}_") as tmpdir:
@@ -681,17 +683,11 @@ async def _run_single_task(
                 )
 
             turn_counter = [0]
-            adapter: BaseProviderAdapter
-            if mode == EvalMode.DETERMINISTIC:
+            adapter = live_adapter
+            if adapter is None:
                 _install_deterministic_web_stubs(bundle.for_workspace(ws))
                 adapter = _DeterministicSuiteAdapter(
                     task, ws, session.id, turn_counter_ref=turn_counter
-                )
-            else:
-                adapter = (
-                    UnslothStudioAdapter(cfg)
-                    if provider == ProviderType.UNSLOTH_STUDIO
-                    else LMStudioAdapter(cfg)
                 )
 
             loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
@@ -712,9 +708,10 @@ async def _run_single_task(
                 async for ev in loop.run_turn(session=session, user_text=prompt_text):
                     if ev.type == "tool_result":
                         steps += 1
-                        if ev.data.get("tool_name") == "graph_query":
+                        used = tool_name(str(ev.data.get("tool_name")))
+                        if used == "map":
                             graph_toks += estimate_tokens(str(ev.data.get("output") or ""))
-                        if ev.data.get("tool_name") == "fs_edit" and not ev.data.get("ok"):
+                        if used == "edit" and not ev.data.get("ok"):
                             edit_retries += 1
                     elif ev.type == "telemetry":
                         hot = int(ev.data.get("hot_tokens_estimate") or 0)
@@ -823,16 +820,25 @@ async def run_eval_suite(
     tasks = get_tasks(categories)
     results: list[EvalTaskResult] = []
     override = model_id if mode == EvalMode.LIVE else None
-    for t in tasks:
-        results.append(
-            await _run_single_task(
-                t,
-                mode=mode,
-                provider=provider,
-                override_model=override,
-                config=cfg,
+    # One adapter for all tasks, so that the built-in engine loads the model only once
+    live = create_provider_adapter(provider, cfg) if mode == EvalMode.LIVE else None
+    try:
+        for info in await live.list_models() if live else []:
+            ModelDialectRegistry.enrich_loaded_model(info)  # remembers how much each model can think
+        for t in tasks:
+            results.append(
+                await _run_single_task(
+                    t,
+                    mode=mode,
+                    provider=provider,
+                    override_model=override,
+                    config=cfg,
+                    live_adapter=live,
+                )
             )
-        )
+    finally:
+        if live is not None:
+            await live.close()
 
     passed = sum(1 for r in results if r.passed)
     nav_rows = [r for r in results if r.raw_baseline_tokens > 0 and r.graph_result_tokens > 0]

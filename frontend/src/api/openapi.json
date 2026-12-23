@@ -2990,6 +2990,11 @@
               }
             ]
           },
+          "diff": {
+            "type": "string",
+            "title": "Diff",
+            "default": ""
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -4533,6 +4538,26 @@
           "estimated_tokens": {
             "type": "integer",
             "title": "Estimated Tokens"
+          },
+          "notes_file": {
+            "type": "string",
+            "title": "Notes File",
+            "default": ""
+          },
+          "notes": {
+            "type": "string",
+            "title": "Notes",
+            "default": ""
+          },
+          "notes_shortened": {
+            "type": "boolean",
+            "title": "Notes Shortened",
+            "default": false
+          },
+          "notes_tokens": {
+            "type": "integer",
+            "title": "Notes Tokens",
+            "default": 0
           }
         },
         "type": "object",
@@ -4802,6 +4827,13 @@
             "type": "string",
             "title": "Chat Instructions",
             "default": ""
+          },
+          "ignored_notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Ignored Notes"
           },
           "settings_path": {
             "type": "string",
@@ -5465,10 +5497,11 @@
         "enum": [
           "basic",
           "advanced",
+          "accept_edits",
           "bypass"
         ],
         "title": "TerminalMode",
-        "description": "Three-tier deterministic terminal isolation policies."
+        "description": "What the model may do without asking. Commands that could destroy the system never run."
       },
       "TextSliceResponse": {
         "properties": {
@@ -6126,6 +6159,20 @@
               }
             ],
             "title": "Disabled Skills"
+          },
+          "ignored_notes": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ignored Notes"
           },
           "custom_url": {
             "anyOf": [

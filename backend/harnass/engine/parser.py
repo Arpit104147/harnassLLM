@@ -7,6 +7,7 @@ import json
 import re
 from typing import Any
 
+from harnass.engine.tool_schemas import TEXT_ARGUMENTS
 from harnass.models import ModelDialect, ParsedModelOutput, ToolCall
 
 
@@ -559,6 +560,9 @@ def parse_model_output(
                 params: dict[str, Any] = {}
                 for pm in _QWEN_PARAM_TAG_RE.finditer(fn_body):
                     pk = pm.group(1).strip()
+                    if pk in TEXT_ARGUMENTS:  # only the line breaks next to the tags are not part of it
+                        params[pk] = pm.group(2).removeprefix("\n").removesuffix("\n")
+                        continue
                     pv_raw = pm.group(2).strip()
                     try:
                         params[pk] = json.loads(pv_raw)

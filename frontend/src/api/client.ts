@@ -94,6 +94,8 @@ export interface ToolResultEventData {
   exit_code?: number | null;
   scratch_path?: string | null;
   is_mutating?: boolean;
+  /** What an edit changed */
+  diff?: string;
 }
 
 export interface BackendConnection {

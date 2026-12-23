@@ -164,7 +164,16 @@ async def test_graph_query_all_modes_bounded_tokens_and_loop(tmp_path: Path) -> 
     )
     assert bad.ok is False
 
-    # End-to-end AgentLoop verifies Slot 3 `| Graph: graph_query` & graph_query execution
+    # Today's tool has only a query, which says enough
+    for query, expected in (
+        ("verify_token", "authorize"),
+        ("api.py -> auth.py", "Path"),
+        (None, "Overview"),
+    ):
+        res = await gm.graph_query(session, ToolCall(id="m", name="map", arguments={"query": query} if query else {}))
+        assert res.ok and expected in res.output, query
+
+    # The whole loop: the map is offered because it exists, and works under its earlier name
     class _GraphModelAdapter(BaseProviderAdapter):
         def __init__(self) -> None:
             self.step = 0
@@ -220,7 +229,7 @@ async def test_graph_query_all_modes_bounded_tokens_and_loop(tmp_path: Path) -> 
             )
         ]
         assert any(e.type == "done" for e in events)
-        assert "| Graph: graph_query" in adapter.requests[0].messages[0]["content"]
+        assert "map" in [t["function"]["name"] for t in adapter.requests[0].tools]
         # Second step payload (system + header + user + assistant + tool) stays tiny < 1000 tok
         assert estimate_tokens(json.dumps(adapter.requests[1].messages)) < 1000
     finally:

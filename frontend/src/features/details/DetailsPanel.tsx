@@ -72,6 +72,15 @@ function ContextTab({ h }: { h: Harness }) {
           {timing?.first_token_ms != null ? formatDuration(timing.first_token_ms) : "Not measured yet"}
         </Fact>
         <Fact label="Earlier messages">{CACHE_WORDS[t?.kv_cache_status ?? "Cold"]}</Fact>
+        {h.mode === "code" && (
+          <Fact label="From the project">
+            {h.notes
+              ? `${h.notes.file}, about ${h.notes.tokens} tokens`
+              : h.projectPrompts?.notes_file
+                ? `${h.projectPrompts.notes_file} is switched off`
+                : "No AGENTS.md or CLAUDE.md"}
+          </Fact>
+        )}
       </dl>
       <Field label="When a chat gets long">
         <select

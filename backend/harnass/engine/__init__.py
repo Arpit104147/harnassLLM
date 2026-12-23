@@ -8,10 +8,10 @@ from harnass.engine.prompt import (
     CHAT_SYSTEM_PROMPT,
     SYSTEM_PROMPT,
     PromptAssembler,
-    build_tool_schemas,
 )
 from harnass.engine.skill_router import Situation, choose_skill, rank_skills
 from harnass.engine.skills import RoutedSkill, SkillDocument, SkillError, SkillRegistry
+from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.engine.worklog import EnginePreflightCheck, WorklogManager
 from harnass.scrubber import SecretScrubber
 

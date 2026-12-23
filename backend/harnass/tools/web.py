@@ -216,7 +216,7 @@ class WebTools:
         header = f"# Web Page: {url} (lines {start}-{end} of {total})"
         footer_parts: list[str] = []
         if end < total:
-            footer_parts.append(f'Next: web(target="{url}", start_line={end + 1})')
+            footer_parts.append(f'Next: web(target="{url}", start={end + 1})')
         if scratch_path_str:
             try:
                 disp_scratch = cache_path.resolve().relative_to(self.layout.workspace_root).as_posix()
@@ -251,7 +251,7 @@ class WebTools:
                 error=perm.reason,
             )
 
-        raw_start = tc.arguments.get("start_line", 1)
+        raw_start = tc.argument("start", "start_line")
         try:
             start_line = max(1, int(raw_start or 1))
         except (TypeError, ValueError):
@@ -364,7 +364,7 @@ class WebTools:
             formatted.append(f"{idx}. [{title}]({url})")
             if snippet:
                 formatted.append(f"   {snippet[:240]}")
-        formatted.append("\nPass a relevant URL to `web(target='https://...', start_line=1)` for full details.")
+        formatted.append("\nOpen the best one with web and its URL.")
         return ToolExecutionResult(
             tool_call_id=tc.id,
             tool_name=tc.name,

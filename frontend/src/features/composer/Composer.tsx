@@ -2,6 +2,7 @@ import { type ReactNode, type RefObject, useEffect, useRef, useState } from "rea
 import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
 import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import type { AppMode } from "../../state/useHarness";
+import { PermissionMenu } from "./PermissionMenu";
 
 export interface SendOptions {
   files?: File[];
@@ -34,12 +35,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "code"] },
   { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "code"] },
   { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "code"] },
-];
-
-const TERMINAL_MODES: [TerminalMode, string][] = [
-  ["advanced", "Ask before changes"],
-  ["basic", "Only read and test"],
-  ["bypass", "Full access"],
 ];
 
 /** Find the skill that fits while a message is being written. */
@@ -333,21 +328,7 @@ export function Composer({
         >
           <Plus size={16} />
         </button>
-        {mode === "code" && (
-          <select
-            className={`chip ${terminalMode === "bypass" ? "careful" : ""}`}
-            aria-label="Permissions"
-            title="What the model may do without asking"
-            value={terminalMode}
-            onChange={(e) => onChangeTerminalMode(e.target.value as TerminalMode)}
-          >
-            {TERMINAL_MODES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        )}
+        {mode === "code" && <PermissionMenu mode={terminalMode} onChange={onChangeTerminalMode} />}
         <button
           type="button"
           className={`chip ${webEnabled ? "on" : ""}`}

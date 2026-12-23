@@ -54,7 +54,7 @@ async function ask(page: Page, text: string) {
 test("chat shows reading progress, and a question can be edited and retried", async ({ page }) => {
   const { box, chat, row } = parts(page);
   await start(page, "Chat");
-  await expect(page.getByRole("combobox", { name: "Permissions" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Permissions/ })).toHaveCount(0);
 
   await ask(page, "read this slowly please");
   await expect(page.getByRole("progressbar", { name: "Reading your message" })).toHaveAttribute(
@@ -168,6 +168,45 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await details.getByRole("button", { name: "Rebuild" }).click();
   // Reading the code takes a while on a busy computer
   await expect(details.getByText(/\d+ parts of the code found/)).toBeVisible({ timeout: 30_000 });
+});
+
+test("accepted edits need no question, and the project's own notes are shown", async ({ page }) => {
+  const { box, chat } = parts(page);
+  const permissions = page.getByRole("button", { name: /^Permissions/ });
+  await start(page, "Code");
+  await expect(permissions).toHaveText("Ask before edits");
+
+  // With the keyboard: the menu opens on the current choice
+  await permissions.press("Enter");
+  await expect(page.getByRole("menuitemradio", { name: /^Ask before edits/ })).toBeFocused();
+  await page.keyboard.press("ArrowDown");
+  await page.keyboard.press("Enter");
+  await expect(permissions).toHaveText("Accept edits");
+  await expect(permissions).toBeFocused();
+
+  await box.fill("edit third");
+  await box.press("Enter");
+  await expect(chat.getByText(/^Updated/)).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Permission Required" })).toHaveCount(0);
+  await chat.getByRole("button", { name: /Read 1 file, edited 1 file/ }).click();
+  await chat.getByRole("button", { name: "Edit src/third.py" }).click();
+  await expect(chat.getByText("VERSION = 1", { exact: true })).toBeVisible();
+  await page.reload(); // the choice and the change belong to the session
+  await expect(permissions).toHaveText("Accept edits");
+  await chat.getByRole("button", { name: /Read 1 file, edited 1 file/ }).click();
+  await chat.getByRole("button", { name: "Edit src/third.py" }).click();
+  await expect(chat.getByText("VERSION = 1", { exact: true })).toBeVisible();
+
+  await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
+  await expect(permissions).toHaveText("Ask before edits");
+  await page.getByRole("button", { name: "AGENTS.md" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByText("Prices are in cents.")).toBeVisible();
+  await settings.getByRole("switch", { name: "Let the model read AGENTS.md" }).click();
+  await settings.getByRole("button", { name: "Save" }).click();
+  await expect(settings.getByText("Saved", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByText("The model starts with this project's")).toHaveCount(0);
 });
 
 test("an engine failure is explained in the chat", async ({ page }) => {

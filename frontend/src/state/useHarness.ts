@@ -915,9 +915,15 @@ export function useHarness() {
     };
   }, [model, activeSession, drafts.effort]);
 
+  /** What the project says about itself, if new sessions start with it */
+  const notes = useMemo(() => {
+    if (!projectPrompts?.notes_file || settings?.ignored_notes?.includes(projectPrompts.workspace_root)) return null;
+    return { file: projectPrompts.notes_file, tokens: projectPrompts.notes_tokens ?? 0 };
+  }, [projectPrompts, settings]);
+
   return {
     bootError, connected: client !== null, client, mode, banner, setBanner,
-    settings, skills, rules, project, projects, projectPrompts,
+    settings, skills, rules, project, projects, projectPrompts, notes,
     provider, models, modelsError, activeModelId, model, effort, loadingModelId,
     sessions, activeSession, timeline, live, liveStatus,
     web: activeSession?.web_enabled ?? drafts.web,

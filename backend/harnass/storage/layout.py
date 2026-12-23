@@ -22,6 +22,11 @@ class SessionPaths:
         """Folder with copies of the files added to messages."""
         return self.session_dir / "attachments"
 
+    @property
+    def start_path(self) -> Path:
+        """File with what this session's prompt starts with."""
+        return self.session_dir / "prompt_start.json"
+
 
 class WorkspaceLayout:
     """Creates and manages `.harness/` directories and global state paths."""

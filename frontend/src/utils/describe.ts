@@ -4,24 +4,38 @@ function text(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
 
+/** Sessions saved by earlier versions call the tools by these names. */
+const EARLIER_NAMES: Record<string, string> = {
+  fs_read: "read",
+  fs_edit: "edit",
+  fs_search: "search",
+  exec_cmd: "run",
+  graph_query: "map",
+};
+
+export function toolName(item: ToolItem): string {
+  return EARLIER_NAMES[item.call.name] ?? item.call.name;
+}
+
 /** The file, command or search a tool call is about. */
 export function toolTarget(item: ToolItem): string {
   const args = item.call.arguments ?? {};
-  return text(args.path) || text(args.command) || text(args.pattern) || text(args.target);
+  if (toolName(item) === "search") return [text(args.pattern), text(args.path)].filter(Boolean).join(" in ");
+  return text(args.path) || text(args.command) || text(args.query) || text(args.target);
 }
 
 const ROW_VERBS: Record<string, string> = {
-  fs_read: "Read",
-  fs_edit: "Edit",
-  fs_search: "Search",
-  exec_cmd: "Run",
-  graph_query: "Look at the project map",
+  read: "Read",
+  edit: "Edit",
+  search: "Search",
+  run: "Run",
+  map: "Look at the project map",
   web: "Web",
 };
 
 /** One line for a single step, such as "Read src/app.py". */
 export function describeTool(item: ToolItem): string {
-  const verb = ROW_VERBS[item.call.name] ?? item.call.name;
+  const verb = ROW_VERBS[toolName(item)] ?? item.call.name;
   return `${verb} ${toolTarget(item)}`.trim();
 }
 
@@ -32,22 +46,23 @@ const things = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s
 export function describeTools(items: ToolItem[]): string {
   const byName = new Map<string, ToolItem[]>();
   for (const item of items) {
-    byName.set(item.call.name, [...(byName.get(item.call.name) ?? []), item]);
+    const name = toolName(item);
+    byName.set(name, [...(byName.get(name) ?? []), item]);
   }
   const files = (list: ToolItem[]) => new Set(list.map(toolTarget)).size;
   const parts = [...byName].map(([name, list]) => {
     switch (name) {
-      case "fs_read":
+      case "read":
         return `read ${things(files(list), "file")}`;
-      case "fs_edit":
+      case "edit":
         return `edited ${things(files(list), "file")}`;
-      case "fs_search":
+      case "search":
         return `searched ${times(list.length)}`;
-      case "exec_cmd":
+      case "run":
         return `ran ${things(list.length, "command")}`;
       case "web":
         return `used the web ${times(list.length)}`;
-      case "graph_query":
+      case "map":
         return "looked at the project map";
       default:
         return `used ${name}`;

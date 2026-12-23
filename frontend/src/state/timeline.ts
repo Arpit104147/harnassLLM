@@ -171,6 +171,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         ok: !failed,
         output: failed ? "" : raw,
         error: failed ? raw.slice(6).trim() : null,
+        diff: msg.diff ?? "",
       });
       continue;
     }

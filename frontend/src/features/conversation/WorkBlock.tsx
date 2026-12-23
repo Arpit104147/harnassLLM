@@ -12,17 +12,17 @@ import {
   SquareTerminal,
 } from "lucide-react";
 import type { ToolItem, TurnPart } from "../../state/timeline";
-import { describeTool, describeTools, formatSeconds } from "../../utils/describe";
+import { describeTool, describeTools, formatSeconds, toolName } from "../../utils/describe";
 import { DiffView } from "./DiffView";
 
 export type WorkPart = Extract<TurnPart, { kind: "thinking" | "tools" }>;
 
 const ICONS: Record<string, typeof Search> = {
-  fs_read: FileText,
-  fs_edit: FilePen,
-  fs_search: Search,
-  exec_cmd: SquareTerminal,
-  graph_query: MapIcon,
+  read: FileText,
+  edit: FilePen,
+  search: Search,
+  run: SquareTerminal,
+  map: MapIcon,
   web: Globe,
 };
 
@@ -45,11 +45,13 @@ function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
 }
 
 function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) => void }) {
-  const Icon = ICONS[item.call.name] ?? SquareTerminal;
+  const Icon = ICONS[toolName(item)] ?? SquareTerminal;
   const { result } = item;
-  const edited = item.call.name === "fs_edit" && result?.ok ? result.output : "";
+  const edited = toolName(item) === "edit" && result?.ok ? result.output : "";
   const snapshot = edited.match(/snapshot=step_(\d+)/);
-  const diff = edited.includes("\n@@ ") ? edited.split("\nFresh anchors:")[0].trimEnd() : "";
+  // Earlier versions put the change into the text for the model
+  const inText = edited.includes("\n@@ ") ? edited.split("\nFresh anchors:")[0].trimEnd() : "";
+  const diff = result?.diff || inText;
   return (
     <div className="tool-row">
       <Fold

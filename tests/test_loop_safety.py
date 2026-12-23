@@ -4,8 +4,10 @@ import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
+import pytest
+
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.loop import AgentLoop
+from harnass.engine.loop import AgentLoop, _targeted_recovery_hint
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT
 from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
@@ -160,7 +162,8 @@ async def test_parallel_reads_sequential_writes_and_mistake_hook(tmp_path: Path)
         # Second model request must receive the mistake prompt and maintain Warm KV status
         assert len(adapter.requests) == 2
         tool_msgs = [m for m in adapter.requests[1].messages if m["role"] == "tool"]
-        assert any("[Step failed — diagnose the exact mistake before retrying.]" in m["content"] for m in tool_msgs)
+        assert any("[Step failed — diagnose the exact mistake" in m["content"] for m in tool_msgs)
+        assert any("Begin with `Mistake:`" in m["content"] for m in tool_msgs)
         assert any("Fix the reported line syntax and retry `fs_edit`." in m["content"] for m in tool_msgs)
         tele_events = [e for e in events if e.type == "telemetry"]
         assert tele_events[0].data["kv_cache_status"] == "Cold"
@@ -458,3 +461,20 @@ async def test_empty_stream_error_uses_active_provider_label(tmp_path: Path) -> 
         assert "LM Studio" not in events[-1].data["message"]
     finally:
         await store.close()
+
+
+@pytest.mark.parametrize(
+    ("error", "code", "hint"),
+    [
+        ("Command exited with code 127 (/bin/bash: line 1: python: command not found).", 127, "has `python3`, not `python`"),
+        ("Command exited with code 1 (cd: /workspace: No such file or directory).", 1, "Use relative paths"),
+        ("Command exited with code 1 (1 failed).", 1, ""),
+    ],
+)
+def test_typical_mistakes_with_commands_get_a_hint(
+    monkeypatch: pytest.MonkeyPatch, error: str, code: int, hint: str
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/python3" if name == "python3" else None)
+    result = ToolExecutionResult(tool_call_id="1", tool_name="run", ok=False, output="", error=error, exit_code=code)
+    found = _targeted_recovery_hint(result)
+    assert hint in found and bool(found) == bool(hint)

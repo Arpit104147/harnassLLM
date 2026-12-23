@@ -20,11 +20,12 @@ class ProviderType(StrEnum):
 
 
 class TerminalMode(StrEnum):
-    """Three-tier deterministic terminal isolation policies."""
+    """What the model may do without asking. Commands that could destroy the system never run."""
 
-    BASIC = "basic"
-    ADVANCED = "advanced"
-    BYPASS = "bypass"
+    BASIC = "basic"  # only read and run tests
+    ADVANCED = "advanced"  # ask before edits, and before commands that are not clearly harmless
+    ACCEPT_EDITS = "accept_edits"  # the same, but files in the project change without asking
+    BYPASS = "bypass"  # full access
 
 
 class ReasoningMode(StrEnum):
@@ -63,6 +64,7 @@ USER_SETTINGS = (
     "max_output_tokens",
     "chat_instructions",
     "disabled_skills",
+    "ignored_notes",
     "fs_read_line_cap",
     "scratch_line_cap",
     "recall_line_cap",
@@ -142,6 +144,7 @@ class HarnessConfig(BaseModel):
     saved_workspaces: list[str] = Field(default_factory=list)
     chat_instructions: str = ""  # the user's standing instructions for Chat mode
     disabled_skills: list[str] = Field(default_factory=list)
+    ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     def resolve_workspace(self) -> Path:

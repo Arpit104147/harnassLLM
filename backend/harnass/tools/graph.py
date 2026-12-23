@@ -605,7 +605,7 @@ class GraphManager:
             return "Missing `target` query string for mode='query'."
         seeds = self._resolve_nodes(graph, target, limit=5)
         if not seeds:
-            return f"No AST graph nodes matched `{target}`. Try broader terms or `fs_search`."
+            return f"No AST graph nodes matched `{target}`. Try broader terms, or search."
 
         visited: dict[str, int] = {s: 0 for s in seeds}
         frontier = list(seeds)
@@ -802,12 +802,16 @@ class GraphManager:
     ) -> ToolExecutionResult:
         """Execute unified `graph_query` against local Graphify AST `graph.json`."""
         ws = Path(session.workspace_root).expanduser().resolve()
-        mode = str(tc.arguments.get("mode", "overview")).strip().lower()
-        target = str(tc.arguments.get("target") or "").strip()
+        target = str(tc.argument("query", "target") or "").strip()
+        mode = str(tc.argument("mode") or "").strip().lower()
+        usual_depth = 1
+        if not mode:  # today's tool has only the query, which says enough
+            mode = "path" if "->" in target else "query" if target else "overview"
+            usual_depth = 2
         try:
-            depth = max(1, min(4, int(tc.arguments.get("depth") or 1)))
+            depth = max(1, min(4, int(tc.arguments.get("depth") or usual_depth)))
         except (TypeError, ValueError):
-            depth = 1
+            depth = usual_depth
 
         graph_path = ws / "graphify-out" / "graph.json"
         build_res = await self.ensure_graph(ws)
@@ -818,7 +822,7 @@ class GraphManager:
                 ok=False,
                 output="",
                 error=(
-                    f"{build_res.message} Fall back to `fs_search` and `fs_read`."
+                    f"{build_res.message} Use search and read instead."
                 ),
             )
 
@@ -829,7 +833,7 @@ class GraphManager:
                 tool_name=tc.name,
                 ok=False,
                 output="",
-                error="Failed to load `graphify-out/graph.json`; use `fs_search`.",
+                error="The map cannot be read. Use search and read instead.",
             )
 
         if mode == "overview":

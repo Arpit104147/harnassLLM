@@ -11,7 +11,18 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harnass.models import Attachment, ChatMessage, StepRecord, ToolCall
+from harnass.config import HarnessConfig
+from harnass.engine.session_start import SessionStart
+from harnass.engine.tool_schemas import build_tool_schemas
+from harnass.models import (
+    IMAGE_TOKENS,
+    Attachment,
+    ChatMessage,
+    SessionInfo,
+    StepRecord,
+    ToolCall,
+)
+from harnass.storage.layout import WorkspaceLayout
 
 
 _IGNORED_SCAN_DIRS = frozenset(
@@ -119,150 +130,13 @@ def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> b
 
 
 SYSTEM_PROMPT = (
-    "Ubuntu coding agent.\n"
-    "- Search & fs_read slices before fs_edit; reuse helpers cleanly, no stubs.\n"
-    "- Verify via exec_cmd; on error state `Mistake:` first. Cite verified facts."
+    "Ubuntu coding agent. Search and read before you edit; reuse helpers, no stubs. "
+    "Verify with run. Cite verified facts."
 )
 
 CHAT_SYSTEM_PROMPT = (
     "Concise assistant. Reason carefully; answer directly, cite only verified facts."
 )
-
-READ_ONLY_TOOLS: frozenset[str] = frozenset(
-    {"fs_read", "fs_search", "graph_query", "web"}
-)
-MUTATING_TOOLS: frozenset[str] = frozenset({"fs_edit", "exec_cmd"})
-
-_CORE_TOOL_SCHEMAS: tuple[dict[str, Any], ...] = (
-    {
-        "type": "function",
-        "function": {
-            "name": "fs_read",
-            "description": "Read slice",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "start_line": {"type": "integer"},
-                    "end_line": {"type": "integer"},
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "fs_edit",
-            "description": "Edit file",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "path": {"type": "string"},
-                    "edits": {
-                        "type": "array",
-                        "description": "{start_anchor,end_anchor,new}|{target,replacement}",
-                        "items": {"type": "object"},
-                    },
-                    "content": {"type": "string"},
-                },
-                "required": ["path"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "fs_search",
-            "description": "Search files/logs",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "mode": {"type": "string", "enum": ["glob", "grep"]},
-                    "pattern": {"type": "string"},
-                    "path": {"type": "string"},
-                },
-                "required": ["mode", "pattern"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "exec_cmd",
-            "description": "Run shell",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "cwd": {"type": "string"},
-                    "timeout_s": {"type": "integer"},
-                },
-                "required": ["command"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "graph_query",
-            "description": "AST graph",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "mode": {
-                        "type": "string",
-                        "enum": [
-                            "overview",
-                            "query",
-                            "node",
-                            "neighbors",
-                            "path",
-                            "god_nodes",
-                        ],
-                    },
-                    "target": {"type": "string"},
-                    "depth": {"type": "integer"},
-                },
-                "required": ["mode"],
-            },
-        },
-    },
-)
-
-_WEB_TOOL_SCHEMA: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "web",
-        "description": "Search/fetch URL",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "target": {"type": "string", "description": "Query/URL"},
-                "start_line": {"type": "integer"},
-            },
-            "required": ["target"],
-        },
-    },
-}
-
-
-def build_tool_schemas(
-    web_enabled: bool = False,
-    chat_only: bool = False,
-    include_graph: bool = True,
-) -> list[dict[str, Any]]:
-    """Return core schemas (omitting `graph_query` when unavailable), or 0/1 in Chat-only mode."""
-    if chat_only:
-        return [_WEB_TOOL_SCHEMA] if web_enabled else []
-    schemas = [
-        s
-        for s in _CORE_TOOL_SCHEMAS
-        if include_graph or s["function"]["name"] != "graph_query"
-    ]
-    if web_enabled:
-        schemas.append(_WEB_TOOL_SCHEMA)
-    return schemas
 
 
 def estimate_tokens(text: str) -> int:
@@ -274,7 +148,6 @@ def estimate_tokens(text: str) -> int:
 
 # Text files are cut here so one file cannot fill a small model's whole context
 MAX_ATTACHED_TEXT_CHARS = 24_000
-_IMAGE_TOKENS = 1_000  # typical for the size the interface scales pictures to
 
 
 def _content_with_attachments(
@@ -305,7 +178,7 @@ def _content_with_attachments(
 def _content_tokens(content: Any) -> int:
     if isinstance(content, list):
         return sum(
-            estimate_tokens(part.get("text", "")) if part.get("type") == "text" else _IMAGE_TOKENS
+            estimate_tokens(part.get("text", "")) if part.get("type") == "text" else IMAGE_TOKENS
             for part in content
         )
     return estimate_tokens(str(content or ""))
@@ -348,7 +221,7 @@ def format_handoff_block(steps: list[StepRecord], previous_model: str) -> str:
             f"- Step {st.step_number} ({st.status}): {st.action} `{st.target}` "
             f"— {st.intent}{diag}{err}"
         )
-    lines.append("Inspect `.harness/HANDOFF.md` or `WORKLOG.md` via `fs_read` if more history is needed.")
+    lines.append("Read `.harness/HANDOFF.md` or `WORKLOG.md` if more history is needed.")
     return "\n".join(lines)
 
 
@@ -434,33 +307,26 @@ class PromptAssembler:
         return sections
 
     @staticmethod
-    def build_session_header(
-        workspace_root: Path,
-        graph_ready: bool = False,
-        archive_manifest: str = "",
-        handoff_block: str = "",
-        chat_only: bool = False,
-        project_rules: str = "",
-        project_brief: str = "",
-    ) -> str:
-        """Build minimal Slot 3 session header (~10-20 tokens base, plus optional per-project prompts)."""
-        parts: list[str] = []
-        if not chat_only:
-            cwd_line = f"CWD: {workspace_root.resolve()}"
-            if graph_ready:
-                cwd_line += " | Graph: graph_query"
-            parts.append(cwd_line)
-            parts.extend(
-                PromptAssembler.format_project_sections(
-                    project_rules=project_rules,
-                    project_brief=project_brief,
-                )
-            )
-        if archive_manifest.strip():
-            parts.append(archive_manifest.strip())
-        if handoff_block.strip():
-            parts.append(handoff_block.strip())
-        return "\n\n".join(parts)
+    def basis(config: HarnessConfig, layout: WorkspaceLayout, session: SessionInfo) -> dict[str, Any]:
+        """Return the arguments of `assemble` that stay the same while a session goes on."""
+        same = {
+            "workspace_root": layout.workspace_root,
+            "web_enabled": session.web_enabled,
+            "chat_only": session.chat_only,
+            "preserve_thinking": session.preserve_thinking,
+            "chat_instructions": config.chat_instructions,
+        }
+        if session.chat_only:
+            return same
+        use_notes = str(layout.workspace_root) not in config.ignored_notes
+        start = SessionStart.of(layout, session.id, use_notes=use_notes)
+        rules, brief = layout.read_project_prompts()
+        return same | {
+            "has_map": start.has_map,
+            "project_notes": start.notes,
+            "project_rules": rules,
+            "project_brief": brief,
+        }
 
     @classmethod
     def assemble(
@@ -470,41 +336,32 @@ class PromptAssembler:
         active_messages: list[ChatMessage],
         web_enabled: bool = False,
         chat_only: bool = False,
-        graph_ready: bool = False,
+        has_map: bool = False,
         archive_manifest: str = "",
         handoff_block: str = "",
+        project_notes: str = "",
         project_rules: str = "",
         project_brief: str = "",
         chat_instructions: str = "",
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
-        include_graph: bool | None = None,
         previous_prefix_len: int = 0,
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
         """Assemble Slots 0..4 preserving byte-identical prefix between rollovers."""
-        system_prompt = SYSTEM_PROMPT
+        system_prompt = CHAT_SYSTEM_PROMPT if chat_only else SYSTEM_PROMPT
+        tools = build_tool_schemas(web_enabled=web_enabled, chat_only=chat_only, has_map=has_map)
+        parts = [system_prompt]
         if chat_only:
-            system_prompt = "\n\n".join(filter(None, [CHAT_SYSTEM_PROMPT, chat_instructions.strip()]))
-        eff_include_graph = True if include_graph is None else include_graph
-        tools = build_tool_schemas(
-            web_enabled=web_enabled,
-            chat_only=chat_only,
-            include_graph=eff_include_graph,
-        )
-        header = cls.build_session_header(
-            workspace_root=workspace_root,
-            graph_ready=graph_ready,
-            archive_manifest=archive_manifest,
-            handoff_block=handoff_block,
-            chat_only=chat_only,
-            project_rules=project_rules,
-            project_brief=project_brief,
-        )
+            parts.append(chat_instructions)
+        else:
+            parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
+            parts.append(project_notes)
+            parts.extend(cls.format_project_sections(project_rules, project_brief))
+        parts += [archive_manifest, handoff_block]
 
-        full_system = f"{system_prompt}\n\n{header}" if header else system_prompt
         outbound: list[dict[str, Any]] = [
-            {"role": "system", "content": full_system},
+            {"role": "system", "content": "\n\n".join(p.strip() for p in parts if p.strip())},
         ]
 
         active_messages = _answer_open_tool_calls(active_messages)

@@ -90,6 +90,10 @@ class BaseProviderAdapter(ABC):
     async def health_check(self) -> bool:
         """Return True if the provider endpoint is reachable."""
 
+    async def count_tokens(self, request: ProviderRequest) -> int | None:
+        """Return the exact size of a prompt, or None if the server cannot tell quickly."""
+        return None
+
     @abstractmethod
     async def stream_chat(
         self,

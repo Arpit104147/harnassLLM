@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import aclosing
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
+from harnass.engine import token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -22,16 +24,14 @@ from harnass.engine.archive import (
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import (
-    MUTATING_TOOLS,
-    READ_ONLY_TOOLS,
     AssembledPrompt,
     PromptAssembler,
     estimate_tokens,
     format_handoff_block,
-    workspace_has_code,
 )
 from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
 from harnass.engine.skills import SkillRegistry
+from harnass.engine.tool_schemas import MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     AnswerTiming,
@@ -140,15 +140,16 @@ def _targeted_recovery_hint(res: ToolExecutionResult) -> str:
     if "Re-read anchors:\n" in err:
         return " Use the fresh `line:hash` anchors shown above."
     if "has not been read yet" in err or "changed on disk" in err:
-        return " Call `fs_read` on the target lines before editing."
+        return " Read the target lines before editing."
     if "syntax check rejected" in err or "SyntaxError" in err:
-        return " Fix the reported line syntax and retry `fs_edit`."
-    if "Target block not found" in err:
-        return " Call `fs_read` around that block to inspect exact lines."
+        return f" Fix the reported line syntax and retry `{res.tool_name}`."
+    missing = re.search(r"(\w+): command not found", err)
+    if missing and shutil.which(f"{missing[1]}3"):
+        return f" This computer has `{missing[1]}3`, not `{missing[1]}`."
+    if re.search(r"/(?:workspace|app|project|repo)\b.*No such file", err):
+        return " You are already in the project folder. Use relative paths."
     if "File not found" in err:
-        return " Use a suggested match or `fs_search(mode='glob')`."
-    if res.scratch_path:
-        return f" Read full failure output via `fs_read(path='{res.scratch_path}')`."
+        return " Use a suggested match, or search for the name with a pattern like *name*."
     return ""
 
 
@@ -286,14 +287,14 @@ class AgentLoop:
                 is_mutating=False,
             )
 
-        handler = self.tool_handlers.get(tc.name)
+        handler = self.tool_handlers.get(tc.name) or self.tool_handlers.get(tool_name(tc.name))
         if handler is None:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
                 ok=False,
                 output="",
-                error=f"Tool `{tc.name}` is not registered in this phase/session.",
+                error=f"There is no tool `{tc.name}`. Use read, edit, search or run.",
                 is_mutating=tc.name in MUTATING_TOOLS,
             )
 
@@ -364,17 +365,7 @@ class AgentLoop:
         ws_layout = WorkspaceLayout(workspace_root, self.layout.global_config_dir)
         paths = ws_layout.session_paths(session.id)
         dialect = ModelDialectRegistry.detect(session.active_model_id)
-        graph_ready = (
-            (workspace_root / "graphify-out" / "graph.json").exists()
-            and not session.chat_only
-        )
-        include_graph = not session.chat_only and (
-            graph_ready
-            or (self.config.auto_index_graph and workspace_has_code(workspace_root))
-        )
-        project_rules, project_brief = (
-            ws_layout.read_project_prompts() if not session.chat_only else ("", "")
-        )
+        basis = PromptAssembler.basis(self.config, ws_layout, session)
 
         # Check if model switched since previous turn/step for seamless handoff
         prior_messages = await self.store.get_active_messages(session.id)
@@ -512,13 +503,13 @@ class AgentLoop:
                 layout=ws_layout,
                 force=False,
                 protect_turn_index=turn_idx,
-                graph_ready=graph_ready,
                 preserve_handoff_note=model_switched,
             )
             if rollover.triggered:
                 prev_prefix_hash = ""
                 prev_prefix_len = 0
                 session = await self.store.get_session(session.id) or session
+                basis = PromptAssembler.basis(self.config, ws_layout, session)
                 pending_handoff = session.active_handoff_note
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
             elif rollover.kind == "suggested" and loop_idx == 1:
@@ -530,21 +521,19 @@ class AgentLoop:
 
             def _assemble(messages: list[ChatMessage], cached_messages: int) -> AssembledPrompt:
                 return PromptAssembler.assemble(
-                    workspace_root=workspace_root,
+                    **basis,
                     active_messages=messages,
-                    web_enabled=session.web_enabled,
-                    chat_only=session.chat_only,
-                    graph_ready=graph_ready,
                     archive_manifest=archive_manifest,
                     handoff_block=pending_handoff,
-                    project_rules=project_rules,
-                    project_brief=project_brief,
-                    chat_instructions=self.config.chat_instructions,
                     injected_skill_note=pending_skill_note,
-                    preserve_thinking=session.preserve_thinking,
-                    include_graph=include_graph,
                     previous_prefix_len=cached_messages,
                     last_prompt_path=paths.last_prompt_path,
+                )
+
+            def _size(prompt: AssembledPrompt) -> int:
+                """Return the size as the model counts it, as far as that is known."""
+                return token_scale.correct(
+                    session.id, session.active_model_id, prompt.estimated_tokens
                 )
 
             active_turns = await self.store.get_active_turns(session.id)
@@ -557,7 +546,7 @@ class AgentLoop:
                 trimmed_turns, trimmed_thinking_count = trim_stale_thinking_turns(
                     active_turns,
                     active_turn_index=turn_idx,
-                    before_tokens=assembled.estimated_tokens,
+                    before_tokens=_size(assembled),
                     soft_token_cap=self.config.soft_token_cap,
                 )
                 if trimmed_thinking_count:
@@ -570,14 +559,14 @@ class AgentLoop:
             if (
                 session.rollover_mode == RolloverMode.AUTO
                 and loop_idx >= 3
-                and assembled.estimated_tokens > self.config.soft_token_cap
+                and _size(assembled) > self.config.soft_token_cap
             ):
                 pruned_msgs, prune_outcome = prune_intra_turn_tool_outputs(
                     messages=active_messages,
                     pruned_stubs=pruned_tool_stubs,
                     scratch_dir=ws_layout.scratch_dir,
                     turn_index=turn_idx,
-                    before_tokens=assembled.estimated_tokens,
+                    before_tokens=_size(assembled),
                     soft_token_cap=self.config.soft_token_cap,
                     target_floor_tokens=self.config.rollover_floor_tokens,
                 )
@@ -585,7 +574,7 @@ class AgentLoop:
                     prev_prefix_hash = ""
                     prev_prefix_len = 0
                     assembled = _assemble(pruned_msgs, 0)
-                    prune_outcome.after_tokens = assembled.estimated_tokens
+                    prune_outcome.after_tokens = _size(assembled)
                     TranscriptLogger.append_marker(
                         paths.transcript_path,
                         "intra_turn_prune",
@@ -620,19 +609,11 @@ class AgentLoop:
                 reasoning_level=session.reasoning_level or None,
                 preserve_thinking=session.preserve_thinking,
             )
-            eff_max_tokens = self.config.max_output_tokens
-            if (
-                isinstance(engine_context_length, int)
-                and engine_context_length > 512
-            ):
-                headroom = max(512, engine_context_length - assembled.estimated_tokens - 128)
-                eff_max_tokens = min(eff_max_tokens, headroom)
-
             request = ProviderRequest(
                 model_id=session.active_model_id,
                 messages=assembled.messages,
                 tools=assembled.tools,
-                max_tokens=eff_max_tokens,
+                max_tokens=self.config.max_output_tokens,
                 reasoning_mode=session.reasoning_mode,
                 dialect=dialect,
                 use_anthropic_endpoint=self.config.prefer_anthropic_endpoint,
@@ -642,6 +623,16 @@ class AgentLoop:
             )
             if session.chat_only:
                 request.temperature = request.top_p = None
+
+            exact_size = await self.adapter.count_tokens(request)
+            if exact_size is not None:
+                token_scale.learn(
+                    session.id, session.active_model_id, assembled.estimated_tokens, exact_size
+                )
+            prompt_size = exact_size or _size(assembled)
+            if isinstance(engine_context_length, int) and engine_context_length > 512:
+                headroom = max(512, engine_context_length - prompt_size - 128)
+                request.max_tokens = min(request.max_tokens, headroom)
 
             segmenter = StreamSegmenter(dialect=dialect)
             raw_content_parts: list[str] = []
@@ -693,9 +684,9 @@ class AgentLoop:
 
             read_speed = _READ_SPEED.get(session.active_model_id)
             prefill_label = (
-                f"Processing prompt (~{assembled.estimated_tokens:,} tok · KV {kv_status}) · waiting for model"
+                f"Processing prompt (~{prompt_size:,} tok · KV {kv_status}) · waiting for model"
                 if loop_idx == 1
-                else f"Analyzing tool output (step {loop_idx} · ~{assembled.estimated_tokens:,} tok · KV {kv_status})"
+                else f"Analyzing tool output (step {loop_idx} · ~{prompt_size:,} tok · KV {kv_status})"
             )
             yield StreamEvent(
                 type="status",
@@ -703,7 +694,7 @@ class AgentLoop:
                     "stage": "prefill",
                     "label": prefill_label,
                     "step": loop_idx,
-                    "prompt_tokens": assembled.estimated_tokens,
+                    "prompt_tokens": prompt_size,
                     "kv_status": kv_status,
                     "model_id": session.active_model_id,
                     "expected_seconds": round(unread_tokens / read_speed, 1) if read_speed else None,
@@ -841,7 +832,11 @@ class AgentLoop:
                 return
 
             timing = _measure()
-            prompt_toks = usage_prompt or assembled.estimated_tokens
+            if usage_prompt:
+                token_scale.learn(
+                    session.id, session.active_model_id, assembled.estimated_tokens, usage_prompt
+                )
+            prompt_toks = usage_prompt or prompt_size
             if (timing.read_ms or 0) > 200 and unread_tokens >= 100:
                 # In the app's own token count, because the next wait is estimated in it
                 _READ_SPEED[session.active_model_id] = unread_tokens / timing.read_ms * 1000
@@ -940,7 +935,7 @@ class AgentLoop:
                 prompt_tokens=prompt_toks,
                 completion_tokens=timing.written_tokens,
                 thinking_tokens=think_toks,
-                hot_tokens_estimate=assembled.estimated_tokens,
+                hot_tokens_estimate=prompt_toks,
                 soft_token_cap=self.config.soft_token_cap,
                 engine_context_length=engine_context_length,
                 kv_cache_status=kv_status,
@@ -995,7 +990,7 @@ class AgentLoop:
                     ok=False,
                     output="",
                     error=(
-                        f"Your reply hit the {eff_max_tokens}-token limit, so this call was cut "
+                        f"Your reply hit the {request.max_tokens}-token limit, so this call was cut "
                         "off and not run. Send it again in smaller parts."
                     ),
                     is_mutating=last.name in MUTATING_TOOLS,
@@ -1068,6 +1063,7 @@ class AgentLoop:
                     or tc.arguments.get("command")
                     or tc.arguments.get("target")
                     or tc.arguments.get("pattern")
+                    or tc.arguments.get("query")
                     or ""
                 )[:160]
                 if tc.id in blocked_calls:
@@ -1117,7 +1113,8 @@ class AgentLoop:
                 if not res.ok and not stopped and tc.id not in blocked_calls:
                     hint = _targeted_recovery_hint(res)
                     tool_payload += (
-                        f"\n[Step failed — diagnose the exact mistake before retrying.]{hint}"
+                        f"\n[Step failed — diagnose the exact mistake before retrying. "
+                        f"Begin with `Mistake:`.]{hint}"
                     )
                     yield StreamEvent(
                         type="mistake_reflection",
@@ -1141,6 +1138,7 @@ class AgentLoop:
                     tool_call_id=tc.id,
                     name=tc.name,
                     model_id=session.active_model_id,
+                    diff=res.diff,
                 )
                 await self._persist_message(paths.transcript_path, session.id, tool_msg, turn_idx)
 

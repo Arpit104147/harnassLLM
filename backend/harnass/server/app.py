@@ -32,6 +32,7 @@ from harnass.config import (
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
+from harnass.engine.session_start import read_project_notes
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
@@ -277,6 +278,7 @@ class RuntimeSettingsResponse(BaseModel):
     terminal_mode: TerminalMode
     saved_workspaces: list[str] = Field(default_factory=list)
     chat_instructions: str = ""
+    ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
 
 
@@ -304,6 +306,7 @@ class UpdateSettingsRequest(BaseModel):
     saved_workspaces: list[str] | None = None
     chat_instructions: str | None = Field(default=None, max_length=8_000)
     disabled_skills: list[str] | None = None
+    ignored_notes: list[str] | None = None
     custom_url: str | None = None
     custom_api_key: str | None = None
     model_folders: list[str] | None = None
@@ -341,6 +344,11 @@ class ProjectPromptsResponse(BaseModel):
     rules_path: str
     brief_path: str
     estimated_tokens: int
+    # From the project's own AGENTS.md or CLAUDE.md. Empty when it has none
+    notes_file: str = ""
+    notes: str = ""
+    notes_shortened: bool = False
+    notes_tokens: int = 0
 
 
 class UpdateProjectPromptsRequest(BaseModel):
@@ -374,7 +382,6 @@ class _LiveTurn:
 def create_app(
     config: HarnessConfig | None = None,
     adapter_overrides: dict[ProviderType, BaseProviderAdapter] | None = None,
-    auto_allow_workspace_edits: bool = False,
     auth_token: str | None = None,
     sse_keepalive_s: float = 10.0,
     allowed_hosts: frozenset[str] | None = None,
@@ -430,7 +437,6 @@ def create_app(
         layout,
         store=store,
         approval_callback=_http_approval_callback,
-        auto_allow_workspace_edits=auto_allow_workspace_edits,
     )
 
     def _cancel_session_approvals(session_id: str, reason: str) -> None:
@@ -641,6 +647,7 @@ def create_app(
             project_brief=brief_txt,
         )
         est = estimate_tokens("\n\n".join(sections)) if sections else 0
+        notes = read_project_notes(ws_layout.workspace_root)
         return ProjectPromptsResponse(
             workspace_root=str(ws_layout.workspace_root),
             project_rules=rules_txt,
@@ -648,6 +655,10 @@ def create_app(
             rules_path=str(ws_layout.project_rules_path),
             brief_path=str(ws_layout.project_brief_path),
             estimated_tokens=est,
+            notes_file=notes.file if notes else "",
+            notes=notes.text if notes else "",
+            notes_shortened=notes is not None and notes.shortened,
+            notes_tokens=estimate_tokens(notes.section) if notes else 0,
         )
 
     @app.get("/workspaces", response_model=WorkspacesResponse)
@@ -1112,13 +1123,11 @@ def create_app(
         ws_root = Path(session.workspace_root)
         ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
         archiver = ChunkArchiver(config=cfg, store=store)
-        graph_ready = (ws_root / "graphify-out" / "graph.json").exists()
         return await archiver.compress_turns(
             session=session,
             layout=ws_layout,
             force=True,
             keep_recent_turns=body.keep_recent_turns if body else None,
-            graph_ready=graph_ready,
         )
 
     @app.post("/sessions/{session_id}/checkpoint", response_model=RolloverOutcome)
@@ -1131,12 +1140,10 @@ def create_app(
         ws_root = Path(session.workspace_root)
         ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
         archiver = ChunkArchiver(config=cfg, store=store)
-        graph_ready = (ws_root / "graphify-out" / "graph.json").exists()
         return await archiver.checkpoint(
             session=session,
             layout=ws_layout,
             note=body.note if body else "",
-            graph_ready=graph_ready,
         )
 
     @app.post("/sessions/{session_id}/abort")

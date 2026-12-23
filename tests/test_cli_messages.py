@@ -36,7 +36,7 @@ def test_a_mistyped_mode_does_not_end_the_chat(tmp_path: Path) -> None:
     done = _run(tmp_path, "chat", "--model", "m", "--workspace", str(tmp_path), typed=typed)
     assert done.returncode == 0, done.stderr
     assert done.stdout.count("Unknown option `foo`") == 2
-    assert "basic, advanced, bypass" in done.stdout
+    assert "basic, advanced, accept_edits, bypass" in done.stdout
     assert "Terminal mode: basic" in done.stdout
 
 

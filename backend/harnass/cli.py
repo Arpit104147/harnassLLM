@@ -93,11 +93,12 @@ def _build_parser() -> argparse.ArgumentParser:
         "--terminal-mode",
         choices=[m.value for m in TerminalMode],
         default=TerminalMode.ADVANCED.value,
+        help="What the model may do: only read and test, ask first, change files, or everything",
     )
     p_chat.add_argument(
         "--auto-approve",
         action="store_true",
-        help="Auto-approve edits inside workspace without interactive prompt",
+        help="Change files in the project without asking, like --terminal-mode accept_edits",
     )
     p_chat.add_argument("-m", "--message", default="", help="Run one prompt and exit")
 
@@ -262,7 +263,6 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         layout,
         store=store,
         approval_callback=_cli_approval,
-        auto_allow_workspace_edits=bool(args.auto_approve),
     )
     await bundle.initialize()
 
@@ -292,7 +292,9 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             active_model_id=model_id,
             web_enabled=bool(args.web),
             chat_only=bool(args.chat_only),
-            terminal_mode=TerminalMode(args.terminal_mode),
+            terminal_mode=(
+                TerminalMode.ACCEPT_EDITS if args.auto_approve else TerminalMode(args.terminal_mode)
+            ),
             reasoning_mode=(
                 ReasoningMode.THINK if args.think else ReasoningMode.FAST
             ),
@@ -386,7 +388,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             f"term={session.terminal_mode.value} | mode={session.reasoning_mode.value}"
         )
         print(
-            "Commands: /chat, /web, /fast, /think, /model <id>, /mode basic|advanced|bypass, "
+            f"Commands: /chat, /web, /fast, /think, /model <id>, /mode {'|'.join(TerminalMode)}, "
             "/rollover auto|ask|off, /checkpoint [note], /compress, /archives, "
             "/plan <task>, /skills, /skill <name> <prompt>, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
@@ -404,7 +406,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             if line == "/help":
                 print(
                     "Commands: /chat, /web, /fast, /think, /model <id>, "
-                    "/mode basic|advanced|bypass, /rollover auto|ask|off, "
+                    f"/mode {'|'.join(TerminalMode)}, /rollover auto|ask|off, "
                     "/checkpoint [note], /compress, /archives, "
                     "/plan <task>, /skills, /skill <name> <prompt>, "
                     "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
@@ -430,17 +432,15 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 continue
             if line == "/checkpoint" or line.startswith("/checkpoint "):
                 note = line[11:].strip() if len(line) > 11 else ""
-                graph_ready = (Path(session.workspace_root) / "graphify-out" / "graph.json").exists()
                 out = await ChunkArchiver(config=cfg, store=store).checkpoint(
-                    session=session, layout=layout, note=note, graph_ready=graph_ready
+                    session=session, layout=layout, note=note
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[CHECKPOINT] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
                 continue
             if line == "/compress":
-                graph_ready = (Path(session.workspace_root) / "graphify-out" / "graph.json").exists()
                 out = await ChunkArchiver(config=cfg, store=store).compress_turns(
-                    session=session, layout=layout, force=True, graph_ready=graph_ready
+                    session=session, layout=layout, force=True
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[COMPRESS] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")

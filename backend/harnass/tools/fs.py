@@ -1,4 +1,8 @@
-"""Hashline file tools (fs_read, fs_edit, fs_search) with AST validation & snapshots."""
+"""The tools for files: read, edit and search.
+
+Models that still use the earlier names `fs_read`, `fs_edit` and `fs_search` get the earlier
+format, where a `line:hash|` anchor stands before every line. It costs about 8 tokens a line.
+"""
 
 from __future__ import annotations
 
@@ -15,16 +19,18 @@ import shutil
 import subprocess
 import tempfile
 import zlib
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
-from harnass.permissions.policy import is_sensitive_path
+from harnass.permissions.policy import is_sensitive_path, is_within_workspace
 from harnass.scrubber import REDACTION_MARKER_RE, SecretScrubber
 from harnass.storage.db import SessionStore
+from harnass.tools.outline import landmarks, outline
 from harnass.tools.snapshots import SnapshotManager
 
 
@@ -44,6 +50,30 @@ _IGNORED_DIRS = frozenset(
 )
 _ANCHOR_RE = re.compile(r"^\s*(\d+)\s*:\s*([0-9a-fA-F]{2})(?:\|.*)?$")
 _LINE_RE = re.compile(r"[^\r\n]*(?:\r\n|\r|\n)|[^\r\n]+")
+# Text copied from a listing with line numbers, such as `42:a3| code` or `42: code`
+_NUMBERED_RE = re.compile(r"^\s*\d+(?:(?::[0-9a-f]{2})?\| ?|: )")
+# A few very long lines must not fill the whole context
+_MAX_READ_CHARS = 14_000
+_MAX_KEPT_DIFF_CHARS = 20_000
+_MAX_HITS = 60
+_MAX_HITS_PER_FILE = 20
+
+
+def _failure(tc: ToolCall, error: str, *, is_mutating: bool = False) -> ToolExecutionResult:
+    return ToolExecutionResult(
+        tool_call_id=tc.id, tool_name=tc.name, ok=False, output="", error=error, is_mutating=is_mutating
+    )
+
+
+def _success(tc: ToolCall, output: str) -> ToolExecutionResult:
+    return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output=output)
+
+
+def _as_text(value: Any) -> str:
+    """Return an argument as text. Models sometimes send a JSON file as an object."""
+    if isinstance(value, str):
+        return value
+    return "" if value is None else json.dumps(value, indent=2, ensure_ascii=False)
 
 
 def decode_text(raw: bytes) -> tuple[str, str]:
@@ -87,6 +117,36 @@ def _with_line_endings(new_lines: list[str], replaced: list[str], default: str) 
     if out and replaced:
         out[-1] = new_lines[-1] + _line_ending(replaced[-1])
     return out
+
+
+def _find_ignoring_spaces(lines: list[str], wanted: list[str]) -> list[int]:
+    """Return where `wanted` starts when spaces at both ends of each line do not matter."""
+    have, want = [ln.strip() for ln in lines], [ln.strip() for ln in wanted]
+    if not any(want):
+        return []
+    return [at for at in range(len(have) - len(want) + 1) if have[at : at + len(want)] == want]
+
+
+def _indent(lines: list[str]) -> str:
+    first = next((ln for ln in lines if ln.strip()), "")
+    return first[: len(first) - len(first.lstrip())]
+
+
+def _with_indent_of(replaced: list[str], old: list[str], new: list[str]) -> list[str]:
+    """Move new lines sideways by as much as the model was off when it copied the old ones."""
+    wrong, right = _indent(old), _indent(replaced)
+    return [right + ln[len(wrong) :] if ln.strip() and ln.startswith(wrong) else ln for ln in new]
+
+
+def _closest_part(lines: list[str], wanted: list[str]) -> str:
+    """Return the lines that look most like the ones a model was looking for."""
+    at, key = max(enumerate(wanted), key=lambda item: len(item[1].strip()))
+    match = difflib.get_close_matches(key.strip(), [ln.strip() for ln in lines], n=1, cutoff=0.6)
+    if not match:
+        return ""
+    row = next(i for i, ln in enumerate(lines) if ln.strip() == match[0])
+    first = max(0, row - at - 1)
+    return "\n".join(ln[:300] for ln in lines[first : first + min(len(wanted), 20) + 2])
 
 
 def _writes_redaction_marker(old_text: str, new_text: str) -> bool:
@@ -175,6 +235,25 @@ def _display_path(target: Path, ws_root: Path) -> str:
         return str(target)
 
 
+def _meant_in_project(path: Path, root: Path) -> Path | None:
+    """Find what a made-up path means, such as `/workspace/src/app.py` for `src/app.py`."""
+    parts = path.parts[1:]
+    for skipped in range(1, len(parts)):
+        if (found := root.joinpath(*parts[skipped:])).exists():
+            return found
+    if parts[0] in (root.name, "workspace", "app", "project", "repo") and not Path("/", parts[0]).exists():
+        return root.joinpath(*parts[1:])
+    return None
+
+
+def _list_folder(folder: Path, shown_as: str) -> str:
+    """List what is in a folder, folders first."""
+    entries = sorted(folder.iterdir(), key=lambda p: (not p.is_dir(), p.name.lower()))
+    rows = [f"{p.name}/" if p.is_dir() else p.name for p in entries]
+    more = [f"[and {len(rows) - _MAX_HITS} more]"] if len(rows) > _MAX_HITS else []
+    return "\n".join([f"[{shown_as} is a folder with {len(rows)} entries]", *rows[:_MAX_HITS], *more])
+
+
 # Usually it takes 50 ms, but the first start of node on a busy computer can take several seconds
 _NODE_CHECK_SECONDS = 15
 
@@ -217,61 +296,13 @@ def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
     return None
 
 
-_SYMBOL_DEF_RE = re.compile(
-    r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?"
-    r"(?:def|class|function|interface|type|enum|fn|func|struct|impl)\s+([A-Za-z_][A-Za-z0-9_]*)"
-)
-_MD_HEADING_RE = re.compile(r"^(#{1,3})\s+(.+?)\s*$")
-
-
-def _remainder_symbol_outline(
-    abs_path: Path,
-    text: str,
-    lines: list[str],
-    *,
-    after_line: int,
-    limit: int = 15,
-) -> str:
-    """Extract compact symbol/heading landmarks after `after_line` to save pagination."""
-    suffix = abs_path.suffix.lower()
-    entries: list[str] = []
-
-    if suffix == ".py":
-        try:
-            tree = ast.parse(text)
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    if node.lineno > after_line:
-                        kind = "class " if isinstance(node, ast.ClassDef) else "def "
-                        entries.append(f"{kind}{node.name}:L{node.lineno}")
-                    if isinstance(node, ast.ClassDef):
-                        for child in node.body:
-                            if (
-                                isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef))
-                                and child.lineno > after_line
-                            ):
-                                entries.append(f"{node.name}.{child.name}:L{child.lineno}")
-                                if len(entries) >= limit:
-                                    break
-                if len(entries) >= limit:
-                    break
-            if entries:
-                return ", ".join(entries[:limit])
-        except SyntaxError:
-            pass
-
-    for ln_no, raw_ln in enumerate(lines[after_line:], start=after_line + 1):
-        if suffix in (".md", ".markdown"):
-            hm = _MD_HEADING_RE.match(raw_ln)
-            if hm:
-                entries.append(f"{hm.group(2)[:36]}:L{ln_no}")
-        else:
-            sm = _SYMBOL_DEF_RE.match(raw_ln)
-            if sm:
-                entries.append(f"{sm.group(1)}:L{ln_no}")
-        if len(entries) >= limit:
-            break
-    return ", ".join(entries)
+def _remaining_symbols(abs_path: Path, text: str, lines: list[str], *, after_line: int) -> str:
+    """Name what comes after `after_line`, for the earlier format of `fs_read`."""
+    code = abs_path.suffix.lower() in (".py", ".pyi")
+    rest = [p for p in landmarks(abs_path, text, lines) if p.start > after_line][:15]
+    return ", ".join(
+        f"{p.label if code and p.depth == 0 else p.name}:L{p.start}" for p in rest
+    )
 
 
 def _suggest_similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> list[str]:
@@ -334,10 +365,10 @@ class FileSystemTools:
         self._local_edit_seq: dict[str, int] = {}
 
     def _resolve_path(self, raw_path: str, workspace_root: Path) -> Path:
-        p = Path(raw_path).expanduser()
-        if not p.is_absolute():
-            p = workspace_root / p
-        return p.resolve()
+        path = Path(raw_path).expanduser()
+        if path.is_absolute() and not path.exists() and not is_within_workspace(path, workspace_root):
+            path = _meant_in_project(path, workspace_root) or path
+        return (workspace_root / path).resolve()
 
     def _record_file_state(
         self, session_id: str, abs_path: Path, raw_text: str, lines_seen: set[int]
@@ -400,125 +431,96 @@ class FileSystemTools:
             chosen = list(range(1, min(len(new_lines), 5) + 1))
         return "\n".join(format_hashline(ln, new_lines[ln - 1]) for ln in chosen)
 
-    async def fs_read(
-        self, session: SessionInfo, tc: ToolCall
-    ) -> ToolExecutionResult:
-        """Read bounded line window with Hashline (`line:hash|`) anchors."""
+    async def fs_read(self, session: SessionInfo, tc: ToolCall) -> ToolExecutionResult:
+        """Read a file or a part of it. A long file comes as an outline first."""
         ws_root = Path(session.workspace_root).resolve()
-        raw_path = str(tc.arguments.get("path", "")).strip()
+        raw_path = str(tc.argument("path", "file_path") or "").strip()
         if not raw_path:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error="Missing required `path` argument.",
-            )
+            return _failure(tc, "Missing required `path` argument.")
 
         abs_path = self._resolve_path(raw_path, ws_root)
         perm = await self.permissions.authorize_read(session.id, ws_root, abs_path)
         if not perm.allowed:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=perm.reason,
-            )
+            return _failure(tc, perm.reason)
 
         rel_display = _display_path(abs_path, ws_root)
         if not abs_path.exists():
             suggestions = _suggest_similar_paths(ws_root, raw_path)
             hint = f" Closest matches: {', '.join(suggestions)}" if suggestions else ""
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"File not found: `{rel_display}`.{hint}",
-            )
+            return _failure(tc, f"File not found: `{rel_display}`.{hint}")
         if abs_path.is_dir():
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"`{abs_path}` is a directory; use `fs_search(mode='glob', path=...)`.",
-            )
+            return _success(tc, _list_folder(abs_path, rel_display))
         size = abs_path.stat().st_size
         if size > _MAX_FILE_BYTES:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"File `{abs_path}` is {size:,} bytes (>5 MB cap).",
-            )
-
+            return _failure(tc, f"File `{rel_display}` is {size:,} bytes (>5 MB cap).")
         raw_bytes = abs_path.read_bytes()
         if _is_binary_bytes(raw_bytes):
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"`{abs_path}` appears to be a binary file.",
-            )
+            return _failure(tc, f"`{rel_display}` appears to be a binary file.")
+
+        first, last = tc.argument("start", "start_line", "offset"), tc.argument("end", "end_line")
+        try:
+            first = None if first is None else int(first)
+            last = None if last is None else int(last)
+        except (TypeError, ValueError):
+            return _failure(tc, "start and end must be line numbers.")
 
         text, _ = decode_text(raw_bytes)
         lines = split_lines(text)
         total = len(lines)
         if total == 0:
             self._record_file_state(session.id, abs_path, text, set())
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=True,
-                output=f"[File `{rel_display}` is empty (0 lines)]",
-            )
+            return _success(tc, f"[File `{rel_display}` is empty (0 lines)]")
 
-        start = int(tc.arguments.get("start_line") or 1)
-        start = max(1, min(start, total))
-        req_end = tc.arguments.get("end_line")
         is_archive = _is_archive_path(abs_path)
-        cap = (
-            self.config.recall_line_cap
-            if is_archive
-            else self.config.fs_read_line_cap
-        )
-        if req_end is None:
-            end = min(total, start + cap - 1)
-        else:
-            end = min(total, int(req_end), start + cap - 1)
-        end = max(start, end)
+        cap = self.config.recall_line_cap if is_archive else self.config.fs_read_line_cap
+        start = max(1, min(first or 1, total))
+        end = total if last is None else max(start, min(last, total))
+        if tc.name == "fs_read":
+            end = min(end, start + cap - 1)
+            self._record_file_state(session.id, abs_path, text, set(range(start, end + 1)))
+            return _success(tc, self._anchored_part(abs_path, rel_display, text, lines, start, end, cap))
 
-        seen = set(range(start, end + 1))
+        asked = end
+        # A little more than the limit is shown at once, because asking again takes longer
+        fits = end - start + 1 <= cap * 3 // 2
+        if not fits and first is None and last is None and not is_archive:
+            parts = landmarks(abs_path, text, lines)
+            if len(parts) >= 3:
+                head = f"[{rel_display} has {total} lines. Read the part you need with start and end:]"
+                return _success(tc, f"{head}\n{outline(parts)}")
+        if not fits:
+            end = start + cap - 1
+        body: list[str] = []
+        room = _MAX_READ_CHARS
+        for line in lines[start - 1 : end]:
+            if body and len(line) > room:
+                break
+            body.append(line if len(line) <= room else f"{line[:room]} [line cut, it has {len(line):,} characters]")
+            room -= len(line) + 1
+        end = start + len(body) - 1
+        seen = {n for n in range(start, end + 1) if len(lines[n - 1]) <= _MAX_READ_CHARS}
         self._record_file_state(session.id, abs_path, text, seen)
+        everything = f"{total} line{'s' if total > 1 else ''}"
+        part = everything if end - start + 1 == total else f"lines {start}-{end} of {total}"
+        footer = f"\n[More: start={end + 1}]" if end < asked else ""
+        return _success(tc, "\n".join([f"[{rel_display}, {part}]", *body]) + footer)
 
-        is_readonly_log = is_archive or _is_readonly_log_path(abs_path)
-        formatted = [
-            (
-                f"{i}| {lines[i - 1].rstrip(chr(13) + chr(10))}"
-                if is_readonly_log
-                else format_hashline(i, lines[i - 1])
-            )
-            for i in range(start, end + 1)
-        ]
+    @staticmethod
+    def _anchored_part(
+        abs_path: Path, rel_display: str, text: str, lines: list[str], start: int, end: int, cap: int
+    ) -> str:
+        """Show lines in the earlier format, with an anchor before each one."""
+        is_archive = _is_archive_path(abs_path)
+        plain = is_archive or _is_readonly_log_path(abs_path)
+        rows = [f"{i}| {lines[i - 1]}" if plain else format_hashline(i, lines[i - 1]) for i in range(start, end + 1)]
         tag = f" [archive recall cap={cap}L]" if is_archive else ""
-        header = f"# {rel_display} (lines {start}-{end} of {total}){tag}"
         footer = ""
-        if end < total:
+        if end < len(lines):
             footer = f"\n[Next: start_line={end + 1}]"
-            if not is_archive:
-                outline = _remainder_symbol_outline(abs_path, text, lines, after_line=end)
-                if outline:
-                    footer += f"\n[Remainder symbols: {outline}]"
-        return ToolExecutionResult(
-            tool_call_id=tc.id,
-            tool_name=tc.name,
-            ok=True,
-            output=header + "\n" + "\n".join(formatted) + footer,
-        )
+            if not is_archive and (rest := _remaining_symbols(abs_path, text, lines, after_line=end)):
+                footer += f"\n[Remainder symbols: {rest}]"
+        header = f"# {rel_display} (lines {start}-{end} of {len(lines)}){tag}"
+        return header + "\n" + "\n".join(rows) + footer
 
     def _apply_single_edit(
         self,
@@ -580,242 +582,166 @@ class FileSystemTools:
                 *raw_lines[e_ln:],
             ], None
 
-        # 2. Exact `target` -> `replacement` fallback
-        target = edit_spec.get("target")
-        if target is not None:
-            replacement = str(edit_spec.get("replacement", "")).replace("\r\n", "\n")
-            joined = "\n".join(lines)
-            t_str = str(target).replace("\r\n", "\n")
-            count = joined.count(t_str)
-            if count > 1:
-                return raw_lines, (
-                    f"Ambiguous `target` matched {count} times; include more context or use Hashline anchors."
-                )
-            if count == 1:
-                pos = joined.index(t_str)
-                first = joined.count("\n", 0, pos)
-                last = first + t_str.count("\n")
-                before = "\n".join(lines[:first] + [""])
-                old_block = "\n".join(lines[first : last + 1])
-                at = pos - len(before)
-                new_block = old_block[:at] + replacement + old_block[at + len(t_str) :]
-                new_lines = new_block.split("\n")
-                if last == len(lines) - 1 and new_lines[-1] == "":
-                    new_lines.pop()  # the text removed was the end of the file
-                return [
-                    *raw_lines[:first],
-                    *_with_line_endings(new_lines, raw_lines[first : last + 1], default_eol),
-                    *raw_lines[last + 1 :],
-                ], None
-            # Whitespace-trimmed line fallback
-            t_lines = [ln.rstrip() for ln in t_str.splitlines()]
-            if t_lines:
-                size = len(t_lines)
-                matches = [
-                    idx
-                    for idx in range(0, len(lines) - size + 1)
-                    if [ln.rstrip() for ln in lines[idx : idx + size]] == t_lines
-                ]
-                if len(matches) == 1:
-                    pos = matches[0]
-                    return [
-                        *raw_lines[:pos],
-                        *_with_line_endings(
-                            split_lines(replacement), raw_lines[pos : pos + size], default_eol
-                        ),
-                        *raw_lines[pos + size :],
-                    ], None
-            return raw_lines, "Target block not found in file; re-read target lines via `fs_read`."
+        # 2. Replace one text with another
+        found = edit_spec.get("target", edit_spec.get("old"))
+        if found is None:
+            return raw_lines, "Give old and new: the exact text to replace, and the text to put there."
+        old = _as_text(found).replace("\r\n", "\n")
+        new = _as_text(edit_spec.get("replacement", edit_spec.get("new"))).replace("\r\n", "\n")
+        if not old and lines:
+            return raw_lines, "old is empty. Give the exact text to replace, or leave old out to write the whole file."
+        joined = "\n".join(lines)
+        if old not in joined and all(_NUMBERED_RE.match(ln) for ln in old.splitlines()):
+            old, new = (
+                "\n".join(_NUMBERED_RE.sub("", ln) for ln in part.split("\n")) for part in (old, new)
+            )
+        places = [m.start() for m in re.finditer(re.escape(old), joined)]
+        if len(places) > 1 and not edit_spec.get("all"):
+            numbers = ", ".join(str(joined.count("\n", 0, at) + 1) for at in places[:8])
+            return raw_lines, (
+                f"old is in the file {len(places)} times (lines {numbers}). Add the line before or after it, "
+                "or set all to true to change every one."
+            )
+        for at in reversed(places):
+            first = joined.count("\n", 0, at)
+            last = first + old.count("\n")
+            column = at - (joined.rfind("\n", 0, at) + 1)
+            block = "\n".join(lines[first : last + 1])
+            new_lines = (block[:column] + new + block[column + len(old) :]).split("\n")
+            if last == len(lines) - 1 and new_lines[-1] == "":
+                new_lines.pop()  # the text removed was the end of the file
+            raw_lines = [
+                *raw_lines[:first],
+                *_with_line_endings(new_lines, raw_lines[first : last + 1], default_eol),
+                *raw_lines[last + 1 :],
+            ]
+            lines = [ln.rstrip("\r\n") for ln in raw_lines]
+        if places:
+            return raw_lines, None
 
-        return raw_lines, "Each edit item requires `start_anchor` (Hashline) or `target`/`replacement`."
+        old_lines = old.strip("\n").split("\n")
+        rows = _find_ignoring_spaces(lines, old_lines)
+        if len(rows) == 1:
+            at, size = rows[0], len(old_lines)
+            new_lines = _with_indent_of(lines[at : at + size], old_lines, new.strip("\n").split("\n") if new else [])
+            return [
+                *raw_lines[:at],
+                *_with_line_endings(new_lines, raw_lines[at : at + size], default_eol),
+                *raw_lines[at + size :],
+            ], None
+        advice = "Read the file again and copy the text exactly."
+        if may_quote and (near := _closest_part(lines, old_lines)):
+            advice = f"The closest part is this. Copy from it exactly:\n{near}"
+        return raw_lines, f"old is not in the file. {advice}"
 
     async def fs_edit(
         self, session: SessionInfo, tc: ToolCall, step_id: int | None = None
     ) -> ToolExecutionResult:
-        """Apply Hashline or exact-match edits, run AST pre-check, approve diff, and snapshot."""
+        """Change a file, check that it still can be read as code, ask the user and save a copy."""
         ws_root = Path(session.workspace_root).resolve()
-        raw_path = str(tc.arguments.get("path", "")).strip()
+        raw_path = str(tc.argument("path", "file_path") or "").strip()
         if not raw_path:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error="Missing required `path` argument.",
-                is_mutating=True,
-            )
+            return _failure(tc, "Missing required `path` argument.", is_mutating=True)
 
         abs_path = self._resolve_path(raw_path, ws_root)
-        edits = tc.arguments.get("edits")
-        full_content = tc.arguments.get("content")
+        shown_path = _display_path(abs_path, ws_root)
+        edits = tc.argument("edits")
+        content = tc.argument("new", "content", "new_string", "new_str")
+        old = tc.argument("old", "old_string", "old_str")
         exists = abs_path.exists()
+        old_text = ""
         encoding = "utf-8"
+        if old is not None and (old != "" or (exists and abs_path.stat().st_size > 0)):
+            if content is None:
+                return _failure(tc, "Give new, the text to put there. It may be empty.", is_mutating=True)
+            edits = [{"old": old, "new": content, "all": tc.argument("all", "replace_all")}]
 
-        # Case A: Brand-new file creation via `content` (no prior fs_read needed)
         if not exists:
-            if full_content is None:
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=False,
-                    output="",
-                    error=f"File `{abs_path}` does not exist; pass `content` to create it.",
-                    is_mutating=True,
-                )
-            old_text = ""
-            new_text = str(full_content)
+            if content is None or (old is not None and old != ""):
+                error = f"File `{shown_path}` does not exist. To create it, give only path and new."
+                return _failure(tc, error, is_mutating=True)
+            new_text = _as_text(content)
+        elif abs_path.is_dir():
+            return _failure(tc, f"`{shown_path}` is a folder.", is_mutating=True)
         else:
-            # Case B: Modifying existing file requires fresh Read-Before-Edit state
             raw_bytes = abs_path.read_bytes()
             if _is_binary_bytes(raw_bytes):
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=False,
-                    output="",
-                    error=f"Refusing to edit binary file `{abs_path}`.",
-                    is_mutating=True,
-                )
+                return _failure(tc, f"Refusing to edit binary file `{shown_path}`.", is_mutating=True)
             old_text, encoding = decode_text(raw_bytes)
             default_eol = _dominant_line_ending(old_text)
-            disk_sha = hashlib.sha256(old_text.encode("utf-8")).hexdigest()
             read_rec = self._read_state.get(session.id, {}).get(abs_path)
-            # The errors below quote the file, which must not get around fs_read's approval
-            may_quote = await self.permissions.can_read_without_prompt(
-                session.id, ws_root, abs_path
-            )
+            if read_rec is not None and read_rec.file_sha256 != hashlib.sha256(old_text.encode("utf-8")).hexdigest():
+                read_rec = ReadRecord(file_sha256="")  # what the model saw is no longer there
+            # Errors quote the file, which must not get around the question before reading it
+            may_quote = await self.permissions.can_read_without_prompt(session.id, ws_root, abs_path)
+            specs = [e for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
+            by_text = bool(specs) and not any(e.get("start_anchor") or e.get("anchor") for e in specs)
+            if problem := self._unread(tc, read_rec, old_text, shown_path, by_text=by_text, may_quote=may_quote):
+                return _failure(tc, problem, is_mutating=True)
 
-            if read_rec is None or read_rec.file_sha256 != disk_sha:
-                if may_quote:
-                    preview = self._hashline_window(split_lines(old_text), 1, radius=15)
-                    advice = f"Fresh Hashlines:\n{preview}"
-                else:
-                    advice = "It is protected: call `fs_read` first so the user can approve it."
-                why = (
-                    "File changed on disk since last read"
-                    if read_rec is not None
-                    else "File has not been read yet"
-                )
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=False,
-                    output="",
-                    error=f"{why} (`{abs_path}`). {advice}",
-                    is_mutating=True,
-                )
-
-            if full_content is not None and not edits:
-                new_text = str(full_content)
-                if default_eol == "\r\n" and "\r" not in new_text:
-                    new_text = new_text.replace("\n", "\r\n")
-            elif isinstance(edits, list) and edits:
+            if specs:
                 raw_lines = split_lines(old_text, keepends=True)
-                # Sort Hashline edits descending by start line so earlier line edits don't shift later ones
-                def _sort_key(item: dict[str, Any]) -> int:
-                    anc = item.get("start_anchor") or item.get("anchor")
-                    if anc is None:
-                        return 0
+
+                def _from_the_end(item: dict[str, Any]) -> int:  # so that line numbers stay right
                     try:
-                        return parse_anchor(str(anc))[0]
+                        return -parse_anchor(str(item.get("start_anchor") or item.get("anchor")))[0]
                     except ValueError:
                         return 0
 
-                ordered_edits = sorted(
-                    [e for e in edits if isinstance(e, dict)],
-                    key=_sort_key,
-                    reverse=True,
-                )
-                if not ordered_edits:
-                    return ToolExecutionResult(
-                        tool_call_id=tc.id,
-                        tool_name=tc.name,
-                        ok=False,
-                        output="",
-                        error="`edits` must be a non-empty list of edit objects.",
-                        is_mutating=True,
-                    )
-                for ed in ordered_edits:
+                for spec in sorted(specs, key=_from_the_end):
                     raw_lines, err = self._apply_single_edit(
-                        raw_lines, ed, read_rec, default_eol=default_eol, may_quote=may_quote
+                        raw_lines,
+                        spec,
+                        read_rec or ReadRecord(file_sha256=""),
+                        default_eol=default_eol,
+                        may_quote=may_quote,
                     )
                     if err is not None:
-                        return ToolExecutionResult(
-                            tool_call_id=tc.id,
-                            tool_name=tc.name,
-                            ok=False,
-                            output="",
-                            error=err,
-                            is_mutating=True,
-                        )
+                        return _failure(tc, err, is_mutating=True)
                 new_text = "".join(raw_lines)
+            elif content is not None and not edits:
+                new_text = _as_text(content)
+                if default_eol == "\r\n" and "\r" not in new_text:
+                    new_text = new_text.replace("\n", "\r\n")
             else:
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=False,
-                    output="",
-                    error="Provide `edits` list or `content` string.",
-                    is_mutating=True,
-                )
+                return _failure(tc, "Give old and new, or only new for the whole file.", is_mutating=True)
 
         if exists and _writes_redaction_marker(old_text, new_text):
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=(
-                    "`[REDACTED]` hides a real value in this file, and this edit would replace "
-                    "that value with the marker. Leave those lines out of the edit."
-                ),
+            return _failure(
+                tc,
+                "`[REDACTED]` hides a real value in this file, and this edit would replace "
+                "that value with the marker. Leave those lines out of the edit.",
                 is_mutating=True,
             )
-
         try:
             new_bytes = new_text.encode(encoding)
         except UnicodeEncodeError as exc:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=(
-                    f"`{abs_path}` is saved as {encoding}, which cannot store "
-                    f"{exc.object[exc.start]!r}. Use plain characters, or ask the user to "
-                    "convert the file to UTF-8 first."
-                ),
+            return _failure(
+                tc,
+                f"`{shown_path}` is saved as {encoding}, which cannot store "
+                f"{exc.object[exc.start]!r}. Use plain characters, or ask the user to "
+                "convert the file to UTF-8 first.",
                 is_mutating=True,
             )
 
-        # Before asking for approval. In a thread, so that a slow check does not stop the whole app
+        # Before asking the user or writing anything. In a thread, so that a slow check does not stop the whole app
         syntax_err = await asyncio.to_thread(_validate_syntax, abs_path, new_text)
-        if syntax_err is not None:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"Pre-commit syntax check rejected edit: {syntax_err}",
-                is_mutating=True,
-            )
+        still_broken = (
+            syntax_err is not None
+            and exists
+            and await asyncio.to_thread(_validate_syntax, abs_path, old_text) is not None
+        )
+        if syntax_err is not None and not still_broken:
+            return _failure(tc, f"Pre-commit syntax check rejected edit: {syntax_err}", is_mutating=True)
 
         diff_lines = _unified_diff(old_text, new_text, abs_path.name, is_new=not exists)
         diff_preview = "".join(diff_lines) or "(no content change)"
-
         perm = await self.permissions.authorize_edit(
-            session.id, ws_root, abs_path, diff_preview
+            session.id, ws_root, abs_path, diff_preview, session.terminal_mode
         )
         if not perm.allowed:
             note = f" (User note: {perm.user_note})" if perm.user_note else ""
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"{perm.reason}{note}",
-                is_mutating=True,
-            )
+            return _failure(tc, f"{perm.reason}{note}", is_mutating=True)
 
         snap_step = step_id
         if snap_step is None:
@@ -827,286 +753,267 @@ class FileSystemTools:
         abs_path.write_bytes(new_bytes)
 
         new_lines = split_lines(new_text)
-        new_line_count = len(new_lines)
-        self._record_file_state(
-            session.id,
-            abs_path,
-            new_text,
-            set(range(1, new_line_count + 1)),
-        )
+        self._record_file_state(session.id, abs_path, new_text, set(range(1, len(new_lines) + 1)))
 
         added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
         removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
         action_word = "Created" if snap.created_new else "Edited"
-        compact_diff = diff_preview[:280]
-        if len(diff_preview) > 280:
-            compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
-        fresh_anchors = self._post_edit_anchors(split_lines(old_text), new_lines)
-        out_parts = [
-            f"{action_word} `{_display_path(abs_path, ws_root)}` (+{added} -{removed}, snapshot=step_{snap.step_id}).",
-            compact_diff,
-        ]
-        if fresh_anchors:
-            out_parts.append(f"Fresh anchors:\n{fresh_anchors}")
+        out_parts = [f"{action_word} `{shown_path}` (+{added} -{removed}, snapshot=step_{snap.step_id})."]
+        if still_broken:
+            out_parts.append(f"The file still has an error: {syntax_err}")
+        if tc.name == "fs_edit":  # the earlier format repeats the change and gives new anchors
+            compact_diff = diff_preview[:280]
+            if len(diff_preview) > 280:
+                compact_diff = compact_diff.rsplit("\n", 1)[0] + "\n... (diff clipped)"
+            out_parts.append(compact_diff)
+            if fresh_anchors := self._post_edit_anchors(split_lines(old_text), new_lines):
+                out_parts.append(f"Fresh anchors:\n{fresh_anchors}")
+        kept_diff = diff_preview[:_MAX_KEPT_DIFF_CHARS]
+        if len(kept_diff) < len(diff_preview):
+            kept_diff = kept_diff.rsplit("\n", 1)[0] + "\n"
         return ToolExecutionResult(
             tool_call_id=tc.id,
             tool_name=tc.name,
             ok=True,
             output="\n".join(out_parts),
             is_mutating=True,
+            diff=SecretScrubber.scrub(kept_diff),
         )
 
-    async def fs_search(
-        self, session: SessionInfo, tc: ToolCall
-    ) -> ToolExecutionResult:
-        """Glob filename search, workspace grep, or archive search."""
+    def _unread(
+        self,
+        tc: ToolCall,
+        seen: ReadRecord | None,
+        text: str,
+        shown_path: str,
+        *,
+        by_text: bool,
+        may_quote: bool,
+    ) -> str:
+        """Say why the model has to read a file before this edit, or return nothing if it may go on.
+
+        A text that is in the file exactly once shows that the model knows the place. Replacing
+        the whole file needs more: all of it must have been read as it is now.
+        """
+        fresh = seen is not None and bool(seen.file_sha256)
+        if tc.name == "fs_edit":
+            if fresh:
+                return ""
+            why = "File has not been read yet" if seen is None else "File changed on disk since last read"
+            if may_quote:
+                advice = f"Fresh Hashlines:\n{self._hashline_window(split_lines(text), 1, radius=15)}"
+            else:
+                advice = "It is protected: call `fs_read` first so the user can approve it."
+            return f"{why} (`{shown_path}`). {advice}"
+        if not may_quote and not fresh:
+            return f"`{shown_path}` is protected. Read it first, so the user can approve it."
+        if by_text:
+            return ""
+        total = len(split_lines(text))
+        if total == 0 or (fresh and seen is not None and len(seen.read_lines) >= total):
+            return ""
+        return (
+            f"`{shown_path}` already has {total} lines, and you have not read all of them as they are now. "
+            "Give old to change only a part, or read the whole file first."
+        )
+
+    async def fs_search(self, session: SessionInfo, tc: ToolCall) -> ToolExecutionResult:
+        """Find text in files, or files by their name."""
         ws_root = Path(session.workspace_root).resolve()
-        mode = str(tc.arguments.get("mode", "grep")).strip().lower()
-        pattern = str(tc.arguments.get("pattern", "")).strip()
-        raw_path = str(tc.arguments.get("path") or ws_root).strip()
+        pattern = str(tc.argument("pattern", "query") or "").strip()
+        raw_path = str(tc.argument("path") or ws_root).strip()
         if not pattern:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error="Missing required `pattern` argument.",
-            )
+            return _failure(tc, "Missing required `pattern` argument.")
 
         search_root = self._resolve_path(raw_path, ws_root)
         perm = await self.permissions.authorize_read(session.id, ws_root, search_root)
         if not perm.allowed:
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=perm.reason,
-            )
-
+            return _failure(tc, perm.reason)
         if not search_root.exists():
-            return ToolExecutionResult(
-                tool_call_id=tc.id,
-                tool_name=tc.name,
-                ok=False,
-                output="",
-                error=f"Search path not found: `{search_root}`.",
-            )
+            return _failure(tc, f"Search path not found: `{_display_path(search_root, ws_root)}`.")
 
-        # Archive path detection (routes grep queries cleanly to SQLite FTS5)
+        mode = str(tc.argument("mode") or "").strip().lower()
+        if mode == "glob" or (not mode and _is_name_pattern(pattern)):
+            names = _find_names(search_root, pattern.removeprefix(f"{search_root}/"))
+            if names or mode or ".*" not in pattern:  # `log.*` may also mean a text
+                return _success(tc, "\n".join(names) or "(no matching files)")
+
+        # Archived messages are indexed, which also finds words that stand apart
         is_archive_search = _is_archive_path(search_root)
+        if is_archive_search and self.store is not None:
+            if rows := await self._search_archive(self.store, search_root, pattern):
+                return _success(tc, "\n".join(rows))
 
-        if is_archive_search and mode == "grep" and self.store is not None:
-            try:
-                arch_regex = re.compile(pattern)
-            except re.error:
-                arch_regex = re.compile(re.escape(pattern))
-            is_regex_syntax = bool(re.search(r"[\\^$.*+?()[\]{}|]", pattern))
-            plain_terms = [t.lower() for t in re.findall(r"[A-Za-z0-9_]+", pattern)]
-
-            fts_hits = await self.store.search_archive_fts(
-                None,
-                pattern,
-                limit=50,
-                path_prefix=str(search_root),
-            )
-            verified_hits = []
-            for hit in fts_hits:
-                haystack = hit.snippet
-                if is_regex_syntax:
-                    matched = bool(arch_regex.search(haystack))
-                else:
-                    matched = bool(arch_regex.search(haystack)) or (
-                        bool(plain_terms)
-                        and all(term in haystack.lower() for term in plain_terms)
-                    )
-                if matched:
-                    verified_hits.append(hit)
-
-            if verified_hits:
-                lines_out: list[str] = []
-                for hit in verified_hits[:30]:
-                    hp = Path(hit.file_path)
-                    try:
-                        rel_hit = (
-                            str(hp.relative_to(search_root))
-                            if search_root.is_dir()
-                            else hp.name
-                        )
-                    except ValueError:
-                        rel_hit = hit.chunk_name
-                    lines_out.append(f"{rel_hit}:{hit.line_no}: {hit.snippet}")
-                lines_out.append(
-                    "[FTS5 archive hits — call fs_read on 40-80 line slices via start_line/end_line]"
-                )
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=True,
-                    output="\n".join(lines_out),
-                )
-
-        max_hits = 60
-        hits: list[str] = []
-
-        if mode == "glob":
-            for root, dirs, files in os.walk(search_root):
-                dirs[:] = sorted(d for d in dirs if d not in _IGNORED_DIRS)
-                for fname in sorted(files):
-                    fpath = Path(root) / fname
-                    rel = str(fpath.relative_to(search_root)) if search_root.is_dir() else fname
-                    if fnmatch.fnmatch(fname, pattern) or fnmatch.fnmatch(rel, pattern):
-                        hits.append(rel)
-                        if len(hits) >= max_hits:
-                            break
-                if len(hits) >= max_hits:
-                    break
-            body = "\n".join(hits) if hits else "(no matching files)"
-            return ToolExecutionResult(
-                tool_call_id=tc.id, tool_name=tc.name, ok=True, output=body
-            )
-
-        # Grep mode: use rg if available outside archive, else fast Python scanner
         in_harness_dir = ".harness" in search_root.parts
         if not is_archive_search and shutil.which("rg"):
-            rg_args = [
-                "rg",
-                "--line-number",
-                "--no-heading",
-                "--color",
-                "never",
-                "--max-count",
-                "20",
-                "--glob",
-                "!.env",
-                "--glob",
-                "!.env.*",
-                "--glob",
-                "!*.pem",
-                "--glob",
-                "!*.key",
-                "--glob",
-                "!*.p12",
-                "--glob",
-                "!*.pfx",
-                "--glob",
-                "!**/.ssh/**",
-                "--glob",
-                "!**/.gnupg/**",
-                "--glob",
-                "!**/.aws/**",
-                "--glob",
-                "!**/.kube/**",
-                "--glob",
-                "!**/graphify-out/**",
-            ]
-            if not in_harness_dir:
-                rg_args.extend(["--glob", "!**/.harness/**"])
-            rg_target = "." if search_root.is_dir() else search_root.name
-            rg_cwd = str(search_root if search_root.is_dir() else search_root.parent)
+            hits, problem = await _search_with_rg(search_root, pattern, in_harness_dir=in_harness_dir)
+            if problem:
+                return _failure(tc, f"Search failed: {problem}")
+        else:
+            hits = await asyncio.to_thread(
+                _search_in_python, search_root, pattern,
+                in_harness_dir=in_harness_dir, everything=is_archive_search,
+            )  # fmt: skip
+        if not hits:
+            alike = [] if tc.name == "fs_search" else _find_names(search_root, f"*{pattern}*")[:10]
+            also = f"\nFiles with such a name:\n{'\n'.join(alike)}" if alike else ""
+            return _success(tc, f"(no matches){also}")
+        shown = hits[:_MAX_HITS]
+        if tc.name == "fs_search":  # the earlier format names the file on every line
+            rows = [f"{h.file}:{h.line}:{h.text}" for h in shown]
+        else:
+            rows = []
+            for index, hit in enumerate(shown):
+                if index == 0 or shown[index - 1].file != hit.file:
+                    rows.append(hit.file)
+                rows.append(f"{hit.line}: {hit.text.strip()}")
+        if len(hits) > len(shown):
+            rows.append(f"[Only the first {_MAX_HITS} matches. Narrow the pattern or the path.]")
+        return _success(tc, "\n".join(rows))
 
-            async def _ripgrep(*extra: str) -> tuple[int, str, str]:
-                # `-e` and `--` keep a pattern such as "-> None" or "--pre=x" from being an option
-                proc = await asyncio.create_subprocess_exec(
-                    *rg_args,
-                    *extra,
-                    "-e",
-                    pattern,
-                    "--",
-                    rg_target,
-                    cwd=rg_cwd,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                out, err = await proc.communicate()
-                return (
-                    proc.returncode or 0,
-                    out.decode("utf-8", errors="replace"),
-                    err.decode("utf-8", errors="replace").strip(),
-                )
-
-            code, stdout, stderr = await _ripgrep()
-            if code == 2 and not stdout:
-                # Not a valid pattern, such as "def foo(": look for that exact text instead
-                code, stdout, stderr = await _ripgrep("--fixed-strings")
-            if code == 2 and not stdout:
-                return ToolExecutionResult(
-                    tool_call_id=tc.id,
-                    tool_name=tc.name,
-                    ok=False,
-                    output="",
-                    error=f"Search failed: {stderr[:200] or 'ripgrep reported an error'}",
-                )
-            raw_lines = stdout.splitlines()
-            out_lines: list[str] = []
-            for ln in raw_lines:
-                clean_ln = ln[2:] if ln.startswith("./") else ln
-                if search_root.is_dir():
-                    fpath_str = clean_ln.split(":", 1)[0]
-                    candidate = search_root / fpath_str
-                    if is_sensitive_path(candidate) or (
-                        not in_harness_dir and ".harness" in candidate.parts
-                    ):
-                        continue
-                # Bound single minified/long lines just like the Python fallback
-                out_lines.append(clean_ln[:220])
-            truncated = len(out_lines) > max_hits
-            body = "\n".join(out_lines[:max_hits]) if out_lines else "(no matches)"
-            if truncated:
-                body += f"\n[Showing first {max_hits} of {len(out_lines)} matches]"
-            return ToolExecutionResult(
-                tool_call_id=tc.id, tool_name=tc.name, ok=True, output=body
-            )
-
+    @staticmethod
+    async def _search_archive(store: SessionStore, search_root: Path, pattern: str) -> list[str]:
+        """Look a pattern up in the index of archived messages."""
         try:
             regex = re.compile(pattern)
         except re.error:
             regex = re.compile(re.escape(pattern))
-
-        targets: list[Path] = []
-        if search_root.is_file():
-            targets = [search_root]
-        else:
-            for root, dirs, files in os.walk(search_root):
-                if not is_archive_search:
-                    dirs[:] = sorted(
-                        d
-                        for d in dirs
-                        if d not in _IGNORED_DIRS and (in_harness_dir or d != ".harness")
-                    )
-                else:
-                    dirs.sort()
-                for fname in sorted(files):
-                    fpath = Path(root) / fname
-                    if not is_archive_search and is_sensitive_path(fpath):
-                        continue
-                    targets.append(fpath)
-
-        for fpath in targets:
-            try:
-                if fpath.stat().st_size > 1_000_000:
-                    continue
-                raw = fpath.read_bytes()
-                if _is_binary_bytes(raw):
-                    continue
-                for idx, line in enumerate(split_lines(decode_text(raw)[0]), start=1):
-                    if regex.search(line):
-                        rel = (
-                            str(fpath.relative_to(search_root))
-                            if search_root.is_dir()
-                            else fpath.name
-                        )
-                        hits.append(f"{rel}:{idx}: {line.strip()[:160]}")
-                        if len(hits) >= max_hits:
-                            break
-            except OSError:
+        is_regex = bool(re.search(r"[\\^$.*+?()[\]{}|]", pattern))
+        terms = [] if is_regex else [t.lower() for t in re.findall(r"[A-Za-z0-9_]+", pattern)]
+        found = await store.search_archive_fts(None, pattern, limit=50, path_prefix=str(search_root))
+        rows: list[str] = []
+        for hit in found:
+            low = hit.snippet.lower()
+            if not regex.search(hit.snippet) and not (terms and all(t in low for t in terms)):
                 continue
-            if len(hits) >= max_hits:
-                break
+            file = Path(hit.file_path)
+            in_folder = search_root.is_dir() and file.is_relative_to(search_root)
+            name = str(file.relative_to(search_root)) if in_folder else file.name
+            rows.append(f"{name}:{hit.line_no}: {hit.snippet}")
+        if rows:
+            rows = [*rows[:30], "[FTS5 archive hits. Read the lines around one with read, start and end.]"]
+        return rows
 
-        body = "\n".join(hits) if hits else "(no matches)"
-        if len(hits) >= max_hits:
-            body += f"\n[Truncated at {max_hits} matches; narrow pattern or path]"
-        return ToolExecutionResult(
-            tool_call_id=tc.id, tool_name=tc.name, ok=True, output=body
-        )
+
+class _Hit(NamedTuple):
+    """One line that matches a search."""
+
+    file: str
+    line: int
+    text: str
+
+
+_RG_ROW_RE = re.compile(r"(.+?):(\d+):(.*)")
+_NAME_PATTERN_RE = re.compile(r"[\w@+./*?{},!-]+")
+
+
+def _is_name_pattern(pattern: str) -> bool:
+    """Tell file names such as `*.py` or `src/**/test_*` from a regex such as `def .*login`."""
+    return "*" in pattern and ".*" not in pattern[:-2] and bool(_NAME_PATTERN_RE.fullmatch(pattern))
+
+
+def _walk_files(root: Path, *, skip_harness: bool = False, everything: bool = False) -> Iterator[Path]:
+    """List files in order, without folders that only hold generated or downloaded files."""
+    for folder, dirs, files in os.walk(root):
+        dirs.sort()
+        if not everything:
+            dirs[:] = [d for d in dirs if d not in _IGNORED_DIRS and not (skip_harness and d == ".harness")]
+        for name in sorted(files):
+            yield Path(folder) / name
+
+
+def _find_names(root: Path, pattern: str) -> list[str]:
+    """Return files whose name or path matches a pattern such as `*.{ts,tsx}` or `src/**/*.py`."""
+    if choice := re.search(r"\{([^{}]*)\}", pattern):
+        patterns = [pattern[: choice.start()] + c + pattern[choice.end() :] for c in choice[1].split(",")]
+    else:
+        patterns = [pattern]
+    patterns += [p.replace("**/", "") for p in patterns if "**/" in p]
+    found = []
+    for path in _walk_files(root) if root.is_dir() else [root]:
+        shown = path.relative_to(root).as_posix() if root.is_dir() else path.name
+        if any(fnmatch.fnmatch(path.name, p) or fnmatch.fnmatch(shown, p) for p in patterns):
+            found.append(shown)
+            if len(found) >= _MAX_HITS:
+                break
+    return found
+
+
+def _may_search(path: Path, root: Path) -> bool:
+    """Leave out protected files, also behind a link that leads somewhere else."""
+    if is_sensitive_path(path):
+        return False
+    if not path.is_symlink():
+        return True
+    target = path.resolve()
+    return target.is_relative_to(root.resolve()) and not is_sensitive_path(target)
+
+
+def _search_in_python(root: Path, pattern: str, *, in_harness_dir: bool, everything: bool) -> list[_Hit]:
+    """Search without ripgrep. Returns one more hit than is shown if there are more."""
+    try:
+        regex = re.compile(pattern)
+    except re.error:
+        regex = re.compile(re.escape(pattern))
+    hits: list[_Hit] = []
+    is_dir = root.is_dir()
+    for path in _walk_files(root, skip_harness=not in_harness_dir, everything=everything) if is_dir else [root]:
+        if is_dir and not everything and not _may_search(path, root):
+            continue
+        try:
+            if path.stat().st_size > 1_000_000 or _is_binary_bytes(raw := path.read_bytes()):
+                continue
+        except OSError:
+            continue
+        shown = path.relative_to(root).as_posix() if is_dir else path.name
+        in_file = 0
+        for number, line in enumerate(split_lines(decode_text(raw)[0]), start=1):
+            if not regex.search(line):
+                continue
+            hits.append(_Hit(shown, number, f" {line.strip()[:160]}"))
+            in_file += 1
+            if len(hits) > _MAX_HITS:
+                return hits
+            if is_dir and in_file >= _MAX_HITS_PER_FILE:
+                break
+    return hits
+
+
+async def _search_with_rg(root: Path, pattern: str, *, in_harness_dir: bool) -> tuple[list[_Hit], str]:
+    """Search with ripgrep, which also follows .gitignore. Returns the hits, or what went wrong."""
+    skipped = [
+        ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx",
+        "**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/.kube/**", "**/graphify-out/**",
+        *([] if in_harness_dir else ["**/.harness/**"]),
+    ]  # fmt: skip
+    arguments = ["--line-number", "--no-heading", "--with-filename", "--color", "never", "--sort", "path"]
+    arguments += ["--max-count", str(_MAX_HITS_PER_FILE)] if root.is_dir() else []
+    for name in skipped:
+        arguments += ["--glob", f"!{name}"]
+
+    async def _run(*extra: str) -> tuple[int, str, str]:
+        # `-e` and `--` keep a pattern such as "-> None" or "--pre=x" from being an option
+        process = await asyncio.create_subprocess_exec(
+            "rg", *arguments, *extra, "-e", pattern, "--", "." if root.is_dir() else root.name,
+            cwd=str(root if root.is_dir() else root.parent),
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
+        )  # fmt: skip
+        out, err = await process.communicate()
+        return process.returncode or 0, out.decode("utf-8", "replace"), err.decode("utf-8", "replace").strip()
+
+    code, stdout, stderr = await _run()
+    if code == 2 and not stdout:
+        # Not a valid pattern, such as "def foo(": look for that exact text instead
+        code, stdout, stderr = await _run("--fixed-strings")
+    if code == 2 and not stdout:
+        return [], stderr[:200] or "ripgrep reported an error"
+    hits: list[_Hit] = []
+    for row in stdout.splitlines():
+        if (match := _RG_ROW_RE.fullmatch(row)) is None:
+            continue
+        file = match[1].removeprefix("./")
+        path = root / file if root.is_dir() else root
+        if root.is_dir() and (is_sensitive_path(path) or (not in_harness_dir and ".harness" in path.parts)):
+            continue
+        hits.append(_Hit(file, int(match[2]), match[3][:220]))
+    return hits, ""

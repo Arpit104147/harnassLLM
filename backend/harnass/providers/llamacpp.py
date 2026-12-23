@@ -10,7 +10,11 @@ import httpx
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.models import LoadedModelInfo
-from harnass.providers._streaming import build_stream_timeout, stream_openai_chat
+from harnass.providers._streaming import (
+    build_stream_timeout,
+    count_prompt_tokens,
+    stream_openai_chat,
+)
 from harnass.providers.base import (
     BaseProviderAdapter,
     LoadProgress,
@@ -81,6 +85,14 @@ class LlamaCppAdapter(BaseProviderAdapter):
                 pass
         except EngineError as exc:
             raise ProviderError(str(exc)) from exc
+
+    async def count_tokens(self, request: ProviderRequest) -> int | None:
+        """Let the engine count, unless the model still has to be loaded."""
+        status, process = self.manager.status(), self.manager.process
+        model = self.manager.library.find(request.model_id)
+        if process is None or model is None or status.state != "ready" or status.model_id != model.id:
+            return None
+        return await count_prompt_tokens(self._client, process.url, process.headers, request)
 
     async def stream_chat(
         self, request: ProviderRequest, cancel_event: asyncio.Event | None = None

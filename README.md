@@ -22,7 +22,9 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 ## Core Architecture
 
 - **Minimal KV-Stable Prompt Assembly (`backend/harnass/engine/prompt.py`):**
-  - Lean offline `SYSTEM_PROMPT` (`<= 60` words) + `5` core tools (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`), keeping offline Slots `0+1+3` `<= 520` tokens.
+  - A system prompt of about 20 words and four short tools: `read`, `edit`, `search` and `run`. A fifth one, `map`, is added only when the project has a map. The earlier names (`fs_read`, `fs_edit`, `fs_search`, `exec_cmd`, `graph_query`) still work.
+  - The context meter shows what the model really counts. llama.cpp counts a prompt before it is read; from other servers the app learns after every answer.
+  - A session starts with the project's own `AGENTS.md`, or else its `CLAUDE.md`, up to about 600 tokens. Settings shows the text and can switch it off. It informs the model, but cannot change what the model may do.
   - Per-project **Agent Project Rules Prompt** (`.harness/PROJECT_RULES.md`) and **Agent Project Brief** (`.harness/PROJECT_BRIEF.md`) editable in **Settings** and isolated per workspace, injecting into Slot 3 (`[PROJECT BRIEF]` / `[PROJECT RULES — MUST FOLLOW]`) with `0` tokens when empty and byte-identical KV prefix stability across turns.
   - **Chat mode** next to Code mode (`--chat-only` in the terminal): normal chatting without a project and without file or terminal tools. It has web search, pictures and text files, retry and edit, search in all chats, and your own standing instructions. Its system prompt is about 15 tokens.
   - Byte-identical static prompt prefix between rollovers so iGPU KV caches remain `Warm`.
@@ -30,15 +32,15 @@ A low-overhead, KV-cache-stable local LLM coding and research harness with a nat
 - **iGPU `10k -> 2.8k` Rollover & Lossless FTS5 Recall (`engine/archive.py`, `storage/`):**
   - All messages persist losslessly to `.harness/sessions/<id>/transcript.jsonl` and SQLite.
   - When hot context crosses `10,000` tokens (`soft_token_cap`), older turns archive automatically to `.harness/sessions/<id>/archive/*.md` indexed in SQLite FTS5 (`turns_fts`), shrinking active context toward `~2,800` tokens (`rollover_floor_tokens`); `/checkpoint` resets completed subtasks down to `~1,500` tokens.
-  - Archive queries via `fs_search` route to `turns_fts` and `fs_read` enforces a `40–80` line slice cap (`recall_line_cap = 80`) so recalled facts never re-bloat the hot window.
-- **Hashline FS Edits, AST Guard & Shadow Snapshots (`tools/fs.py`, `tools/snapshots.py`):**
-  - `fs_read` returns `line:hash|` anchors (two hex digits of a CRC32) and at most `110` lines at a time.
-  - `fs_edit` enforces Read-Before-Edit, rejects stale anchors, runs a pre-commit syntax/AST check before modifying disk, and stores pre-edit bytes under `.harness/sessions/<id>/snapshots/step_N/` for 1-click **Restore Snapshot**.
-- **3-Mode Isolated Linux PTY Terminal (`tools/pty_runner.py`, `permissions/policy.py`):**
+  - Archive queries via `search` route to `turns_fts` and `read` enforces a `40–80` line slice cap (`recall_line_cap = 80`) so recalled facts never re-bloat the hot window.
+- **Reading, Editing & Undo (`tools/fs.py`, `tools/outline.py`, `tools/snapshots.py`):**
+  - `read` returns the plain text. A long file shows an outline of its functions, classes or headings first, so that the model reads only the part it needs.
+  - `edit` replaces one text with another. It forgives wrong spaces, shows the closest place when the text is not there, checks the syntax before anything is written, and keeps the old file under `.harness/sessions/<id>/snapshots/step_N/` for the Undo button.
+- **Isolated Linux PTY Terminal & Permissions (`tools/pty_runner.py`, `permissions/policy.py`):**
   - Executes workspace commands in `pty.openpty()` with secret-scrubbed environment (`PYTHONDONTWRITEBYTECODE=1`), offloading outputs over `100` lines to `.harness/scratch/cmd_<n>.log`.
-  - Policies: `basic` (strict zero-shell allowlist), `advanced` *(default: workspace-scoped + sensitive command/path blocks)*, and `bypass` (auto-runs dev commands while retaining non-bypassable catastrophic guardrails).
+  - Permissions, chosen in the message box: **Ask before edits** (`advanced`, the default), **Accept edits** (`accept_edits`), **Full access** (`bypass`) and **Only read and test** (`basic`). Commands that could destroy the system are blocked in all four.
 - **Zero-Token Graphify AST & User-Gated Web (`tools/graph.py`, `tools/web.py`):**
-  - Local Tree-sitter AST indexing via `graphifyy` (`graph_query`), automatically skipped on non-code or oversized folders.
+  - Local Tree-sitter AST indexing via `graphifyy` (`map`), automatically skipped on non-code or oversized folders.
   - `web` (`ddgs` + `trafilatura`/`beautifulsoup4`/`markdownify`) is disabled and hidden offline (`0` schema tokens) until explicitly activated via `[Web: ON]` / `/web` / `--web`, enforcing SSRF checks and `100`-line bounded slices.
 - **Zero-Static-Token Editable `.md` Skills & Cross-Model Handoff (`engine/skills.py`, `engine/worklog.py`):**
   - 7 editable `.md` checklists (`repo-explore`, `plan-task`, `safe-edit`, `debug-verify`, `web-research`, `chat-recall`, `model-handoff`) stored in `.harness/skills/` and `~/.config/local-harness/skills/`, injected inline only when triggered by turn intent.
@@ -103,7 +105,7 @@ harnassllm serve --host 127.0.0.1 --port 8765 --workspace /path/to/repo
 
 # Run automated 21-task eval suite + OpenAI/Anthropic dialect compare + threshold tuner
 harnassllm eval --mode deterministic --dialect-compare --tune
-harnassllm eval --mode live --provider lmstudio --model google/gemma-4-26b-a4b-qat --dialect-compare --tune --out-md eval_report.md
+harnassllm eval --mode live --provider llamacpp --model huggingfaceswarms/smolswarm-9b --out-md eval_report.md
 ```
 
 ### Desktop App (Browser Dev Mode or Native Tauri Window)

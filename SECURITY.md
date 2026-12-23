@@ -23,12 +23,13 @@ Fixes go into the newest version on the `main` branch.
 - **The built-in engine** gets a random port and a random key, and it stops together with the app.
 - **Commands** ask first unless they only read. Commands that could destroy your system are always blocked.
 - **Files** outside the project, and files that often hold passwords or keys, need your permission.
-- **Edits** are shown before they happen and can be undone.
+- **Edits** are shown before they happen, unless you choose Accept edits or Full access. They can always be undone.
 - **Model files** are only read. Their chat templates run in a sandbox.
 
 ## What to keep in mind
 
 - **Full access** runs commands without asking. Use it only for projects and models you trust.
+- **Accept edits** lets the model change files and run the project's tests. So code that nobody has looked at yet can run.
 - A model can be fooled by text it reads, for example on a website or in a file. Read what you approve.
-- Skills and rules in a project folder are instructions for the model. Look at them before you work in a project from someone else.
+- Skills, rules, and the `AGENTS.md` or `CLAUDE.md` in a project folder are text for the model. They cannot change its permissions, but look at them before you work in a project from someone else.
 - A server of your own or from another program sees your chats. Only the built-in engine is under this app's control.

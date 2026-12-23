@@ -22,17 +22,22 @@ const IDEAS: Record<AppMode, [string, string][]> = {
 export function Welcome({
   mode,
   project,
+  notes,
   noModels,
   onIdea,
   onOpenProject,
   onSetUp,
+  onShowNotes,
 }: {
   mode: AppMode;
   project: string;
+  /** The project's own AGENTS.md or CLAUDE.md, if the model gets it */
+  notes: { file: string; tokens: number } | null;
   noModels: boolean;
   onIdea: (text: string) => void;
   onOpenProject: () => void;
   onSetUp: () => void;
+  onShowNotes: () => void;
 }) {
   if (noModels) {
     return (
@@ -60,6 +65,15 @@ export function Welcome({
           </button>
         ))}
       </div>
+      {mode === "code" && notes && (
+        <p className="welcome-note">
+          The model starts with this project's{" "}
+          <button type="button" onClick={onShowNotes}>
+            {notes.file}
+          </button>
+          , about {notes.tokens} tokens.
+        </p>
+      )}
       {mode === "code" && (
         <button type="button" className="btn plain" onClick={onOpenProject}>
           <FolderOpen size={15} />

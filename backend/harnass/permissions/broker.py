@@ -13,6 +13,7 @@ from harnass.config import TerminalMode
 from harnass.models import utc_now_iso
 from harnass.permissions.policy import (
     TerminalPolicyEngine,
+    is_guarded_folder,
     is_sensitive_path,
     is_within_workspace,
 )
@@ -279,14 +280,31 @@ class PermissionManager:
         workspace_root: Path,
         target_path: Path,
         diff_preview: str,
+        terminal_mode: TerminalMode = TerminalMode.ADVANCED,
     ) -> PermissionDecision:
-        """Authorize file edit/create with unified diff preview."""
+        """Authorize file edit/create with unified diff preview.
+
+        Protected files, files outside the project and folders such as `.git` are always asked
+        about, whatever the mode.
+        """
+        if terminal_mode == TerminalMode.BASIC:
+            return PermissionDecision(
+                allowed=False,
+                scope=ApprovalScope.DENY,
+                reason=(
+                    "The user only allows reading and testing in this session. Describe the change "
+                    "instead. The user can allow edits next to the message box."
+                ),
+            )
         resolved = target_path.expanduser().resolve()
         sensitive = is_sensitive_path(resolved)
         inside_ws = is_within_workspace(resolved, workspace_root)
-
-        if not sensitive and inside_ws and self.auto_allow_workspace_edits:
-            return PermissionDecision(allowed=True, reason="Workspace edits auto-allowed.")
+        accepts = terminal_mode in (TerminalMode.ACCEPT_EDITS, TerminalMode.BYPASS)
+        if not sensitive and inside_ws and (
+            self.auto_allow_workspace_edits
+            or (accepts and not is_guarded_folder(resolved, workspace_root))
+        ):
+            return PermissionDecision(allowed=True, reason="Edits in this project are accepted.")
 
         # Sensitive files NEVER auto-match wildcard rules
         rule_target = str(resolved)
@@ -319,7 +337,7 @@ class PermissionManager:
         *,
         typed_by_user: bool = False,
     ) -> PermissionDecision:
-        """Authorize shell execution under Basic / Advanced / Bypass isolation policy.
+        """Authorize a command under the rules of the chosen mode.
 
         A command the user typed needs no second confirmation, but the mode's blocks still apply.
         """

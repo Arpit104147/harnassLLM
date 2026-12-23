@@ -7,6 +7,7 @@ import httpx
 
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode, RolloverMode
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import estimate_messages_tokens
 from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
@@ -31,7 +32,7 @@ class _MultiDialectAdapter(BaseProviderAdapter):
         self.turn += 1
         yield ProviderStreamChunk(
             content_delta=f"Ack #{self.turn} ({request.model_id}): " + ("context note " * 22),
-            prompt_tokens=300 + len(request.messages) * 20,
+            prompt_tokens=estimate_messages_tokens(request.messages, request.tools),
             completion_tokens=25,
         )
 

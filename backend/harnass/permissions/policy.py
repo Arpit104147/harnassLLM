@@ -51,6 +51,18 @@ _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kd
 _ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
 
 
+def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
+    """Return True for folders in a project whose files change what the computer or the model does.
+
+    A file in `.git/hooks` runs with the next commit, and `.harness` holds rules and skills.
+    """
+    try:
+        inside = path.expanduser().resolve().relative_to(workspace_root.expanduser().resolve())
+    except (OSError, ValueError):
+        return False
+    return any(part in (".git", ".harness") for part in inside.parts)
+
+
 def is_within_workspace(path: Path, workspace_root: Path) -> bool:
     """Return True if resolved `path` is inside or equal to `workspace_root`."""
     try:
@@ -678,7 +690,25 @@ def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -
     return None
 
 
-# --------------------------------------------------------------------------- the three modes
+def _after_cd(
+    commands: list[ShellCommand], cwd: Path, workspace_root: Path
+) -> tuple[ShellCommand, Path] | None:
+    """Read `cd sub && pytest` as `pytest` started in `sub`, if `sub` is in the project."""
+    if len(commands) != 2 or commands[1].joined_by != "&&" or commands[1].nested:
+        return None
+    first = commands[0]
+    if len(first.words) != 2 or first.words[0].text != "cd" or first.redirects or first.nested:
+        return None
+    target = first.words[1]
+    if target.expands or target.globs or target.text.startswith(("-", "~")):
+        return None
+    folder = (cwd / target.text).resolve()
+    if not folder.is_dir() or not is_within_workspace(folder, workspace_root):
+        return None
+    return commands[1], folder
+
+
+# ----------------------------------------------------------------------------- the four modes
 
 
 @dataclass(frozen=True)
@@ -696,7 +726,7 @@ def _refuse(reason: str, risk: Literal["sensitive", "harmful"] = "sensitive") ->
 
 
 class TerminalPolicyEngine:
-    """Deterministic validator enforcing Basic / Advanced / Bypass command rules."""
+    """Judges commands by the rules of the chosen mode."""
 
     @staticmethod
     def evaluate(
@@ -755,10 +785,12 @@ class TerminalPolicyEngine:
                 reason="Allowed by Basic read/test allowlist.",
             )
 
-        # 4. ADVANCED mode: refuse privileged commands, ask for everything that is not harmless
+        # 4. ADVANCED and ACCEPT_EDITS: refuse privileged commands, ask unless it is harmless
         if reason := _advanced_block_reason(commands, workspace_root):
             return _refuse(f"[Advanced mode] {reason}")
         problem = _Problem("Workspace command requires user approval.")
+        if single is None and (moved := _after_cd(commands, cwd, workspace_root)):
+            single, cwd = moved
         if single is not None:
             problem = _check_auto_run(single, cwd, workspace_root, in_shell=True)
             if problem is None:

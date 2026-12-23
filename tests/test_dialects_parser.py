@@ -397,3 +397,14 @@ def test_stream_segmenter_and_parser_extract_thought_prefix_paragraphs() -> None
     assert len(parsed.tool_calls) == 1
     assert parsed.tool_calls[0].name == "fs_read"
     assert parsed.tool_calls[0].arguments == {"path": "PLAN.md"}
+
+
+def test_text_in_xml_calls_arrives_exactly_as_written() -> None:
+    """A JSON file must not turn into a Python dict, and code keeps its indentation."""
+    raw = (
+        "<tool_call>\n<function=edit>\n<parameter=path>\na.json\n</parameter>\n"
+        '<parameter=old>\n    "port": 1,\n</parameter>\n<parameter=new>\n{\n  "a": 1\n}\n</parameter>\n'
+        "<parameter=all>\ntrue\n</parameter>\n</function>\n</tool_call>"
+    )
+    [call] = parse_model_output(raw).tool_calls
+    assert call.arguments == {"path": "a.json", "old": '    "port": 1,', "new": '{\n  "a": 1\n}', "all": True}

@@ -127,11 +127,11 @@ def attach_phase2_tools(
         for ws_tools in bundle._by_workspace.values():
             ws_tools.fs_tools.store = store
 
-    get_session: Callable[[], SessionInfo] = (
-        session_or_getter
-        if callable(session_or_getter)
-        else (lambda: session_or_getter)
-    )
+    async def get_session() -> SessionInfo:
+        """Return the session as it is now. The user may just have changed what is allowed."""
+        known = session_or_getter() if callable(session_or_getter) else session_or_getter
+        return await store.get_session(known.id) or known
+
     last_snap_id = 0
 
     async def _next_snapshot_step(sess: SessionInfo, tools: WorkspaceTools) -> int:
@@ -144,17 +144,17 @@ def attach_phase2_tools(
         return chosen
 
     async def _fs_read(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
         return await tools.fs_tools.fs_read(sess, tc)
 
     async def _fs_search(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
         return await tools.fs_tools.fs_search(sess, tc)
 
     async def _fs_edit(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
         step_id = await _next_snapshot_step(sess, tools)
         res = await tools.fs_tools.fs_edit(sess, tc, step_id=step_id)
@@ -163,7 +163,7 @@ def attach_phase2_tools(
         return res
 
     async def _exec_cmd(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
         return await tools.pty_runner.exec_cmd(
             sess,
@@ -173,19 +173,19 @@ def attach_phase2_tools(
         )
 
     async def _graph_query(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         return await bundle.graph_manager.graph_query(sess, tc)
 
     async def _web(tc: ToolCall) -> ToolExecutionResult:
-        sess = get_session()
+        sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
         return await tools.web_tools.web(sess, tc)
 
-    loop.register_tool("fs_read", _fs_read)
-    loop.register_tool("fs_search", _fs_search)
-    loop.register_tool("fs_edit", _fs_edit)
-    loop.register_tool("exec_cmd", _exec_cmd)
-    loop.register_tool("graph_query", _graph_query)
+    loop.register_tool("read", _fs_read)
+    loop.register_tool("search", _fs_search)
+    loop.register_tool("edit", _fs_edit)
+    loop.register_tool("run", _exec_cmd)
+    loop.register_tool("map", _graph_query)
     loop.register_tool("web", _web)
 
 

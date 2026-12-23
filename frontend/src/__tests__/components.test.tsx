@@ -106,6 +106,31 @@ describe("message box", () => {
     return { props, box, type, enter: () => fireEvent.keyDown(box, { key: "Enter" }) };
   };
 
+  it("offers four permissions and says what each one means", () => {
+    const { props } = setup({ terminalMode: "bypass" });
+    const button = screen.getByRole("button", { name: "Permissions: Full access" });
+    fireEvent.click(button);
+    const choices = screen.getAllByRole("menuitemradio");
+    expect(choices.map((c) => c.firstChild?.firstChild?.textContent)).toEqual([
+      "Ask before edits",
+      "Accept edits",
+      "Full access",
+      "Only read and test",
+    ]);
+    expect(choices[2]).toHaveFocus();
+    fireEvent.keyDown(choices[2], { key: "ArrowDown" });
+    expect(choices[3]).toHaveFocus();
+    expect(screen.getByText(/always blocked/)).toBeInTheDocument();
+    fireEvent.click(choices[1]);
+    expect(props.onChangeTerminalMode).toHaveBeenCalledWith("accept_edits");
+    expect(screen.queryByRole("menu")).toBeNull();
+
+    fireEvent.click(button);
+    fireEvent.keyDown(screen.getAllByRole("menuitemradio")[2], { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(button).toHaveFocus();
+  });
+
   it("sends with Enter, and not while an answer is running", () => {
     const { props, box, type, enter } = setup();
     enter();
@@ -418,6 +443,26 @@ describe("conversation", () => {
     expect(actions.undoEdit).toHaveBeenCalledWith(7);
   });
 
+  it("shows the change of an edit that the model does not get to see", () => {
+    const items = [
+      {
+        call: { id: "e", name: "edit", arguments: { path: "a.py" } },
+        result: {
+          tool_call_id: "e",
+          tool_name: "edit",
+          ok: true,
+          output: "Edited `a.py` (+1 -1, snapshot=step_7).",
+          diff: "--- a/a.py\n+++ b/a.py\n@@ -1,1 +1,1 @@\n-x = 1\n+x = 2\n",
+        },
+      },
+    ];
+    setup({ timeline: [{ kind: "assistant", id: "1", notices: [], parts: [{ kind: "tools", items }] }] });
+    fireEvent.click(screen.getByRole("button", { name: "Edited 1 file" }));
+    fireEvent.click(screen.getByRole("button", { name: "Edit a.py" }));
+    expect(screen.getByRole("figure", { name: "Changes" })).toHaveTextContent(/^1−x = 11\+x = 2$/);
+    expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
+  });
+
   it("does not claim steps that failed", () => {
     const failed = (id: string, name: string) => ({
       call: { id, name, arguments: { path: "a.py" } },
@@ -541,6 +586,26 @@ describe("settings", () => {
     render(<SettingsDialog h={h} section="general" onClose={vi.fn()} />);
     return h;
   };
+
+  it("shows the project's own AGENTS.md and can leave it out", async () => {
+    const projectPrompts = {
+      project_rules: "",
+      project_brief: "",
+      workspace_root: "/w/shop",
+      notes_file: "AGENTS.md",
+      notes: "Run make test.",
+      notes_tokens: 14,
+      notes_shortened: true,
+    };
+    const h = setup({ projectPrompts } as unknown as Partial<Harness>);
+    fireEvent.click(screen.getByRole("tab", { name: "This project" }));
+    expect(screen.getByText("Run make test.")).toBeInTheDocument();
+    expect(screen.getByText(/about 14 tokens.*The file is longer.*cannot change what the model may do/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("switch", { name: "Let the model read AGENTS.md" }));
+    expect(screen.getByText(/The model does not get this/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ ignored_notes: ["/w/shop"] }));
+  });
 
   it("saves only what was changed, across pages", async () => {
     const h = setup();

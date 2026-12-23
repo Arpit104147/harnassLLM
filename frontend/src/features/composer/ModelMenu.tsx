@@ -1,6 +1,7 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef, useState } from "react";
-import { Check, ChevronDown, ChevronRight } from "lucide-react";
+import { type KeyboardEvent, useEffect, useState } from "react";
+import { ChevronDown, ChevronRight } from "lucide-react";
 import type { LoadedModelInfo } from "../../api/client";
+import { Choice, focusCurrent, useMenu } from "../../components/Menu";
 import { effortName, modelName } from "../../utils/describe";
 
 const SHORTLIST = 4;
@@ -18,31 +19,6 @@ export function shortlist(models: LoadedModelInfo[], activeId: string): LoadedMo
   const active = models.find((m) => m.model_id === activeId);
   if (active && !top.includes(active)) top[top.length - 1] = active;
   return top;
-}
-
-function Choice({
-  checked,
-  children,
-  hint,
-  onChoose,
-}: {
-  checked: boolean;
-  children: ReactNode;
-  hint?: ReactNode;
-  onChoose: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      role="menuitemradio"
-      aria-checked={checked}
-      className="menu-item"
-      onClick={onChoose}
-    >
-      <span className="menu-label">{children}</span>
-      {checked ? <Check size={15} className="menu-check" /> : hint}
-    </button>
-  );
 }
 
 /** One menu for the model and how much it thinks. Levels come from the model itself. */
@@ -68,10 +44,8 @@ export function ModelMenu({
   onToggleKeepThinking: () => void;
   onManageModels: () => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const { open, setOpen, close, rootRef, buttonRef, onKeyDown: moveInMenu } = useMenu();
   const [submenu, setSubmenu] = useState<"effort" | "models" | null>(null);
-  const rootRef = useRef<HTMLDivElement | null>(null);
-  const buttonRef = useRef<HTMLButtonElement | null>(null);
 
   const top = shortlist(models, activeId);
   const others = models.filter((m) => !top.includes(m));
@@ -80,54 +54,26 @@ export function ModelMenu({
   // "Off" next to a model name says nothing, so on/off models only show when they do think
   const effortLabel = !effort ? "" : !onOff ? effortName(effort.current) : effort.current === "on" ? "Thinking" : "";
 
-  const close = () => {
-    setOpen(false);
-    setSubmenu(null);
-    buttonRef.current?.focus();
-  };
-
   useEffect(() => {
-    if (!open) return;
-    const onPointer = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) {
-        setOpen(false);
-        setSubmenu(null);
-      }
-    };
-    document.addEventListener("pointerdown", onPointer);
-    return () => document.removeEventListener("pointerdown", onPointer);
+    if (!open) setSubmenu(null);
   }, [open]);
-
-  // Start on the current choice, so the arrow keys work right away
   useEffect(() => {
-    if (!open) return;
-    const menus = rootRef.current?.querySelectorAll<HTMLElement>('[role="menu"]');
-    const menu = submenu ? menus?.[1] : menus?.[0];
-    const start =
-      menu?.querySelector<HTMLElement>('[aria-checked="true"]') ??
-      menu?.querySelector<HTMLElement>("button");
-    start?.focus();
-  }, [open, submenu]);
+    if (submenu) focusCurrent(rootRef.current?.querySelector(".submenu"));
+    else if (open) focusCurrent(rootRef.current?.querySelector('[role="menu"]'));
+  }, [submenu]);
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
-    if (!open) return;
-    const menu = (e.target as HTMLElement).closest('[role="menu"]');
-    const items = [...(menu?.querySelectorAll<HTMLElement>(":scope > button") ?? [])];
-    const at = items.indexOf(e.target as HTMLElement);
     const digit = Number(e.key);
-    if (e.key === "Escape" || (e.key === "ArrowLeft" && submenu)) {
-      if (submenu) setSubmenu(null);
-      else close();
-    } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      const step = e.key === "ArrowDown" ? 1 : -1;
-      items[(at + step + items.length) % items.length]?.focus();
-    } else if (e.key === "ArrowRight" && items[at]?.getAttribute("aria-haspopup")) {
-      items[at].click();
-    } else if (!submenu && digit >= 1 && digit <= top.length) {
+    const item = (e.target as HTMLElement).closest("button");
+    if (submenu && (e.key === "Escape" || e.key === "ArrowLeft")) {
+      setSubmenu(null);
+    } else if (open && e.key === "ArrowRight" && item?.getAttribute("aria-haspopup")) {
+      item.click();
+    } else if (open && !submenu && digit >= 1 && digit <= top.length) {
       onSelectModel(top[digit - 1].model_id);
       close();
     } else {
-      return;
+      return moveInMenu(e);
     }
     e.preventDefault();
     e.stopPropagation();

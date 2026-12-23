@@ -26,12 +26,17 @@ atexit.register(lambda: shutil.rmtree(_TMP_ROOT, ignore_errors=True))
 _WS = _TMP_ROOT / "workspace"
 _WS.mkdir(parents=True, exist_ok=True)
 (_WS / "src").mkdir(parents=True, exist_ok=True)
-for _name in ("app", "other"):  # one file per test, because tests run side by side
+for _name in ("app", "other", "third"):  # one file per test, because tests run side by side
     (_WS / "src" / f"{_name}.py").write_text(
         "VERSION = 1\n\n\ndef greet(name: str) -> str:\n    return f'hello {name}'\n",
         encoding="utf-8",
     )
 (_WS / "README.md").write_text("# harnassLLM E2E Workspace\n", encoding="utf-8")
+(_WS / "AGENTS.md").write_text(
+    "# How we work here\n\n- Run the tests with `make test` before you say that something works.\n"
+    "- Prices are in cents.\n",
+    encoding="utf-8",
+)
 
 _WS_TWO = _TMP_ROOT / "workspace_two"
 _WS_TWO.mkdir(parents=True, exist_ok=True)
@@ -63,7 +68,6 @@ from harnass.providers.base import (  # noqa: E402
 )
 from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
 from harnass.server import create_app  # noqa: E402
-from harnass.tools import line_hash  # noqa: E402
 
 
 def _question(messages: list[dict]) -> tuple[str, int]:
@@ -77,7 +81,7 @@ def _question(messages: list[dict]) -> tuple[str, int]:
 
 def _edit_target(text: str) -> str:
     """Return "app" for "edit app", or an empty string when no edit is asked for."""
-    match = re.match(r"edit (app|other)\b", text.lower())
+    match = re.match(r"edit (app|other|third)\b", text.lower())
     return match[1] if match else ""
 
 
@@ -141,10 +145,9 @@ class _E2EMockAdapter(BaseProviderAdapter):
             path = f"src/{_edit_target(asked)}.py"
             content = str(last_msg.get("content", ""))
 
-            if tool_name == "fs_read":
-                anchor = f"1:{line_hash('VERSION = 1')}"
+            if tool_name == "read":
                 yield ProviderStreamChunk(
-                    thinking_delta=f"Applying Hashline edit to {path}...",
+                    thinking_delta=f"Changing {path}...",
                 )
                 await asyncio.sleep(0.02)
                 yield ProviderStreamChunk(
@@ -153,18 +156,9 @@ class _E2EMockAdapter(BaseProviderAdapter):
                             "index": 0,
                             "id": "call_edit_1",
                             "function": {
-                                "name": "fs_edit",
+                                "name": "edit",
                                 "arguments": json.dumps(
-                                    {
-                                        "path": path,
-                                        "edits": [
-                                            {
-                                                "start_anchor": anchor,
-                                                "end_anchor": anchor,
-                                                "new": "VERSION = 2",
-                                            }
-                                        ],
-                                    }
+                                    {"path": path, "old": "VERSION = 1", "new": "VERSION = 2"}
                                 ),
                             },
                         }
@@ -175,7 +169,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 )
                 return
 
-            if tool_name == "fs_edit":
+            if tool_name == "edit":
                 if content.startswith("ERROR:") or "denied" in content.lower():
                     yield ProviderStreamChunk(
                         content_delta=f"Edit cancelled as requested: {content}",
@@ -253,7 +247,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
                         "index": 0,
                         "id": "call_read_1",
                         "function": {
-                            "name": "fs_read",
+                            "name": "read",
                             "arguments": json.dumps({"path": f"src/{target}.py"}),
                         },
                     }

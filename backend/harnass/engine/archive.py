@@ -9,12 +9,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 from harnass.config import HarnessConfig, RolloverMode
-from harnass.engine.prompt import (
-    PromptAssembler,
-    estimate_messages_tokens,
-    estimate_tokens,
-    workspace_has_code,
-)
+from harnass.engine import token_scale
+from harnass.engine.prompt import PromptAssembler, estimate_tokens
+from harnass.engine.session_start import SessionStart
 from harnass.models import (
     ArchiveChunkRecord,
     ChatMessage,
@@ -163,6 +160,12 @@ def format_turns_markdown(
     return text, fts_rows
 
 
+def _shown(path: Path) -> str:
+    """Shorten a path inside `.harness` to how the model reaches it from the project folder."""
+    _, found, rest = str(path).partition("/.harness/")
+    return f".harness/{rest}" if found else str(path)
+
+
 def build_archive_manifest(
     chunks: list[ArchiveChunkRecord],
     *,
@@ -171,7 +174,7 @@ def build_archive_manifest(
     """Build compact Slot 3 `[COMPRESSED HISTORY MANIFEST]` (<250 tokens)."""
     if not chunks:
         return ""
-    archive_dir = str(Path(chunks[-1].file_path).parent)
+    archive_dir = _shown(Path(chunks[-1].file_path).parent)
     lines = [
         f"[COMPRESSED HISTORY MANIFEST — DIR: `{archive_dir}`]",
     ]
@@ -195,7 +198,7 @@ def build_archive_manifest(
         lines.append(line)
 
     lines.append(
-        "Recall: `fs_search(mode='grep', pattern='<kw>', path='<DIR>')` -> `fs_read(path='<DIR>/<chunk>', start_line=N)`"
+        "To recall: search with path=DIR, then read DIR/<chunk> around the line it found."
     )
     return "\n".join(lines)
 
@@ -213,62 +216,35 @@ class ChunkArchiver:
         active_turns: list[StoredMessage],
         chunks: list[ArchiveChunkRecord],
         *,
-        graph_ready: bool,
         handoff_block: str = "",
         active_turn_index: int | None = None,
     ) -> int:
-        ws_path = Path(session.workspace_root)
+        layout = WorkspaceLayout(Path(session.workspace_root), self.config.global_config_dir)
+        basis = PromptAssembler.basis(self.config, layout, session)
         manifest = build_archive_manifest(chunks)
-        include_graph = not session.chat_only and (
-            graph_ready
-            or (self.config.auto_index_graph and workspace_has_code(ws_path))
-        )
-        project_rules, project_brief = (
-            WorkspaceLayout(
-                ws_path, self.config.global_config_dir
-            ).read_project_prompts()
-            if not session.chat_only
-            else ("", "")
-        )
-        assembled = PromptAssembler.assemble(
-            workspace_root=ws_path,
-            active_messages=[r.message for r in active_turns],
-            web_enabled=session.web_enabled,
-            chat_only=session.chat_only,
-            graph_ready=graph_ready,
-            archive_manifest=manifest,
-            handoff_block=handoff_block,
-            project_rules=project_rules,
-            project_brief=project_brief,
-            chat_instructions=self.config.chat_instructions,
-            preserve_thinking=session.preserve_thinking,
-            include_graph=include_graph,
-            last_prompt_path=None,
-        )
+
+        def _count(turns: list[StoredMessage]) -> int:
+            assembled = PromptAssembler.assemble(
+                **basis,
+                active_messages=[r.message for r in turns],
+                archive_manifest=manifest,
+                handoff_block=handoff_block,
+            )
+            return token_scale.correct(
+                session.id, session.active_model_id, assembled.estimated_tokens
+            )
+
+        tokens = _count(active_turns)
         if session.preserve_thinking and active_turns:
             trimmed, trimmed_count = trim_stale_thinking_turns(
                 active_turns,
                 active_turn_index=active_turn_index,
-                before_tokens=assembled.estimated_tokens,
+                before_tokens=tokens,
                 soft_token_cap=self.config.soft_token_cap,
             )
             if trimmed_count:
-                assembled = PromptAssembler.assemble(
-                    workspace_root=ws_path,
-                    active_messages=[r.message for r in trimmed],
-                    web_enabled=session.web_enabled,
-                    chat_only=session.chat_only,
-                    graph_ready=graph_ready,
-                    archive_manifest=manifest,
-                    handoff_block=handoff_block,
-                    project_rules=project_rules,
-                    project_brief=project_brief,
-                    chat_instructions=self.config.chat_instructions,
-                    preserve_thinking=session.preserve_thinking,
-                    include_graph=include_graph,
-                    last_prompt_path=None,
-                )
-        return assembled.estimated_tokens
+                tokens = _count(trimmed)
+        return tokens
 
     def _write_and_index(
         self,
@@ -353,7 +329,6 @@ class ChunkArchiver:
         force: bool = False,
         protect_turn_index: int | None = None,
         keep_recent_turns: int | None = None,
-        graph_ready: bool = False,
         preserve_handoff_note: bool = False,
     ) -> RolloverOutcome:
         """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k)."""
@@ -363,7 +338,6 @@ class ChunkArchiver:
             session,
             active_turns,
             chunks,
-            graph_ready=graph_ready,
             handoff_block=session.active_handoff_note,
             active_turn_index=protect_turn_index,
         )
@@ -458,7 +432,6 @@ class ChunkArchiver:
                 session,
                 candidate_hot,
                 chunks,
-                graph_ready=graph_ready,
                 handoff_block=session.active_handoff_note,
                 active_turn_index=protect_turn_index,
             )
@@ -495,6 +468,8 @@ class ChunkArchiver:
             update_kwargs["active_handoff_note"] = ""
         await self.store.update_session_settings(session.id, **update_kwargs)
 
+        # The engine reads everything again anyway, so newer project notes can take effect
+        SessionStart.forget(layout, session.id)
         paths = layout.session_paths(session.id)
         TranscriptLogger.append_marker(
             paths.transcript_path,
@@ -513,7 +488,6 @@ class ChunkArchiver:
             session,
             new_active,
             new_chunks,
-            graph_ready=graph_ready,
             handoff_block=session.active_handoff_note if preserve_handoff_note else "",
             active_turn_index=protect_turn_index,
         )
@@ -537,7 +511,6 @@ class ChunkArchiver:
         session: SessionInfo,
         layout: WorkspaceLayout,
         note: str = "",
-        graph_ready: bool = False,
     ) -> RolloverOutcome:
         """Archive completed subtask turns cleanly into `task_NNN.md` and reset hot prompt."""
         active_turns = await self.store.get_active_turns(session.id)
@@ -546,7 +519,6 @@ class ChunkArchiver:
             session,
             active_turns,
             chunks,
-            graph_ready=graph_ready,
             handoff_block=session.active_handoff_note,
         )
 
@@ -586,6 +558,7 @@ class ChunkArchiver:
             last_prefix_len=0,
         )
 
+        SessionStart.forget(layout, session.id)
         paths = layout.session_paths(session.id)
         TranscriptLogger.append_marker(
             paths.transcript_path,
@@ -600,7 +573,7 @@ class ChunkArchiver:
 
         new_chunks = await self.store.list_archive_chunks(session.id)
         after_tokens = self._estimate_active_tokens(
-            session, [], new_chunks, graph_ready=graph_ready
+            session, [], new_chunks
         )
         manifest = build_archive_manifest(new_chunks)
         return RolloverOutcome(
@@ -732,7 +705,7 @@ def prune_intra_turn_tool_outputs(
 
         stub = (
             f"[Pruned {msg.name or 'tool'} ({len(raw_body):,} chars, {len(raw_lines)}L) "
-            f"-> {scratch_path} lines {content_start}-{content_end}; call fs_read if needed]"
+            f"-> {_shown(scratch_path)} lines {content_start}-{content_end}; read it if needed]"
         )
         key = _prune_key(i, msg)
         pruned_stubs[key] = stub

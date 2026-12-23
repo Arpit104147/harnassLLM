@@ -11,6 +11,7 @@ from harnass.config import HarnessConfig, ProviderType
 from harnass.models import LoadedModelInfo
 from harnass.providers._streaming import (
     build_stream_timeout,
+    count_prompt_tokens,
     normalize_openai_base_url,
     stream_openai_chat,
 )
@@ -28,6 +29,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
     def __init__(self, config: HarnessConfig, client: httpx.AsyncClient | None = None) -> None:
         self.base_url = normalize_openai_base_url(config.custom_url)
         self._key = config.custom_api_key
+        self._can_count = True  # your own llama-server can, most others cannot
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
             timeout=build_stream_timeout(config.stream_read_timeout_s)
@@ -81,6 +83,14 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         except ProviderError:
             return False
         return True
+
+    async def count_tokens(self, request: ProviderRequest) -> int | None:
+        """Let the server count if it is a llama-server. Others are asked only once."""
+        if not self._can_count:
+            return None
+        count = await count_prompt_tokens(self._client, self.base_url, self._headers(), request)
+        self._can_count = count is not None
+        return count
 
     async def stream_chat(
         self, request: ProviderRequest, cancel_event: asyncio.Event | None = None

@@ -52,6 +52,7 @@ _BASIC_ENV_KEYS = frozenset(
     }
 )
 
+_USUAL_TIMEOUT_S = 120
 _CMD_LOG_RE = re.compile(r"^cmd_(\d+)\.log$")
 
 
@@ -65,12 +66,12 @@ def clean_terminal_output(raw_text: str) -> str:
 
 def build_command_env(cwd: Path, mode: TerminalMode) -> dict[str, str]:
     """Construct scrubbed or full process environment according to TerminalMode."""
-    if mode == TerminalMode.BASIC:
-        env = {k: v for k, v in os.environ.items() if k in _BASIC_ENV_KEYS}
-    elif mode == TerminalMode.ADVANCED:
-        env = {k: v for k, v in os.environ.items() if not _SENSITIVE_ENV_KEY_RE.search(k)}
-    else:
+    if mode == TerminalMode.BYPASS:
         env = dict(os.environ)
+    elif mode == TerminalMode.BASIC:
+        env = {k: v for k, v in os.environ.items() if k in _BASIC_ENV_KEYS}
+    else:
+        env = {k: v for k, v in os.environ.items() if not _SENSITIVE_ENV_KEY_RE.search(k)}
 
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     env["PWD"] = str(cwd)
@@ -180,7 +181,7 @@ class PtyTerminalRunner:
             preview = "\n".join(
                 [
                     *head,
-                    f"... ({omitted} lines omitted; full log saved to {log_path}) ...",
+                    f"... ({omitted} lines omitted; full log: .harness/scratch/{log_path.name}) ...",
                     *tail,
                 ]
             )
@@ -191,7 +192,7 @@ class PtyTerminalRunner:
             half = max(200, (self.config.scratch_char_cap - 140) // 2)
             preview = (
                 f"{preview[:half]}\n"
-                f"... (truncated; full log saved to {log_path}) ...\n"
+                f"... (truncated; full log: .harness/scratch/{log_path.name}) ...\n"
                 f"{preview[-half:]}"
             )
         return preview, str(log_path)
@@ -217,7 +218,7 @@ class PtyTerminalRunner:
                 is_mutating=True,
             )
 
-        raw_timeout = tc.arguments.get("timeout_s", 60)
+        raw_timeout = tc.argument("timeout", "timeout_s") or _USUAL_TIMEOUT_S
         try:
             timeout_s = max(1, min(600, int(raw_timeout)))
         except (TypeError, ValueError):
@@ -413,7 +414,10 @@ class PtyTerminalRunner:
                 tool_name=tc.name,
                 ok=False,
                 output=preview,
-                error=f"Command timed out after {timeout_s}s and process group was terminated.",
+                error=(
+                    f"Command timed out after {timeout_s}s and process group was terminated. "
+                    "If it needs longer, add timeout, in seconds, up to 600."
+                ),
                 exit_code=exit_code,
                 scratch_path=scratch_path,
                 is_mutating=True,
