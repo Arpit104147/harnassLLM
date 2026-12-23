@@ -77,6 +77,8 @@ _THINKING = "{{ messages[-1].content }}{% if enable_thinking is defined and not 
 for _publisher, _repo, _quant, _gigabytes, _facts in (
     ("demo", "Tiny-Talker-3B", "Q4_K_M", 2.1, {"general.size_label": "3B", "tokenizer.chat_template": _THINKING}),
     ("demo", "Big-Builder-35B-A3B", "UD-Q4_K_XL", 21.7, {"general.size_label": "35B", "llama.expert_count": 64, "llama.expert_used_count": 8}),
+    ("demo", "Night-Owl-7B", "Q4_K_M", 2.0, {"general.size_label": "7B"}),
+    ("demo", "Huge-Thinker-200B", "Q4_K_M", 200.0, {"general.size_label": "200B"}),  # more than any memory
     ("demo", "Word-Finder", "F16", 0.3, {"general.size_label": "137M", "general.architecture": "nomic-bert"}),
 ):
     _file = write_model(_MODELS / _publisher / f"{_repo}-GGUF" / f"{_repo}-{_quant}.gguf", chat_model(**_facts))
@@ -502,6 +504,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
 
 def main() -> None:
     from harnass.runtime import hardware, official
+    from harnass.runtime.process import EngineProcess
 
     # Made-up releases of llama.cpp, and the same computer wherever the tests run
     github = FakeGitHub()
@@ -535,6 +538,22 @@ def main() -> None:
         github.publish(build, stable=version, machine=hardware.machine_name())
 
     app.add_api_route("/e2e/publish", publish, methods=["POST"])
+
+    # What the engine was last started with, so that a test can see that the settings arrived
+    started: list[str] = []
+    start = EngineProcess.start
+
+    async def noted_start(process: EngineProcess, *extra: str) -> None:
+        if process._log_path.name == "engine.log":  # not a memory estimate
+            started[:] = process.arguments
+        await start(process, *extra)
+
+    EngineProcess.start = noted_start
+
+    async def engine_arguments() -> list[str]:
+        return started
+
+    app.add_api_route("/e2e/arguments", engine_arguments)
     port = int(os.environ.get("HARNASS_E2E_PORT", "18765"))
     uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
 

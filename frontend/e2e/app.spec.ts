@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { type Page, expect, test as base } from "@playwright/test";
+import { type APIRequestContext, type Page, expect, test as base } from "@playwright/test";
 
 const PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -334,103 +334,381 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   await expect(own).toHaveCount(0);
 });
 
-test("a model can be set up, loaded, used in a chat and unloaded", async ({ page }) => {
-  const { box, chat, modelButton } = parts(page);
-  const card = page.locator(".engine-card");
-  await page.goto("/");
-  await page.getByRole("tab", { name: "Models" }).click();
-  await page.getByRole("button", { name: "Text embedding" }).click();
-  await expect(page.getByRole("button", { name: "Word Finder", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Tiny Talker 3B", exact: true })).toHaveCount(0);
-  await page.getByRole("button", { name: "All models" }).click();
-  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
-  await expect(page.getByText("Memory needed")).toBeVisible();
-
-  await page.getByRole("button", { name: "Load model" }).click();
-  const dialog = page.getByRole("dialog", { name: "Load Tiny Talker 3B" });
-  await dialog.getByRole("textbox", { name: "Context Length" }).fill("8192");
-  await dialog.getByRole("textbox", { name: "Context Length" }).press("Control+Enter");
-  await expect(dialog).toHaveCount(0);
-  await expect(card).toContainText("Loaded · 8k context");
-  await expect(page.getByRole("img", { name: "Has its own settings" })).toBeVisible();
-
-  await page.getByRole("button", { name: "Use in new chat" }).click();
-  await expect(modelButton).toHaveAccessibleName(/Tiny Talker 3B, Thinking: Off/);
-  await box.fill("hello engine");
-  await box.press("Enter");
-  await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toBeVisible();
-  await expect(chat.getByLabel("Speed of this answer")).toContainText("10.0 tok/s");
-
-  await page.getByRole("button", { name: "Unload the model" }).click();
-  await expect(card).toContainText("Loads with your first message");
-  await box.fill("and once more");
-  await box.press("Enter"); // loads again by itself
-  await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
-});
-
 const BACKEND = "http://127.0.0.1:18765";
+const HEADERS = { Authorization: "Bearer e2e-secret-token" };
 
-test("a model is loaded from the chat with settings for this time only", async ({ page, request }) => {
-  const { box, modelButton } = parts(page);
-  const card = page.locator(".engine-card");
-  const headers = { Authorization: "Bearer e2e-secret-token" };
-  const settings = async () =>
-    (
-      await request.get(`${BACKEND}/library/settings?model_id=demo/big-builder-35b-a3b`, { headers })
-    ).json();
+async function askBackend(request: APIRequestContext, path: string) {
+  return (await request.get(`${BACKEND}${path}`, { headers: HEADERS })).json();
+}
+
+/** The value the engine was started with behind a flag, or nothing if it did not get the flag. */
+function given(args: string[], flag: string) {
+  const at = args.indexOf(flag);
+  return at < 0 ? undefined : args[at + 1];
+}
+
+/** Open the side panel of a model with its gear, and from there the window to load it. */
+async function openWindow(page: Page, name: string) {
+  await page.getByRole("button", { name: `Load settings of ${name}`, exact: true }).click();
+  const panel = page.getByRole("complementary", { name });
+  await panel.getByRole("button", { name: "Load model", exact: true }).click();
+  return page.getByRole("dialog", { name: `Load ${name}` });
+}
+
+async function openModels(page: Page) {
   await page.goto("/");
-  // This chat shall run on the app's own engine
   await page.getByRole("tab", { name: "Models" }).click();
-  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
-  await page.getByRole("button", { name: "Use in new chat" }).click();
-  await expect(box).toBeVisible();
-  await modelButton.click();
-  await page.getByRole("menuitem", { name: /^Load settings of Big Builder/ }).click();
-  const dialog = page.getByRole("dialog", { name: /^Load Big Builder/ });
-  const context = dialog.getByRole("textbox", { name: "Context Length" });
-  await expect(context).toHaveValue("16384");
-  await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
-  await expect(dialog.getByRole("slider", { name: "Number of Experts slider" })).toBeVisible();
+}
 
-  // Dragging stays smooth: no task may hold up the screen
-  const slider = dialog.getByRole("slider", { name: "Context Length slider" });
-  const at = (await slider.boundingBox())!;
-  await page.evaluate(() => {
-    const seen: number[] = [];
-    (window as unknown as { longest: number[] }).longest = seen;
-    new PerformanceObserver((list) => seen.push(...list.getEntries().map((e) => e.duration))).observe({
-      type: "longtask",
-    });
+// There is one engine for all tests, so those that load a model run one after the other
+test.describe("loading models", () => {
+  test.describe.configure({ mode: "default" });
+
+  test("a model can be set up, loaded, used in a chat and unloaded", async ({ page }) => {
+    const { box, chat, modelButton } = parts(page);
+    const card = page.locator(".engine-card");
+    await page.goto("/");
+    await page.getByRole("tab", { name: "Models" }).click();
+    await page.getByRole("button", { name: "Text embedding" }).click();
+    await expect(page.getByRole("button", { name: "Word Finder", exact: true })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Tiny Talker 3B", exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "All models" }).click();
+    await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
+    await expect(page.getByText("Memory needed")).toBeVisible();
+
+    await page.getByRole("button", { name: "Load model" }).click();
+    const dialog = page.getByRole("dialog", { name: "Load Tiny Talker 3B" });
+    await dialog.getByRole("textbox", { name: "Context Length" }).fill("8192");
+    await dialog.getByRole("textbox", { name: "Context Length" }).press("Control+Enter");
+    await expect(dialog).toHaveCount(0);
+    await expect(card).toContainText("Loaded · 8k context");
+    await expect(page.getByRole("img", { name: "Has its own settings" })).toBeVisible();
+
+    await page.getByRole("button", { name: "Use in new chat" }).click();
+    await expect(modelButton).toHaveAccessibleName(/Tiny Talker 3B, Thinking: Off/);
+    await box.fill("hello engine");
+    await box.press("Enter");
+    await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toBeVisible();
+    await expect(chat.getByLabel("Speed of this answer")).toContainText("10.0 tok/s");
+
+    await page.getByRole("button", { name: "Unload the model" }).click();
+    await expect(card).toContainText("Loads with your first message");
+    await box.fill("and once more");
+    await box.press("Enter"); // loads again by itself
+    await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);
   });
-  const y = at.y + at.height / 2;
-  await page.mouse.move(at.x + 6, y);
-  await page.mouse.down();
-  for (let step = 0; step <= 120; step++) {
-    await page.mouse.move(at.x + 6 + ((at.width - 12) * (step % 61)) / 60, y);
-    await page.waitForTimeout(16);
-  }
-  const tasks = await page.evaluate(() => (window as unknown as { longest: number[] }).longest);
-  console.log(`longest task while dragging: ${Math.max(0, ...tasks)} ms`);
-  expect(Math.max(0, ...tasks)).toBeLessThan(200);
-  await page.mouse.move(at.x + at.width - 2, y);
-  await page.mouse.up();
-  await expect(context).toHaveValue("32768");
 
-  // The menu lies over the window, and Escape closes only the menu
-  await dialog.getByRole("combobox", { name: "Flash Attention" }).click();
-  await expect(page.getByRole("option", { name: "On", exact: true })).toBeInViewport();
-  await page.keyboard.press("Escape");
-  await expect(page.getByRole("listbox")).toHaveCount(0);
-  await expect(dialog).toBeVisible();
+  test("a model is loaded from the chat with settings for this time only", async ({ page, request }) => {
+    const { box, modelButton } = parts(page);
+    const card = page.locator(".engine-card");
+    const settings = () => askBackend(request, "/library/settings?model_id=demo/big-builder-35b-a3b");
+    await page.goto("/");
+    // This chat shall run on the app's own engine
+    await page.getByRole("tab", { name: "Models" }).click();
+    await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
+    await page.getByRole("button", { name: "Use in new chat" }).click();
+    await expect(box).toBeVisible();
+    await modelButton.click();
+    await page.getByRole("menuitem", { name: /^Load settings of Big Builder/ }).click();
+    const dialog = page.getByRole("dialog", { name: /^Load Big Builder/ });
+    const context = dialog.getByRole("textbox", { name: "Context Length" });
+    await expect(context).toHaveValue("16384");
+    await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+    await expect(dialog.getByRole("slider", { name: "Number of Experts slider" })).toBeVisible();
 
-  await dialog.getByRole("checkbox", { name: /Remember settings/ }).uncheck();
-  await dialog.getByRole("button", { name: /^Load (Model|anyway)$/ }).click();
-  await expect(card).toContainText("Loaded · 32k context");
-  await expect(modelButton).toHaveAccessibleName(/Big Builder/);
-  const found = await settings();
-  expect(found.in_use.context_length).toBe(32768);
-  expect(found.settings.load.context_length).toBeNull();
-  await page.getByRole("button", { name: "Unload the model" }).click();
+    // Dragging stays smooth: no task may hold up the screen
+    const slider = dialog.getByRole("slider", { name: "Context Length slider" });
+    const at = (await slider.boundingBox())!;
+    await page.evaluate(() => {
+      const seen: number[] = [];
+      (window as unknown as { longest: number[] }).longest = seen;
+      new PerformanceObserver((list) => seen.push(...list.getEntries().map((e) => e.duration))).observe({
+        type: "longtask",
+      });
+    });
+    const y = at.y + at.height / 2;
+    await page.mouse.move(at.x + 6, y);
+    await page.mouse.down();
+    for (let step = 0; step <= 120; step++) {
+      await page.mouse.move(at.x + 6 + ((at.width - 12) * (step % 61)) / 60, y);
+      await page.waitForTimeout(16);
+    }
+    const tasks = await page.evaluate(() => (window as unknown as { longest: number[] }).longest);
+    console.log(`longest task while dragging: ${Math.max(0, ...tasks)} ms`);
+    expect(Math.max(0, ...tasks)).toBeLessThan(200);
+    await page.mouse.move(at.x + at.width - 2, y);
+    await page.mouse.up();
+    await expect(context).toHaveValue("32768");
+
+    // The menu lies over the window, and Escape closes only the menu
+    await dialog.getByRole("combobox", { name: "Flash Attention" }).click();
+    await expect(page.getByRole("option", { name: "On", exact: true })).toBeInViewport();
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("listbox")).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByRole("checkbox", { name: /Remember settings/ }).uncheck();
+    await dialog.getByRole("button", { name: /^Load (Model|anyway)$/ }).click();
+    await expect(card).toContainText("Loaded · 32k context");
+    await expect(modelButton).toHaveAccessibleName(/Big Builder/);
+    const found = await settings();
+    expect(found.in_use.context_length).toBe(32768);
+    expect(found.settings.load.context_length).toBeNull();
+    await page.getByRole("button", { name: "Unload the model" }).click();
+  });
+
+  test("the context length of the window reaches the engine, and is saved only with the tick", async ({ page, request }) => {
+    const card = page.locator(".engine-card");
+    const row = page.getByRole("row", { name: /Night Owl 7B/ });
+    const dot = row.getByRole("img", { name: "Has its own settings" });
+    const saved = async () =>
+      (await askBackend(request, "/library/settings?model_id=demo/night-owl-7b")).settings.load.context_length;
+    await openModels(page);
+    await page.getByRole("button", { name: "Load settings of Night Owl 7B" }).click();
+    const panel = page.getByRole("complementary", { name: "Night Owl 7B" });
+    await expect(panel.getByRole("tab", { name: "Load" })).toHaveAttribute("aria-selected", "true");
+
+    // How long it takes from the click until the window can be seen
+    await page.evaluate(() => {
+      const times = window as unknown as { clicked: number; shown: number };
+      window.addEventListener("click", () => (times.clicked = performance.now()), { capture: true, once: true });
+      const watch = new MutationObserver(() => {
+        if (!document.querySelector("dialog[open]")) return;
+        watch.disconnect();
+        requestAnimationFrame(() => setTimeout(() => (times.shown = performance.now())));
+      });
+      watch.observe(document.body, { childList: true, subtree: true, attributes: true });
+    });
+    await panel.getByRole("button", { name: "Load model", exact: true }).click();
+    const dialog = page.getByRole("dialog", { name: "Load Night Owl 7B" });
+    await expect(dialog).toBeVisible();
+    const waited = await page
+      .waitForFunction(() => {
+        const times = window as unknown as { clicked: number; shown?: number };
+        return times.shown ? times.shown - times.clicked : 0;
+      })
+      .then((time) => time.jsonValue());
+    console.log(`window visible after ${Math.round(waited as number)} ms`);
+
+    const context = dialog.getByRole("textbox", { name: "Context Length" });
+    const slider = dialog.getByRole("slider", { name: "Context Length slider" });
+    const tick = dialog.getByRole("checkbox", { name: /Remember settings/ });
+    await expect(context).toHaveValue("16384");
+    await slider.press("End");
+    await expect(context).toHaveValue("32768");
+    await slider.press("ArrowLeft");
+    await expect(context).not.toHaveValue("32768");
+    const box = (await slider.boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await expect.poll(async () => Number(await context.inputValue())).toBeLessThan(16384);
+    const chosen = await context.inputValue();
+    await tick.uncheck();
+    await dialog.getByRole("button", { name: "Load Model" }).click();
+    await expect(card).toContainText("Loaded ·");
+    expect(given(await askBackend(request, "/e2e/arguments"), "--ctx-size")).toBe(chosen);
+    expect(await saved()).toBeNull();
+    await expect(dot).toHaveCount(0);
+
+    // The same with the tick
+    await panel.getByRole("button", { name: "Unload", exact: true }).click();
+    await panel.getByRole("button", { name: "Load model", exact: true }).click();
+    await context.fill("12288");
+    await tick.check();
+    await dialog.getByRole("button", { name: "Load Model" }).click();
+    await expect(card).toContainText("Loaded · 12k context");
+    expect(given(await askBackend(request, "/e2e/arguments"), "--ctx-size")).toBe("12288");
+    expect(await saved()).toBe(12288);
+    await expect(dot).toBeVisible();
+    await panel.getByRole("button", { name: "Unload", exact: true }).click();
+  });
+
+  test("the menus of the window are its own, and experts have rows of their own", async ({ page }) => {
+    await openModels(page);
+    const dialog = await openWindow(page, "Night Owl 7B");
+    await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+    await expect(dialog.getByRole("combobox", { name: "Flash Attention" })).toBeVisible();
+    const experts = dialog.locator('[data-setting^="expert"], [data-setting="cpu_expert_layers"]');
+    await expect(experts).toHaveCount(0);
+
+    const menu = dialog.getByRole("combobox", { name: "Model Load Mode" });
+    const list = page.getByRole("listbox");
+    // Low down in the window there is no room below it
+    await menu.evaluate((el) => el.scrollIntoView({ block: "end" }));
+    await menu.click();
+    await expect(list).toBeVisible();
+    const button = (await menu.boundingBox())!;
+    const open = (await list.boundingBox())!;
+    expect(open.y + open.height).toBeLessThanOrEqual(button.y);
+    expect(open.y).toBeGreaterThanOrEqual(0);
+    // Nothing lies over an entry and no part that scrolls cuts it off
+    const hidden = await list.getByRole("option").evaluateAll((options) =>
+      options
+        .filter((option) => {
+          const at = option.getBoundingClientRect();
+          return [at.top + 2, at.bottom - 2].some(
+            (y) => !option.contains(document.elementFromPoint(at.left + at.width / 2, y)),
+          );
+        })
+        .map((option) => option.textContent),
+    );
+    expect(hidden).toEqual([]);
+    await page.keyboard.press("Escape");
+    await expect(list).toHaveCount(0);
+    await expect(dialog).toBeVisible();
+
+    // With the keyboard: open, one down, take it. Then by the first letter
+    await expect(menu).toHaveText("Auto");
+    await menu.press("Enter");
+    await menu.press("ArrowDown");
+    await menu.press("Enter");
+    await expect(menu).toHaveText("Read into memory");
+    await menu.press("ArrowDown");
+    await menu.press("d");
+    await menu.press("Enter");
+    await expect(menu).toHaveText("Direct I/O");
+    // With the mouse
+    await menu.click();
+    await page.getByRole("option", { name: "Memory-map (mmap)", exact: true }).click();
+    await expect(list).toHaveCount(0);
+    await expect(menu).toHaveText("Memory-map (mmap)");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    const other = await openWindow(page, "Big Builder 35B");
+    await expect(other.getByRole("slider", { name: "Number of Experts slider" })).toBeVisible();
+    await expect(other.getByRole("slider", { name: "Number of layers for which to force MoE weights onto CPU slider" })).toBeVisible();
+    await expect(other.getByRole("textbox", { name: "MoE Expert Cache (MiB)" })).toBeVisible();
+  });
+
+  test("a model bigger than the memory loads from the disk with a calm word about it", async ({ page, request }) => {
+    await openModels(page);
+    const dialog = await openWindow(page, "Huge Thinker 200B");
+    await expect(dialog.getByRole("button", { name: "Load anyway" })).toBeVisible();
+    await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+    await dialog.getByRole("combobox", { name: "Model Load Mode" }).click();
+    await page.getByRole("option", { name: "Memory-map (mmap)", exact: true }).click();
+    await expect(dialog.getByRole("status")).toContainText("read from the disk");
+    await expect(dialog.getByRole("status")).not.toHaveClass(/error/);
+    await dialog.getByRole("checkbox", { name: /Remember settings/ }).uncheck();
+    await dialog.getByRole("button", { name: "Load Model" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator(".engine-card")).toContainText("Loaded ·");
+    expect(given(await askBackend(request, "/e2e/arguments"), "--load-mode")).toBe("mmap");
+    await page.getByRole("button", { name: "Unload the model" }).click();
+  });
+
+  test("arguments can be taken out, added, copied and read back, and the engine starts with them", async ({
+    page,
+    context,
+    request,
+  }) => {
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await openModels(page);
+    const dialog = await openWindow(page, "Night Owl 7B");
+    await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+    await dialog.getByRole("switch", { name: "llama.cpp Arguments Override" }).click();
+    await dialog.getByRole("checkbox", { name: "Use --cache-ram" }).uncheck();
+    await dialog.getByRole("button", { name: "Add argument" }).click();
+    await dialog.getByRole("textbox", { name: "Argument" }).fill("--threads");
+    await dialog.getByRole("textbox", { name: "Value" }).fill("3");
+    await dialog.getByRole("textbox", { name: "Value" }).press("Enter");
+    await dialog.getByRole("button", { name: "Export overrides to clipboard" }).click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("--threads 3");
+    await page.evaluate(() => navigator.clipboard.writeText("llama-server --seed 7"));
+    await dialog.getByRole("button", { name: "Import overrides from clipboard" }).click();
+    await expect(dialog.getByRole("textbox", { name: "Command line" })).toHaveValue("llama-server --seed 7");
+    await dialog.getByRole("button", { name: "Use these" }).click();
+    await expect(dialog.getByRole("checkbox", { name: "Use --seed" })).toBeChecked();
+    await dialog.getByRole("checkbox", { name: /Remember settings/ }).uncheck();
+    await dialog.getByRole("button", { name: "Load Model" }).click();
+    await expect(page.locator(".engine-card")).toContainText("Loaded ·");
+    const args: string[] = await askBackend(request, "/e2e/arguments");
+    expect(args).not.toContain("--cache-ram");
+    expect(given(args, "--threads")).toBe("3");
+    expect(given(args, "--seed")).toBe("7");
+    await page.getByRole("button", { name: "Unload the model" }).click();
+  });
+
+  test("in a small window only the rows scroll, edges line up, and leaving throws changes away", async ({ page }) => {
+    await page.setViewportSize({ width: 900, height: 600 });
+    // The memory estimate arrives late, so that it can be seen whether anything jumps then
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route("**/library/estimate", async (route) => {
+      await held;
+      await route.continue();
+    });
+    await openModels(page);
+    const dialog = await openWindow(page, "Night Owl 7B");
+    const context = dialog.getByRole("textbox", { name: "Context Length" });
+    await expect(context).toBeVisible();
+    const places = () =>
+      dialog.locator(".lw-head, .lw-memory, .lw-foot, .lw-row").evaluateAll((parts) =>
+        parts.map((part) => Math.round(part.getBoundingClientRect().top)),
+      );
+    const before = await places();
+    await expect(dialog.getByTestId("memory-total")).toHaveText("…");
+    answer();
+    await expect(dialog.getByTestId("memory-total")).not.toHaveText("…");
+    const after = await places();
+    console.log(`largest jump when the estimate arrives: ${Math.max(...after.map((y, i) => Math.abs(y - before[i])))} px`);
+    expect(after).toEqual(before);
+
+    await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
+    await dialog.getByRole("switch", { name: "llama.cpp Arguments Override" }).click();
+    const fixed = dialog.locator(".lw-head, .lw-memory, .lw-foot");
+    const still = () => fixed.evaluateAll((parts) => parts.map((part) => part.getBoundingClientRect().top));
+    const top = await still();
+    await dialog.getByRole("button", { name: "Add argument" }).scrollIntoViewIfNeeded();
+    expect(await dialog.locator(".lw-scroll").evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    expect(await still()).toEqual(top);
+    for (const part of await fixed.all()) await expect(part).toBeInViewport({ ratio: 1 });
+    const outside = () =>
+      dialog.evaluate((el) => {
+        const frame = el.getBoundingClientRect();
+        return [...el.querySelectorAll(".dialog-window *")]
+          .filter((part) => {
+            const at = part.getBoundingClientRect();
+            return at.width > 0 && (at.left < frame.left - 1 || at.right > frame.right + 1);
+          })
+          .map((part) => part.className);
+      });
+    expect(await outside()).toEqual([]);
+    expect(await dialog.locator(".lw-scroll").evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+
+    // In the normal size everything at the right ends on one line
+    await page.setViewportSize({ width: 1280, height: 720 });
+    await dialog.getByRole("switch", { name: "llama.cpp Arguments Override" }).click();
+    await dialog.getByRole("checkbox", { name: "Set Auto Unload If Idle (TTL)" }).check();
+    await dialog.getByRole("checkbox", { name: "Set K Cache Quantization Type" }).check();
+    const edges = await dialog
+      .locator(".load-rows .lw-line > :last-child:not(.lw-name, .lw-label, .grow), .load-rows .lw-field.wide, .lw-file, .lw-slider")
+      .evaluateAll((parts) =>
+        parts.map((part) => ({
+          row: part.closest("[data-setting]")!.getAttribute("data-setting"),
+          right: part.getBoundingClientRect().right,
+        })),
+      );
+    expect(edges.length).toBeGreaterThan(20);
+    const line = edges[0].right;
+    expect(edges.filter((edge) => Math.abs(edge.right - line) > 1)).toEqual([]);
+
+    // Cancel, Escape and the arrow all leave things as they were
+    const leave = [
+      () => dialog.getByRole("button", { name: "Cancel" }).click(),
+      () => page.keyboard.press("Escape"),
+      () => dialog.getByRole("button", { name: "Back", exact: true }).click(),
+    ];
+    const panel = page.getByRole("complementary", { name: "Night Owl 7B" });
+    const start = await context.inputValue();
+    for (const way of leave) {
+      await context.fill("4096");
+      await way();
+      await expect(dialog).toHaveCount(0);
+      await panel.getByRole("button", { name: "Load model", exact: true }).click();
+      await expect(context).toHaveValue(start);
+    }
+  });
 });
 
 test("the recommended engine is downloaded, updated, and swapped for processor only", async ({ page, request }) => {
