@@ -39,6 +39,14 @@ Known commands that could destroy your system are blocked in all four. No such l
 
 If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of it. If it has a Python environment in `.venv`, commands use the `python` and `pytest` from there. In **Settings** you can add a short description and rules for each project.
 
+### Less to read for the model
+
+A model reads the whole conversation again for each answer, so the app keeps it short:
+
+- **Older messages** are put away on your disk once a chat passes a size you choose. The model then only sees headlines, and looks up the full text when it needs it. In the side panel, under **Archive**, you can open them too.
+- **A map of the code** knows which functions and files use each other. In Code mode, the model can ask it instead of reading many files.
+- **Long command output** is saved in a file, and the model gets the start and the end of it.
+
 ### Models
 
 The app finds the model files on your computer (LM Studio's folder by itself), shows how much memory each needs, and has the load settings plus the raw llama.cpp arguments. **Fastest settings** tries a few ways of loading a model and keeps the fastest.
@@ -126,7 +134,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 - **GPU layers**: how much of the model runs on the graphics chip. `Auto` picks what fits.
 - **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
-- **Long chats**: the model reads the whole conversation again for each answer. From a size you choose, the app puts older messages away. They stay searchable.
+- **Long chats**: the size from which older messages are put away, 10,000 tokens at the start.
 - **Thinking** (model menu): more thinking can give better answers and takes longer.
 
 ## What it needs
