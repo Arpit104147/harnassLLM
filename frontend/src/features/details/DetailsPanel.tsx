@@ -117,7 +117,7 @@ function ContextTab({ h }: { h: Harness }) {
           </button>
         )}
       </div>
-      <p className="hint">Archived messages stay searchable. The model can look them up when needed.</p>
+      <p className="hint">Archived messages stay on your disk. The app brings back the parts that fit a new message.</p>
     </>
   );
 }

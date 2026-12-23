@@ -685,6 +685,12 @@ class SessionStore:
                 ]
         return []
 
+    async def set_note(self, message_id: int, note: str) -> None:
+        """Change the text that the app adds to a user's message for the model."""
+        conn = self._require_conn()
+        await conn.execute("UPDATE messages SET skill_note = ? WHERE id = ?", (note, message_id))
+        await conn.commit()
+
     async def next_turn_index(self, session_id: str) -> int:
         """Compute next integer turn index for a session."""
         conn = self._require_conn()

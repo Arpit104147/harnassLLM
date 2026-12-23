@@ -140,13 +140,15 @@ def format_turns_markdown(
                 role_hdr = f"### {msg.role.title()}"
 
             lines.append(role_hdr)
+            # Remarks between two steps, such as "Let me look", are no answers
+            role = "step" if msg.tool_calls else msg.role
             body = SecretScrubber.scrub(msg.content or "").strip()
             if msg.attachments:
                 body += f"\n[Attached: {', '.join(a.name for a in msg.attachments)}]"
             if body:
                 for b_ln in body.splitlines():
                     lines.append(b_ln)
-                    fts_rows.append((len(lines), turn_idx, msg.role, b_ln))
+                    fts_rows.append((len(lines), turn_idx, role, b_ln))
 
             if msg.tool_calls:
                 calls_desc = "; ".join(
@@ -155,7 +157,7 @@ def format_turns_markdown(
                 )
                 call_line = f"[Tool calls: {SecretScrubber.scrub(calls_desc)}]"
                 lines.append(call_line)
-                fts_rows.append((len(lines), turn_idx, msg.role, call_line))
+                fts_rows.append((len(lines), turn_idx, role, call_line))
             lines.append("")
 
     text = "\n".join(lines).rstrip() + "\n"
@@ -180,7 +182,7 @@ def _chat_headlines(chunks: list[ArchiveChunkRecord]) -> str:
         shown.insert(0, f"- {topic}")
     if older := len(topics) - len(shown):
         shown.insert(0, f"- ({older} older messages)")
-    head = "[EARLIER IN THIS CHAT. Only how each message begins. Call recall to read what was said]"
+    head = "[EARLIER IN THIS CHAT. Only how each message begins]"
     return "\n".join([head, *shown])
 
 

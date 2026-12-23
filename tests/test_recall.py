@@ -1,11 +1,12 @@
-"""What the app puts away in a long chat can be found again, by the model of that chat only."""
+"""What the app puts away in a long chat comes back when a message needs it, and only in that chat."""
 
 from collections.abc import AsyncIterator
 
 import pytest
 
 from harnass.engine.archive import ChunkArchiver
-from harnass.models import ChatMessage, LoadedModelInfo, SessionInfo
+from harnass.engine.recall import find_earlier
+from harnass.models import ChatMessage, LoadedModelInfo, SessionInfo, ToolCall
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from tests.fakes.project import Project
 
@@ -24,15 +25,11 @@ async def _put_away(shop: Project, session: SessionInfo, *messages: tuple[str, s
     assert outcome.triggered
 
 
-async def _recall(shop: Project, query: str) -> str:
-    result = await shop.call("recall", query=query)
-    assert result.ok
-    return result.output
+async def _found(shop: Project, message: str) -> str:
+    return await find_earlier(shop.store, shop.session.id, message)
 
 
-class _LooksItUp(BaseProviderAdapter):
-    """Says OK to everything. Once it has `recall`, it uses that for the question about the port."""
-
+class _SaysOk(BaseProviderAdapter):
     def __init__(self) -> None:
         self.requests: list[ProviderRequest] = []
 
@@ -44,62 +41,98 @@ class _LooksItUp(BaseProviderAdapter):
 
     async def stream_chat(self, request: ProviderRequest, cancel_event=None) -> AsyncIterator[ProviderStreamChunk]:
         self.requests.append(request)
-        last = request.messages[-1]
-        if request.tools and last["role"] == "user" and "Which port" in last["content"]:
-            call = '<tool_call>{"name":"recall","arguments":{"query":"test server port"}}</tool_call>'
-            yield ProviderStreamChunk(content_delta=call)
-        else:
-            yield ProviderStreamChunk(content_delta="OK.")
+        yield ProviderStreamChunk(content_delta="OK.")
 
 
-async def test_a_long_chat_can_look_up_its_earlier_messages(shop: Project) -> None:
-    model = shop.loop.adapter = _LooksItUp()
+async def test_a_long_chat_gets_what_was_said_before_with_the_question(shop: Project) -> None:
+    model = shop.loop.adapter = _SaysOk()
     shop.cfg.soft_token_cap, shop.cfg.rollover_floor_tokens = 1_500, 600
     chat = await shop.store.update_session_settings(shop.session.id, chat_only=True)
-    for text in (HIDDEN, f"About tea. {LONG}", f"About roses. {LONG}", f"About chess. {LONG}", "Which port was it?"):
+    events = []
+    for text in (HIDDEN, f"About tea. {LONG}", f"About roses. {LONG}", "Which port has my server?", "Thank you!"):
         chat = await shop.store.get_session(chat.id) or chat
-        events = [e async for e in shop.loop.run_turn(session=chat, user_text=text)]
-        assert events[-1].type == "done"
+        events.append([e async for e in shop.loop.run_turn(session=chat, user_text=text)])
+        assert events[-1][-1].type == "done"
 
-    assert model.requests[0].tools == []  # a short chat stays as light as it was
-    asked, answered = model.requests[-2:]
-    assert [t["function"]["name"] for t in asked.tools] == ["recall"]
+    asked, thanked = model.requests[-2:]
+    assert not any(r.tools for r in model.requests)
     system = asked.messages[0]["content"]
     assert "- About my holiday." in system and "48151" not in system and "path=" not in system
-    assert "port 48151" in answered.messages[-1]["content"]
+    question = asked.messages[-1]["content"]
+    assert question.startswith("[From earlier in this chat") and "port 48151" in question
+    assert question.endswith("\n\nWhich port has my server?")
+    shown = [e.data for e in events[3] if e.type == "tool_result"]
+    assert [(r["tool_name"], r["ok"]) for r in shown] == [("recall", True)] and "port 48151" in shown[0]["output"]
+
+    # What was sent stays as it was, so the engine does not read it again. Thanks need nothing
+    assert thanked.messages[: len(asked.messages)] == asked.messages
+    assert thanked.messages[-1]["content"] == "Thank you!"
 
 
-async def test_recall_shows_who_said_what_with_the_lines_after_it(shop: Project) -> None:
+async def test_it_shows_who_said_what_with_the_lines_after_it(shop: Project) -> None:
     await _put_away(
         shop,
         shop.session,
         ("Which tea is best?", "Darjeeling."),
-        ("My address is:\nMain Street 5\nSpringfield", "Noted."),
+        ("My address is:\nMain Street 5\nSpringfield\n\nAnswer only with OK.", "OK."),
         ("And the address of the shop?", "The shop's address is Park Lane 9."),
     )
-    found = await _recall(shop, "address")
-    assert found.startswith("[The user, message 2] My address is:\nMain Street 5\nSpringfield")
-    assert "[You, message 3] The shop's address is Park Lane 9." in found
-    assert "Darjeeling" not in found
-    assert "Nothing found" in await _recall(shop, "volcano")
+    found = await _found(shop, "What was my address again?")
+    assert '- The user said: "My address is:\nMain Street 5\nSpringfield"' in found
+    assert '- You said: "The shop\'s address is Park Lane 9."' in found
+    assert "Darjeeling" not in found and "Answer only" not in found
 
 
 @pytest.mark.parametrize(
-    ("text", "query"),
-    [("Die Größe ist 42.", "Größe"), ("Zoë moved to Kraków.", "Kraków"), ("Мой город Казань.", "город"), (HIDDEN, "server's port?")],
+    "message", ["Thanks!", "ok", "Write a poem about the sea.", "What is 17 times 23?", "Can you make it shorter?", LONG]
 )
-async def test_recall_knows_words_of_other_languages(shop: Project, text: str, query: str) -> None:
+async def test_other_messages_stay_as_they_are(shop: Project, message: str) -> None:
+    await _put_away(shop, shop.session, ("Which tea is best?", "Darjeeling."), ("My address is Main Street 5.", "OK."))
+    assert await _found(shop, message) == ""
+
+
+async def test_a_word_that_is_everywhere_is_no_sign(shop: Project) -> None:
+    await _put_away(shop, shop.session, *[(f"The garden needs plant {i}.", "Good.") for i in range(9)])
+    assert await _found(shop, "How big is the garden?") == ""
+    assert "plant 7" in await _found(shop, "Does the garden need 7?")
+
+
+@pytest.mark.parametrize(
+    ("text", "question"),
+    [
+        ("Die Größe ist 42.", "Welche Größe war es?"),
+        ("Zoë moved to Kraków.", "Is Kraków far?"),
+        ("Мой город Казань.", "какой город"),
+        (HIDDEN, "What was my server's port?"),
+    ],
+)
+async def test_it_knows_words_of_other_languages(shop: Project, text: str, question: str) -> None:
     await _put_away(shop, shop.session, (text, "Good."))
-    assert "[The user, message 1]" in await _recall(shop, query)
+    assert "- The user said:" in await _found(shop, question)
 
 
-async def test_recall_never_shows_another_chat(shop: Project) -> None:
+async def test_only_what_was_said_counts_not_files_or_steps(shop: Project) -> None:
+    look = ToolCall(id="1", name="read", arguments={"path": "prices.py"})
+    for message in (
+        ChatMessage(role="user", content="The prices need the tax."),
+        ChatMessage(role="assistant", content="Let me look at the prices and the tax.", tool_calls=[look]),
+        ChatMessage(role="tool", content="prices = {}  # tax is missing", tool_call_id="1", name="read"),
+        ChatMessage(role="assistant", content="The tax is now in the prices, 19 percent."),
+    ):
+        await shop.store.append_message(shop.session.id, message, 1)
+    await ChunkArchiver(config=shop.cfg, store=shop.store).checkpoint(session=shop.session, layout=shop.layout)
+    found = await _found(shop, "Which tax is in the prices?")
+    assert "need the tax" in found and "19 percent" in found
+    assert "Let me look" not in found and "missing" not in found
+
+
+async def test_another_chat_stays_private(shop: Project) -> None:
     other = await shop.store.create_session(
         workspace_root=shop.root, provider=shop.session.provider, active_model_id="m"
     )
     await _put_away(shop, other, ("My secret plan is a boat.", "Nice."))
     await _put_away(shop, shop.session, ("I like trains.", "Me too."))
-    assert "Nothing found" in await _recall(shop, "secret plan")
+    assert await _found(shop, "What was the secret plan?") == ""
 
 
 async def test_code_mode_finds_text_deep_inside_a_long_message(shop: Project) -> None:

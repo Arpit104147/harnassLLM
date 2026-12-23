@@ -42,7 +42,7 @@ To check a file, run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the 
 - **Chat** without a project, with text files, pictures and web search.
 - **Code** in a project folder. The model reads, searches and changes files and runs commands. You choose what it may do without asking, and each changed file has an Undo button.
 - **Models**: use the ones on your computer, download more from Hugging Face, and set how each one loads. Or connect LM Studio, Unsloth Studio or another server.
-- **Less to read for the model**: older messages are put away and looked up when they are needed, and a map of the code saves reading whole files.
+- **Less to read for the model**: older messages are put away and come back when a new message needs them, and a map of the code saves reading whole files.
 - **Skills** for typical work such as fixing an error, **extra tools** (MCP), and a **profile**, so that the model knows how you like your answers.
 
 The [README](https://github.com/Arpit104147/harnassLLM#readme) shows all of it, with pictures and measured speeds.

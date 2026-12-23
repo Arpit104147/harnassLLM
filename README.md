@@ -43,7 +43,7 @@ If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of i
 
 A model reads the whole conversation again for each answer, so the app keeps it short:
 
-- **Older messages** are put away on your disk once a chat passes a size you choose. The model then only sees headlines, and looks up the full text when it needs it. In the side panel, under **Archive**, you can open them too.
+- **Older messages** are put away on your disk once a chat passes a size you choose. The model then only sees headlines, and the app brings back the parts that fit your new message. In the side panel, under **Archive**, you can open all of them.
 - **A map of the code** knows which functions and files use each other. In Code mode, the model can ask it instead of reading many files.
 - **Long command output** is saved in a file, and the model gets the start and the end of it.
 

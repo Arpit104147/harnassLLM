@@ -159,6 +159,21 @@ describe("answers in progress", () => {
   });
 });
 
+it("shows what the app found in older messages, also after a reload", () => {
+  const skill_note = "[SKILL: explain]\n1. Be short.\n\n[From earlier in this chat, for your information]\n- The user said: \"The port is 48151.\"";
+  const [, answer, , thanks] = buildTimeline([
+    row(1, { role: "user", content: "Which port?", skill_note }),
+    row(2, { role: "assistant", content: "48151." }),
+    row(3, { role: "user", content: "Thanks" }),
+    row(4, { role: "assistant", content: "Sure." }),
+  ]) as AssistantEntry[];
+  expect(answer.parts).toMatchObject([
+    { kind: "tools", items: [{ call: { name: "recall" }, result: { ok: true, output: expect.stringMatching(/^\[From.*48151\."$/s) } }] },
+    { kind: "text", text: "48151." },
+  ]);
+  expect(thanks.parts).toHaveLength(1);
+});
+
 describe("wording", () => {
   it("sums up steps", () => {
     const items = [read("1", "a"), read("2", "b"), read("3", "a")].map((call) => ({ call }));
@@ -169,8 +184,7 @@ describe("wording", () => {
     const now = [today("read", { path: "c" }), today("run", { command: "pwd" }), today("map", { query: "" })];
     expect(describeTools([...items, run, ...now])).toBe("Read 3 files, ran 2 commands, looked at the project map");
     expect(describeTool(today("search", { pattern: "total", path: "src" }))).toBe("Search total in src");
-    expect(describeTool(today("recall", { query: "server port" }))).toBe("Look up earlier messages: server port");
-    expect(describeTools([today("recall", { query: "server port" })])).toBe("Looked up earlier messages");
+    expect(describeTools([today("recall", {})])).toBe("Looked up earlier messages");
     // An extra tool can have any name and any arguments
     const extra = today("calendar_add", { title: "Dentist", day: 24, guests: ["ann"] });
     expect(describeTool(extra)).toBe('calendar_add title: Dentist, day: 24, guests: ["ann"]');

@@ -30,9 +30,10 @@ from harnass.engine.prompt import (
     estimate_tokens,
     format_handoff_block,
 )
+from harnass.engine.recall import find_earlier
 from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
 from harnass.engine.skills import SkillRegistry
-from harnass.engine.tool_schemas import CHAT_TOOLS, COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
+from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     AnswerTiming,
@@ -277,7 +278,7 @@ class AgentLoop:
 
         `extra` are the names of the session's tools from MCP servers.
         """
-        if chat_only and tc.name not in CHAT_TOOLS and tc.name not in extra:
+        if chat_only and tc.name != "web" and tc.name not in extra:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
@@ -533,6 +534,18 @@ class AgentLoop:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
             elif rollover.kind == "suggested" and loop_idx == 1:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
+
+            if loop_idx == 1 and rollover.manifest:
+                if earlier := await find_earlier(self.store, session.id, user_text):
+                    note = "\n\n".join(part for part in (persisted_skill_note, earlier) if part)
+                    await self.store.set_note(user_message_id, note)
+                    # Shown like a step of the model, so that the user sees what was added
+                    look_up = ToolCall(id="earlier", name="recall")
+                    found = ToolExecutionResult(
+                        tool_call_id=look_up.id, tool_name=look_up.name, ok=True, output=earlier
+                    )
+                    yield StreamEvent(type="tool_call", data=look_up.model_dump())
+                    yield StreamEvent(type="tool_result", data=found.model_dump())
 
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id), chat_only=session.chat_only

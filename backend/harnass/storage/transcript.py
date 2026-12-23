@@ -25,12 +25,17 @@ def _scrub_value(val: Any) -> Any:
     return val
 
 
+def words_of(text: str) -> list[str]:
+    """Return the words of a text in any language, without the marks between them."""
+    return [t for t in _FTS_TOKEN_RE.findall(text) if any(c.isalnum() for c in t)]
+
+
 def build_fts_queries(raw_query: str) -> list[str]:
     """Convert arbitrary user/agent search text into safe FTS5 MATCH expressions.
 
     Returns `[strict_and_query]` followed by `[relaxed_or_query]` when multiple terms exist.
     """
-    tokens = [t for t in _FTS_TOKEN_RE.findall(raw_query) if any(c.isalnum() for c in t)]
+    tokens = words_of(raw_query)
     if not tokens:
         return []
     # Deduplicate preserving order cleanly

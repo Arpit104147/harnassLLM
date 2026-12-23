@@ -44,7 +44,7 @@ const ROW_VERBS: Record<string, string> = {
   search: "Search",
   run: "Run",
   map: "Look at the project map",
-  recall: "Look up earlier messages:",
+  recall: "Look up earlier messages",
   web: "Web",
 };
 

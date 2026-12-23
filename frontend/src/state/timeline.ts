@@ -132,9 +132,13 @@ export function answerText(entry: AssistantEntry): string {
 const STREAM_ERROR_RE = /(?:^|\n\n)\[Stream error:\s*([\s\S]+?)\]$/;
 
 /** Turn saved messages into what the chat shows: one entry per question and per answer. */
+/** How the text begins that the app found in older messages and added to a question. */
+const EARLIER = "[From earlier in this chat";
+
 export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
   const entries: TimelineEntry[] = [];
   let answer: AssistantEntry | null = null;
+  let earlier = "";
   let sawArchived = false;
   let lastModel = "";
 
@@ -148,12 +152,14 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       entries.push({
         kind: "divider",
         id: `archive_${row.id}`,
-        text: "Older messages were moved to the archive. The model can still look them up.",
+        text: "Older messages were moved to the archive. The parts that fit a new message come back.",
       });
     }
 
     if (msg.role === "user") {
       answer = null;
+      const note = msg.skill_note ?? "";
+      earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
       entries.push({
         kind: "user",
         id: `m_${row.id}`,
@@ -202,6 +208,12 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         archived: row.is_archived,
       };
       entries.push(answer);
+      if (earlier) {
+        const id = `earlier_${row.id}`;
+        const lookUp = appendToolCall([], { id, name: "recall", arguments: {} });
+        answer.parts = setToolResult(lookUp, { tool_call_id: id, tool_name: "recall", ok: true, output: earlier });
+        earlier = "";
+      }
     }
 
     let text = msg.content ?? "";

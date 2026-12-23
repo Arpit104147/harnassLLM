@@ -14,6 +14,7 @@ from typing import Any
 
 from harnass.config import HarnessConfig
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
+from harnass.engine.recall import with_note
 from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.models import (
@@ -366,7 +367,6 @@ class PromptAssembler:
             chat_only=chat_only,
             has_map=has_map,
             extra=[t.definition for t in extra_tools],
-            can_recall=bool(archive_manifest),
         )
         parts = [system_prompt, profile]
         if not chat_only:
@@ -396,7 +396,7 @@ class PromptAssembler:
             if not note and idx == last_user_idx and injected_skill_note.strip():
                 note = injected_skill_note.strip()
             if note and msg.role == "user":
-                content_text = f"{msg.content}\n\n{note}"
+                content_text = with_note(msg.content, note)
 
             payload_msg: dict[str, Any] = {
                 "role": msg.role,
