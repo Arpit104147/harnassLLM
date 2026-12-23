@@ -71,9 +71,16 @@ test("a long job waits after a task that did not work", async ({ page }) => {
 
 test("models", async ({ page }) => {
   await open(page, "Models");
-  await page.getByRole("button", { name: "Tiny Talker 3B" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
   await expect(page.getByText("Memory needed")).toBeVisible();
   await picture(page, "models");
+
+  await page.getByRole("button", { name: "Load model" }).click();
+  const load = page.getByRole("dialog", { name: "Load Tiny Talker 3B" });
+  await expect(load.getByRole("textbox", { name: "Context Length" })).toHaveValue("16384");
+  await expect(load.getByTestId("memory-total")).toContainText("GB");
+  await picture(page, "load-window");
+  await load.getByRole("button", { name: "Cancel" }).click();
 
   await page.getByRole("button", { name: "Find models" }).click();
   await page.getByRole("list", { name: "Models" }).getByRole("button", { name: /^Pocket Helper/ }).click();

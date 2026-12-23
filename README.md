@@ -66,9 +66,15 @@ A model reads the whole conversation again for each answer, so the app keeps it 
 
 ### Models
 
-The app finds the model files on your computer (LM Studio's folder by itself), shows how much memory each needs, and has the load settings plus the raw llama.cpp arguments. **Fastest settings** tries a few ways of loading a model and keeps the fastest.
+The app finds the model files on your computer (LM Studio's folder by itself), and shows how much memory each needs. **Fastest settings** tries a few ways of loading a model and keeps the fastest.
 
 ![The list of models with the settings of one of them](docs/pictures/models.png)
+
+**Loading a model.** The gear in the list opens the settings the app remembers for that model. **Load model** opens the load window, with sliders, switches and menus, the memory it will need always in view, and the raw llama.cpp arguments for those who want them. Untick **Remember settings** to use them for this time only. In Chat and Code, the gear in the model menu opens the same window.
+
+A model that is bigger than your memory can still be loaded: choose **Memory-map (mmap)** under **Model Load Mode**. It is then read from the disk, which is slow. Saved that way, it also loads by itself with your next message.
+
+![The load window](docs/pictures/load-window.png)
 
 **Find models** searches [Hugging Face](https://huggingface.co), a website that offers models, without an account, and downloads the one you pick.
 
@@ -147,8 +153,8 @@ Open the link that the first one prints. `--workspace` is the project folder for
 
 ## Settings worth knowing
 
-- **Context length** (load settings): how much text the model can keep in mind. More needs more memory.
-- **GPU layers**: how much of the model runs on the graphics chip. `Auto` picks what fits.
+- **Context Length** (load settings): how much text the model can keep in mind. More needs more memory.
+- **GPU Offload** (load settings): how much of the model runs on the graphics chip. `Auto` picks what fits.
 - **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.

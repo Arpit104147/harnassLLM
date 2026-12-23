@@ -2,10 +2,17 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-- **The right engine for your computer:** the Engine page looks which graphics chip you have and recommends an official llama.cpp build for it: Vulkan, CUDA for NVIDIA, ROCm for AMD, or processor only.
-- **Engine updates:** when a newer llama.cpp is out, one button gets it. If it causes trouble, you can go back to the one before. The app can also update by itself, if you switch that on.
-- **Better answers in Chat:** poems, stories and other texts no longer get the instructions for writing letters.
-- **New in 0.3.0:** long jobs, in which the app splits a big piece of work into small tasks and tests each one.
+A new way to load a model:
+
+- **List and side panel:** each model in the list has a gear and a "…" menu. The gear opens a side panel with the settings remembered for the model. They are saved as you change them.
+- **Load window:** **Load model** opens a window with all settings, with sliders, switches and menus. The memory the model will need stays in view. **Show advanced settings** shows or hides the rest.
+- **Remember settings:** ticked, they are kept for the model. Not ticked, they hold for this load only.
+- **From Chat and Code:** the gear in the model menu opens the load window, so you do not have to leave your chat.
+- **Models bigger than your memory:** with **Memory-map (mmap)** they can be loaded and are read from the disk, which is slow. Saved that way, they load by themselves with your next message.
+- **Models with experts** (mixture of experts) get their three settings. Other models do not show them.
+- **New in 0.3.1:** the Engine page recommends and updates an official llama.cpp build for your graphics chip, and poems and stories no longer get the instructions for letters.
+
+![The load window](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/load-window.png)
 
 CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) how it goes.
 
