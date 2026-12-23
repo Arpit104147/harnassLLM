@@ -31,6 +31,10 @@ export interface UserEntry {
   archived?: boolean;
 }
 
+export function newQuestion(text: string, attachments: Attachment[] = []): UserEntry {
+  return { kind: "user", id: `u_${Date.now()}`, text, attachments, createdAt: new Date().toISOString() };
+}
+
 export interface AssistantEntry {
   kind: "assistant";
   id: string;
@@ -53,7 +57,15 @@ export interface DividerEntry {
   kind: "divider";
   id: string;
   text: string;
+  /** The tests of a long job failed here, and the model tries again below */
+  failedCheck?: boolean;
 }
+
+/** The part of a message in a long job that is for the user. The rest is for the model. */
+export const firstLine = (text: string) => text.split("\n", 1)[0];
+
+/** How often a long job tries a task before it waits for the user */
+export const MAX_TRIES = 3;
 
 export type TimelineEntry = UserEntry | AssistantEntry | DividerEntry;
 
@@ -149,11 +161,15 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
   let earlier = "";
   let sawArchived = false;
   let lastModel = "";
+  /** Of the task of a long job that the messages belong to */
+  let failedTries = 0;
 
   for (const row of messages) {
     const msg = row.message;
     if (row.is_archived) {
       sawArchived = true;
+    } else if (sawArchived && msg.name === "job_task") {
+      sawArchived = false; // every task starts without the messages of the one before
     } else if (sawArchived) {
       sawArchived = false;
       answer = null;
@@ -168,6 +184,13 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       answer = null;
       const note = msg.skill_note ?? "";
       earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
+      if (msg.name === "job_task" || msg.name === "job_check") {
+        failedTries = msg.name === "job_task" ? 0 : failedTries + 1;
+        const line = firstLine(msg.content ?? "");
+        const text = failedTries ? `${line} Try ${failedTries + 1} of ${MAX_TRIES}` : line;
+        entries.push({ kind: "divider", id: `m_${row.id}`, text });
+        continue;
+      }
       entries.push({
         kind: "user",
         id: `m_${row.id}`,

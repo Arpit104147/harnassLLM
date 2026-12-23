@@ -10,7 +10,7 @@ const STATUS_LABELS: Record<LiveStatus, string> = {
   approval: "Waiting for your approval",
 };
 
-/** Delete button that asks once more before it acts. */
+/** Delete button that asks once more before it acts. The focus follows the question. */
 export function DeleteButton({
   what,
   onDelete,
@@ -18,7 +18,7 @@ export function DeleteButton({
   what: string;
   onDelete: () => Promise<void> | void;
 }) {
-  const [asking, setAsking] = useState(false);
+  const [asking, setAsking] = useState<boolean | null>(null); // null: not asked yet
   const [busy, setBusy] = useState(false);
   if (!asking) {
     return (
@@ -27,6 +27,7 @@ export function DeleteButton({
         className="row-action"
         aria-label={`Delete ${what}`}
         title="Delete"
+        autoFocus={asking === false}
         onClick={() => setAsking(true)}
       >
         <Trash2 size={13} />
@@ -40,6 +41,7 @@ export function DeleteButton({
         className="danger"
         disabled={busy}
         aria-label={`Confirm delete ${what}`}
+        autoFocus
         onClick={() => {
           setBusy(true);
           void Promise.resolve(onDelete()).finally(() => {
@@ -67,6 +69,7 @@ export function SessionRow({
   session,
   active,
   status,
+  progress,
   snippet,
   onSelect,
   onDelete,
@@ -74,6 +77,8 @@ export function SessionRow({
   session: SessionInfo;
   active: boolean;
   status?: LiveStatus;
+  /** How far its long job came, such as "2 of 8" */
+  progress?: string;
   snippet?: string;
   onSelect: () => void;
   onDelete: () => Promise<void> | void;
@@ -91,6 +96,11 @@ export function SessionRow({
         <span className="session-title">{title}</span>
         {snippet && <span className="session-snippet">{snippet}</span>}
       </button>
+      {progress && (
+        <span className="job-progress" title={`${progress} tasks are finished`}>
+          {progress}
+        </span>
+      )}
       {status && (
         <span
           className={`live-dot ${status}`}

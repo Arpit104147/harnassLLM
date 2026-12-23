@@ -39,6 +39,12 @@ export type SkillDocument = Schema["SkillDocument"];
 export type SkillParts = Schema["SaveSkillRequest"];
 export type SkillTry = Schema["TrySkillsResponse"];
 export type McpServer = Complete<Schema["McpServerInfo"]>;
+/** A big piece of work, split into tasks that the app gives to the model one by one */
+export type Job = Complete<Schema["Job"]>;
+export type JobTask = Job["tasks"][number];
+/** What going back to before a task would do */
+export type BackPreview = Schema["GoBackPreview"];
+export type WentBack = Complete<Schema["WentBackResponse"]>;
 export type ChangeMcpServer = Schema["ChangeServerRequest"];
 export type StoredMessage = Schema["StoredMessage"];
 export type StoredPermissionRule = Schema["StoredPermissionRule"];
@@ -175,7 +181,10 @@ export type SseEvent =
   | {
       type: "status";
       data: {
-        stage: "preparing" | "prefill" | "thinking" | "responding" | "tools" | "approval";
+        stage:
+          | "preparing" | "prefill" | "thinking" | "responding" | "tools" | "approval"
+          // In a long job, what the app does itself between the answers
+          | "task_list" | "save_point" | "tests";
         label: string;
         step?: number;
         prompt_tokens?: number;
@@ -201,6 +210,9 @@ export type SseEvent =
   | { type: "doom_loop"; data: { message: string; recent_errors: string[] } }
   | { type: "worklog_appended"; data: { step_number: number; status: string } }
   | { type: "telemetry"; data: TelemetryEventData }
+  | { type: "job"; data: Job }
+  | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
+  | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
   | {
       type: "done";
       data: {
@@ -261,6 +273,16 @@ function notRunning(): string {
         "Then open the link that it prints.";
 }
 
+/** The server refused something, with a sentence for the user. */
+export class Refused extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 /** Pick the sentence meant for people out of an error response. */
 function readableError(status: number, body: string): string {
   if (status === 401) return NO_PASSWORD;
@@ -309,7 +331,7 @@ export class HarnassClient {
       ...init,
       headers: this.headers(init?.headers as Record<string, string> | undefined),
     });
-    if (!resp.ok) throw new Error(readableError(resp.status, await resp.text()));
+    if (!resp.ok) throw new Refused(readableError(resp.status, await resp.text()), resp.status);
     return resp;
   }
 
@@ -776,13 +798,72 @@ export class HarnassClient {
     });
   }
 
-  async streamChat(
+  streamChat(
     sessionId: string,
     body: Schema["ChatTurnRequest"],
     onEvent: (ev: SseEvent) => void,
-    signal?: AbortSignal,
+    signal: AbortSignal,
+  ) {
+    return this.follow(`/sessions/${sessionId}/chat`, body, onEvent, signal);
+  }
+
+  getJob(sessionId: string) {
+    return this.req<Job | null>(`/sessions/${sessionId}/job`);
+  }
+
+  /** Let the model look at the project and write the task list. */
+  makeJob(
+    sessionId: string,
+    body: Schema["NewJobRequest"],
+    onEvent: (ev: SseEvent) => void,
+    signal: AbortSignal,
+  ) {
+    return this.follow(`/sessions/${sessionId}/job`, body, onEvent, signal);
+  }
+
+  /** Work through the tasks that are open, or try a failed one again. */
+  runJob(
+    sessionId: string,
+    body: Schema["RunJobRequest"],
+    onEvent: (ev: SseEvent) => void,
+    signal: AbortSignal,
+  ) {
+    return this.follow(`/sessions/${sessionId}/job/run`, body, onEvent, signal);
+  }
+
+  changeJob(sessionId: string, body: Schema["ChangeJobRequest"]) {
+    return this.send<Job>("PUT", `/sessions/${sessionId}/job`, body);
+  }
+
+  skipJobTask(sessionId: string, taskId: string) {
+    return this.send<Job>("POST", `/sessions/${sessionId}/job/tasks/${taskId}/skip`, {});
+  }
+
+  /** What going back to before a task would do. Changes nothing. */
+  previewJobBack(sessionId: string, taskId: string) {
+    return this.req<BackPreview>(`/sessions/${sessionId}/job/tasks/${taskId}/back`);
+  }
+
+  goBackInJob(sessionId: string, taskId: string) {
+    return this.send<WentBack>("POST", `/sessions/${sessionId}/job/tasks/${taskId}/back`, {});
+  }
+
+  undoJobBack(sessionId: string) {
+    return this.send<WentBack>("POST", `/sessions/${sessionId}/job/undo`, {});
+  }
+
+  async deleteJob(sessionId: string): Promise<void> {
+    await this.fetchRaw(`/sessions/${sessionId}/job`, { method: "DELETE" });
+  }
+
+  /** Start an answer and pass on its events until the server closes the stream. */
+  private async follow(
+    path: string,
+    body: unknown,
+    onEvent: (ev: SseEvent) => void,
+    signal: AbortSignal,
   ): Promise<void> {
-    const resp = await this.call(`/sessions/${sessionId}/chat`, {
+    const resp = await this.call(path, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(body),

@@ -8,10 +8,12 @@ import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from 
 import { contextUse } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
+import { JobPanel } from "../job/JobPanel";
 import { ProjectMap } from "./ProjectMap";
 import { Terminal } from "./Terminal";
 
 const TABS: [InspectorTab, string, AppMode[]][] = [
+  ["tasks", "Tasks", ["code"]],
   ["context", "Context", ["chat", "code"]],
   ["changes", "Changes", ["code"]],
   ["archive", "Archive", ["chat", "code"]],
@@ -361,6 +363,7 @@ export function DetailsPanel({
   }, [shown, sessionId, refreshInspector]);
 
   const body = {
+    tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
     context: <ContextTab h={h} />,
     changes: <ChangesTab h={h} />,
     archive: <ArchiveTab h={h} />,

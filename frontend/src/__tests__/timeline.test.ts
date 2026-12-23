@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { SseEvent, StoredMessage } from "../api/client";
-import { type LiveTurn, applyTurnEvent } from "../state/liveTurn";
-import { type AssistantEntry, answerText, buildTimeline } from "../state/timeline";
+import { type LiveTurn, applyTurnEvent, newTurn, withAnswer } from "../state/liveTurn";
+import { type AssistantEntry, answerText, buildTimeline, newQuestion } from "../state/timeline";
 import {
   dayGroup,
   describeTool, describeTools,
   effortName,
   formatSeconds,
+  formatWorked,
   modelName,
   readDiff,
   readableMessages,
 } from "../utils/describe";
+import { aJob } from "./samples";
 
 function row(id: number, message: Partial<StoredMessage["message"]>, archived = false) {
   return {
@@ -193,6 +195,88 @@ it("shows what the app found in older messages, also after a reload", () => {
   expect(thanks.parts).toHaveLength(1);
 });
 
+describe("a long job in the conversation", () => {
+  const texts = (entries: { kind: string }[]) =>
+    entries.map((e) => (e as { text?: string }).text ?? answerText(e as AssistantEntry));
+  const LINES = [
+    "Make it better", "I looked around.",
+    "Task 1 of 2: Read the notes", "It has three commands.",
+    "Task 2 of 2: Add the store", "Added.", "2 tests fail: test_total, test_tax. Try 2 of 3", "Fixed one.",
+    "1 test fails: test_tax. Try 3 of 3", "Fixed both.",
+  ];
+  const task = (index: number, title: string, attempt = 1): SseEvent => ({
+    type: "job_task", data: { index, count: 2, title, attempt },
+  });
+  const say = (delta: string): SseEvent => ({ type: "content_delta", data: { delta } });
+  const failed = (for_user: string, attempt: number): SseEvent => ({
+    type: "job_check", data: { good: false, for_user, attempt },
+  });
+
+  function play(events: SseEvent[], from: Partial<LiveTurn> = {}) {
+    const first = { ...newTurn(new AbortController(), [], 0), ...from };
+    return events.reduce((turn, ev, i) => applyTurnEvent(turn, ev, (i + 1) * 1000), first);
+  }
+
+  it("starts every task and every new try below a line of its own", () => {
+    const question = newQuestion("Make it better");
+    const planned = play([{ type: "job", data: aJob({ status: "planning" }) }, say("I looked around.")], { timeline: [question] });
+    expect(planned.job).toBe(true);
+    const turn = play(
+      [
+        task(1, "Read the notes"), say("It has three commands."),
+        { type: "job_check", data: { good: true, for_user: "All tests pass.", attempt: 1 } },
+        task(2, "Add the store"), say("Added."), failed("2 tests fail: test_total, test_tax.", 1),
+        task(2, "Add the store", 2), say("Fixed one."), failed("1 test fails: test_tax.", 2),
+        task(2, "Add the store", 3), say("Fixed both."),
+      ],
+      { timeline: withAnswer(planned), job: true },
+    );
+    expect(texts(withAnswer(turn))).toEqual(LINES);
+    expect(new Set(withAnswer(turn).map((e) => e.id)).size).toBe(LINES.length);
+  });
+
+  it("looks the same after a reload, without the text for the model", () => {
+    const user = (id: number, name: string, content: string, archived = false) => row(id, { name, content }, archived);
+    const answer = (id: number, content: string, archived = false) => row(id, { role: "assistant", content }, archived);
+    const entries = buildTimeline([
+      user(1, "job_goal", "Make it better", true), answer(2, "I looked around.", true),
+      user(3, "job_task", "Task 1 of 2: Read the notes\n\nThe goal: Make it better", true),
+      answer(4, "It has three commands.", true),
+      user(5, "job_task", "Task 2 of 2: Add the store\nDone so far: Read the notes"), answer(6, "Added."),
+      user(7, "job_check", "2 tests fail: test_total, test_tax.\n\nFirst error:\nassert 1 == 2"), answer(8, "Fixed one."),
+      user(9, "job_check", "1 test fails: test_tax.\n\nFirst error:\nassert 3 == 4"), answer(10, "Fixed both."),
+    ]);
+    expect(texts(entries)).toEqual(LINES);
+    expect(entries.map((e) => e.kind).filter((k) => k === "user")).toHaveLength(1);
+  });
+
+  it("marks an answer that was cut short by a pause", () => {
+    const paused: SseEvent = { type: "job", data: aJob({ status: "paused" }) };
+    expect(play([task(1, "A"), say("Let me"), paused]).answer.notices).toEqual(["Stopped"]);
+    const tests: SseEvent = { type: "status", data: { stage: "tests", label: "Running the tests" } };
+    expect(play([task(1, "A"), say("Done."), tests, paused]).answer.notices).toEqual([]);
+  });
+
+  it("says what is read and what the app does itself", () => {
+    const turn = play([task(1, "Read the notes")]);
+    expect(turn).toMatchObject({ stage: "preparing", reads: "the task", startedAt: 1000 });
+    const tests = play([task(1, "Read the notes"), { type: "status", data: { stage: "tests", label: "Running the tests" } }]);
+    expect(tests).toMatchObject({ stage: "app", label: "Running the tests", stageStartedAt: 2000 });
+    const again = play([task(1, "A"), failed("1 test fails: test_a.", 1), task(1, "A", 2)]);
+    expect(again).toMatchObject({ stage: "preparing", reads: "the results" });
+  });
+
+  it("ends with what there is to say, as a line and not as an answer that can go on", () => {
+    const turn = play([task(2, "Add the store"), say("Hm."), { type: "done", data: { message: "Task 2 did not work out." } }], { job: true });
+    expect(texts(withAnswer(turn)).at(-1)).toBe("Task 2 did not work out.");
+    // The last failed check is part of the message, so it is not said twice
+    const failing = play([task(1, "A"), say("Hm."), failed("1 test fails: a.", 3), { type: "done", data: { message: "Task 1 did not work out after 3 tries. 1 test fails: a." } }], { job: true });
+    expect(texts(withAnswer(failing))).toEqual(["Task 1 of 2: A", "Hm.", "Task 1 did not work out after 3 tries. 1 test fails: a."]);
+    const normal = play([say("Hm."), { type: "done", data: { message: "Stopped after 60 steps." } }]);
+    expect(texts(withAnswer(normal))).toEqual(["Hm."]);
+  });
+});
+
 describe("wording", () => {
   it("sums up steps", () => {
     const items = [read("1", "a"), read("2", "b"), read("3", "a")].map((call) => ({ call }));
@@ -237,6 +321,7 @@ describe("wording", () => {
     expect(modelName("inkling-2-mini")).toBe("Inkling 2 Mini");
     expect(effortName("xhigh")).toBe("Extra");
     expect(formatSeconds(80.4)).toBe("1 min 20 s");
+    expect([42.9, 60, 719, 3600, 4335].map(formatWorked)).toEqual(["42 s", "1 min", "11 min", "1 h", "1 h 12 min"]);
     const now = new Date(2026, 11, 23, 9);
     expect(dayGroup(new Date(2026, 11, 23, 1).toISOString(), now)).toBe("Today");
     expect(dayGroup(new Date(2026, 11, 22, 23).toISOString(), now)).toBe("Yesterday");

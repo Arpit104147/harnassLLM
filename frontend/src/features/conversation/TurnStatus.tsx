@@ -71,7 +71,7 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
         : null;
     return (
       <Progress
-        label={turn.step > 1 ? "Reading the results" : "Reading your message"}
+        label={`Reading ${turn.step > 1 ? "the results" : (turn.reads ?? "your message")}`}
         share={fraction}
         note={left !== null && left >= 1 ? `about ${formatSeconds(left)} left` : fraction === null ? waiting : ""}
       />
@@ -79,13 +79,15 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
   }
 
   const label =
-    turn.stage === "thinking" ? "Thinking" : turn.stage === "writing" ? "Writing" : runningLabel(turn);
+    turn.stage === "app"
+      ? turn.label
+      : turn.stage === "thinking" ? "Thinking" : turn.stage === "writing" ? "Writing" : runningLabel(turn);
   return (
     <div className="turn-status" role="status" aria-label="Model processing status">
       <div className="turn-status-line">
         <span className="spinner" aria-hidden="true" />
         <span className="turn-status-label">{label}</span>
-        <span className="muted">{formatSeconds(total)}</span>
+        <span className="muted">{formatSeconds(turn.stage === "app" ? waited : total)}</span>
       </div>
     </div>
   );

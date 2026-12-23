@@ -108,6 +108,14 @@ export function formatSeconds(seconds: number): string {
   return `${Math.floor(total / 60)} min${rest ? ` ${rest} s` : ""}`;
 }
 
+/** Time for long work, without seconds that nobody needs: "45 s", "12 min", "1 h 12 min". */
+export function formatWorked(seconds: number): string {
+  if (seconds < 60) return `${Math.floor(seconds)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = minutes % 60;
+  return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h${rest ? ` ${rest} min` : ""}`;
+}
+
 /** Exact time for statistics: "0.42 s", "12.3 s", "2 min 5 s". */
 export function formatDuration(ms: number): string {
   const seconds = ms / 1000;

@@ -24,21 +24,16 @@ import {
 } from "../api/client";
 import { prepareFile } from "../features/composer/prepareFile";
 import type { SendOptions } from "../features/composer/Composer";
-import type { LiveStatus } from "../features/sidebar/SessionRow";
 import { modelName } from "../utils/describe";
 import { currentEffort, findMatchingModel, pickPreferredModel } from "../utils/models";
 import { normalizeWorkspacePath, sameWorkspace } from "../utils/workspace";
-import { type LiveTurn, applyTurnEvent } from "./liveTurn";
-import {
-  type AssistantEntry,
-  type TimelineEntry,
-  type UserEntry,
-  buildTimeline,
-  restingTelemetry,
-} from "./timeline";
+import { applyTurnEvent, newTurn } from "./liveTurn";
+import { type AssistantEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry } from "./timeline";
+import { useJob } from "./useJob";
+import { type RunTurn, useTurns } from "./useTurns";
 
 export type AppMode = "chat" | "code";
-export type InspectorTab = "context" | "changes" | "archive" | "notes" | "map" | "terminal";
+export type InspectorTab = "tasks" | "context" | "changes" | "archive" | "notes" | "map" | "terminal";
 
 /** Choices for the next conversation, before it is saved as a session */
 interface Drafts {
@@ -101,9 +96,11 @@ export function useHarness() {
     terminalMode: "advanced",
   });
 
-  const [timeline, setTimelineState] = useState<TimelineEntry[]>([]);
-  const [live, setLive] = useState<LiveTurn | null>(null);
-  const [liveStatus, setLiveStatus] = useState<Record<string, LiveStatus>>({});
+  // Everything from here on shows one conversation, the one that is open
+  const {
+    timeline, live, liveStatus, viewedId, liveTurns, timelineRef,
+    setTimeline, addDivider, ifViewed, viewChat, showTurn, dropTurn, endTurn,
+  } = useTurns();
   const [telemetry, setTelemetry] = useState<TelemetryEventData | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [worklog, setWorklog] = useState<WorklogResponse | null>(null);
@@ -112,11 +109,6 @@ export function useHarness() {
   const [scratch, setScratch] = useState<ScratchListResponse | null>(null);
   const [terminal, setTerminal] = useState<string[]>([]);
 
-  // Everything above shows one conversation. Answers belong to the chat they were asked in,
-  // so stream events only reach that state while their chat is the one on screen.
-  const viewedId = useRef<string | null>(null);
-  const liveTurns = useRef(new Map<string, LiveTurn>());
-  const timelineRef = useRef<TimelineEntry[]>([]);
   const loading = useRef<Promise<void> | null>(null);
   const modelPicked = useRef(false);
   const lastOpen = useRef<Record<AppMode, string | null>>({ chat: null, code: null });
@@ -130,23 +122,6 @@ export function useHarness() {
     client, mode, project, provider, models, activeModelId, activeSession, sessions, settings, drafts,
   };
 
-  const setTimeline = useCallback((next: TimelineEntry[]) => {
-    timelineRef.current = next;
-    setTimelineState(next);
-  }, []);
-  const addDivider = useCallback(
-    (text: string) =>
-      setTimeline([...timelineRef.current, { kind: "divider", id: `d_${Date.now()}`, text }]),
-    [setTimeline],
-  );
-  /** Wrap a setter so a late response for a chat that is no longer open is dropped. */
-  const ifViewed = useCallback(
-    <T,>(id: string, apply: (value: T) => void) =>
-      (value: T) => {
-        if (viewedId.current === id) apply(value);
-      },
-    [],
-  );
   const replaceSession = useCallback((next: SessionInfo) => {
     setSessions((prev) => prev.map((s) => (s.id === next.id ? next : s)));
     setActiveSession((prev) => (prev?.id === next.id ? next : prev));
@@ -273,10 +248,7 @@ export function useHarness() {
 
   const clearView = useCallback(
     (id: string | null) => {
-      viewedId.current = id;
-      const turn = id ? (liveTurns.current.get(id) ?? null) : null;
-      setLive(turn);
-      setTimeline(turn?.timeline ?? []);
+      viewChat(id);
       setBanner(null);
       setTelemetry(null);
       setSnapshots([]);
@@ -286,7 +258,7 @@ export function useHarness() {
       setScratch(null);
       setTerminal([]);
     },
-    [setTimeline],
+    [viewChat],
   );
 
   const newConversation = useCallback(
@@ -476,69 +448,31 @@ export function useHarness() {
     return created;
   }, [createSession]);
 
-  const send = useCallback(
-    async (text: string, opts: SendOptions & { attachments?: Attachment[] } = {}) => {
+  /**
+   * Show a stream of the server in the open conversation, which is saved first if it is new.
+   * `ask` starts the stream. The answer goes on while another conversation is open.
+   */
+  const runTurn: RunTurn = useCallback(
+    async (question, ask) => {
       const api = now.current.client;
       await loading.current; // the history must be on screen before a message is added below it
       if (!api || liveTurns.current.has(viewedId.current ?? "")) return;
       const existing = now.current.activeSession;
-      const started = performance.now();
       const controller = new AbortController();
-      const question: UserEntry = {
-        kind: "user",
-        id: `u_${Date.now()}`,
-        text,
-        attachments: opts.attachments ?? [],
-        createdAt: new Date().toISOString(),
-      };
       // A new conversation gets its real ID once the server has saved it
       let id = existing?.id ?? `new_${Date.now()}`;
-      let turn: LiveTurn = {
-        controller,
-        timeline: [...timelineRef.current, question],
-        answer: {
-          kind: "assistant",
-          id: `a_${Date.now()}`,
-          parts: [],
-          notices: [],
-          createdAt: question.createdAt,
-        },
-        stage: "preparing",
-        startedAt: started,
-        stageStartedAt: started,
-        step: 1,
-        permissionPrompt: null,
+      const current = () => {
+        const turn = liveTurns.current.get(id);
+        return turn?.controller === controller ? turn : undefined;
       };
-
-      const show = (next: LiveTurn) => {
-        turn = next;
-        liveTurns.current.set(id, next);
-        const status: LiveStatus = next.permissionPrompt ? "approval" : "running";
-        setLiveStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status }));
-        if (viewedId.current === id) {
-          setLive(next);
-          if (timelineRef.current !== next.timeline) setTimeline(next.timeline);
-        }
-      };
-      const running = () => liveTurns.current.get(id)?.controller === controller;
       const finish = (end: Partial<AssistantEntry> = {}) => {
-        if (!running()) return;
-        turn = liveTurns.current.get(id) ?? turn;
-        liveTurns.current.delete(id);
-        setLiveStatus(({ [id]: _done, ...others }) => others);
-        const answer = { ...turn.answer, ...end };
-        answer.notices = [...turn.answer.notices, ...(end.notices ?? [])];
-        const empty =
-          !answer.parts.length && !answer.notices.length && !answer.error && !answer.cutOff && !answer.stopped;
-        if (viewedId.current === id) {
-          setLive(null);
-          setTimeline(empty ? turn.timeline : [...turn.timeline, answer]);
-        }
+        if (current()) endTurn(id, end);
       };
 
       const onEvent = (ev: SseEvent) => {
-        if (!running()) return;
-        show(applyTurnEvent(liveTurns.current.get(id) ?? turn, ev, performance.now()));
+        const turn = current();
+        if (!turn) return;
+        showTurn(id, applyTurnEvent(turn, ev, performance.now()));
         const drop = () => {};
         switch (ev.type) {
           case "status": {
@@ -569,7 +503,7 @@ export function useHarness() {
             ifViewed(id, setTelemetry)(ev.data);
             break;
           case "done":
-            finish({ cutOff: ev.data.cut_off, stopped: ev.data.message });
+            finish(turn.job ? {} : { cutOff: ev.data.cut_off, stopped: ev.data.message });
             void refreshSessions()
               .then((list) => {
                 const fresh = list.find((s) => s.id === id);
@@ -588,23 +522,24 @@ export function useHarness() {
 
       if (!existing) viewedId.current = id;
       setBanner(null);
-      show(turn);
+      const before = timelineRef.current;
+      showTurn(id, newTurn(controller, question ? [...before, question] : before, performance.now()));
       try {
-        const stopIfAborted = () => controller.signal.throwIfAborted();
+        const { signal } = controller;
         let session = existing;
         if (!session) {
           session = await createSession();
           const wasViewed = viewedId.current === id;
-          liveTurns.current.delete(id);
-          setLiveStatus(({ [id]: _temporary, ...others }) => others);
+          const turn = current();
+          dropTurn(id);
           id = session.id;
           if (wasViewed) {
             viewedId.current = id;
             lastOpen.current[modeOf(session)] = id;
             setActiveSession(session);
           }
-          show(turn);
-          stopIfAborted();
+          if (turn) showTurn(id, turn);
+          signal.throwIfAborted();
         }
         if (now.current.models.length === 0) await refreshModels();
         const wanted = now.current.activeModelId;
@@ -612,47 +547,74 @@ export function useHarness() {
           session = await api.updateSession(id, { active_model_id: wanted });
           replaceSession(session);
         }
-        const uploaded: Attachment[] = [];
-        for (const file of opts.files ?? []) {
-          stopIfAborted();
-          uploaded.push(await api.addAttachment(id, await prepareFile(file)));
-        }
-        if (uploaded.length > 0) {
-          const attachments = [...question.attachments, ...uploaded];
-          const timelineNow = turn.timeline.map((e) => (e.id === question.id ? { ...question, attachments } : e));
-          question.attachments = attachments;
-          show({ ...turn, timeline: timelineNow });
-        }
-        stopIfAborted();
-        const model = findMatchingModel(now.current.models, session.active_model_id);
-        await api.streamChat(
-          id,
-          {
-            message: text,
-            attachments: question.attachments.map((a) => a.id),
-            plan_mode: opts.planMode ?? false,
-            skill: opts.skill,
-            engine_context_length: model?.context_length ?? undefined,
-          },
+        signal.throwIfAborted();
+        await ask({
+          api,
+          session,
+          contextLength:
+            findMatchingModel(now.current.models, session.active_model_id)?.context_length ?? undefined,
+          signal,
           onEvent,
-          controller.signal,
-        );
+          changeQuestion: (next) => {
+            const turn = current();
+            if (!turn) return;
+            showTurn(id, { ...turn, timeline: turn.timeline.map((e) => (e.id === next.id ? next : e)) });
+          },
+        });
         // Does nothing when the stream ended properly, with a done, aborted or error event
         finish({ error: "The connection closed before the answer was finished." });
       } catch (err) {
         finish(controller.signal.aborted ? { notices: ["Stopped"] } : { error: message(err) });
       }
     },
-    [createSession, ifViewed, refreshModels, refreshSessions, replaceSession, setTimeline],
+    [createSession, dropTurn, endTurn, ifViewed, refreshModels, refreshSessions, replaceSession, showTurn],
   );
+
+  const send = useCallback(
+    (text: string, opts: SendOptions & { attachments?: Attachment[] } = {}) => {
+      const question = newQuestion(text, opts.attachments);
+      return runTurn(question, async ({ api, session, contextLength, signal, onEvent, changeQuestion }) => {
+        const attachments = [...question.attachments];
+        for (const file of opts.files ?? []) {
+          signal.throwIfAborted();
+          attachments.push(await api.addAttachment(session.id, await prepareFile(file)));
+        }
+        if (opts.files?.length) changeQuestion({ ...question, attachments });
+        signal.throwIfAborted();
+        await api.streamChat(
+          session.id,
+          {
+            message: text,
+            attachments: attachments.map((a) => a.id),
+            plan_mode: opts.planMode ?? false,
+            skill: opts.skill,
+            engine_context_length: contextLength,
+          },
+          onEvent,
+          signal,
+        );
+      });
+    },
+    [runTurn],
+  );
+
+  const report = useCallback((id: string, err: unknown) => ifViewed(id, setBanner)(message(err)), [ifViewed]);
+  const job = useJob({
+    now, sessionId: activeSession?.chat_only ? null : (activeSession?.id ?? null), live: live !== null, runTurn, report,
+  });
+
+  const { load: loadJob, loadNewest: loadJobs } = job;
 
   const stop = useCallback(async () => {
     const id = viewedId.current;
-    const turn = id ? liveTurns.current.get(id) : undefined;
-    if (!id || !turn) return;
-    turn.controller.abort();
+    if (!id) return;
+    const turn = liveTurns.current.get(id);
+    const abort = async () => (await now.current.client?.abortSession(id).catch(() => null))?.aborted;
+    // A job says how far it came until it is paused. Without a turn, another window runs it
+    if ((!turn || turn.job) && (await abort())) return;
+    turn?.controller.abort();
     // The server also notices the closed connection; this only makes it faster
-    await now.current.client?.abortSession(id).catch(() => {});
+    await abort();
   }, []);
 
   /** Send an earlier message again. It and everything after it is replaced. */
@@ -684,15 +646,7 @@ export function useHarness() {
       // The answer may already have moved on to its next request, which must stay open
       const turn = liveTurns.current.get(id);
       if (turn?.permissionPrompt?.request_id === prompt.request_id) {
-        const next: LiveTurn = {
-          ...turn,
-          permissionPrompt: null,
-          stage: "working",
-          stageStartedAt: performance.now(),
-        };
-        liveTurns.current.set(id, next);
-        setLiveStatus((prev) => ({ ...prev, [id]: "running" }));
-        if (viewedId.current === id) setLive(next);
+        showTurn(id, { ...turn, permissionPrompt: null, stage: "working", stageStartedAt: performance.now() });
       }
       if (scope === "always") await refreshRules();
     } catch (err) {
@@ -745,6 +699,7 @@ export function useHarness() {
       if (!api || !session) return;
       const { id } = session;
       try {
+        if (tab === "tasks") await loadJob(id);
         if (tab === "changes") ifViewed(id, setSnapshots)(await api.listSnapshots(id));
         if (tab === "notes") ifViewed(id, setWorklog)(await api.getWorklog(id));
         if (tab === "map") {
@@ -759,7 +714,7 @@ export function useHarness() {
         ifViewed(id, setBanner)(message(err));
       }
     },
-    [ifViewed],
+    [ifViewed, loadJob],
   );
 
   const runInTerminal = useCallback(
@@ -894,6 +849,7 @@ export function useHarness() {
       setProvider(source);
       now.current.provider = source;
       if (back) await openSession(back);
+      void loadJobs(list);
       await refreshModels();
     }
     boot().catch((err) => {
@@ -902,7 +858,7 @@ export function useHarness() {
     return () => {
       cancelled = true;
     };
-  }, [openSession, refreshModels]);
+  }, [openSession, loadJobs, refreshModels]);
 
   // Notice when the model server starts or loads another model
   useEffect(() => {
@@ -945,7 +901,7 @@ export function useHarness() {
     bootError, connected: client !== null, client, mode, banner, setBanner,
     settings, skills, rules, project, projects, projectPrompts, notes,
     provider, models, modelsError, modelsChecked, activeModelId, model, effort, loadingModelId,
-    sessions, activeSession, timeline, live, liveStatus,
+    sessions, activeSession, timeline, live, liveStatus, job,
     web: activeSession?.web_enabled ?? drafts.web,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
