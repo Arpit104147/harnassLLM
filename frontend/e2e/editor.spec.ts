@@ -254,3 +254,23 @@ test("typing in a file with 5,000 lines does not wait", async ({ page, project }
   expect(sorted.at(-1)).toBeLessThan(150);
   await expect(field).toHaveValue(/value = 'x' \+ str\(price\)/);
 });
+
+test("names with letters below the line are not cut off", async ({ page, project }) => {
+  writeFileSync(join(project, "src", "__typing_pg__.py"), "");
+  await openEditor(page, project);
+  await entry(page, "src").click();
+  await entry(page, "__typing_pg__.py").click();
+  // A name that hides what overflows needs a line with room for the tails and the _ under it
+  const roomy = (selector: string) =>
+    page.locator(selector).evaluateAll((all) =>
+      all.every((el) => {
+        const style = getComputedStyle(el);
+        return parseFloat(style.lineHeight) >= 1.4 * parseFloat(style.fontSize) && el.scrollHeight <= el.clientHeight;
+      }),
+    );
+  expect(await roomy(".tree-open span")).toBe(true);
+  expect(await roomy(".editor-nav .select-button span")).toBe(true);
+  await page.getByRole("button", { name: "Find a file" }).click();
+  await expect(page.getByRole("option", { name: "src/__typing_pg__.py" })).toBeVisible();
+  expect(await roomy(".find-file .menu-label")).toBe(true);
+});
