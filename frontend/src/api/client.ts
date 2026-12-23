@@ -782,6 +782,54 @@ export class HarnassClient {
     );
   }
 
+  // ------------------------------------------------- the files of the editor
+  private files<T>(route: string, method: string, body: object) {
+    return this.req<T>(`/files/${route}`, { method, body: JSON.stringify(body) });
+  }
+
+  listFolder(workspaceRoot: string, path: string, hidden: boolean) {
+    const query = new URLSearchParams({ workspace_root: workspaceRoot, path, hidden: String(hidden) });
+    return this.req<Schema["FolderResponse"]>(`/files/folder?${query}`);
+  }
+
+  readFile(workspaceRoot: string, path: string) {
+    const query = new URLSearchParams({ workspace_root: workspaceRoot, path });
+    return this.req<Schema["FileResponseModel"]>(`/files/read?${query}`);
+  }
+
+  async readPicture(workspaceRoot: string, path: string): Promise<Blob> {
+    const query = new URLSearchParams({ workspace_root: workspaceRoot, path });
+    return (await this.fetchRaw(`/files/raw?${query}`)).blob();
+  }
+
+  async fileVersions(workspaceRoot: string, paths: string[]) {
+    const body = { workspace_root: workspaceRoot, paths };
+    return (await this.files<Schema["VersionsResponse"]>("versions", "POST", body)).versions;
+  }
+
+  saveFile(body: Schema["SaveRequest"]) {
+    return this.files<Schema["SaveResponse"]>("save", "PUT", body);
+  }
+
+  newFile(workspaceRoot: string, path: string, folder: boolean) {
+    return this.files<Schema["FileEntry"]>("new", "POST", { workspace_root: workspaceRoot, path, folder });
+  }
+
+  renameFile(workspaceRoot: string, path: string, newPath: string) {
+    const body = { workspace_root: workspaceRoot, path, new_path: newPath };
+    return this.files<Schema["FileEntry"]>("rename", "POST", body);
+  }
+
+  deleteInfo(workspaceRoot: string, path: string) {
+    const body = { workspace_root: workspaceRoot, path };
+    return this.files<Schema["DeleteInfoResponse"]>("delete-info", "POST", body);
+  }
+
+  async deleteFile(workspaceRoot: string, path: string, files: number, permanent: boolean) {
+    const body = { workspace_root: workspaceRoot, path, files, permanent };
+    await this.fetchRaw("/files/delete", { method: "POST", body: JSON.stringify(body) });
+  }
+
   execTerminal(sessionId: string, command: string, cwd?: string) {
     return this.req<TerminalExecResponse>(
       `/sessions/${sessionId}/terminal/exec`,

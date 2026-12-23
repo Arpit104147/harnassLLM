@@ -1,6 +1,6 @@
 import { type ReactNode, useRef } from "react";
-import { useMenu } from "../../components/Menu";
-import { useFloating } from "../../components/useFloating";
+import { useMenu } from "./Menu";
+import { useFloating } from "./useFloating";
 
 export interface RowAction {
   label: string;

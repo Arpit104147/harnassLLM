@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  FilePen,
   Folder,
   FolderPlus,
   MessageCircle,
@@ -22,12 +23,13 @@ import { dayGroup } from "../../utils/describe";
 import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "../../utils/workspace";
 import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
 
-export type Screen = AppMode | "models";
+export type Screen = AppMode | "models" | "editor";
 
 const SCREENS: [Screen, string, typeof Code2][] = [
   ["chat", "Chat", MessageCircle],
   ["code", "Code", Code2],
   ["models", "Models", Boxes],
+  ["editor", "Editor", FilePen],
 ];
 
 export interface SidebarProps {
@@ -36,6 +38,8 @@ export interface SidebarProps {
   onChangeScreen: (screen: Screen) => void;
   /** Takes the place of the conversations on the Models screen */
   modelsNav: ReactNode;
+  /** Takes their place in the editor */
+  editorNav?: ReactNode;
   sessions: SessionInfo[];
   activeSessionId: string | null;
   liveStatus: Record<string, LiveStatus>;
@@ -247,13 +251,15 @@ export function Sidebar(props: SidebarProps) {
             aria-selected={props.screen === value}
             onClick={() => props.onChangeScreen(value)}
           >
-            <Icon size={15} />
+            <Icon size={13} />
             {label}
           </button>
         ))}
       </div>
       {props.screen === "models" ? (
         props.modelsNav
+      ) : props.screen === "editor" ? (
+        props.editorNav
       ) : (
         <>
           <button type="button" className="btn new-button" onClick={() => props.onNew()}>
@@ -293,7 +299,7 @@ export function Sidebar(props: SidebarProps) {
           </nav>
         </>
       )}
-      {props.engineCard}
+      {props.screen === "editor" ? null : props.engineCard}
       <div className="sidebar-foot">
         <button
           type="button"

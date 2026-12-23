@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Download, FilePen, Folder, Gauge, PanelLeft, PanelRight, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -19,6 +19,10 @@ import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
+import { CloseQuestion } from "./features/editor/CloseQuestion";
+import type { EditorScreenApi } from "./features/editor/EditorScreen";
+import { useWindowClose } from "./features/editor/useWindowClose";
+import { docName, isDirty, useEditor } from "./state/useEditor";
 import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
 import { modelName } from "./utils/describe";
@@ -27,9 +31,15 @@ import { contextUse } from "./utils/models";
 import { userNames } from "./utils/profile";
 import { workspaceDisplayName } from "./utils/workspace";
 
-type OpenDialog = { kind: "palette" | "project" } | { kind: "settings"; section: SettingsSection };
+type OpenDialog = { kind: "palette" | "project" | "editor-project" | "find-file" } | { kind: "settings"; section: SettingsSection };
 type Theme = "light" | "dark";
 
+// The editor is only fetched when it is opened
+const EditorScreen = lazy(() => import("./features/editor/EditorScreen").then((m) => ({ default: m.EditorScreen })));
+const EditorNav = lazy(() => import("./features/editor/EditorNav").then((m) => ({ default: m.EditorNav })));
+const FindFile = lazy(() => import("./features/editor/FindFile").then((m) => ({ default: m.FindFile })));
+
+const SCREEN_KEY = "harnass_screen";
 const NARROW = "(max-width: 860px)";
 const isNarrow = () => window.matchMedia?.(NARROW).matches ?? false;
 
@@ -66,8 +76,11 @@ export function App() {
   const unsent = useRef({ text: "", draftId: 0 });
 
   /** What is shown instead of the conversation */
-  const [page, setPage] = useState<ModelsPage | "skills" | null>(null);
-  const modelsPage = page === "skills" ? null : page;
+  const [page, setPage] = useState<ModelsPage | "skills" | "editor" | null>(() =>
+    window.localStorage.getItem(SCREEN_KEY) === "editor" ? "editor" : null,
+  );
+  const modelsPage = page === "skills" || page === "editor" ? null : page;
+  const inEditor = page === "editor";
   const [overview, askEngine] = useEngineOverview(h.client);
   const official = useOfficialEngines(h.client, modelsPage !== null);
   const search = useModelSearch(h.client, page === "search");
@@ -77,6 +90,15 @@ export function App() {
   const [toLoad, setToLoad] = useState<string | null>(null);
 
   const { mode, live, activeSession, timeline } = h;
+  const editor = useEditor(h.client, h.project, inEditor);
+  const editorScreen = useRef<EditorScreenApi | null>(null);
+  // Once opened it stays, hidden, so that undo still works after a look at another mode
+  const editorSeen = useRef(false);
+  editorSeen.current ||= inEditor;
+  /** Projects added from the editor, which the lists of Code mode learn after a restart */
+  const [addedProjects, setAddedProjects] = useState<string[]>([]);
+  const windowClose = useWindowClose(editor.dirty > 0);
+  useEffect(() => window.localStorage.setItem(SCREEN_KEY, inEditor ? "editor" : ""), [inEditor]);
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSettings = (section: SettingsSection) => setDialog({ kind: "settings", section });
   const user = userNames(h.settings);
@@ -101,6 +123,21 @@ export function App() {
       await h.openProject(chosen).catch((err) => h.setBanner(String(err?.message ?? err)));
     }
   }, [h.openProject, h.setBanner]);
+
+  const addEditorProject = async (path: string) => {
+    const known = await h.client!.addWorkspace(path);
+    setAddedProjects(known.workspaces);
+    editor.chooseProject(known.workspace_root);
+  };
+  const openEditorProject = async () => {
+    if (!window.__TAURI_INTERNALS__) return setDialog({ kind: "editor-project" });
+    const chosen = await pickWorkspaceViaDesktopDialog();
+    if (chosen) await addEditorProject(chosen).catch((err) => h.setBanner(String(err?.message ?? err)));
+  };
+  const findFile = () => {
+    setPage("editor");
+    setDialog({ kind: "find-file" });
+  };
 
   const exportChat = useCallback(() => {
     const name = title.replace(/[^\p{L}\p{N}]+/gu, "-").replace(/^-+|-+$/g, "") || "chat";
@@ -138,13 +175,13 @@ export function App() {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setDialog((open) => (open?.kind === "palette" ? null : { kind: "palette" }));
-      } else if (e.key === "Escape" && !e.defaultPrevented && !dialog && live) {
+      } else if (e.key === "Escape" && !e.defaultPrevented && !dialog && !inEditor && live) {
         void h.stop();
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [dialog, live, h.stop]);
+  }, [dialog, inEditor, live, h.stop]);
 
   // The menu marks the loaded model, so it follows the built-in engine
   const engineState = `${overview?.status.model_id} ${overview?.status.state}`;
@@ -172,6 +209,7 @@ export function App() {
       label: mode === "chat" ? "Go to Code" : "Go to Chat",
       run: () => h.changeMode(mode === "chat" ? "code" : "chat"),
     },
+    { id: "editor", label: "Open the editor", run: () => setPage("editor") },
     { id: "project", label: "Open a project", run: () => void openProject() },
     {
       id: "web",
@@ -251,11 +289,30 @@ export function App() {
       {sidebarOpen && (
         <Sidebar
           mode={mode}
-          screen={modelsPage ? "models" : mode}
+          screen={inEditor ? "editor" : modelsPage ? "models" : mode}
           onChangeScreen={(screen) => {
-            setPage(screen === "models" ? (modelsPage ?? "all") : null);
-            if (screen !== "models") h.changeMode(screen);
+            if (screen === "models") setPage(modelsPage ?? "all");
+            else if (screen === "editor") setPage("editor");
+            else {
+              setPage(null);
+              h.changeMode(screen);
+            }
           }}
+          editorNav={
+            inEditor && (
+              <Suspense fallback={<div className="grow" />}>
+                <ErrorBoundary title="The files of the editor">
+                  <EditorNav
+                    editor={editor}
+                    projects={[...h.projects, ...addedProjects]}
+                    onOpenProject={() => void openEditorProject()}
+                    onOpenFile={() => isNarrow() && setSidebarOpen(false)}
+                    onFindFile={findFile}
+                  />
+                </ErrorBoundary>
+              </Suspense>
+            )
+          }
           modelsNav={
             <ModelsNav
               page={modelsPage ?? "all"}
@@ -304,7 +361,19 @@ export function App() {
         />
       )}
 
-      {page ? (
+      {editorSeen.current && (
+        <main className="main" hidden={!inEditor}>
+          {showSidebar && <div className="page-bar">{showSidebar}</div>}
+          {banner}
+          <ErrorBoundary title="The editor">
+            <Suspense fallback={null}>
+              <EditorScreen editor={editor} visible={inEditor} onFindFile={findFile} apiRef={editorScreen} />
+            </Suspense>
+          </ErrorBoundary>
+        </main>
+      )}
+
+      {inEditor ? null : page ? (
         <main className="main">
           {showSidebar && <div className="page-bar">{showSidebar}</div>}
           {banner}
@@ -478,6 +547,37 @@ export function App() {
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
       {dialog?.kind === "settings" && (
         <SettingsDialog h={h} section={dialog.section} onClose={closeDialog} />
+      )}
+      {dialog?.kind === "editor-project" && (
+        <OpenProjectDialog onOpen={addEditorProject} onClose={closeDialog} />
+      )}
+      {dialog?.kind === "find-file" && h.client && (
+        <Suspense fallback={null}>
+          <FindFile
+            client={h.client}
+            project={editor.project}
+            onClose={closeDialog}
+            onOpen={(path) => {
+              editor.open(path);
+              if (isNarrow()) setSidebarOpen(false);
+              editorScreen.current?.focus();
+            }}
+          />
+        </Suspense>
+      )}
+      {windowClose.asked && (
+        <CloseQuestion
+          names={editor.allDocs.filter(isDirty).map((d) => docName(d.path))}
+          onCancel={windowClose.cancel}
+          onDrop={() => {
+            editor.dropAll();
+            void windowClose.closeWindow();
+          }}
+          onSave={() => {
+            windowClose.cancel();
+            void editor.saveAll().then((saved) => (saved ? windowClose.closeWindow() : setPage("editor")));
+          }}
+        />
       )}
       {dialog?.kind === "project" && (
         <OpenProjectDialog onOpen={h.openProject} onClose={closeDialog} />

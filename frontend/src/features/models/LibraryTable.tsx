@@ -2,7 +2,7 @@ import { useState } from "react";
 import { ArrowDown, ArrowUp, Ellipsis, Settings } from "lucide-react";
 import type { EngineStatus, LibraryItem } from "../../api/client";
 import { Abilities, formatBytes } from "./parts";
-import { type RowAction, RowMenu } from "./RowMenu";
+import { type RowAction, RowMenu } from "../../components/RowMenu";
 
 type Column = "name" | "architecture" | "parameters" | "publisher" | "quantization" | "size_bytes" | "modified_at";
 
