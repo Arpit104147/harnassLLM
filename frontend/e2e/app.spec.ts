@@ -601,3 +601,100 @@ test("a profile is saved with the keyboard, and the app then greets by name", as
   await page.keyboard.press("Escape");
   await expect(page.getByRole("heading", { name: "What can I help with?" })).toBeVisible();
 });
+
+test("a long job is planned, changed, run, paused, taken back and finished", async ({ page }) => {
+  const { box, chat, details } = parts(page);
+  const press = (name: string) => details.getByRole("button", { name, exact: true }).click();
+  const titles = details.getByRole("textbox", { name: /^Title/ });
+  const session = page.locator(".session-row.active");
+  await start(page, "Code");
+  // In a project of its own, because going back brings back every file in it
+  const first = (await page.locator(".topbar .chip").getAttribute("title")) ?? "";
+  await page.getByRole("button", { name: "Open a project" }).click();
+  await page.getByLabel("Folder").fill(first.replace(/workspace$/, "notes"));
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "What should we do in notes?" })).toBeVisible();
+
+  // Everything at the message box stays on one line, also when a skill fits
+  await box.fill("the tests are red, make them green");
+  await expect(page.locator(".skill-chip")).toBeVisible();
+  expect((await page.locator(".composer-row").boundingBox())?.height).toBeLessThan(40);
+
+  await box.fill("/job");
+  await box.press("Enter");
+  await expect(page.getByRole("button", { name: "Long job" })).toHaveAttribute("aria-pressed", "true");
+  await box.fill("Make the notes useful");
+  await box.press("Enter");
+  await expect(details.getByText("Writing the task list")).toBeVisible();
+  await expect(chat.getByText("Make the notes useful", { exact: true })).toBeVisible();
+  await expect(chat.getByText("This is my plan:")).toBeVisible();
+  await expect(titles).toHaveCount(4);
+
+  // The list is changed with the keyboard, and saves itself
+  await details.getByRole("button", { name: "Add a task" }).press("Enter");
+  await page.keyboard.type("Sing a song");
+  await details.getByRole("button", { name: "Move up Sing a song" }).press("Enter");
+  await expect(titles.nth(3)).toHaveValue("Sing a song");
+  await expect(details.getByRole("button", { name: "Move up Sing a song" })).toBeFocused();
+  await details.getByRole("button", { name: "Delete Sing a song", exact: true }).press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(titles.nth(3)).toBeFocused();
+  const saved = page.waitForResponse((r) => {
+    const body = r.request().method() === "PUT" ? (r.request().postData() ?? "") : "";
+    return body.includes("a short help text") && body.includes("python3 -m unittest");
+  });
+  await titles.nth(3).fill("Write a short help text");
+  await expect(details.getByLabel("Check after each task with")).toHaveValue(/unittest|pytest/);
+  await details.getByLabel("Check after each task with").fill("python3 -m unittest");
+  await page.keyboard.press("Tab");
+  await saved;
+  await page.reload();
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await expect(titles.nth(3)).toHaveValue("Write a short help text");
+  await expect(session).toContainText("0 of 4");
+
+  await expect(details.getByText("The job will wait for you at every change.")).toBeVisible();
+  await press("Start");
+  await expect(details.getByText("Waiting for your approval")).toBeVisible();
+  await press("Accept edits");
+  await page.getByRole("button", { name: "Allow once" }).click();
+  await expect(details.getByText("Added store.py, which keeps the notes as JSON.")).toBeVisible();
+  await expect(chat.getByText("Task 2 of 4: Find a word in all notes")).toBeVisible();
+  await expect(chat.getByText(/Still looking/)).toBeVisible();
+  await expect(box).toHaveAttribute("placeholder", /^The job is running/);
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(details.getByText("Paused")).toBeVisible();
+  await expect(session).toContainText("1 of 4");
+
+  // The third task never works, so the job waits after three tries
+  await press("Continue");
+  await expect(details.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 25_000 });
+  await expect(chat.getByText(/^Task 3 did not work out after 3 tries/)).toBeVisible();
+
+  await press("Go back to before this: Find a word in all notes");
+  const dialog = page.getByRole("dialog", { name: "Go back to before this task?" });
+  await expect(dialog.getByRole("listitem")).toHaveText(["done.py", "search.py"]);
+  await dialog.getByRole("button", { name: "Go back", exact: true }).click();
+  await expect(details.getByText("You went back: 2 files removed.")).toBeVisible();
+  await expect(session).toContainText("1 of 4");
+  await press("Undo");
+  await expect(session).toContainText("2 of 4");
+  await press("Skip this task");
+  await press("Continue");
+  await expect(details.getByText(/^3 tasks done, 1 skipped, in /)).toBeVisible();
+
+  await page.reload();
+  await expect(chat.locator(".divider")).toHaveText([
+    "Task 1 of 4: Keep the notes in a file",
+    "Task 2 of 4: Find a word in all notes",
+    "Task 2 of 4: Find a word in all notes",
+    "Task 3 of 4: Tick off a note",
+    /^1 test fails: .*test_unknown_number\. Try 2 of 3$/,
+    /^1 test fails: .*test_unknown_number\. Try 3 of 3$/,
+    "Task 4 of 4: Write a short help text",
+  ]);
+  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await press("Remove the list");
+  await press("Remove");
+  await expect(details.getByText(/^For a big piece of work/)).toBeVisible();
+});

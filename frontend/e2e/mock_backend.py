@@ -43,6 +43,33 @@ _WS_TWO = _TMP_ROOT / "workspace_two"
 _WS_TWO.mkdir(parents=True, exist_ok=True)
 (_WS_TWO / "README.md").write_text("# Secondary E2E Workspace\n", encoding="utf-8")
 
+# A project of its own for the long job, because going back changes all files in it
+_NOTES = _TMP_ROOT / "notes"
+_NOTES.mkdir()
+(_NOTES / "notes.py").write_text('def add(notes: list[str], text: str) -> None:\n    notes.append(text)\n', encoding="utf-8")
+(_NOTES / "test_notes.py").write_text(
+    """import importlib.util
+import unittest
+
+
+class Notes(unittest.TestCase):
+    def test_add(self):
+        from notes import add
+
+        notes = []
+        add(notes, "milk")
+        self.assertEqual(notes, ["milk"])
+
+    def test_unknown_number(self):
+        if importlib.util.find_spec("done") is None:
+            self.skipTest("There is no such command yet")
+        from done import done
+
+        self.assertIn("no note", done([], 3))
+""",
+    encoding="utf-8",
+)
+
 # Models for the built-in engine. The files are nearly empty, but look their size
 _MODELS = _TMP_ROOT / "models"
 _THINKING = "{{ messages[-1].content }}{% if enable_thinking is defined and not enable_thinking %}.{% endif %}"
@@ -154,6 +181,75 @@ def _endless_call(text: str, step: int) -> dict[str, str] | None:
     return None
 
 
+# The tasks of the long job: title, details, the file that the model writes, and what it says then
+_JOB = (
+    (
+        "Keep the notes in a file",
+        "store.py with load() and save(). The notes are saved as JSON.",
+        ("store.py", "import json\n\n\ndef load(path):\n    return json.loads(path.read_text())\n"),
+        "Added store.py, which keeps the notes as JSON.",
+    ),
+    (
+        "Find a word in all notes",
+        "search.py with find(). Capital letters do not matter.",
+        ("search.py", "def find(notes, word):\n    return [n for n in notes if word.lower() in n.lower()]\n"),
+        "Added find(), which shows every note with a word.",
+    ),
+    (
+        "Tick off a note",
+        "done.py with done(). An unknown number gives a clear message.",
+        ("done.py", "def done(notes, number):\n    return 'Error'  # 1\n"),  # the test wants more than that
+        "Added done(), which ticks off a note.",
+    ),
+    (
+        "Write the help text",
+        "HELP.md with one example for each command.",
+        ("HELP.md", "# Notes\n\n- `notes add milk` writes a note\n"),
+        "Wrote HELP.md with one example for each command.",
+    ),
+)
+
+
+def _use(tool: str, **arguments: str) -> ProviderStreamChunk:
+    call = {"name": tool, "arguments": json.dumps(arguments)}
+    return ProviderStreamChunk(
+        tool_call_deltas=[{"index": 0, "id": f"call_{tool}", "function": call}],
+        prompt_tokens=420,
+        completion_tokens=40,
+        finish_reason="tool_calls",
+    )
+
+
+async def _work_on_job(asked: str, used_tool: bool) -> AsyncIterator[ProviderStreamChunk]:
+    """Answer the messages of a long job. Sends nothing for any other message."""
+    if asked.startswith("Turn a plan into a list"):
+        tasks = [{"title": title, "details": details} for title, details, *_ in _JOB]
+        yield ProviderStreamChunk(content_delta=json.dumps({"tasks": tasks}), finish_reason="stop")
+    elif "Only plan now" in asked:
+        yield ProviderStreamChunk(thinking_delta="First I look at what is there.")
+        await asyncio.sleep(0.5)
+        if not used_tool:
+            yield _use("read", path="notes.py")
+        else:
+            plan = "The program can only add notes so far. This is my plan:\n\n"
+            plan += "\n".join(f"{n}. {title}" for n, (title, *_) in enumerate(_JOB, start=1))
+            yield ProviderStreamChunk(content_delta=plan, finish_reason="stop")
+    elif tasks := re.findall(r"(?:^Task|(belongs to task)) \d of \d: (.+?)(?:\n|\. Then)", asked, re.M):
+        failed, title = tasks[-1]  # what was said earlier may stand above it
+        _, _, (path, text), result = next(job for job in _JOB if job[0].split()[-1] in title)
+        if used_tool:
+            yield ProviderStreamChunk(content_delta=result, prompt_tokens=480, completion_tokens=12, finish_reason="stop")
+        elif not failed:
+            if path == "search.py" and "done already" not in asked:  # slow, until it was paused once
+                for word in ["The notes are a list, so I go through all of them. "] + ["Still looking. "] * 60:
+                    yield ProviderStreamChunk(content_delta=word)
+                    await asyncio.sleep(0.2)
+            yield _use("edit", path=path, new=text)
+        else:  # the tests failed. Something changes with every try, but it never gets right
+            at = int((_NOTES / path).read_text()[-2])
+            yield _use("edit", path=path, old=f"# {at}", new=f"# {at + 1}")
+
+
 _LIST_OR_TUPLE = """Use a **list** when the items may change, and a **tuple** when they belong together and stay as they are.
 
 | | List | Tuple |
@@ -226,6 +322,14 @@ class _E2EMockAdapter(BaseProviderAdapter):
         role = str(last_msg.get("role", ""))
 
         asked, _ = _question(request.messages)
+        worked = False
+        async for chunk in _work_on_job(asked, used_tool=role == "tool"):
+            if cancel_event is not None and cancel_event.is_set():
+                return
+            worked = True
+            yield chunk
+        if worked:
+            return
         step = 1 + next((n for n, m in enumerate(reversed(request.messages)) if m.get("role") == "user"), 0) // 2
         if endless := _endless_call(asked, step):
             yield ProviderStreamChunk(content_delta="Let me look. " if step == 1 else "")
