@@ -231,9 +231,17 @@ export function useJob({
     },
     [keep],
   );
+  /** Leave a task out and go on with the next one. */
   const skip = useCallback(
-    (taskId: string) => act(async (api, id) => keep(id, await api.skipJobTask(id, taskId))),
-    [act, keep],
+    async (taskId: string) => {
+      const { status } = await act(async (api, id) => {
+        const job = await api.skipJobTask(id, taskId);
+        keep(id, job);
+        return job;
+      });
+      if (status !== "done") await run();
+    },
+    [act, keep, run],
   );
   const previewBack = useCallback((taskId: string) => act((api, id) => api.previewJobBack(id, taskId)), [act]);
   const goBack = useCallback(

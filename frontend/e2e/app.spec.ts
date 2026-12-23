@@ -678,8 +678,7 @@ test("a long job is planned, changed, run, paused, taken back and finished", asy
   await expect(session).toContainText("1 of 4");
   await press("Undo");
   await expect(session).toContainText("2 of 4");
-  await press("Skip this task");
-  await press("Continue");
+  await press("Skip this task"); // and it goes on by itself
   await expect(details.getByText(/^3 tasks done, 1 skipped, in /)).toBeVisible();
 
   await page.reload();

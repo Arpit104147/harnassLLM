@@ -34,9 +34,10 @@ function aServer(first: Job | null) {
     ),
     makeJob: vi.fn((_id: string, _body: object, onEvent: (ev: SseEvent) => void) => stream(onEvent)),
     runJob: vi.fn((_id: string, _body: object, onEvent: (ev: SseEvent) => void) => stream(onEvent)),
-    skipJobTask: vi.fn(async (_id: string, taskId: string) =>
-      put({ status: "paused", tasks: job!.tasks.map((t) => (t.id === taskId ? { ...t, status: "skipped" } : t)) }),
-    ),
+    skipJobTask: vi.fn(async (_id: string, taskId: string) => {
+      const tasks = job!.tasks.map((t) => (t.id === taskId ? { ...t, status: "skipped" as const } : t));
+      return put({ status: tasks.some((t) => t.status === "open") ? "paused" : "done", tasks });
+    }),
     previewJobBack: vi.fn(async () => ({ restores: ["a.py"], deletes: [] as string[], note: "" })),
     goBackInJob: vi.fn(async () => ({
       job: put({ status: "paused", can_undo: true }), restored: ["a.py", "b.py"], deleted: ["c.py"], note: "",
@@ -457,8 +458,14 @@ describe("a job at work", () => {
     expect(titles()).toEqual(["Add the store", "Write the help"]);
     fireEvent.click(button("Skip this task"));
     await waitFor(() => expect(client.skipJobTask).toHaveBeenCalledWith("s1", "t2"));
+    await waitFor(() => expect(client.runJob).toHaveBeenCalled()); // goes on with the next one
     expect(signs()).toEqual(["Done", "Skipped", "Open"]);
     expect(screen.getByLabelText("progress")).toHaveTextContent("2 of 3");
+    cleanup();
+    const last = await setup(aJob({ status: "failed", tasks: [begun, failed] }));
+    fireEvent.click(button("Skip this task"));
+    expect(await screen.findByText(/^1 task done, 1 skipped, in /)).toBeInTheDocument();
+    expect(last.client.runJob).not.toHaveBeenCalled();
     cleanup();
     const again = await setup(aJob({ status: "failed", tasks: [begun, failed] }));
     fireEvent.click(button("Try again"));

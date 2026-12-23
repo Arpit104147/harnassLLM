@@ -234,6 +234,7 @@ export function JobPanel({ h }: { h: Harness }) {
               <button
                 type="button"
                 className="btn wide"
+                disabled={answering}
                 onClick={() => attempt(skip(job.tasks.find((t) => t.status === "failed")?.id ?? ""))}
               >
                 Skip this task
