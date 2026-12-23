@@ -220,6 +220,16 @@ async def test_a_summary_takes_the_whole_file_if_it_fits_and_parts_from_all_over
         assert all(fact in sent for fact in FACTS.values()) and "[Page 30]" in sent
 
 
+async def test_the_name_of_the_file_is_no_subject_of_a_summary(tmp_path: Path) -> None:
+    async with _App(tmp_path) as app:
+        pages = handbook()
+        pages[6] += "\nThe handbook was printed last year."
+        item = await _upload(app, "handbook.pdf", make_pdf(pages))
+        await _ask(app, "summarize the handbook", [item["id"]])
+        [source] = await _sources(app)
+        assert source["how"] == "spread"
+
+
 async def test_the_choice_of_the_user_counts_as_long_as_it_fits(tmp_path: Path) -> None:
     async with _App(tmp_path) as app:
         short = await _upload(app, "note.pdf", make_pdf(["The fee is 9 euros."]), "parts")

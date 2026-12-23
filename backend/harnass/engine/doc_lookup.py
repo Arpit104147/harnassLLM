@@ -179,6 +179,9 @@ async def look_up(
     budget = min(_LOOKUP_TOKENS, context * 15 // 100)
     summary = _asks_for_summary(question)
     words = _telling(question)
+    if summary:  # "summarize the handbook" names the file, not a subject in it
+        names = " ".join(item.name.lower() for item in files.values())
+        words = [w for w in words if w not in names]
     texts = [text for doc_id in files for _, text in held[doc_id]]
     ranked = await store.search_documents(session_id, list(files), _query(words, texts)) if words else []
 

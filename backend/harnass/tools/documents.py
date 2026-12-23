@@ -78,6 +78,7 @@ async def read(path: Path, kind: str) -> dict[str, Any]:
     """Return `{"unit", "pages", "headings", "blocks": [[place, text]]}` of a document."""
     process = await asyncio.create_subprocess_exec(
         *command(path, kind),
+        cwd="/",  # so that no file of the current folder is taken for a part of the app
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
