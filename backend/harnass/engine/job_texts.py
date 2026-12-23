@@ -1,0 +1,200 @@
+"""What a model is told in a long job, and how its answers become a list of tasks.
+
+Small models follow whatever they read last. So each message comes with a `closing` line that says
+what to do now, and that ends up behind everything else.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Iterator
+from typing import Any
+
+from harnass.engine.job import DETAILS_CHARS, MAX_TASKS, TITLE_CHARS, Job, JobTask
+
+RESULT_CHARS = 160
+# Most jobs are described in fewer characters. A rule that is left out here is a rule that is broken
+_GOAL_CHARS = 1_600
+_FINISHED_SHOWN = 4
+
+PLAN_CLOSING = (
+    "Only plan now, nothing can be changed yet. The steps are carried out later, one at a time. "
+    "Name every rule given above (names, formats, limits) in the step it applies to."
+)
+
+LIST_PROMPT = f"""Turn a plan into a list of small tasks. A developer does them one after the other and never sees the plan.
+
+Rules:
+- 1 to {MAX_TASKS} tasks, in the order in which they have to be done.
+- Each task changes at most about three files. After each one, the project works.
+- Tests belong to the task that they test. They are not a task of their own.
+- title: what to do, in at most 10 words.
+- details: which files and exactly what. Every rule of the job (names, formats, limits) belongs into the details of the task it applies to, word for word.
+- Only what the job asks for.
+
+The job:
+{{goal}}
+
+The plan:
+{{plan}}
+
+Answer only with JSON like this:
+{{{{"tasks": [{{{{"title": "...", "details": "..."}}}}, {{{{"title": "...", "details": "..."}}}}]}}}}"""
+
+#: Makes llama.cpp and LM Studio answer in exactly this shape
+LIST_SHAPE = {
+    "type": "json_schema",
+    "json_schema": {
+        "name": "tasks",
+        "strict": True,
+        "schema": {
+            "type": "object",
+            "properties": {
+                "tasks": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": MAX_TASKS,
+                    "items": {
+                        "type": "object",
+                        "properties": {"title": {"type": "string"}, "details": {"type": "string"}},
+                        "required": ["title", "details"],
+                        "additionalProperties": False,
+                    },
+                }
+            },
+            "required": ["tasks"],
+            "additionalProperties": False,
+        },
+    },
+}
+
+
+# ------------------------------------------------------------------------- to the model
+
+
+def task_text(job: Job, task: JobTask) -> tuple[str, str]:
+    """Return the message for one task and its closing line."""
+    number = job.number_of(task.id)
+    parts = [f"Task {number} of {len(job.tasks)}: {task.title}\n{task.details}".strip()]
+    goal = job.goal.strip()
+    if len(goal) > _GOAL_CHARS:
+        goal = goal[:_GOAL_CHARS].rsplit(None, 1)[0] + " ..."
+    parts.append(f"It is one part of this job:\n{goal}")
+    if done := [t for t in job.tasks[: number - 1] if t.status == "done"]:
+        lines = [f"- {one_line(f'{t.title}: {t.result}'.rstrip(': '), 130)}" for t in done]
+        parts.append("\n".join(["Done before:", *lines[-_FINISHED_SHOWN:]]))
+    if task.started_at:
+        said = f" The last check said: {task.check}" if task.check else ""
+        parts.append(f"A part of this task may be done already, so look first.{said}")
+    closing = (
+        f"Do only task {number} now, the others come later. "
+        "When it is done, say in one sentence what you did."
+    )
+    return "\n\n".join(parts), closing
+
+
+def check_text(job: Job, task: JobTask, for_user: str, for_model: str) -> tuple[str, str]:
+    """Return the message after a try that was not good, and its closing line."""
+    closing = (
+        f"Do this now. It belongs to task {job.number_of(task.id)} of {len(job.tasks)}: {task.title}. "
+        "Then say in one sentence what you did."
+    )
+    return f"{for_user}\n\n{for_model}".strip(), closing
+
+
+def one_line(text: str, length: int) -> str:
+    """Put a text on one line, and end it at a word if it is too long."""
+    text = " ".join(text.split())
+    if len(text) <= length:
+        return text
+    return text[: length - 3].rsplit(" ", 1)[0].rstrip(",;:.") + "..."
+
+
+# ----------------------------------------------------------------------- from the model
+
+_CODE_BLOCK_RE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_MARKS_RE = re.compile(r"^[\s#>*+-]+|\*\*|`", re.MULTILINE)
+
+
+def first_sentence(answer: str) -> str:
+    """Return the first sentence of an answer that says something, without Markdown."""
+    plain = _MARKS_RE.sub("", _CODE_BLOCK_RE.sub("", answer))
+    sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\n+", plain) if s.strip()]
+    telling = (s for s in sentences if len(s.split()) >= 3 and not s.endswith(":"))
+    return one_line(next(telling, sentences[0] if sentences else ""), RESULT_CHARS)
+
+
+def read_tasks(text: str) -> list[JobTask]:
+    """Read the tasks from JSON, or else from the longest numbered list in the text."""
+    tasks = []
+    for title, details in [*_from_json(text)] or _from_numbers(text):
+        details = details.strip()
+        title = " ".join(re.sub(r"^(?:(?:task|step) )?\d{1,2}[.):] ", "", _plain(title), flags=re.I).split())
+        if len(title) > TITLE_CHARS:
+            details = f"{title}\n{details}".strip()
+        if title:
+            tasks.append(JobTask(title=one_line(title, TITLE_CHARS), details=details[:DETAILS_CHARS]))
+    return tasks
+
+
+def _plain(text: str) -> str:
+    return _MARKS_RE.sub("", text).strip().rstrip(".:")
+
+
+def _from_json(text: str) -> Iterator[tuple[str, str]]:
+    """Read every object with a title, so that a list which was cut off is not lost."""
+    decoder = json.JSONDecoder()
+    at = text.find("{")
+    while at >= 0:
+        try:
+            value, end = decoder.raw_decode(text, at)
+        except ValueError:
+            end = at + 1
+        else:
+            inside = value.get("tasks")
+            yield from _titles(inside if isinstance(inside, list) else [value])
+        at = text.find("{", end)
+
+
+def _titles(items: list[Any]) -> Iterator[tuple[str, str]]:
+    for item in items:
+        if isinstance(item, str):
+            yield item, ""
+        elif isinstance(item, dict) and isinstance(item.get("title"), str):
+            details = item.get("details")
+            yield item["title"], details if isinstance(details, str) else ""
+
+
+_NUMBERED_RE = re.compile(r"(\s*)[#*>\s-]*(?:(?:Task|Step)\s+)?(\d{1,2})[.):](?:\*\*)?\s+(.+)", re.I)
+_HEADING_RE = re.compile(r"#{1,6}\s|\*\*[^*]+\*\*:?$|\w[\w ]{0,40}:$")
+
+
+def _from_numbers(text: str) -> list[tuple[str, str]]:
+    """Read the longest numbered list. What is indented below a number belongs to it."""
+    lists: list[list[list[str]]] = []
+    indent, inside = 0, False
+    for line in text.splitlines():
+        found = _NUMBERED_RE.match(line)
+        nested = found is not None and inside and len(found[1]) > indent
+        if found and not nested and int(found[2]) == 1:
+            lists.append([[found[3]]])
+            indent, inside = len(found[1]), True
+        elif found and not nested and lists and int(found[2]) == len(lists[-1]) + 1:
+            lists[-1].append([found[3]])
+            inside = True
+        elif _HEADING_RE.match(line):
+            inside = False  # the list is over, for example before "Risks:"
+        elif inside:
+            lists[-1][-1].append(line.strip())
+    best = max(lists, key=len, default=[])
+    return [_title_and_details(first, "\n".join(rest)) for first, *rest in best]
+
+
+def _title_and_details(line: str, below: str) -> tuple[str, str]:
+    """Split `**Save to a file**: in store.py, ...` into its two parts."""
+    split = re.match(r"\*\*(.+?)\*\*[\s:.–-]*(.*)|(.{3,80}?)(?:: | - | – )(.+)", line)
+    if split is None:
+        return line, below
+    title, rest = (split[1], split[2]) if split[1] else (split[3], split[4])
+    return title, f"{rest}\n{below}"

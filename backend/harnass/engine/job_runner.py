@@ -1,0 +1,438 @@
+"""Works through a long job: makes the list of tasks, then does one after the other.
+
+What a small model forgets, the app does by itself: the order of the tasks, a fresh context and a
+save point for each one, and the tests after it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing, suppress
+from dataclasses import dataclass
+from pathlib import Path
+
+from harnass.config import HarnessConfig, TerminalMode
+from harnass.engine.archive import ChunkArchiver
+from harnass.engine.checks import CheckResult, Verdict, judge, run_check
+from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.job import MAX_TASKS, MAX_TRIES, JobTask, SavedJob
+from harnass.engine.job_texts import (
+    LIST_PROMPT,
+    LIST_SHAPE,
+    PLAN_CLOSING,
+    check_text,
+    first_sentence,
+    one_line,
+    read_tasks,
+    task_text,
+)
+from harnass.engine.loop import AgentLoop, until_cancelled
+from harnass.engine.parser import parse_model_output
+from harnass.engine.project_facts import find_test_command
+from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
+from harnass.permissions.policy import TerminalPolicyEngine
+from harnass.providers.base import ProviderError, ProviderRequest
+from harnass.runtime.awake import keep_awake
+from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.pty_runner import PtyTerminalRunner
+from harnass.tools.save_points import SavePointError, SavePoints
+
+#: Makes the loop for one message. A mode given here counts in place of what the session allows
+NewLoop = Callable[[SessionInfo, TerminalMode | None], AgentLoop]
+
+_LIST_TOKENS = 3_000
+_CHECK_TIMEOUT_S = 600
+# After an error of the model server, before the next try. An engine that crashed needs a moment
+_ERROR_WAITS_S = (5, 30)
+
+
+@dataclass
+class _Answer:
+    """How the model's part of a try ended."""
+
+    text: str = ""
+    error: str = ""
+    stopped: str = ""  # why the app ended it
+    cut_off: bool = False
+
+
+class JobRunner:
+    """Works on the job of one session until it is done, fails, or `cancel` is set."""
+
+    def __init__(
+        self,
+        saved: SavedJob,
+        *,
+        config: HarnessConfig,
+        layout: WorkspaceLayout,
+        store: SessionStore,
+        terminal: PtyTerminalRunner,
+        new_loop: NewLoop,
+        cancel: asyncio.Event,
+        engine_context_length: int | None = None,
+    ) -> None:
+        self.saved = saved
+        self.job = saved.job
+        self.layout = layout
+        self.store = store
+        self.terminal = terminal
+        self.new_loop = new_loop
+        self.cancel = cancel
+        self.engine_context_length = engine_context_length
+        self.archiver = ChunkArchiver(config=config, store=store)
+        self.points = SavePoints(layout, self.job.session_id)
+        self._answer = _Answer()
+        self._hint = ""  # for the user, added to the note at the end
+        self._worked_before = self.job.worked_seconds
+        self._start = time.monotonic()
+
+    def plan(self) -> AsyncIterator[StreamEvent]:
+        """Let the model look at the project without changing it, and make the list of tasks."""
+        self.job.status = "planning"
+        return self._keep_in_order(self._make_list())
+
+    def run(self) -> AsyncIterator[StreamEvent]:
+        """Do the tasks that are left, one after the other."""
+        self.saved.undo, self.job.can_undo = None, False
+        self.job.status, self.job.note = "running", ""
+        return self._keep_in_order(self._do_tasks())
+
+    async def _keep_in_order(self, work: AsyncIterator[StreamEvent]) -> AsyncIterator[StreamEvent]:
+        """Pass on the events of `work`, and leave a job that can go on, however it ends."""
+        try:
+            async with keep_awake(), aclosing(work) as events:
+                yield self._changed()
+                async for event in events:
+                    yield event
+        except Exception as exc:
+            self.job.settle()
+            self.job.note = f"The job stopped because of an error in the app: {one_line(str(exc), 200)}"
+            yield self._changed()
+            raise
+        finally:
+            if self.job.status in ("planning", "running"):  # paused, or ended by force
+                self.job.settle()
+            self.job.note = f"{self.job.note} {self._hint}".strip()
+            with suppress(OSError):
+                self._save()
+        yield self._changed()
+        if self._answer.error and not self.job.tasks:
+            yield StreamEvent(type="error", data={"message": self._answer.error})
+        else:
+            yield StreamEvent(type="done", data={"content": "", "message": self.job.note})
+
+    # ------------------------------------------------------------------------- the list
+
+    async def _make_list(self) -> AsyncIterator[StreamEvent]:
+        job = self.job
+        with suppress(SavePointError):  # those of an earlier job, which this one replaces
+            await self.points.forget()
+        async for event in self._ask(
+            job.goal, name=JOB_GOAL, closing=PLAN_CLOSING, mode=TerminalMode.BASIC, plan_mode=True
+        ):
+            yield event
+        if self.cancel.is_set():
+            return
+        if self._answer.error:
+            job.status = "ready"
+            job.note = "The model could not make a plan. Try again, or add the tasks yourself."
+            return
+        yield self._doing("task_list", "Writing the list of tasks")
+        plan = self._answer.text
+        written = await self._write_list(plan)
+        if self.cancel.is_set():
+            return
+        tasks = read_tasks(written) or read_tasks(plan)
+        job.tasks = tasks[:MAX_TASKS]
+        job.check_command = await asyncio.to_thread(find_test_command, self.layout.workspace_root)
+        self.saved.looks_for_tests = not job.check_command
+        job.status = "ready"
+        if not tasks:
+            job.note = "The model wrote no list that the app can read. Please add the tasks yourself."
+        elif len(tasks) > MAX_TASKS:
+            job.note = f"The plan had {len(tasks)} steps. Only the first {MAX_TASKS} are in the list."
+
+    async def _write_list(self, plan: str) -> str:
+        """Let the model turn its plan into the list. An empty answer means that it did not work."""
+        session = await self._session()
+        dialect = ModelDialectRegistry.detect(session.active_model_id)
+        prompt = LIST_PROMPT.format(goal=self.job.goal, plan=plan or "(none)")
+        room = (self.engine_context_length or 1_000_000) - len(prompt) // 3 - 256
+        quick = ModelDialectRegistry.build_reasoning_extra_body(
+            session.active_model_id, session.reasoning_mode, reasoning_level="off"
+        )
+        for shape in ({"response_format": LIST_SHAPE}, {}):  # not every server knows the first
+            request = ProviderRequest(
+                model_id=session.active_model_id,
+                messages=[{"role": "user", "content": prompt}],
+                max_tokens=max(512, min(_LIST_TOKENS, room)),
+                dialect=dialect,
+                extra_body={**quick, **shape},
+            )
+            written: list[str] = []
+            stream = self.new_loop(session, None).adapter.stream_chat(request, self.cancel)
+            try:
+                async with aclosing(until_cancelled(stream, self.cancel)) as chunks:
+                    async for chunk in chunks:
+                        written.append(chunk.content_delta)
+            except ProviderError:
+                continue
+            answer = "".join(written)
+            return parse_model_output(answer, dialect=dialect).content or answer
+        return ""
+
+    # ------------------------------------------------------------------------- the tasks
+
+    async def _do_tasks(self) -> AsyncIterator[StreamEvent]:
+        job, saved = self.job, self.saved
+        await self._put_away()  # the plan, and what was said since
+        first = job.next_task
+        # What a half done task broke stays its own fault. Everything else that fails now was there before
+        if job.check_command and first and not first.save_point:
+            saved.before = None
+            yield self._doing("tests", "Running the tests once before the first task")
+            before = await self._run_tests()
+            if self.cancel.is_set():
+                return
+            saved.before = _to_compare(before)
+            if not before.ran:
+                self._hint = job.note = f"The tasks are not checked. {before.note}"
+        while (task := job.next_task) is not None:
+            if self.cancel.is_set():
+                return
+            async for event in self._do(task):
+                yield event
+            if not task.finished:
+                return
+        job.status = "done"
+        done = sum(t.status == "done" for t in job.tasks)
+        skipped = len(job.tasks) - done
+        job.note = f"{done} of {len(job.tasks)} tasks are done, {skipped} skipped." if skipped else "All tasks are done."
+
+    async def _do(self, task: JobTask) -> AsyncIterator[StreamEvent]:
+        """Work on one task, in up to three tries."""
+        job, saved = self.job, self.saved
+        number = job.number_of(task.id)
+        if task.save_point is None:
+            yield self._doing("save_point", "Saving the state of the project")
+            first_turn = await self.store.next_turn_index(job.session_id)
+            try:
+                task.save_point = await self.points.make(f"Before task {number}: {task.title}")
+            except SavePointError as exc:
+                job.settle()
+                job.note = f"Task {number} did not start. {exc}"
+                return
+            saved.first_turns[task.id] = first_turn
+            if self.cancel.is_set():
+                return
+        text, closing = task_text(job, task)
+        name = JOB_TASK
+        task.started_at = task.started_at or utc_now_iso()
+        task.status, task.result, task.check, task.ended_at = "running", "", "", None
+        asked_to_act = False
+
+        for attempt in range(1, MAX_TRIES + 1):
+            task.tries = attempt
+            yield self._changed()
+            place = {"index": number, "count": len(job.tasks), "title": task.title}
+            yield StreamEvent(type="job_task", data={**place, "attempt": attempt})
+            about = f"{task.title}\n{task.details}"
+            async for event in self._ask(text, name=name, about=about, closing=closing):
+                yield event
+            if self.cancel.is_set():
+                return
+
+            after = None
+            if not self._answer.error:
+                await self._look_for_tests()
+                if job.check_command:
+                    yield self._doing("tests", "Running the tests")
+                    after = await self._run_tests()
+                    if self.cancel.is_set():
+                        return
+            verdict = self._judge(after)
+            if verdict.good and await self._is_unchanged(task):
+                verdict = Verdict(
+                    good=asked_to_act,  # a small model often only says what it would do
+                    for_user=f"Nothing was changed. {verdict.for_user if asked_to_act else ''}".strip(),
+                    for_model="Describing a change is not enough, make it with the edit tool. "
+                    "If nothing has to change, say why.",
+                )
+                asked_to_act = True
+            task.check = verdict.for_user
+            if after is not None or not verdict.good:
+                seen = {"good": verdict.good, "for_user": verdict.for_user, "attempt": attempt}
+                yield StreamEvent(type="job_check", data=seen)
+            if verdict.good:
+                task.status, task.ended_at = "done", utc_now_iso()
+                task.result = first_sentence(self._answer.text)
+                if after is not None and after.ran:
+                    saved.before = _to_compare(after)  # later tasks must not break this one
+                yield self._changed()
+                await self._put_away(f"{task.title}: {task.result}")
+                return
+            yield self._changed()
+            text, closing = check_text(job, task, verdict.for_user, verdict.for_model)
+            name = JOB_CHECK
+            if self._answer.error and attempt < MAX_TRIES:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(self.cancel.wait(), _ERROR_WAITS_S[attempt - 1])
+                if self.cancel.is_set():
+                    return
+
+        task.status, task.ended_at = "failed", utc_now_iso()
+        job.settle()
+        job.note = f"Task {number} did not work out after {MAX_TRIES} tries. {task.check}"
+
+    def _judge(self, after: CheckResult | None) -> Verdict:
+        """Say whether a try was good, and if not, what the model has to know."""
+        answer, before = self._answer, self.saved.before
+        if answer.error:
+            return Verdict(
+                good=False,
+                for_user=f"The answer broke off with an error: {one_line(answer.error, 200)}",
+                for_model="This was not your fault. Go on where you stopped.",
+            )
+        if after is None:
+            verdict = Verdict(good=True, for_user="Not checked, because there is no test command.")
+        elif not after.ran and (before is None or before.ran):  # new tests, or ones that ran before
+            verdict = Verdict(
+                good=False,
+                for_user=after.note,
+                for_model="They ran before this task." if before else "These tests are new.",
+            )
+            verdict.for_model += " Find what stops them now and fix it."
+        elif before is not None and before.ran and not before.note and after.ok and after.note:
+            verdict = Verdict(
+                good=False, for_user=after.note, for_model="There were tests before this task. Bring them back."
+            )
+        else:
+            verdict = judge(before, after)
+            if not verdict.good:
+                verdict.for_model += "\n\nFind the cause and fix it. Do not weaken the tests."
+        reason, advice = "", ""
+        if answer.stopped:
+            reason, advice = answer.stopped, "Do it in a different, simpler way."
+        elif answer.cut_off:
+            reason = "The answer was too long and was cut off."
+            advice = "Make changes with the edit tool and in small parts, not in the answer."
+        if not reason:
+            return verdict
+        tests = "" if verdict.good else verdict.for_model
+        return Verdict(
+            good=False,
+            new_failures=verdict.new_failures,
+            for_user=reason if verdict.good else f"{reason} {verdict.for_user}",
+            for_model=f"{advice}\n\n{tests}".strip(),
+        )
+
+    async def _is_unchanged(self, task: JobTask) -> bool:
+        """Tell whether the project is still as it was before the task."""
+        assert task.save_point is not None
+        try:
+            back = await self.points.preview(task.save_point)
+        except SavePointError:
+            return False
+        return not back.restores and not back.deletes
+
+    # ------------------------------------------------------------------------- the tests
+
+    async def _run_tests(self) -> CheckResult:
+        before = self.saved.before
+        timeout = _CHECK_TIMEOUT_S
+        if before is not None and before.ran:  # a new endless loop should not cost ten minutes
+            timeout = min(timeout, max(120, int(before.seconds * 5)))
+        elif before is not None and before.seconds > 60:
+            return before  # they did not end before the job either, so do not wait again
+        return await run_check(
+            self.terminal,
+            await self._session(),
+            self.job.check_command,
+            timeout_s=timeout,
+            cancel_event=self.cancel,
+        )
+
+    async def _look_for_tests(self) -> None:
+        """Find the tests of a project that had none when the job was planned."""
+        job, root = self.job, self.layout.workspace_root
+        if job.check_command or not self.saved.looks_for_tests:
+            return
+        found = await asyncio.to_thread(find_test_command, root)
+        if not found:
+            return
+        mode = (await self._session()).terminal_mode
+        rules = TerminalPolicyEngine.evaluate(found, root, root, mode)
+        if rules.allowed and not rules.requires_approval:
+            job.check_command, self.saved.looks_for_tests = found, False
+            job.note = f"Found tests: {found} runs after each task now."
+        else:  # the user has not seen this command yet
+            self._hint = f"Found tests: {found}. Enter this command in the list, and it runs after each task."
+            job.note = self._hint
+
+    # ------------------------------------------------------------------------- small helpers
+
+    async def _ask(
+        self,
+        text: str,
+        *,
+        name: str,
+        closing: str,
+        about: str = "",
+        mode: TerminalMode | None = None,
+        plan_mode: bool = False,
+    ) -> AsyncIterator[StreamEvent]:
+        """Send one message to the model and pass on what happens. How it ended is in `_answer`."""
+        self._answer = _Answer()
+        session = await self._session()
+        turn = self.new_loop(session, mode).run_turn(
+            session=session,
+            user_text=text,
+            name=name,
+            about=about,
+            closing=closing,
+            plan_mode=plan_mode,
+            cancel_event=self.cancel,
+            engine_context_length=self.engine_context_length,
+        )
+        async with aclosing(turn) as events:
+            async for event in events:
+                data = event.data
+                if event.type == "done":
+                    self._answer = _Answer(
+                        text=data.get("content", ""),
+                        stopped=data.get("message", ""),
+                        cut_off=data.get("cut_off", False),
+                    )
+                elif event.type == "error":
+                    self._answer = _Answer(error=data["message"])
+                elif event.type != "aborted":  # the stream of a job ends only once
+                    yield event
+
+    async def _put_away(self, note: str = "") -> None:
+        """Let the next message start light. What was said can still be found."""
+        await self.archiver.checkpoint(session=await self._session(), layout=self.layout, note=note)
+
+    async def _session(self) -> SessionInfo:
+        """Return the session as it is now. The user may have changed the model or what is allowed."""
+        session = await self.store.get_session(self.job.session_id)
+        if session is None:
+            raise LookupError("This chat was deleted.")
+        return session
+
+    def _doing(self, stage: str, label: str) -> StreamEvent:
+        return StreamEvent(type="status", data={"stage": stage, "label": label})
+
+    def _changed(self) -> StreamEvent:
+        self._save()
+        return StreamEvent(type="job", data=self.job.model_dump())
+
+    def _save(self) -> None:
+        self.job.worked_seconds = self._worked_before + int(time.monotonic() - self._start)
+        self.saved.save(self.layout)
+
+
+def _to_compare(result: CheckResult) -> CheckResult:
+    """Keep only what a later run is compared with."""
+    return result.model_copy(update={"first_error": "", "errors": {}})
