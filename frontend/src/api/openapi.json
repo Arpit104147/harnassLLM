@@ -6508,6 +6508,13 @@
             "type": "array",
             "title": "Arguments"
           },
+          "app_arguments": {
+            "items": {
+              "$ref": "#/components/schemas/PlannedArgument"
+            },
+            "type": "array",
+            "title": "App Arguments"
+          },
           "unknown": {
             "items": {
               "type": "string"

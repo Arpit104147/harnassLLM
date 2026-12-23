@@ -640,6 +640,10 @@ async def test_the_interface_can_use_all_of_it(config: HarnessConfig, tmp_path: 
         seen = (await c.get("/library/settings", params=where)).json()
         assert seen["in_use"]["context_length"] == 8192 and seen["settings"]["load"]["context_length"] == 4096
         assert seen["threads"] >= 1
+        by_hand = {"load": {"arguments": [{"flag": "--jinja", "enabled": False}]}}
+        shown = (await c.post("/library/preview", params=where, json=by_hand)).json()
+        assert "--jinja" in [a["flag"] for a in shown["app_arguments"]]
+        assert "--jinja" not in [a["flag"] for a in shown["arguments"]]
 
         await c.post("/engine/load", json={"model_id": "maker/other"})
     assert not any(_alive(p) for p in _children())  # closing the app ends the engine

@@ -11,6 +11,7 @@ from harnass.runtime.engines import EngineError
 from harnass.runtime.library import LibraryModel, chat_template_of
 from harnass.runtime.load_settings import (
     ArgumentOverride,
+    LaunchArgument,
     LoadSettings,
     ModelSettings,
     SettingsProblem,
@@ -97,6 +98,8 @@ class ModelSettingsResponse(BaseModel):
     settings: ModelSettings
     standard: ModelSettings
     arguments: list[PlannedArgument] = Field(default_factory=list)
+    # The same without the arguments changed by hand: what there is to change or switch off
+    app_arguments: list[PlannedArgument] = Field(default_factory=list)
     # Flags this engine version does not know
     unknown: list[str] = Field(default_factory=list)
     context_length: int | None = None
@@ -141,14 +144,17 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
         response = ModelSettingsResponse(
             settings=settings, standard=ModelSettings(), in_use=manager.in_use(model.id), threads=os.cpu_count() or 1
         )
+        def listed(arguments: list[LaunchArgument]) -> list[PlannedArgument]:
+            return [PlannedArgument(flag=a.flag, value=a.value, by_hand=a.by_hand) for a in arguments]
+
         try:
+            own = manager.plan(model, settings.load.model_copy(update={"arguments": []}))
+            response.app_arguments = listed(own.arguments)
             plan = manager.plan(model, settings.load)
         except EngineError as exc:
             response.problem = str(exc)
             return response
-        response.arguments = [
-            PlannedArgument(flag=a.flag, value=a.value, by_hand=a.by_hand) for a in plan.arguments
-        ]
+        response.arguments = listed(plan.arguments)
         response.unknown = plan.unknown
         response.context_length = plan.context_length
         return response

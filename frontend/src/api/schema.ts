@@ -2753,6 +2753,8 @@ export interface components {
             standard: components["schemas"]["ModelSettings"];
             /** Arguments */
             arguments?: components["schemas"]["PlannedArgument"][];
+            /** App Arguments */
+            app_arguments?: components["schemas"]["PlannedArgument"][];
             /** Unknown */
             unknown?: string[];
             /** Context Length */

@@ -19,6 +19,7 @@ export type ThinkingControl = Complete<Schema["ThinkingControl"]>;
 export type LoadSettings = Complete<Schema["LoadSettings"]>;
 export type ModelSettings = Complete<Schema["ModelSettings"]>;
 export type ModelSettingsResponse = Complete<Schema["ModelSettingsResponse"]>;
+export type PlannedArgument = Schema["PlannedArgument"];
 export type ArgumentOverride = Complete<Schema["ArgumentOverride"]>;
 export type EngineOverview = Complete<Schema["EngineOverview"]>;
 export type EngineStatus = Complete<Schema["EngineStatus"]>;
@@ -374,8 +375,9 @@ export class HarnassClient {
   }
 
   /** With `force`, even a model that does not fit into the free memory */
-  loadIntoEngine(modelId: string, force = false) {
-    return this.send<EngineStatus>("POST", "/engine/load", { model_id: modelId, force });
+  /** `settings` hold for this load only and are not saved */
+  loadIntoEngine(modelId: string, force = false, settings?: LoadSettings) {
+    return this.send<EngineStatus>("POST", "/engine/load", { model_id: modelId, force, settings });
   }
 
   unloadEngine() {
