@@ -4,8 +4,8 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 **After a model was unloaded, it does not have to read your whole chat again.** The engine now keeps what it has read on the disk.
 
-- Measured with one small model (Qwen3-VL-4B) and one chat of 3,740 tokens: the answer began after 57 seconds before, and after about 1 second now. Other models and computers will differ.
-- It costs disk space, about 550 MB for that chat. It is limited to 4 GB at the start, and 5 GB of your disk always stay free.
+- Measured with one small model (Qwen3-VL-4B) and a chat of about 2,800 tokens: after unloading, the next answer began after 45 seconds before, and after 8 seconds now, most of them for loading the model itself. Longer chats save more. Other models and computers will differ.
+- It costs disk space, about 400 MB for that chat. It is limited to 4 GB at the start, and 5 GB of your disk always stay free.
 - The files hold the text of your chats and stay on your computer. Deleting a chat or project deletes them all, so other chats are read once more.
 - llama.cpp calls this experimental, and it needs an engine that can do it. Switch it off, set the limit or delete the files under **Settings**, **Long chats**.
 
