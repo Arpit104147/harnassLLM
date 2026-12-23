@@ -2,10 +2,12 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-- **Safety, please update:** in 0.2.0, a command hidden inside a text block (`cat <<EOF`) could run without a question. Now the app finds it and asks. It also asks before a link inside your project leads out of it.
-- **Fewer questions:** harmless commands in a row, such as `pytest | head`, now run by themselves.
+- **Long jobs:** switch on **Long job**, describe a big piece of work and check the list of tasks. The app gives the model one task at a time, runs your tests after each one, and can go back to before any task.
+- **It keeps working:** a message no longer ends after 12 steps. The model goes on as long as it gets somewhere, and if the app stops it, it says why.
+- **Better with small models:** the app refuses an edit that would wipe a file by mistake, repairs badly written tool calls, and asks once more if a change was only described.
+- **If you still use 0.2.0, please update:** a command hidden inside a text block could run there without a question.
 
-![A chat with a table and a piece of code](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/chat.png)
+![A long job with its list of tasks](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/long-job.png)
 
 ## Which file do I need?
 
@@ -46,6 +48,7 @@ To check a file, run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the 
 
 - **Chat** without a project, with text files, pictures and web search.
 - **Code** in a project folder. The model reads, searches and changes files and runs commands. You choose what it may do without asking, and each changed file has an Undo button.
+- **Long jobs**: the app splits a big piece of work into small tasks, tests each one and waits for you if one does not work.
 - **Models**: use the ones on your computer, download more from Hugging Face, and set how each one loads. Or connect LM Studio, Unsloth Studio or another server.
 - **Less to read for the model**: older messages are put away and come back when a new message needs them, and a map of the code saves reading whole files.
 - **Skills** for typical work such as fixing an error, **extra tools** (MCP), and a **profile**, so that the model knows how you like your answers.

@@ -39,6 +39,23 @@ Known commands that could destroy your system are blocked in all four. No such l
 
 If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of it. If it has a Python environment in `.venv`, commands use the `python` and `pytest` from there. In **Settings** you can add a short description and rules for each project.
 
+Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
+
+### Long jobs
+
+A big piece of work is too much for one message, above all for a small model. Switch on **Long job** at the message box and describe all of it. Then:
+
+1. The model looks at the project without changing anything and writes a list of small tasks.
+2. You check the list. You can change, add, delete and move tasks, and set the command that runs your tests.
+3. After **Start**, the app gives the model one task at a time and runs the tests after each one. If they fail, the model reads the errors and tries again, up to three times.
+4. If a task still does not work, the job waits for you.
+
+![A long job that waits after a task failed, with the list of tasks at the side](docs/pictures/long-job.png)
+
+You can pause a job and go on later, also after closing the app. It only works while the app is open.
+
+Before each task, the app saves the state of the project. **Go back** shows which files would change, brings that state back, and can be undone. Your own Git history stays as it is. Files that Git ignores, databases and everything outside the project are not saved.
+
 ### Less to read for the model
 
 A model reads the whole conversation again for each answer, so the app keeps it short:
@@ -134,6 +151,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 - **GPU layers**: how much of the model runs on the graphics chip. `Auto` picks what fits.
 - **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
+- **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
 - **Long chats**: the size from which older messages are put away, 10,000 tokens at the start.
 - **Thinking** (model menu): more thinking can give better answers and takes longer.
 
@@ -143,6 +161,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 - Enough memory for the model: roughly the size of its file, plus room for the context. The app shows the number before you load.
 - Disk space for the models. One model is often several gigabytes.
 - A graphics card is not needed. A graphics chip that works with Vulkan can help.
+- Git, if you want to go back in long jobs. Without it, only files that the model changed with its edit tool can be brought back.
 
 ## How fast it is
 
@@ -178,9 +197,9 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
 - **Extra tools** you add can send data wherever their makers built them to.
 
-**What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions and the old versions of changed files.
+**What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs.
 
-**What is asked first**: changes to files and commands that do more than read, as set in the table above, and files outside the project or files that often hold passwords or keys. A model can be fooled by text it reads, so read what you approve. More in [SECURITY.md](SECURITY.md).
+**What is asked first**: changes to files and commands that do more than read, as set in the table above, and files outside the project or files that often hold passwords or keys. In a long job, the app itself runs the test command from your list after each task. A model can be fooled by text it reads, so read what you approve. More in [SECURITY.md](SECURITY.md).
 
 ## Development
 

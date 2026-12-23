@@ -47,6 +47,28 @@ test("code asks before it changes a file", async ({ page }) => {
   await page.getByRole("button", { name: "Switch to light theme" }).click();
 });
 
+test("a long job waits after a task that did not work", async ({ page }) => {
+  await open(page, "Code");
+  const details = page.getByRole("complementary", { name: "Details" });
+  // The demo server has a project of its own for this
+  const workspace = (await page.locator(".topbar .chip").getAttribute("title")) ?? "";
+  await page.getByRole("button", { name: "Open a project" }).click();
+  await page.getByLabel("Folder").fill(workspace.replace(/workspace$/, "notes"));
+  await page.getByRole("button", { name: "Open", exact: true }).click();
+  await page.getByRole("button", { name: "Long job" }).click();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Make the notes program useful. It should keep the notes in a file, find a word in all of them, tick off a note, and have a help text.");
+  await box.press("Enter");
+  await details.getByRole("button", { name: "Accept edits" }).click();
+  await details.getByRole("button", { name: "Start" }).click();
+  // The second task takes long in the demo, until it was paused once
+  await expect(page.getByText(/Still looking/)).toBeVisible();
+  await details.getByRole("button", { name: "Pause" }).click();
+  await details.getByRole("button", { name: "Continue" }).click();
+  await expect(details.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 20_000 });
+  await picture(page, "long-job");
+});
+
 test("models", async ({ page }) => {
   await open(page, "Models");
   await page.getByRole("button", { name: "Tiny Talker 3B" }).click();
