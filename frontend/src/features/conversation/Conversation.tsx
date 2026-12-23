@@ -22,7 +22,8 @@ export interface ConversationActions {
   undoEdit: (stepId: number) => void;
   /** Send an earlier message again, changed or as it was */
   resend: (entry: UserEntry, text: string) => void;
-  continueAnswer: () => void;
+  /** Missing while a long job waits, which goes on from its list of tasks */
+  continueAnswer?: () => void;
   resolvePermission: (scope: ApprovalScope, note?: string) => void;
   loadAttachment: (item: Attachment) => Promise<Blob>;
 }

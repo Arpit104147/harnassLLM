@@ -19,6 +19,7 @@ import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
 import { type InspectorTab, useHarness } from "./state/useHarness";
+import { isBegun } from "./state/useJob";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
@@ -123,6 +124,10 @@ export function App() {
         return setDraft({ id: Date.now(), text: "/plan " });
     }
   };
+  const makeJob = (goal: string) => {
+    setPanel("tasks");
+    void h.job.make(goal);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -143,15 +148,17 @@ export function App() {
     if (h.provider === "llamacpp") void h.refreshModels();
   }, [engineState, downloads.finished, h.provider, h.refreshModels]);
 
+  const job = h.job.current;
+  const jobIsOpen = job !== null && job.status !== "done" && isBegun(job);
   const conversationActions: ConversationActions = useMemo(
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
       resend: (entry, text) => void h.resend(entry, text),
-      continueAnswer: () => void h.send("Continue exactly where you stopped."),
+      continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
       resolvePermission: (scope, note) => void h.resolvePermission(scope, note),
       loadAttachment: h.loadAttachment,
     }),
-    [h.undoEdit, h.resend, h.send, h.resolvePermission, h.loadAttachment],
+    [h.undoEdit, h.resend, h.send, h.resolvePermission, h.loadAttachment, jobIsOpen],
   );
 
   const actions: PaletteAction[] = [
@@ -172,6 +179,7 @@ export function App() {
     ...(mode === "code"
       ? [
           { id: "checkpoint", label: "Finish this task and start light", hint: "/checkpoint", run: () => runCommand("/checkpoint", "") },
+          { id: "tasks", label: "Show the tasks of the long job", run: () => setPanel("tasks") },
           { id: "changes", label: "Show changed files", run: () => setPanel("changes") },
           { id: "notes", label: "Show the notes for the next model", run: () => setPanel("notes") },
           { id: "map", label: "Show the project map", run: () => setPanel("map") },
@@ -258,6 +266,7 @@ export function App() {
           sessions={h.sessions}
           activeSessionId={activeSession?.id ?? null}
           liveStatus={h.liveStatus}
+          jobProgress={h.job.progress}
           projects={h.projects}
           project={h.project}
           engineCard={
@@ -362,7 +371,7 @@ export function App() {
                 aria-label="Details"
                 aria-pressed={panel !== null}
                 title={panel ? "Hide details" : "Show details"}
-                onClick={() => setPanel((open) => (open ? null : "context"))}
+                onClick={() => setPanel((open) => (open ? null : job ? "tasks" : "context"))}
               >
                 <PanelRight size={16} />
               </button>
@@ -400,7 +409,9 @@ export function App() {
               mode={mode}
               busy={live !== null}
               placeholder={
-                mode === "code"
+                job?.status === "running" && live?.job
+                  ? "The job is running. Pause it to write a message."
+                  : mode === "code"
                   ? "Describe a task, or type / for commands and @ for files"
                   : `Message ${h.model?.display_name ?? (h.activeModelId ? modelName(h.activeModelId) : "your model")}`
               }
@@ -420,6 +431,9 @@ export function App() {
               webEnabled={h.web}
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
+              jobProblem={
+                jobIsOpen ? "The job of this session is not done. Finish it, or remove its list under Tasks." : null
+              }
               draft={draft}
               unsent={unsent}
               skills={h.skills}
@@ -427,7 +441,7 @@ export function App() {
               onFindFiles={h.findFiles}
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
-              onSend={(text, opts) => void h.send(text, opts)}
+              onSend={(text, opts) => (opts.job ? makeJob(text) : void h.send(text, opts))}
               onStop={() => void h.stop()}
               onSlash={runCommand}
             />

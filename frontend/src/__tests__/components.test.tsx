@@ -96,6 +96,7 @@ describe("message box", () => {
         text.includes("tests") ? { name: "fix-tests", reasons: ["tests"], tokens: 71 } : null,
       ),
       onFindFiles: vi.fn(async () => ["src/app.py"]),
+      jobProblem: null,
       onToggleWeb: vi.fn(),
       onChangeTerminalMode: vi.fn(),
       onSend: vi.fn(),
@@ -236,6 +237,74 @@ describe("message box", () => {
     expect(screen.queryByText(/cannot see pictures/)).toBeNull();
     enter();
     expect(props.onSend).toHaveBeenCalledWith("", { files: [notes] });
+  });
+
+  it("sends a whole job when Long job is on, and is off again afterwards", () => {
+    const { props, box, type, enter } = setup();
+    const chip = screen.getByRole("button", { name: "Long job" });
+    fireEvent.click(chip);
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    expect(box).toHaveFocus();
+    expect(box).toHaveAttribute("placeholder", "Describe the whole job. The app splits it into tasks.");
+    type("Build a shop");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("Build a shop", { job: true });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    type("thanks");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("thanks", { files: [] });
+  });
+
+  it("begins a long job with /job, alone or with the text behind it", () => {
+    const { props, box, type, enter } = setup();
+    const chip = screen.getByRole("button", { name: "Long job" });
+    type("/jo");
+    enter();
+    expect(props.onSlash).not.toHaveBeenCalled();
+    expect(box).toHaveValue("");
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(chip);
+    type("/job");
+    enter();
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    // Other commands go on as always
+    type("/plan the search");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("the search", { files: [], planMode: true });
+    type("/job Build a shop\nwith a cart");
+    expect(chip).toHaveAttribute("aria-pressed", "true");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("Build a shop\nwith a cart", { job: true });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("has no long job in Chat, with files, or while another one is not done", () => {
+    setup({ mode: "chat" });
+    expect(screen.queryByRole("button", { name: "Long job" })).toBeNull();
+    cleanup();
+    const { props, type, enter } = setup({ jobProblem: "The job of this session is not done." });
+    type("Build a shop");
+    expect(screen.queryByText("The job of this session is not done.")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Long job" }));
+    expect(screen.getByText("The job of this session is not done.")).toBeInTheDocument();
+    enter();
+    expect(props.onSend).not.toHaveBeenCalled();
+    cleanup();
+    setup();
+    const notes = new File(["y"], "notes.txt", { type: "text/plain" });
+    fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [notes] } });
+    type("Build a shop");
+    fireEvent.click(screen.getByRole("button", { name: "Long job" }));
+    expect(screen.getByText(/^A long job begins with text only/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("keeps the switch together with the text while another page is open", () => {
+    const { props } = setup();
+    fireEvent.click(screen.getByRole("button", { name: "Long job" }));
+    cleanup();
+    render(<Composer {...props} />);
+    expect(screen.getByRole("button", { name: "Long job" })).toHaveAttribute("aria-pressed", "true");
   });
 
   it("shrinks pictures but keeps their shape", () => {
@@ -386,9 +455,13 @@ describe("progress while the model reads", () => {
   });
 
   it("shows a moving bar when nothing is known yet", () => {
-    render(<TurnStatus turn={turn({ step: 2 })} />);
+    const { rerender } = render(<TurnStatus turn={turn({ step: 2, reads: "the task" })} />);
     expect(screen.getByRole("progressbar")).not.toHaveAttribute("aria-valuenow");
     expect(screen.getByRole("status")).toHaveTextContent("Reading the results");
+    rerender(<TurnStatus turn={turn({ reads: "the task" })} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Reading the task");
+    rerender(<TurnStatus turn={turn({ stage: "app", label: "Running the tests" })} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Running the tests\d+ s$/);
   });
 });
 
@@ -603,6 +676,7 @@ describe("sidebar", () => {
       ],
       activeSessionId: "1",
       liveStatus: { "2": "approval" as const },
+      jobProgress: { "2": "2 of 8" },
       projects: ["/w/shop", "/w/site"],
       project: "/w/shop",
       engineCard: null,
@@ -642,6 +716,13 @@ describe("sidebar", () => {
     expect(within(site).queryByText("Fix login")).toBeNull();
     expect(within(site).getByRole("img", { name: "Waiting for your approval" })).toBeInTheDocument();
     expect(screen.queryByText("Trip ideas")).toBeNull();
+  });
+
+  it("shows how far a long job came", () => {
+    setup();
+    const site = screen.getByRole("region", { name: "Project site" });
+    expect(within(site).getByText("2 of 8")).toHaveAttribute("title", "2 of 8 tasks are finished");
+    expect(within(screen.getByRole("region", { name: "Project shop" })).queryByText(/ of /)).toBeNull();
   });
 
   it("groups chats by day and also finds words inside them", async () => {

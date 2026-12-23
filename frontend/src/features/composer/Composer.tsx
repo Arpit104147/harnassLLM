@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
+import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Plus, Square, X } from "lucide-react";
 import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
@@ -10,6 +10,8 @@ export interface SendOptions {
   planMode?: boolean;
   /** A skill by name, or "none" to send the message without one */
   skill?: string;
+  /** The text is a whole job that the app splits into tasks */
+  job?: boolean;
 }
 type SkillMatch = SkillTry["matches"][number];
 
@@ -17,6 +19,7 @@ type SkillMatch = SkillTry["matches"][number];
 export interface Unsent {
   text: string;
   draftId: number;
+  longJob?: boolean;
 }
 
 interface SlashCommand {
@@ -29,6 +32,7 @@ interface SlashCommand {
 
 export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/plan", desc: "Make a plan first, then wait for your OK", modes: ["code"], takesText: true },
+  { cmd: "/job", desc: "Let the app split a big job into tasks", modes: ["code"] },
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "code"] },
@@ -71,6 +75,7 @@ export function Composer({
   webEnabled,
   terminalMode,
   canSeeImages,
+  jobProblem,
   draft,
   unsent,
   skills,
@@ -90,6 +95,8 @@ export function Composer({
   terminalMode: TerminalMode;
   /** null when the engine does not say */
   canSeeImages: boolean | null;
+  /** Why no long job can begin in this session */
+  jobProblem: string | null;
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
   /** Kept by the app, because the message box is gone while another page is open */
@@ -111,6 +118,7 @@ export function Composer({
   const [dragging, setDragging] = useState(false);
   /** What the user decided about the skill: a name, "none", or null for the one that fits */
   const [skillChoice, setSkillChoice] = useState<string | null>(null);
+  const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob ?? false);
   const fits = useFittingSkill(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
@@ -130,7 +138,13 @@ export function Composer({
       ]
     : [];
   const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
-  const canSend = !busy && (text.trim().length > 0 || files.length > 0);
+  const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
+  const problem = !longJob
+    ? null
+    : files.length > 0
+      ? "A long job begins with text only. Put the files into the project and name them here."
+      : jobProblem;
+  const canSend = !busy && !problem && (text.trim().length > 0 || files.length > 0);
   const hasPicture = files.some((f) => f.type.startsWith("image/"));
 
   // A skill for Code does not work in Chat, and the other way round
@@ -144,8 +158,8 @@ export function Composer({
     areaRef.current?.focus();
   }, [draft, unsent]);
   useEffect(() => {
-    unsent.current.text = text;
-  }, [text, unsent]);
+    Object.assign(unsent.current, { text, longJob: wantsJob });
+  }, [text, wantsJob, unsent]);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -186,6 +200,10 @@ export function Composer({
     } else if (command.takesText) {
       setText(`${command.cmd} `);
       areaRef.current?.focus();
+    } else if (command.cmd === "/job") {
+      setText("");
+      setWantsJob(true);
+      areaRef.current?.focus();
     } else {
       setText("");
       onSlash(command.cmd, "");
@@ -198,7 +216,11 @@ export function Composer({
     const [, cmd, rest = ""] = value.match(/^(\/[a-z0-9_-]+)(?:\s+([\s\S]*))?$/i) ?? [];
     const known = SLASH_COMMANDS.find((c) => c.cmd === cmd?.toLowerCase() && c.modes.includes(mode));
     const named = usable.find((s) => `/${s.name}` === cmd?.toLowerCase());
-    if (known && !(known.cmd === "/plan" && rest)) {
+    if (known?.cmd === "/job" && !rest) {
+      pickCommand(known);
+      return;
+    }
+    if (known && !(["/plan", "/job"].includes(known.cmd) && rest)) {
       setText("");
       onSlash(known.cmd, rest);
       return;
@@ -207,11 +229,13 @@ export function Composer({
       pickCommand({ cmd, skill: named.name });
       return;
     }
-    if (known) onSend(rest, { files, planMode: true });
+    if (known?.cmd === "/plan") onSend(rest, { files, planMode: true });
+    else if (known || (longJob && !named)) onSend(known ? rest : value, { job: true });
     else if (named) onSend(rest, { files, skill: named.name });
     else onSend(value, { files, ...(skillChoice && { skill: skillChoice }) });
     setText("");
     setSkillChoice(null);
+    setWantsJob(false);
     setFiles([]);
     setAt(null);
   };
@@ -277,11 +301,12 @@ export function Composer({
       {hasPicture && canSeeImages === false && (
         <p className="composer-warning">This model cannot see pictures. Choose one that can.</p>
       )}
+      {problem && <p className="composer-warning">{problem}</p>}
 
       <textarea
         ref={areaRef}
         rows={1}
-        placeholder={placeholder}
+        placeholder={longJob ? "Describe the whole job. The app splits it into tasks." : placeholder}
         aria-label="Message"
         value={text}
         onChange={(e) => change(e.target.value)}
@@ -335,6 +360,22 @@ export function Composer({
           <Plus size={16} />
         </button>
         {mode === "code" && <PermissionMenu mode={terminalMode} onChange={onChangeTerminalMode} />}
+        {mode === "code" && (
+          <button
+            type="button"
+            className={`chip ${longJob ? "on" : ""}`}
+            aria-label="Long job"
+            aria-pressed={longJob}
+            title="The app splits a big job into tasks and works through them"
+            onClick={() => {
+              setWantsJob(!longJob);
+              areaRef.current?.focus();
+            }}
+          >
+            <ListTodo size={14} />
+            <span>Long job</span>
+          </button>
+        )}
         <button
           type="button"
           className={`chip ${webEnabled ? "on" : ""}`}
@@ -345,7 +386,7 @@ export function Composer({
           <Globe size={14} />
           <span>Web</span>
         </button>
-        {skillShown && (
+        {skillShown && !longJob && (
           <span
             className="chip skill-chip"
             title={`${skillTitle(skillShown, skills)} (/${skillShown}). ${

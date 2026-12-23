@@ -39,6 +39,8 @@ export interface SidebarProps {
   sessions: SessionInfo[];
   activeSessionId: string | null;
   liveStatus: Record<string, LiveStatus>;
+  /** By session, how far its long job came, such as "2 of 8" */
+  jobProgress: Record<string, string>;
   projects: string[];
   project: string;
   engineCard: ReactNode;
@@ -212,6 +214,7 @@ export function Sidebar(props: SidebarProps) {
       session={session}
       active={session.id === props.activeSessionId}
       status={props.liveStatus[session.id]}
+      progress={props.jobProgress[session.id]}
       snippet={snippet}
       onSelect={() => props.onOpen(session)}
       onDelete={() => props.onDelete(session.id)}

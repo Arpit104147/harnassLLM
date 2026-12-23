@@ -1275,6 +1275,7 @@ textarea.input-line {
 
 .composer {
   position: relative;
+  container-type: inline-size;
   width: calc(100% - 40px);
   max-width: 740px;
   margin: 4px auto 16px;
@@ -1298,13 +1299,28 @@ textarea.input-line {
   resize: none;
   outline: none;
 }
+/* Always one line. If there is little room, the name of the skill is cut, then the other labels go */
 .composer-row {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 7px;
   margin-top: 9px;
   margin-left: -4px;
+}
+.composer-row > * {
+  flex: none;
+}
+.composer-row > .grow {
+  flex: 1;
+}
+.composer-row > .skill-chip {
+  flex: 0 1 auto;
+  min-width: 53px;
+}
+@container (max-width: 660px) {
+  .composer-row:has(.skill-chip) .chip:not(.skill-chip) > span {
+    display: none;
+  }
 }
 .composer-warning {
   margin: 0 0 8px;
@@ -1910,9 +1926,6 @@ div.task-title {
   .composer {
     width: calc(100% - 24px);
     margin-bottom: 12px;
-  }
-  .composer-row {
-    flex-wrap: nowrap;
   }
   .composer-row .chip span {
     display: none;
