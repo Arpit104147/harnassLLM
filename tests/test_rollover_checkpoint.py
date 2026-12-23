@@ -111,6 +111,36 @@ async def test_auto_rollover_compresses_above_soft_cap_and_rebuilds_kv_warm(tmp_
         await store.close()
 
 
+async def test_a_chat_is_shortened_before_the_context_of_the_model_is_full(tmp_path: Path) -> None:
+    # The user chose a size far above what this model can hold
+    cfg = HarnessConfig(
+        workspace_root=tmp_path, global_config_dir=tmp_path / ".global", soft_token_cap=50_000, rollover_keep_recent_turns=1
+    )
+    layout = WorkspaceLayout(tmp_path, cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    adapter = _MultiTurnAdapter(reply_chars=900)
+    try:
+        sess = await store.create_session(
+            workspace_root=tmp_path,
+            provider=ProviderType.LM_STUDIO,
+            active_model_id="qwen3-vl-4b",
+            rollover_mode=RolloverMode.AUTO,
+        )
+        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+        shortened = 0
+        for turn in range(12):
+            text = f"Question {turn}: " + "some more words about it " * 20
+            events = [e async for e in loop.run_turn(session=sess, user_text=text, engine_context_length=4096)]
+            shortened += any(e.type == "rollover" for e in events)
+            sess = await store.get_session(sess.id) or sess
+    finally:
+        await store.close()
+    sizes = [estimate_messages_tokens(r.messages, r.tools) for r in adapter.requests]
+    assert shortened and max(sizes) <= 4096 * 3 // 4, sizes
+
+
 async def test_rollover_ask_and_off_modes(tmp_path: Path) -> None:
     ws = tmp_path / "ws"
     ws.mkdir()

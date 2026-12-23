@@ -234,6 +234,18 @@ def build_archive_manifest(
     return "\n".join(lines)
 
 
+def chat_limits(config: HarnessConfig, context_length: int | None) -> tuple[int, int]:
+    """Return from how many tokens on a chat is long, and how short it gets then.
+
+    What the user chose counts, but a chat is always shortened before the context of the model is
+    full. A quarter of it stays free for the next message and the answer.
+    """
+    long_from = config.soft_token_cap
+    if isinstance(context_length, int) and context_length > 512:
+        long_from = min(long_from, context_length * 3 // 4)
+    return long_from, min(config.rollover_floor_tokens, long_from * 2 // 3)
+
+
 class ChunkArchiver:
     """Deterministic <10ms rollover and /checkpoint context compression manager."""
 
@@ -249,6 +261,7 @@ class ChunkArchiver:
         *,
         handoff_block: str = "",
         active_turn_index: int | None = None,
+        long_from: int | None = None,
     ) -> int:
         layout = WorkspaceLayout(Path(session.workspace_root), self.config.global_config_dir)
         basis = PromptAssembler.basis(self.config, layout, session)
@@ -271,7 +284,7 @@ class ChunkArchiver:
                 active_turns,
                 active_turn_index=active_turn_index,
                 before_tokens=tokens,
-                soft_token_cap=self.config.soft_token_cap,
+                soft_token_cap=long_from or self.config.soft_token_cap,
             )
             if trimmed_count:
                 tokens = _count(trimmed)
@@ -362,8 +375,10 @@ class ChunkArchiver:
         protect_turn_index: int | None = None,
         keep_recent_turns: int | None = None,
         preserve_handoff_note: bool = False,
+        context_length: int | None = None,
     ) -> RolloverOutcome:
         """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k)."""
+        long_from, floor = chat_limits(self.config, context_length)
         active_turns = await self.store.get_active_turns(session.id)
         chunks = await self.store.list_archive_chunks(session.id)
         before_tokens = self._estimate_active_tokens(
@@ -372,6 +387,7 @@ class ChunkArchiver:
             chunks,
             handoff_block=session.active_handoff_note,
             active_turn_index=protect_turn_index,
+            long_from=long_from,
         )
 
         if not active_turns:
@@ -384,7 +400,7 @@ class ChunkArchiver:
                 manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
             )
 
-        if not force and before_tokens <= self.config.soft_token_cap:
+        if not force and before_tokens <= long_from:
             return RolloverOutcome(
                 triggered=False,
                 kind="none",
@@ -410,7 +426,7 @@ class ChunkArchiver:
                 kind="suggested",
                 reason=(
                     f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
-                    f"({self.config.soft_token_cap:,}); awaiting user confirmation to compress."
+                    f"({long_from:,}); awaiting user confirmation to compress."
                 ),
                 before_tokens=before_tokens,
                 after_tokens=before_tokens,
@@ -454,7 +470,6 @@ class ChunkArchiver:
         # Estimate base token overhead with current manifest + kept groups
         keep_msgs = [r for _, ms in protected_groups for r in ms]
         to_archive_groups: list[tuple[int, list[StoredMessage]]] = []
-        floor = self.config.rollover_floor_tokens
 
         # Greedily move oldest candidate groups to archive until remaining <= floor
         rem_candidates = list(cand_groups)

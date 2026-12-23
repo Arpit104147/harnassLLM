@@ -19,6 +19,7 @@ from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
     build_archive_manifest,
+    chat_limits,
     prune_intra_turn_tool_outputs,
     trim_stale_thinking_turns,
 )
@@ -569,6 +570,7 @@ class AgentLoop:
         seen_call_ids = {tc.id for m in prior_messages for tc in m.tool_calls}
 
         max_steps = self.config.max_steps_per_turn
+        long_from, shorten_to = chat_limits(self.config, engine_context_length)
         for loop_idx in range(1, max_steps + 1):
             if cancel_event is not None and cancel_event.is_set():
                 abort_msg = ChatMessage(
@@ -590,6 +592,7 @@ class AgentLoop:
                 # In a job, the task stays in sight until it is done. Long outputs are shortened below
                 protect_turn_index=0 if in_job else turn_idx,
                 preserve_handoff_note=model_switched,
+                context_length=engine_context_length,
             )
             if rollover.triggered:
                 prev_prefix_hash = ""
@@ -648,7 +651,7 @@ class AgentLoop:
                     active_turns,
                     active_turn_index=turn_idx,
                     before_tokens=_size(assembled),
-                    soft_token_cap=self.config.soft_token_cap,
+                    soft_token_cap=long_from,
                 )
                 if trimmed_thinking_count:
                     active_turns = trimmed_turns
@@ -660,7 +663,7 @@ class AgentLoop:
             if (
                 session.rollover_mode == RolloverMode.AUTO
                 and loop_idx >= 3
-                and _size(assembled) > self.config.soft_token_cap
+                and _size(assembled) > long_from
             ):
                 pruned_msgs, prune_outcome = prune_intra_turn_tool_outputs(
                     messages=active_messages,
@@ -668,8 +671,8 @@ class AgentLoop:
                     scratch_dir=ws_layout.scratch_dir,
                     turn_index=turn_idx,
                     before_tokens=_size(assembled),
-                    soft_token_cap=self.config.soft_token_cap,
-                    target_floor_tokens=self.config.rollover_floor_tokens,
+                    soft_token_cap=long_from,
+                    target_floor_tokens=shorten_to,
                 )
                 if prune_outcome is not None:
                     prev_prefix_hash = ""
@@ -1052,7 +1055,7 @@ class AgentLoop:
                 completion_tokens=timing.written_tokens,
                 thinking_tokens=think_toks,
                 hot_tokens_estimate=prompt_toks,
-                soft_token_cap=self.config.soft_token_cap,
+                soft_token_cap=long_from,
                 engine_context_length=engine_context_length,
                 kv_cache_status=kv_status,
                 reasoning_level=effective_level,
