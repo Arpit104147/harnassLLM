@@ -304,7 +304,11 @@ export function App() {
                 <ErrorBoundary title="The files of the editor">
                   <EditorNav
                     editor={editor}
-                    projects={[...h.projects, ...addedProjects]}
+                    projects={[
+                      ...h.projects,
+                      ...h.sessions.filter((s) => !s.chat_only).map((s) => s.workspace_root),
+                      ...addedProjects,
+                    ]}
                     onOpenProject={() => void openEditorProject()}
                     onOpenFile={() => isNarrow() && setSidebarOpen(false)}
                     onFindFile={findFile}

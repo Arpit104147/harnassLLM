@@ -144,6 +144,8 @@ _offer("studio/Paint-Box-GGUF", "Paint Box", {"Paint-Box-Q4_0.gguf": 6.0}, pipel
 _GLOBAL_CFG = _TMP_ROOT / ".global"
 _GLOBAL_CFG.mkdir(parents=True, exist_ok=True)
 os.environ["HARNASS_CONFIG_DIR"] = str(_GLOBAL_CFG)
+# What the tests of the editor delete goes into a trash of their own, not into the user's
+os.environ["XDG_DATA_HOME"] = str(_TMP_ROOT / "data")
 
 from harnass.config import HarnessConfig, ProviderType  # noqa: E402
 from harnass.models import LoadedModelInfo, ModelDialect  # noqa: E402

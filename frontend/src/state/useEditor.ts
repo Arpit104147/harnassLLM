@@ -126,15 +126,21 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
     if (doc.picture) URL.revokeObjectURL(doc.picture);
   };
 
-  /** Read a file from disk into its tab */
-  const load = useCallback(async (doc: Doc) => {
+  const read = useCallback(async (doc: Doc) => {
     const client = api.current;
     if (!client) return;
+    const before = doc.text;
     try {
       const file = await client.readFile(doc.project, doc.path);
       const picture = file.kind === "image"
         ? URL.createObjectURL(await client.readPicture(doc.project, doc.path))
         : undefined;
+      // Typed while the file was read: that is not thrown away
+      if (doc.text !== before && file.kind === "text") {
+        doc.conflict = "changed";
+        changed();
+        return;
+      }
       release(doc);
       const draft = doc.draft;
       Object.assign(doc, {
@@ -168,15 +174,25 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
     changed();
   }, [changed]);
 
+  /** Read a file from disk into its tab. Who asks while it is being read waits for that. */
+  const reading = useRef(new Map<Doc, Promise<void>>());
+  const load = useCallback(
+    (doc: Doc) => {
+      let running = reading.current.get(doc);
+      if (!running) {
+        running = read(doc).finally(() => reading.current.delete(doc));
+        reading.current.set(doc, running);
+      }
+      return running;
+    },
+    [read],
+  );
+
   // Tabs from before a reload are read when their project is shown
-  const toLoad = s.docs.filter((d) => d.project === project && d.kind === "loading");
-  const loading = useRef(new Set<Doc>());
   useEffect(() => {
     if (!client || !visible) return;
-    for (const doc of toLoad) {
-      if (loading.current.has(doc)) continue;
-      loading.current.add(doc);
-      void load(doc).finally(() => loading.current.delete(doc));
+    for (const doc of state.current.docs) {
+      if (doc.project === project && doc.kind === "loading") void load(doc);
     }
   });
 
