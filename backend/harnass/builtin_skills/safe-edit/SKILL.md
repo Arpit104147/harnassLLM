@@ -2,6 +2,7 @@
 name: safe-edit
 description: Rename, move, split or clean up code without changing what it does.
 metadata:
+  title: Tidy up code
   group: Change
   mode: code
   changes: "yes"

@@ -2,6 +2,7 @@
 name: merge-conflict
 description: Resolve merge or rebase conflicts without losing either side.
 metadata:
+  title: Solve a merge conflict
   group: Fix
   mode: code
   changes: "yes"

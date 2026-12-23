@@ -2,6 +2,7 @@
 name: works-sometimes
 description: "Fix what fails only now and then: flaky tests, race conditions, random hangs."
 metadata:
+  title: Fails only sometimes
   group: Fix
   mode: code
   changes: "yes"

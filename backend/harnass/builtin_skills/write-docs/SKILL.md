@@ -2,6 +2,7 @@
 name: write-docs
 description: Write or update a README, docs, docstrings or comments.
 metadata:
+  title: Write documentation
   group: Ship
   mode: code
   changes: "yes"

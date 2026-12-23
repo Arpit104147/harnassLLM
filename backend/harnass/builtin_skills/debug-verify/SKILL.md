@@ -2,6 +2,7 @@
 name: debug-verify
 description: Find the cause of an error message, traceback or crash and fix it.
 metadata:
+  title: Fix an error
   group: Fix
   mode: code
   changes: "yes"

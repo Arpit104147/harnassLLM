@@ -2,6 +2,7 @@
 name: many-tasks
 description: Work through several tasks from one message without forgetting any.
 metadata:
+  title: Several tasks at once
   group: Plan
   mode: code
   changes: "yes"

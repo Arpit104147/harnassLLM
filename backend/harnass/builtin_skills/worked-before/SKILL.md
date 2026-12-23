@@ -2,6 +2,7 @@
 name: worked-before
 description: Find the change that broke something which used to work.
 metadata:
+  title: It worked before
   group: Fix
   mode: code
   changes: "yes"

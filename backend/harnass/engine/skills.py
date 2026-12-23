@@ -55,6 +55,8 @@ class SkillDocument(BaseModel):
     """One skill."""
 
     name: str
+    # What the interface calls it. The model and the slash command use the name
+    title: str = ""
     description: str = ""
     procedure: str
     raw_markdown: str
@@ -155,6 +157,7 @@ def parse_skill(
     mode = extra.get("mode")
     skill = SkillDocument(
         name=name,
+        title=" ".join(str(extra.get("title") or like.title).split()),
         description=" ".join(str(facts.get("description") or like.description).split()),
         procedure=body.strip(),
         raw_markdown=raw,

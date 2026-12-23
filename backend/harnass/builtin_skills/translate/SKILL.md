@@ -2,6 +2,7 @@
 name: translate
 description: Translate naturally, not word by word.
 metadata:
+  title: Translate
   group: Chat
   mode: chat
 ---

@@ -2,6 +2,7 @@
 name: database
 description: Write queries, change a schema or create a migration safely.
 metadata:
+  title: Database work
   group: Data
   mode: code
   changes: "yes"

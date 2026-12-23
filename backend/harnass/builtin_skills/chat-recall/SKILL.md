@@ -2,6 +2,7 @@
 name: chat-recall
 description: Look up what was said earlier in this chat, after it was archived.
 metadata:
+  title: Look up earlier talk
   group: Long sessions
   mode: code
 ---

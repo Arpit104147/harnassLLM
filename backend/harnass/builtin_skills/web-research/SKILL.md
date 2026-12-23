@@ -2,6 +2,7 @@
 name: web-research
 description: Search the web and answer with sources.
 metadata:
+  title: Search the web
   group: Understand
   mode: any
 ---

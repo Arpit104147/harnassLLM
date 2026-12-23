@@ -2,6 +2,7 @@
 name: use-library
 description: Connect a library, API or service from outside.
 metadata:
+  title: Connect a library or service
   group: Build
   mode: code
   changes: "yes"

@@ -2,6 +2,7 @@
 name: plan-task
 description: Make a plan with ordered steps before anything is changed.
 metadata:
+  title: Make a plan first
   group: Plan
   mode: code
 ---

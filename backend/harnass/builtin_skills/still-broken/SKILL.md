@@ -2,6 +2,7 @@
 name: still-broken
 description: Take a fresh look when the last fix did not work.
 metadata:
+  title: Still not working
   group: Fix
   mode: code
   changes: "yes"

@@ -2,6 +2,7 @@
 name: faster
 description: Make slow code faster or use less memory, with measurements.
 metadata:
+  title: Make it faster
   group: Fix
   mode: code
   changes: "yes"

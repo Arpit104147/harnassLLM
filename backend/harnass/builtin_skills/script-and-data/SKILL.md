@@ -2,6 +2,7 @@
 name: script-and-data
 description: Write scripts, patterns and tools that process files, logs or data.
 metadata:
+  title: Scripts and data
   group: Data
   mode: code
   changes: "yes"

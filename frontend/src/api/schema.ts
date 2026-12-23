@@ -2892,6 +2892,11 @@ export interface components {
             /** Name */
             name: string;
             /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
              * Description
              * @default
              */

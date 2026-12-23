@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { AlertTriangle, Pencil, RefreshCw } from "lucide-react";
-import type { ApprovalScope, Attachment } from "../../api/client";
+import type { ApprovalScope, Attachment, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
   type AssistantEntry,
@@ -13,6 +13,7 @@ import { dayLines } from "../../utils/days";
 import { AttachmentList } from "../composer/AttachmentList";
 import { AnswerStats } from "./AnswerStats";
 import { CopyButton, Markdown } from "./Markdown";
+import { SkillName } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
 import { WorkBlock, type WorkPart } from "./WorkBlock";
@@ -120,7 +121,9 @@ const Answer = memo(function Answer({
   onRetry,
   onContinue,
   actions,
+  skills,
 }: {
+  skills: SkillDocument[];
   entry: AssistantEntry;
   live?: boolean;
   onRetry?: () => void;
@@ -130,6 +133,11 @@ const Answer = memo(function Answer({
   const text = answerText(entry);
   return (
     <div className="answer">
+      {entry.skill && (
+        <div className="notice">
+          Skill: <SkillName name={entry.skill} skills={skills} />
+        </div>
+      )}
       {entry.notices.map((note, idx) => (
         <div key={idx} className="notice">
           {note}
@@ -187,7 +195,9 @@ export function Conversation({
   canRewrite,
   actions,
   empty,
+  skills = [],
 }: {
+  skills?: SkillDocument[];
   timeline: TimelineEntry[];
   live: LiveTurn | null;
   project: string;
@@ -256,6 +266,7 @@ export function Conversation({
           return dated(
             <Answer
               entry={entry}
+              skills={skills}
               onRetry={retry}
               onContinue={isLast ? actions.continueAnswer : undefined}
               actions={actions}
@@ -264,7 +275,7 @@ export function Conversation({
         })}
         {live && (
           <>
-            <Answer entry={live.answer} live actions={actions} />
+            <Answer entry={live.answer} skills={skills} live actions={actions} />
             {live.permissionPrompt && (
               <PermissionCard
                 key={live.permissionPrompt.request_id}

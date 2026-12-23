@@ -267,7 +267,7 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   await page.getByRole("tab", { name: "Code" }).click();
   await page.getByRole("button", { name: "Skills" }).click();
   await page.getByLabel("Message to try").fill("plz fix teh crash");
-  await expect(page.getByTitle(/^Would be used/)).toHaveText("debug-verify");
+  await expect(page.getByTitle(/^Would be used/)).toHaveText("Fix an error /debug-verify");
   // What is typed but not sent yet is still there after a look at another page
   await page.getByRole("tab", { name: "Code" }).click();
   await box.fill("half a message");
@@ -282,11 +282,11 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   await page.getByLabel("What to tell the model").fill("1. Amounts are in cents.");
   await page.getByRole("button", { name: "Save" }).click();
   const own = page.getByRole("region", { name: "Your own" });
-  await expect(own.getByRole("button", { name: /^ledger-rules/ })).toBeVisible();
+  await expect(own.getByRole("button", { name: /^Ledger rules/ })).toBeVisible();
 
   await page.getByRole("tab", { name: "Code" }).click();
   await box.fill("add a ledger page");
-  const remove = page.getByRole("button", { name: "Send without the skill ledger-rules" });
+  const remove = page.getByRole("button", { name: "Send without the skill Ledger rules" });
   await expect(remove).toBeVisible();
   const sent = page.waitForRequest((r) => r.url().endsWith("/chat") && r.method() === "POST");
   await remove.click();
@@ -295,11 +295,11 @@ test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
 
   await page.getByRole("button", { name: "Skills" }).click();
-  await own.getByRole("button", { name: /^ledger-rules/ }).click();
-  const bin = page.getByRole("button", { name: "Delete ledger-rules" });
+  await own.getByRole("button", { name: /^Ledger rules/ }).click();
+  const bin = page.getByRole("button", { name: "Delete Ledger rules" });
   await expect(bin).toHaveCSS("opacity", "1"); // seen without the mouse being on it
   await bin.click();
-  await page.getByRole("button", { name: "Confirm delete ledger-rules" }).click();
+  await page.getByRole("button", { name: "Confirm delete Ledger rules" }).click();
   await expect(own).toHaveCount(0);
 });
 

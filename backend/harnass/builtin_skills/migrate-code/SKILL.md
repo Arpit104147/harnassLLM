@@ -2,6 +2,7 @@
 name: migrate-code
 description: Move a project to another language, framework or tool.
 metadata:
+  title: Move to another language or tool
   group: Change
   mode: code
   changes: "yes"

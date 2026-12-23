@@ -1,3 +1,4 @@
+import { skillTitle } from "../features/skills/SkillName";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { HarnassClient, SkillDocument } from "../api/client";
@@ -55,7 +56,7 @@ describe("skills screen", () => {
     const titles = screen.getAllByRole("heading", { level: 2 }).map((e) => e.textContent);
     expect(titles).toEqual(["Your own", "Plan", "Fix"]);
     expect(within(screen.getByRole("region", { name: "Your own" })).getAllByText("shop")).toHaveLength(2);
-    fireEvent.click(screen.getByRole("switch", { name: "Use fix-tests" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Use Fix tests" }));
     expect(client.switchSkill).toHaveBeenCalledWith("fix-tests", false);
     await waitFor(() => expect(h.refreshSkills).toHaveBeenCalled());
   });
@@ -70,7 +71,7 @@ describe("skills screen", () => {
       expect.anything(),
     );
     fireEvent.click(chosen);
-    const panel = screen.getByRole("complementary", { name: "fix-tests" });
+    const panel = screen.getByRole("complementary", { name: "Fix tests" });
     expect(panel).toHaveTextContent("1. Do it.");
     expect(within(panel).getByRole("listitem")).toHaveTextContent("make the tests green");
     expect(within(panel).queryByText("Words that call it")).toBeNull();
@@ -109,7 +110,7 @@ describe("skills screen", () => {
   it("saves skills for Chat where Chat finds them", async () => {
     const translate = aSkill("translate", { mode: "chat", group: "Chat", examples: ["say it in french"] });
     const { client } = setup({ mode: "chat", skills: [translate] });
-    fireEvent.click(screen.getByRole("button", { name: /^translate/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Translate/ }));
     fireEvent.click(screen.getByRole("button", { name: "Make my own version" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const place = expect.objectContaining({ mode: "chat", scope: "global" });
@@ -126,20 +127,20 @@ describe("skills screen", () => {
   it("changes own skills, and only makes copies of the others", async () => {
     const { client } = setup();
     for (const name of ["fix-tests", "pdf-forms"]) {
-      fireEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      fireEvent.click(screen.getByRole("button", { name: new RegExp(`/${name}`) }));
       expect(screen.getByRole("button", { name: "Make my own version" })).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: `Delete ${name}` })).toBeNull();
+      expect(screen.queryByRole("button", { name: /^Delete / })).toBeNull();
     }
-    fireEvent.click(screen.getByRole("button", { name: /^our-routes/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Our routes/ }));
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
     expect(screen.queryByLabelText("Name")).toBeNull();
     expect(screen.getByLabelText("Words that call it")).toHaveValue("one!, two words");
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
-    fireEvent.click(screen.getByRole("button", { name: /^our-routes/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Delete our-routes" }));
+    fireEvent.click(screen.getByRole("button", { name: /^Our routes/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Our routes" }));
     expect(client.deleteSkill).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByRole("button", { name: "Confirm delete our-routes" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm delete Our routes" }));
     await waitFor(() => expect(client.deleteSkill).toHaveBeenCalledWith("our-routes", "/w/shop"));
   });
 
@@ -181,5 +182,13 @@ describe("a skill written by a model", () => {
     expect(readDraft(text)).toEqual({ name: "x-y", description: "", triggers: "a, b c", procedure: "1. One\n2. Two" });
     expect(readDraft("Just do it.")).toMatchObject({ name: "", procedure: "Just do it." });
     expect(readDraft("---\nname: half")).toMatchObject({ name: "half", procedure: "" });
+  });
+});
+
+describe("skill titles", () => {
+  it("uses the title of a skill, or its name as words", () => {
+    const skills = [aSkill("debug-verify", { title: "Fix an error" })];
+    expect(skillTitle("debug-verify", skills)).toBe("Fix an error");
+    expect(skillTitle("my_release-notes", skills)).toBe("My release notes");
   });
 });

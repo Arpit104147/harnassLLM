@@ -2733,3 +2733,16 @@ fieldset .field-row > .field {
     display: inline-flex;
   }
 }
+
+/* What one types to choose a skill, beside its title */
+.skill-command {
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 400;
+}
+.skill-list .skill-open strong small {
+  display: inline;
+}
+.menu-label small.skill-command {
+  display: inline;
+}

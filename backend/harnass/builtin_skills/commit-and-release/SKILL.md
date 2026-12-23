@@ -2,6 +2,7 @@
 name: commit-and-release
 description: Write commit messages, pull request texts, changelogs and release notes.
 metadata:
+  title: Commit and release notes
   group: Ship
   mode: code
   changes: "yes"

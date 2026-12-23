@@ -2,6 +2,7 @@
 name: wrong-result
 description: Fix something that gives a wrong result without any error message.
 metadata:
+  title: Wrong result
   group: Fix
   mode: code
   changes: "yes"

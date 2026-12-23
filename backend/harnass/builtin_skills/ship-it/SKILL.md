@@ -2,6 +2,7 @@
 name: ship-it
 description: Set up Docker, CI, deployment and configuration.
 metadata:
+  title: Deploy and set up
   group: Ship
   mode: code
   changes: "yes"

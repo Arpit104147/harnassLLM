@@ -63,7 +63,7 @@ test("skills", async ({ page }) => {
   await open(page, "Code");
   await page.getByRole("button", { name: "Skills", exact: true }).click();
   await page.getByLabel("Message to try").fill("plz fix teh login bug");
-  await page.getByRole("button", { name: /^debug-verify/ }).last().click();
+  await page.getByRole("button", { name: /^Fix an error/ }).last().click();
   await picture(page, "skills");
 });
 

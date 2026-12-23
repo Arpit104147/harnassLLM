@@ -116,7 +116,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         answer: { ...answer, timing: addTiming(answer.timing, ev.data.timing) },
       };
     case "skill_routed":
-      return note(turn, `Skill: ${ev.data.name}`);
+      return { ...turn, answer: { ...answer, skill: ev.data.name } };
     case "doom_loop":
       return note(turn, ev.data.message);
     case "rollover":

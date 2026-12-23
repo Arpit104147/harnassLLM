@@ -186,26 +186,26 @@ describe("message box", () => {
   it("shows the skill that fits, and sends the message without it when it is removed", async () => {
     const { props, type, enter } = setup();
     type("fix the tests");
-    const remove = await screen.findByRole("button", { name: "Send without the skill fix-tests" });
+    const remove = await screen.findByRole("button", { name: "Send without the skill Fix tests" });
     enter();
     // The server chooses it the same way, so nothing has to be said
     expect(props.onSend).toHaveBeenLastCalledWith("fix the tests", { files: [] });
     expect(remove).not.toBeInTheDocument();
     type("fix the tests again");
     fireEvent.click(await screen.findByRole("button", { name: /without the skill/ }));
-    expect(screen.queryByText("fix-tests")).toBeNull();
+    expect(screen.queryByText("/fix-tests")).toBeNull();
     enter();
     expect(props.onSend).toHaveBeenLastCalledWith("fix the tests again", { files: [], skill: "none" });
     type("more tests"); // the next message starts fresh
-    expect(await screen.findByText("fix-tests")).toBeInTheDocument();
+    expect(await screen.findByText("/fix-tests")).toBeInTheDocument();
   });
 
   it("lets you choose a skill with a slash", async () => {
     const { props, box, type, enter } = setup();
     type("/edit");
-    fireEvent.click(screen.getByRole("button", { name: /^\/safe-edit/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^Safe edit/ }));
     expect(box).toHaveValue("");
-    expect(screen.getByText("safe-edit")).toBeInTheDocument();
+    expect(screen.getByText("/safe-edit")).toBeInTheDocument();
     type("the tests too"); // another one would fit, but the choice stays
     await waitFor(() => expect(props.onFindSkill).toHaveBeenCalled());
     enter();
@@ -216,7 +216,7 @@ describe("message box", () => {
     type("/fix-t");
     enter(); // the start of a name chooses it, and is not sent as a message
     expect(props.onSend).not.toHaveBeenCalled();
-    expect(screen.getByText("fix-tests")).toBeInTheDocument();
+    expect(screen.getByText("/fix-tests")).toBeInTheDocument();
   });
 
   it("puts a project file into the message", async () => {

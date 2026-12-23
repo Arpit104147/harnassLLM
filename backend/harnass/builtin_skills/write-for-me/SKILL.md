@@ -2,6 +2,7 @@
 name: write-for-me
 description: Write an email, letter or message.
 metadata:
+  title: Write a message
   group: Chat
   mode: chat
 ---

@@ -2,6 +2,7 @@
 name: compare-options
 description: Compare options and give a clear recommendation.
 metadata:
+  title: Compare options
   group: Chat
   mode: chat
 ---

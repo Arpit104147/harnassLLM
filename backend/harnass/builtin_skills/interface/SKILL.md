@@ -2,6 +2,7 @@
 name: interface
 description: "Build or improve what people see: pages, forms, styles, small screens."
 metadata:
+  title: Pages and design
   group: Build
   mode: code
   changes: "yes"

@@ -2,6 +2,7 @@
 name: dependencies
 description: Upgrade, add or remove packages and fix what breaks.
 metadata:
+  title: Update packages
   group: Change
   mode: code
   changes: "yes"

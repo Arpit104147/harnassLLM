@@ -1,3 +1,4 @@
+import { SkillName, skillTitle } from "./SkillName";
 import { useEffect, useRef, useState } from "react";
 import { FolderInput, Plus, Sparkles } from "lucide-react";
 import { type SkillDocument, type SkillTry, pickWorkspaceViaDesktopDialog } from "../../api/client";
@@ -71,7 +72,7 @@ function TryBox({ h, onOpen }: { h: Harness; onOpen: (name: string) => void }) {
               title={`${m.name === found.chosen ? "Would be used" : "Fits less"}: ${m.reasons.join(", ")}`}
               onClick={() => onOpen(m.name)}
             >
-              {m.name}
+              <SkillName name={m.name} skills={h.skills} />
             </button>
           ))}
         </span>
@@ -250,7 +251,9 @@ export function SkillsScreen({ h }: { h: Harness }) {
                     className={`${s.name === selected ? "active" : ""} ${s.enabled ? "" : "is-off"}`}
                   >
                     <button type="button" className="skill-open" onClick={() => open(s.name)}>
-                      <strong>{s.name}</strong>
+                      <strong>
+                        <SkillName name={s.name} skills={skills} />
+                      </strong>
                       <small>{s.description}</small>
                     </button>
                     {s.source !== "builtin" && <span className="tag">{origin(s)}</span>}
@@ -260,7 +263,7 @@ export function SkillsScreen({ h }: { h: Harness }) {
                       type="button"
                       role="switch"
                       aria-checked={s.enabled}
-                      aria-label={`Use ${s.name}`}
+                      aria-label={`Use ${skillTitle(s.name, skills)}`}
                       className={`switch ${s.enabled ? "on" : ""}`}
                       onClick={() => change(client?.switchSkill(s.name, !s.enabled))}
                     />

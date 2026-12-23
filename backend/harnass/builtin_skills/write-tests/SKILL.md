@@ -2,6 +2,7 @@
 name: write-tests
 description: Write tests that catch real mistakes.
 metadata:
+  title: Write tests
   group: Check
   mode: code
   changes: "yes"

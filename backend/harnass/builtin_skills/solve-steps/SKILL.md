@@ -2,6 +2,7 @@
 name: solve-steps
 description: Solve a calculation or puzzle step by step and check the result.
 metadata:
+  title: Solve step by step
   group: Chat
   mode: chat
 ---

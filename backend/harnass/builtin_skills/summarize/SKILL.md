@@ -2,6 +2,7 @@
 name: summarize
 description: Shorten a text to what matters.
 metadata:
+  title: Summarize
   group: Chat
   mode: chat
 ---

@@ -1,6 +1,7 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
 import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, Plus, Square, X } from "lucide-react";
 import type { SkillDocument, SkillTry, TerminalMode } from "../../api/client";
+import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
 import { PermissionMenu } from "./PermissionMenu";
 
@@ -121,7 +122,10 @@ export function Composer({
     ? [
         ...SLASH_COMMANDS.filter((c) => c.modes.includes(mode) && c.cmd.startsWith(`/${typed}`)),
         ...usable
-          .filter((s) => s.name.startsWith(typed) || (typed.length > 1 && s.name.includes(typed)))
+          .filter((s) => {
+            const found = typed.length > 1 && `${s.name} ${s.title}`.toLowerCase().includes(typed);
+            return found || s.name.startsWith(typed);
+          })
           .map((s) => ({ cmd: `/${s.name}`, desc: s.description ?? "", skill: s.name })),
       ]
     : [];
@@ -235,7 +239,9 @@ export function Composer({
         <div className="menu composer-menu" role="listbox" aria-label="Commands">
           {slashMatches.map((c) => (
             <button key={"skill" in c ? `skill ${c.cmd}` : c.cmd} type="button" className="menu-item" onClick={() => pickCommand(c)}>
-              <span className="menu-label">{c.cmd}</span>
+              <span className="menu-label">
+                {"skill" in c ? <SkillName name={c.skill} skills={skills} /> : c.cmd}
+              </span>
               <span className="menu-hint">{c.desc}</span>
             </button>
           ))}
@@ -349,10 +355,12 @@ export function Composer({
             }
           >
             <BookOpen size={14} />
-            <span>{skillShown}</span>
+            <span>
+              <SkillName name={skillShown} skills={skills} />
+            </span>
             <button
               type="button"
-              aria-label={`Send without the skill ${skillShown}`}
+              aria-label={`Send without the skill ${skillTitle(skillShown, skills)}`}
               onClick={() => setSkillChoice("none")}
             >
               <X size={13} />

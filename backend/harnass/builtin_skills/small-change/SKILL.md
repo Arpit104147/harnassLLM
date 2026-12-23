@@ -2,6 +2,7 @@
 name: small-change
 description: Make one small change exactly as asked, and check it.
 metadata:
+  title: Small change
   group: Change
   mode: code
   changes: "yes"

@@ -2,6 +2,7 @@
 name: repo-explore
 description: Find where something is and explain how the code works, without changing it.
 metadata:
+  title: Explain the code
   group: Understand
   mode: code
 ---

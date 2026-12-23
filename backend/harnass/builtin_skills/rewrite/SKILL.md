@@ -2,6 +2,7 @@
 name: rewrite
 description: "Improve a text: grammar, tone, length or clarity."
 metadata:
+  title: Improve a text
   group: Chat
   mode: chat
 ---

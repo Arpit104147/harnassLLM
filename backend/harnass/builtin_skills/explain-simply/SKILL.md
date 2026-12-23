@@ -2,6 +2,7 @@
 name: explain-simply
 description: Explain something in simple words with an everyday example.
 metadata:
+  title: Explain simply
   group: Chat
   mode: chat
 ---

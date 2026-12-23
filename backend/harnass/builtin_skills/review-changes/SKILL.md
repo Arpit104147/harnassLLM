@@ -2,6 +2,7 @@
 name: review-changes
 description: Look for real problems in code or changes, without editing.
 metadata:
+  title: Review the code
   group: Check
   mode: code
 ---

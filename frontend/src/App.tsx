@@ -375,6 +375,7 @@ export function App() {
                 project={h.project}
                 canRewrite={mode === "chat"}
                 actions={conversationActions}
+                skills={h.skills}
                 empty={
                   <Welcome
                     mode={mode}

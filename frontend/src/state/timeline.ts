@@ -35,6 +35,8 @@ export interface AssistantEntry {
   kind: "assistant";
   id: string;
   modelId?: string;
+  /** The skill that was added to the question, known while this window watched */
+  skill?: string;
   parts: TurnPart[];
   notices: string[];
   error?: string;

@@ -2,6 +2,7 @@
 name: security-check
 description: Find and fix security holes.
 metadata:
+  title: Check security
   group: Check
   mode: code
 ---

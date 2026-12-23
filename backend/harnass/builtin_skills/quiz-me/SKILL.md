@@ -2,6 +2,7 @@
 name: quiz-me
 description: Ask questions one by one to help someone learn.
 metadata:
+  title: Quiz me
   group: Chat
   mode: chat
 ---

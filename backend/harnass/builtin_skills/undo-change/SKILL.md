@@ -2,6 +2,7 @@
 name: undo-change
 description: Take back the last change without losing other work.
 metadata:
+  title: Undo a change
   group: Change
   mode: code
   changes: "yes"

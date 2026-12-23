@@ -2,6 +2,7 @@
 name: build-feature
 description: Add a new feature that works from end to end and fits the project.
 metadata:
+  title: Add a feature
   group: Build
   mode: code
   changes: "yes"

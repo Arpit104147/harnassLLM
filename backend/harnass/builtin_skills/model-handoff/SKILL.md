@@ -2,6 +2,7 @@
 name: model-handoff
 description: Continue smoothly after the model was changed.
 metadata:
+  title: Continue with a new model
   group: Long sessions
   mode: code
 ---

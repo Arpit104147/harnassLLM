@@ -2,6 +2,7 @@
 name: fix-tests
 description: Make failing tests pass for the right reason.
 metadata:
+  title: Fix failing tests
   group: Fix
   mode: code
   changes: "yes"

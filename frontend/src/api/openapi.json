@@ -6532,6 +6532,11 @@
             "type": "string",
             "title": "Name"
           },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
           "description": {
             "type": "string",
             "title": "Description",

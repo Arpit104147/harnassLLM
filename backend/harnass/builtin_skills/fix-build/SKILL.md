@@ -2,6 +2,7 @@
 name: fix-build
 description: Fix a broken build, installation, environment or CI run.
 metadata:
+  title: Fix the build
   group: Fix
   mode: code
   changes: "yes"

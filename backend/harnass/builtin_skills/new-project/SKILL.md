@@ -2,6 +2,7 @@
 name: new-project
 description: Start a new project or app from nothing.
 metadata:
+  title: Start a new project
   group: Build
   mode: code
   changes: "yes"

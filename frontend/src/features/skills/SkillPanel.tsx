@@ -1,3 +1,4 @@
+import { SkillName, skillTitle } from "./SkillName";
 import { type FormEvent, useState } from "react";
 import { Copy, Pencil, X } from "lucide-react";
 import type { SkillDocument } from "../../api/client";
@@ -32,10 +33,12 @@ export function SkillInfo({
   const own = skill.source !== "builtin" && !skill.read_only;
   const { triggers = [], examples = [] } = skill;
   return (
-    <aside className="model-panel" aria-label={skill.name}>
+    <aside className="model-panel" aria-label={skillTitle(skill.name, [skill])}>
       <header>
         <div>
-          <h2>{skill.name}</h2>
+          <h2>
+            <SkillName name={skill.name} skills={[skill]} />
+          </h2>
           <p className="muted">
             {origin}, {skill.tokens} tokens when it is used
           </p>
@@ -90,7 +93,7 @@ export function SkillInfo({
             {own ? <Pencil size={14} /> : <Copy size={14} />}
             {own ? "Edit" : "Make my own version"}
           </button>
-          {own && <DeleteButton what={skill.name} onDelete={onDelete} />}
+          {own && <DeleteButton what={skillTitle(skill.name, [skill])} onDelete={onDelete} />}
         </div>
       </footer>
     </aside>
