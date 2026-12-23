@@ -1,12 +1,12 @@
-import { type ReactNode, useEffect, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import { PanelRight, RefreshCw, Search } from "lucide-react";
 import type { EngineOverview, LibraryItem } from "../../api/client";
 import type { Harness } from "../../state/useHarness";
 import { EnginePage } from "./EnginePage";
 import { FoldersPage } from "./FoldersPage";
 import { LibraryTable } from "./LibraryTable";
-import { LoadSettingsPage } from "./LoadSettingsPage";
-import { ModelPanel } from "./ModelPanel";
+import { choicesFor, LoadWindow } from "./load/LoadWindow";
+import { ModelPanel, type PanelTab } from "./ModelPanel";
 import { formatBytes } from "./parts";
 import { SearchPage } from "./SearchPage";
 import type { Downloads, ModelSearch } from "./useModelSearch";
@@ -52,13 +52,18 @@ export function ModelsScreen({
 }) {
   const { library, engines, error, refresh } = useLibrary(h.client);
   const [selectedId, setSelectedId] = useState(wanted);
-  const [allSettings, setAllSettings] = useState(false);
+  const [tab, setTab] = useState<PanelTab>("load");
+  // The model whose window to load it is open
+  const [loadingId, setLoadingId] = useState<string | null>(null);
+  // The panel that was closed last, to open it again
+  const lastShown = useRef<string | null>(null);
   const [filter, setFilter] = useState("");
 
   const models = library?.models ?? [];
   const status = overview?.status ?? null;
   const selected = models.find((m) => m.id === selectedId) ?? null;
-  const draftState = useModelDraft(h.client, selected, () => void refresh());
+  const onSaved = useCallback(() => void refresh(), [refresh]);
+  const draftState = useModelDraft(h.client, selected, { remember: true, onSaved });
   const { draft } = draftState;
   const downloaded = overview?.download.finished ?? 0;
   const downloading = overview?.download.running ?? false;
@@ -66,7 +71,6 @@ export function ModelsScreen({
   const tuningDone = overview?.tuning.best ?? null;
 
   useEffect(() => {
-    setAllSettings(false);
     setFilter("");
   }, [page]);
   // A finished download is an engine the list does not have yet
@@ -97,14 +101,42 @@ export function ModelsScreen({
       void h.refreshModels();
     });
   };
-  const load = async () => {
-    if (!selected || !h.client) return;
-    if (draft?.changed) await draft.save();
-    await h.client.loadIntoEngine(selected.id, draft?.memory?.fits === false);
+  const choices = choicesFor(selected?.id ?? "", models, engines?.engines ?? []);
+  // The window reads what is saved, so that has to be done first
+  const openWindow = (id: string) => void Promise.resolve(draft?.flush()).then(() => setLoadingId(id));
+  const windowModel = models.find((m) => m.id === loadingId) ?? null;
+  const closeWindow = () => {
+    setLoadingId(null);
+    reload();
+    void refresh();
   };
-  const engineChoices = (engines?.engines ?? [])
-    .filter((e) => !e.problem)
-    .map((e): [string, string] => [e.path, [e.name, e.release].filter(Boolean).join(" ")]);
+  const actions = (m: LibraryItem) => {
+    const chat = m.kind === "chat" && !m.problem;
+    const copy = (text: string) => () => void navigator.clipboard?.writeText(text);
+    return [
+      chat && { label: "Use in new chat", run: () => onUse(m.id) },
+      chat && { label: "Load model", run: () => openWindow(m.id) },
+      { label: "Copy name", run: copy(m.id) },
+      { label: "Copy file path", run: copy(m.path) },
+      chat &&
+        m.changed && {
+          label: "Back to standard settings",
+          run: () => {
+            const { client } = h;
+            if (!client) return;
+            act(
+              client
+                .modelSettings(m.id)
+                .then((found) => client.saveModelSettings(m.id, found.standard))
+                .then(() => {
+                  if (m.id === selectedId) reload();
+                  return refresh();
+                }),
+            );
+          },
+        },
+    ].filter((action) => action !== false);
+  };
   // What changes the engines is followed by reading both lists again
   const changeEngines = (work: Promise<unknown> | undefined) =>
     act(work?.finally(() => Promise.all([refresh(), official.load()])));
@@ -146,24 +178,6 @@ export function ModelsScreen({
       />
     );
   }
-  if (allSettings && draft && h.client) {
-    const { client } = h;
-    return (
-      <LoadSettingsPage
-        draft={draft}
-        engines={engineChoices}
-        helpers={models
-          .filter((m) => m.id !== draft.model.id && (m.kind === "drafter" || m.kind === "chat") && !m.problem)
-          .map((m) => [m.id, m.name])}
-        loaded={status?.model_id === draft.model.id && status.state === "ready"}
-        onBack={() => setAllSettings(false)}
-        onLoad={() => act(load())}
-        onReadArguments={(text) => client.readArguments(draft.model.id, text)}
-        onReadTemplate={() => client.chatTemplate(draft.model.id)}
-      />
-    );
-  }
-
   const words = filter.toLowerCase().split(/\s+/).filter(Boolean);
   const shown = models.filter(
     (m) =>
@@ -198,6 +212,24 @@ export function ModelsScreen({
         >
           <RefreshCw size={15} />
         </button>
+        <button
+          type="button"
+          className="ghost-btn"
+          aria-label="Model panel"
+          title={selected ? "Hide the model panel" : "Show the model panel"}
+          aria-pressed={Boolean(selected)}
+          disabled={!selected && shown.length === 0}
+          onClick={() => {
+            if (selected) {
+              lastShown.current = selected.id;
+              setSelectedId(null);
+            } else {
+              setSelectedId(shown.find((m) => m.id === lastShown.current)?.id ?? shown[0].id);
+            }
+          }}
+        >
+          <PanelRight size={16} />
+        </button>
         {downloads.items.length > 0 && downloadsButton}
       </header>
       {error && (
@@ -210,7 +242,7 @@ export function ModelsScreen({
           <p className="models-empty">
             {models.length === 0
               ? `No models yet. Download one under Find models, or add a folder with GGUF files under Model folders.${
-                  engines && engineChoices.length === 0
+                  engines && choices.engines.length === 0
                     ? " There is also no engine yet, the program that runs models: get one under Engine."
                     : ""
                 }`
@@ -219,26 +251,54 @@ export function ModelsScreen({
                 : "You have no models of this kind."}
           </p>
         ) : (
-          <LibraryTable models={shown} selectedId={selectedId} status={status} onSelect={setSelectedId} />
+          <LibraryTable
+            models={shown}
+            selectedId={selectedId}
+            status={status}
+            onSelect={setSelectedId}
+            onSettings={(id) => {
+              setSelectedId(id);
+              setTab("load");
+            }}
+            actions={actions}
+          />
         )}
         {selected && (
           <ModelPanel
             key={selected.id}
+            client={h.client}
             model={selected}
             draft={draft}
+            error={draftState.error}
             status={status}
             tuning={overview?.tuning ?? null}
-            engines={engineChoices}
-            onAllSettings={() => setAllSettings(true)}
-            onTune={() => act(h.client?.startTuning(selected.id))}
+            tab={tab}
+            engines={choices.engines}
+            helpers={choices.helpers}
+            onTab={setTab}
+            onTune={() => act(draft?.flush().then(() => h.client!.startTuning(selected.id)))}
             onStopTuning={() => act(h.client?.stopTuning())}
-            onLoad={() => act(load())}
+            onLoad={() => openWindow(selected.id)}
             onUnload={() => act(h.client?.unloadEngine())}
-            onUse={() => onUse(selected.id)}
-            onClose={() => setSelectedId(null)}
+            onUse={() => void Promise.resolve(draft?.flush()).then(() => onUse(selected.id))}
           />
         )}
       </div>
+      {loadingId && h.client && (
+        <LoadWindow
+          client={h.client}
+          modelId={loadingId}
+          name={windowModel?.name ?? loadingId}
+          known={windowModel}
+          tuning={overview?.tuning.running}
+          onClose={closeWindow}
+          onLoaded={() => {
+            closeWindow();
+            onEngineChanged();
+            void h.refreshModels();
+          }}
+        />
+      )}
     </>
   );
 }

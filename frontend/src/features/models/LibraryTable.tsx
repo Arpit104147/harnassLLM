@@ -1,7 +1,8 @@
 import { useState } from "react";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, Ellipsis, Settings } from "lucide-react";
 import type { EngineStatus, LibraryItem } from "../../api/client";
 import { Abilities, formatBytes } from "./parts";
+import { type RowAction, RowMenu } from "./RowMenu";
 
 type Column = "name" | "architecture" | "parameters" | "publisher" | "quantization" | "size_bytes" | "modified_at";
 
@@ -26,12 +27,18 @@ export function LibraryTable({
   selectedId,
   status,
   onSelect,
+  onSettings,
+  actions,
 }: {
   models: LibraryItem[];
   selectedId: string | null;
   /** Tells which model is loaded, or on its way */
   status: EngineStatus | null;
   onSelect: (id: string) => void;
+  /** Opens the side panel with the load settings */
+  onSettings: (id: string) => void;
+  /** What the "…" of a row offers */
+  actions: (model: LibraryItem) => RowAction[];
 }) {
   const [sort, setSort] = useState<{ by: Column; down: boolean }>({ by: "name", down: false });
   const sorted = [...models].sort((a, b) => {
@@ -62,6 +69,9 @@ export function LibraryTable({
                 </button>
               </th>
             ))}
+            <th className="col-actions">
+              <span>Actions</span>
+            </th>
           </tr>
         </thead>
         <tbody>
@@ -81,14 +91,6 @@ export function LibraryTable({
                   {m.id === status?.model_id && TAGS[status.state] && (
                     <span className={`tag ${status.state === "ready" ? "ok" : ""}`}>{TAGS[status.state]}</span>
                   )}
-                  {m.changed && (
-                    <span
-                      className="changed-dot"
-                      role="img"
-                      aria-label="Has its own settings"
-                      title="Has its own settings"
-                    />
-                  )}
                 </div>
               </td>
               <td className="col-architecture">
@@ -99,6 +101,27 @@ export function LibraryTable({
               <td className="col-quantization">{m.quantization}</td>
               <td className="col-modified_at">{new Date(m.modified_at).toLocaleDateString()}</td>
               <td className="col-size_bytes">{formatBytes(m.size_bytes)}</td>
+              <td className="col-actions" onClick={(e) => e.stopPropagation()}>
+                <div>
+                  <RowMenu label={`More for ${m.name}`} icon={<Ellipsis size={15} />} actions={actions(m)} />
+                  {m.kind === "chat" && !m.problem ? (
+                    <button
+                      type="button"
+                      className="row-button"
+                      aria-label={`Load settings of ${m.name}`}
+                      title="Load settings"
+                      onClick={() => onSettings(m.id)}
+                    >
+                      <Settings size={15} />
+                      {m.changed && (
+                        <span className="changed-dot" role="img" aria-label="Has its own settings" />
+                      )}
+                    </button>
+                  ) : (
+                    <span className="row-button" />
+                  )}
+                </div>
+              </td>
             </tr>
           ))}
         </tbody>

@@ -93,97 +93,138 @@ export type Official = ReturnType<typeof useOfficialEngines>;
 export interface ModelDraft {
   model: LibraryItem;
   settings: ModelSettings;
+  /** What is remembered for this model */
+  saved: ModelSettings;
   /** What the settings mean for the engine */
   plan: ModelSettingsResponse;
-  changed: boolean;
   memory: MemoryEstimate | null;
   memoryError: string | null;
-  change: (next: ModelSettings) => void;
-  reset: () => void;
-  save: () => Promise<void>;
+  /** The memory shown is still the one of the settings before */
+  stale: boolean;
+  change: (patch: Partial<ModelSettings["load"]>) => void;
+  answer: (patch: Partial<ModelSettings["answer"]>) => void;
+  /** Saves right away what is still waiting to be saved */
+  flush: () => Promise<void>;
 }
 
-/** The settings of one model while they are being changed, with the memory they would need. */
+/** How long after the last change the settings are saved, where they save themselves */
+const SAVE_AFTER_MS = 600;
+
+/**
+ * The settings of one model while they are being changed, with the memory they would need.
+ * With `remember`, changes are saved by themselves. Without it they are a draft for one load,
+ * which starts with what the model runs with.
+ */
 export function useModelDraft(
   client: HarnassClient | null,
   model: LibraryItem | null,
-  onSaved: () => void,
-): { draft: ModelDraft | null; reload: () => void } {
-  const [plan, setPlan] = useState<ModelSettingsResponse | null>(null);
+  { remember, onSaved }: { remember: boolean; onSaved?: () => void },
+): { draft: ModelDraft | null; error: string | null; reload: () => void } {
+  const [found, setFound] = useState<{ id: string; plan: ModelSettingsResponse } | null>(null);
   const [saved, setSaved] = useState<ModelSettings | null>(null);
   const [settings, setSettings] = useState<ModelSettings | null>(null);
-  const [memory, setMemory] = useState<MemoryEstimate | null>(null);
-  const [memoryError, setMemoryError] = useState<string | null>(null);
+  const [estimate, setEstimate] = useState<{ memory: MemoryEstimate | null; error: string | null; of: string }>({
+    memory: null,
+    error: null,
+    of: "",
+  });
+  const [error, setError] = useState<string | null>(null);
   const modelId = model?.id;
   const latest = useRef(0);
   const [round, setRound] = useState(0);
-  const reload = useCallback(() => setRound((n) => n + 1), []);
+  // What waits to be saved. It is saved as well when the settings are closed or another model is picked
+  const waiting = useRef<{ id: string; settings: ModelSettings } | null>(null);
+  const done = useRef(onSaved);
+  done.current = onSaved;
+
+  const flush = useCallback(async () => {
+    const next = waiting.current;
+    waiting.current = null;
+    if (!client || !next) return;
+    try {
+      await client.saveModelSettings(next.id, next.settings);
+      setSaved(next.settings);
+      setError(null);
+      done.current?.();
+    } catch (err) {
+      setError(message(err));
+    }
+  }, [client]);
+  const reload = useCallback(() => {
+    waiting.current = null; // what the server saved counts
+    setRound((n) => n + 1);
+  }, []);
 
   useEffect(() => {
-    setPlan(null);
+    setFound(null);
     setSettings(null);
-    setMemory(null);
-    setMemoryError(null);
+    setEstimate({ memory: null, error: null, of: "" });
+    setError(null);
     if (!client || !modelId) return;
     let gone = false;
     void client
       .modelSettings(modelId)
-      .then((found) => {
+      .then((got) => {
         if (gone) return;
-        setPlan(found);
-        setSaved(found.settings);
-        setSettings(found.settings);
+        const load = remember ? got.settings.load : (got.in_use ?? got.settings.load);
+        setFound({ id: modelId, plan: got });
+        setSaved(got.settings);
+        setSettings({ load, answer: got.settings.answer });
       })
-      .catch((err) => !gone && setMemoryError(message(err)));
+      .catch((err) => !gone && setError(message(err)));
     return () => {
       gone = true;
+      void flush();
     };
-  }, [client, modelId, round]);
+  }, [client, modelId, round, remember, flush]);
+
+  useEffect(() => {
+    if (!waiting.current) return;
+    const timer = window.setTimeout(() => void flush(), SAVE_AFTER_MS);
+    return () => window.clearTimeout(timer);
+  }, [settings, flush]);
 
   // The engine works out the memory itself, which takes about a second, so typing comes first
-  const load = settings && JSON.stringify(settings.load);
+  const load = settings ? JSON.stringify(settings.load) : "";
   useEffect(() => {
-    if (!client || !modelId || !settings) return;
+    if (!client || !modelId || !settings || found?.id !== modelId) return;
     const turn = ++latest.current;
     const timer = window.setTimeout(async () => {
       try {
-        const next = await client.previewModelSettings(modelId, settings);
+        const plan = await client.previewModelSettings(modelId, settings);
         if (turn !== latest.current) return;
-        setPlan(next);
-        if (next.problem) {
-          setMemory(null);
-          setMemoryError(null);
+        setFound({ id: modelId, plan });
+        if (plan.problem) {
+          setEstimate({ memory: null, error: null, of: load });
           return;
         }
-        const found = await client.estimateMemory(modelId, settings.load);
+        const memory = await client.estimateMemory(modelId, settings.load);
         if (turn !== latest.current) return;
-        setMemory(found);
-        setMemoryError(null);
+        setEstimate({ memory, error: null, of: load });
       } catch (err) {
         if (turn !== latest.current) return;
-        setMemory(null);
-        setMemoryError(message(err));
+        setEstimate({ memory: null, error: message(err), of: load });
       }
     }, 400);
     return () => window.clearTimeout(timer);
   }, [client, modelId, load]);
 
-  if (!client || !model || !settings || !plan) return { draft: null, reload };
+  if (!client || !model || !settings || !saved || found?.id !== model.id) return { draft: null, error, reload };
+  const change = (next: ModelSettings) => {
+    if (remember) waiting.current = { id: model.id, settings: next };
+    setSettings(next);
+  };
   const draft: ModelDraft = {
     model,
     settings,
-    plan,
-    changed: JSON.stringify(settings) !== JSON.stringify(saved),
-    memory,
-    memoryError,
-    change: setSettings,
-    reset: () => setSettings(plan.standard),
-    save: async () => {
-      const done = await client.saveModelSettings(model.id, settings);
-      setSaved(settings);
-      setPlan(done);
-      onSaved();
-    },
+    saved,
+    plan: found.plan,
+    memory: estimate.memory,
+    memoryError: estimate.error,
+    stale: estimate.of !== load,
+    change: (patch) => change({ ...settings, load: { ...settings.load, ...patch } }),
+    answer: (patch) => change({ ...settings, answer: { ...settings.answer, ...patch } }),
+    flush,
   };
-  return { draft, reload };
+  return { draft, error, reload };
 }

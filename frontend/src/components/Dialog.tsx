@@ -14,7 +14,7 @@ export function Dialog({
 }: {
   title: string;
   onClose: () => void;
-  size?: "small" | "medium" | "large";
+  size?: "small" | "medium" | "large" | "load";
   hideTitle?: boolean;
   children: ReactNode;
 }) {

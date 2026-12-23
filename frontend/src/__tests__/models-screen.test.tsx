@@ -10,7 +10,6 @@ import type {
 } from "../api/client";
 import { type ModelsPage, ModelsScreen } from "../features/models/ModelsScreen";
 import type { Downloads, ModelSearch } from "../features/models/useModelSearch";
-import { countSettings, groupsFor } from "../features/models/settingsTable";
 import type { Harness } from "../state/useHarness";
 
 const STANDARD: ModelSettings = {
@@ -59,6 +58,13 @@ function planFor(settings: ModelSettings): ModelSettingsResponse {
   return {
     settings,
     standard: STANDARD,
+    app_arguments: [
+      { flag: "--model", value: "/m/x.gguf", by_hand: false },
+      { flag: "--ctx-size", value: String(load.context_length ?? 16384), by_hand: false },
+      { flag: "--jinja", value: "", by_hand: false },
+    ],
+    in_use: null,
+    threads: 12,
     arguments: [...base, ...added],
     unknown: load.arguments.filter((a) => a.flag === "--unheard-of").map((a) => a.flag),
     context_length: load.context_length ?? 16384,
@@ -155,29 +161,51 @@ describe("library", () => {
   });
 });
 
+const panel = (name = "Tiny") => screen.findByRole("complementary", { name });
+const windowOf = (name = "Tiny") => screen.findByRole("dialog", { name: `Load ${name}` });
+const field = (name: string, scope: ReturnType<typeof within> = screen) => scope.getByRole("textbox", { name });
+const type = (element: HTMLElement, value: string) => {
+  fireEvent.change(element, { target: { value } });
+  fireEvent.blur(element);
+};
+const choose = (name: string, option: string) => {
+  const window = within(screen.getByRole("dialog"));
+  fireEvent.click(window.getByRole("combobox", { name }));
+  fireEvent.click(window.getByRole("option", { name: option }));
+};
+
 describe("one model", () => {
-  it("shows the memory it needs and saves changes before loading", async () => {
+  it("shows the memory it needs and saves changes by itself", async () => {
     const { client } = setup();
     await pick("Tiny");
     expect(await screen.findByText("22.4 GB")).toBeInTheDocument();
-    const context = screen.getByRole("spinbutton", { name: /Context length/ });
-    expect(context).toHaveAttribute("placeholder", "16,384");
-    fireEvent.change(context, { target: { value: "99999999" } });
-    fireEvent.blur(context);
-    expect(context).toHaveValue(32768); // no more than the model can hold
+    const context = field("Context Length");
+    expect(context).toHaveValue("16384"); // a real number, not a grey one
+    type(context, "99999999");
+    expect(context).toHaveValue("32768"); // no more than the model can hold
     expect(await screen.findByText(/does not fit/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Load anyway" }));
-    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", true));
-    const [, saved] = client.saveModelSettings.mock.calls[0];
-    expect(saved.load.context_length).toBe(32768);
+    await waitFor(() => expect(client.saveModelSettings).toHaveBeenCalled());
+    expect(client.saveModelSettings.mock.calls[0][1].load.context_length).toBe(32768);
+    expect(client.loadIntoEngine).not.toHaveBeenCalled();
   });
 
-  it("offers a new chat once it is loaded, and shows why loading failed", async () => {
+  it("saves what was just changed when the panel closes", async () => {
+    const { client } = setup();
+    await pick("Tiny");
+    fireEvent.click(await screen.findByRole("tab", { name: "Answers" }));
+    fireEvent.change(screen.getByRole("spinbutton", { name: /Temperature/ }), { target: { value: "0.2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Model panel" }));
+    expect(screen.queryByRole("complementary")).toBeNull();
+    await waitFor(() => expect(client.saveModelSettings).toHaveBeenCalled());
+    expect(client.saveModelSettings.mock.calls[0][1].answer.temperature).toBe(0.2);
+  });
+
+  it("offers a new chat, and unloading once it is loaded", async () => {
     const loaded = { ...idle, status: { ...idle.status, state: "ready" as const, model_id: "Tiny" } };
     const { onUse, client } = setup("all", loaded);
     await pick("Tiny");
     fireEvent.click(await screen.findByRole("button", { name: "Use in new chat" }));
-    expect(onUse).toHaveBeenCalledWith("Tiny");
+    await waitFor(() => expect(onUse).toHaveBeenCalledWith("Tiny"));
     fireEvent.click(screen.getByRole("button", { name: "Unload" }));
     expect(client.unloadEngine).toHaveBeenCalled();
   });
@@ -186,7 +214,7 @@ describe("one model", () => {
     setup();
     await pick("Broken");
     expect(await screen.findByText("1 of 2 files are missing.")).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: /Load/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Load model/ })).toBeNull();
   });
 
   it("looks for the fastest settings and shows how fast each way was", async () => {
@@ -204,7 +232,7 @@ describe("one model", () => {
       "Way threeNot enough memory.",
     ]);
     fireEvent.click(within(card).getByRole("button", { name: "Try again" }));
-    expect(client.startTuning).toHaveBeenCalledWith("Tiny");
+    await waitFor(() => expect(client.startTuning).toHaveBeenCalledWith("Tiny"));
   });
 
   it("shows what the maker recommends for answers", async () => {
@@ -213,83 +241,243 @@ describe("one model", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Answers" }));
     expect(await screen.findByRole("spinbutton", { name: /Temperature/ })).toHaveAttribute("placeholder", "0.6");
   });
+
+  it("has a gear and a menu in every row, with nothing that deletes", async () => {
+    Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
+    const { client } = setup();
+    fireEvent.click(await screen.findByRole("button", { name: "Load settings of Mixed" }));
+    expect(await panel("Mixed")).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Load" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByRole("button", { name: "Load settings of Words" })).toBeNull();
+
+    const menu = async () => {
+      fireEvent.click(screen.getByRole("button", { name: "More for Mixed" }));
+      return screen.findByRole("menu", { name: "More for Mixed" });
+    };
+    const entries = within(await menu()).getAllByRole("menuitem").map((i) => i.textContent);
+    expect(entries).toEqual([
+      "Use in new chat", "Load model", "Copy name", "Copy file path", "Back to standard settings",
+    ]);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy file path" }));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("/m/Mixed.gguf");
+    await menu();
+    fireEvent.click(screen.getByRole("menuitem", { name: "Back to standard settings" }));
+    await waitFor(() => expect(client.saveModelSettings).toHaveBeenCalledWith("Mixed", STANDARD));
+  });
 });
 
-describe("all load settings", () => {
+describe("load settings", () => {
   beforeEach(() => {
+    window.localStorage.clear();
     Object.assign(navigator, { clipboard: { writeText: vi.fn(async () => {}) } });
   });
-  const open = async (name = "Tiny") => {
-    const made = setup();
+  const open = async (name = "Tiny", advanced = true, made = setup()) => {
+    if (advanced) window.localStorage.setItem("harnass_load_advanced", "1");
     await pick(name);
-    fireEvent.click(await screen.findByRole("button", { name: /^All \d+ settings/ }));
-    return made;
+    fireEvent.click(await screen.findByRole("button", { name: "Load model" }));
+    const dialog = within(await windowOf(name));
+    await dialog.findByRole("textbox", { name: "Context Length" });
+    return { ...made, dialog };
   };
-  const flags = () =>
-    within(screen.getByRole("region", { name: "llama.cpp arguments" }))
-      .getAllByRole("listitem")
-      .map((li) => li.textContent);
+  const rows = () =>
+    [...document.querySelectorAll<HTMLElement>("dialog .lw-row")].map((row) => row.dataset.setting);
+  const load = () => fireEvent.click(screen.getByRole("button", { name: "Load Model" }));
 
-  it("leaves out what means nothing for a model", async () => {
-    const titles = (m: LibraryItem) => groupsFor(m).map((g) => g.title);
-    expect(titles(MODELS[0])).not.toContain("Mixture of experts");
-    expect(titles(MODELS[1])).toContain("Mixture of experts");
-    expect(countSettings(MODELS[1])).toBeGreaterThan(countSettings(MODELS[0]));
-    const all = groupsFor(MODELS[1]).flatMap((g) => g.settings.map((s) => s.key));
-    const known = Object.keys(STANDARD.load).filter(
-      (k) => !["arguments", "chat_template", "draft_model"].includes(k),
-    );
-    expect(new Set(all)).toEqual(new Set(known)); // every setting can be changed somewhere
+  it("shows few rows at first, and every setting with the advanced ones", async () => {
+    const { dialog } = await open("Tiny", false);
+    expect(rows()).toEqual([
+      "file", "api_name", "unload_after_minutes", "context_length", "gpu_layers", "cpu_threads",
+    ]);
+    fireEvent.click(dialog.getByRole("switch", { name: "Show advanced settings" }));
+    expect(window.localStorage.getItem("harnass_load_advanced")).toBe("1");
+    expect(rows()).toEqual([
+      "file", "api_name", "unload_after_minutes", "context_length", "gpu_layers", "cpu_threads",
+      "batch_size", "ubatch_size", "parallel", "unified_cache", "context_checkpoints", "thinking_budget",
+      "thinking_budget_message", "rope_base", "rope_scale", "cache_on_gpu", "load_mode", "lazy_mode", "seed",
+      "speculation", "chat_template", "flash_attention", "cache_type_k", "cache_type_v", "engine", "arguments",
+    ]);
   });
 
-  it("switches arguments off, changes, adds and pastes them", async () => {
-    const { client } = await open();
-    fireEvent.click(await screen.findByRole("checkbox", { name: "Use --jinja" }));
-    await waitFor(() => expect(screen.getByRole("checkbox", { name: "Use --jinja" })).not.toBeChecked());
+  it("shows the rows for experts and pictures only where they mean something", async () => {
+    await open("Mixed");
+    const mixed = rows();
+    for (const key of ["experts_used", "cpu_expert_layers", "expert_cache_mib", "use_vision"]) {
+      expect(mixed).toContain(key);
+    }
+    const known = Object.keys(STANDARD.load).filter((k) => !["arguments", "draft_model"].includes(k));
+    expect(mixed.filter((k) => k !== "file" && k !== "arguments").sort()).toEqual(known.sort());
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Change --ctx-size" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Value" }), { target: { value: "4096" } });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(flags()).toContain("--ctx-size4096"));
+  it("writes each row into its setting, and a tick that is off leaves it to the engine", async () => {
+    const { dialog, client } = await open();
+    type(field("API Identifier", dialog), "mine");
+    type(field("Context Length", dialog), "8192");
+    type(field("GPU Offload", dialog), "12");
+    type(field("CPU Thread Pool Size", dialog), "4");
+    type(field("Evaluation Batch Size", dialog), "1024");
+    type(field("Physical Batch Size", dialog), "256");
+    type(field("Max Concurrent Predictions", dialog), "2");
+    type(field("Context Checkpoints", dialog), "8");
+    type(field("Reasoning Budget Message", dialog), "enough");
+    fireEvent.click(dialog.getByRole("switch", { name: "Unified KV Cache" }));
+    fireEvent.click(dialog.getByRole("switch", { name: "Offload KV Cache to GPU Memory" }));
+    for (const name of ["Reasoning Budget", "RoPE Frequency Base", "RoPE Frequency Scale", "Seed"]) {
+      fireEvent.click(dialog.getByRole("checkbox", { name: `Set ${name}` }));
+      expect(field(name, dialog)).toHaveFocus();
+    }
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Set RoPE Frequency Scale" })); // off again
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Set Auto Unload If Idle (TTL)" }));
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Set K Cache Quantization Type" }));
+    choose("K Cache Quantization Type", "q8_0, half the memory");
+    fireEvent.click(dialog.getByRole("checkbox", { name: "Set V Cache Quantization Type" }));
+    choose("Model Load Mode", "Read into memory");
+    choose("On-Demand Tensor Loading", "On");
+    choose("Flash Attention", "Off");
+    choose("Engine", "Good b7");
+    load();
+    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", false));
+    expect(client.saveModelSettings.mock.calls[0][1].load).toEqual({
+      ...STANDARD.load,
+      api_name: "mine", context_length: 8192, gpu_layers: 12, cpu_threads: 4, batch_size: 1024,
+      ubatch_size: 256, parallel: 2, context_checkpoints: 8, thinking_budget_message: "enough",
+      unified_cache: true, cache_on_gpu: false, thinking_budget: 4096, rope_base: 10000, seed: 42,
+      unload_after_minutes: null, cache_type_k: "q8_0", cache_type_v: "f16", load_mode: "none",
+      lazy_mode: "on", flash_attention: "off", engine: "/e/gpu",
+    });
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Paste" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Command line" }), { target: { value: "-t 4" } });
-    fireEvent.click(screen.getByRole("button", { name: "Use these" }));
-    await waitFor(() => expect(flags()).toContain("--threads4"));
+  it("loads for this time only without the tick, and saves nothing", async () => {
+    const { dialog, client } = await open("Tiny", false);
+    const slider = dialog.getByRole("slider", { name: "Context Length slider" });
+    fireEvent.change(slider, { target: { value: "1000" } });
+    expect(field("Context Length", dialog)).toHaveValue("32768");
+    fireEvent.pointerUp(slider);
+    fireEvent.change(dialog.getByRole("slider", { name: "GPU Offload slider" }), { target: { value: "0" } });
+    fireEvent.pointerUp(dialog.getByRole("slider", { name: "GPU Offload slider" }));
+    fireEvent.click(dialog.getByRole("checkbox", { name: /Remember settings/ }));
+    load();
+    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalled());
+    expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", false, {
+      ...STANDARD.load,
+      context_length: 32768,
+      gpu_layers: 0,
+    });
+    expect(client.saveModelSettings).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
 
-    fireEvent.click(screen.getByRole("button", { name: "Add argument" }));
-    fireEvent.change(screen.getByRole("textbox", { name: "Argument" }), { target: { value: "--unheard-of" } });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
-    await waitFor(() => expect(flags()).toContain("--unheard-ofnot in this engine"));
+  it("starts with what the model runs with, and then does not remember by itself", async () => {
+    const made = setup();
+    made.client.modelSettings.mockResolvedValue({
+      ...planFor(STANDARD),
+      in_use: { ...STANDARD.load, context_length: 4096 },
+    });
+    const { dialog } = await open("Tiny", false, made);
+    expect(field("Context Length", dialog)).toHaveValue("4096");
+    expect(dialog.getByRole("checkbox", { name: /Remember settings/ })).not.toBeChecked();
+  });
 
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Copy" })));
-    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("--model /m/x.gguf --ctx-size 4096 --threads 4");
-    const [, last] = client.previewModelSettings.mock.calls.at(-1)!;
-    expect(last.load.arguments).toHaveLength(4);
-    fireEvent.click(screen.getByRole("button", { name: "Back to standard" }));
-    await waitFor(() => expect(flags()).toContain("--ctx-size16384"));
+  it("loads with Ctrl + Enter, and Escape closes the menu first, then the window", async () => {
+    const { dialog, client } = await open();
+    const menu = dialog.getByRole("combobox", { name: "Model Load Mode" });
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    fireEvent.keyDown(menu, { key: "m" });
+    fireEvent.keyDown(menu, { key: "Enter" });
+    expect(menu).toHaveTextContent("Memory-map (mmap)");
+    fireEvent.keyDown(menu, { key: "ArrowDown" });
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(screen.queryByRole("listbox")).toBeNull();
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    fireEvent.change(field("Context Length", dialog), { target: { value: "100" } }); // too small so far
+    field("Context Length", dialog).focus();
+    fireEvent.keyDown(window, { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", true));
+    expect(client.saveModelSettings.mock.calls[0][1].load).toMatchObject({ load_mode: "mmap" });
+  });
+
+  it("throws the draft away with Cancel", async () => {
+    const { dialog, client } = await open();
+    type(field("Context Length", dialog), "8192");
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(client.saveModelSettings).not.toHaveBeenCalled();
+    expect(client.loadIntoEngine).not.toHaveBeenCalled();
+  });
+
+  it("says when it does not fit, and loads anyway on purpose", async () => {
+    const { dialog, client } = await open();
+    type(field("Context Length", dialog), "32768");
+    expect(await dialog.findByText(/does not fit into the free memory/)).toBeInTheDocument();
+    fireEvent.click(dialog.getByRole("button", { name: "Load anyway" }));
+    await waitFor(() => expect(client.loadIntoEngine).toHaveBeenCalledWith("Tiny", true));
+  });
+
+  it("stays calm about a big model that is read from the disk", async () => {
+    const { dialog } = await open();
+    type(field("Context Length", dialog), "32768");
+    choose("Model Load Mode", "Memory-map (mmap)");
+    expect(await dialog.findByText(/read from the disk while it answers/)).toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Load Model" })).toBeEnabled();
   });
 
   it("asks for a helper model when one is needed, and lets the template be changed", async () => {
-    const { client } = await open();
-    fireEvent.change(await screen.findByRole("combobox", { name: /Guessing ahead/ }), {
-      target: { value: "draft" },
-    });
-    fireEvent.change(await screen.findByRole("combobox", { name: /Helper model/ }), {
-      target: { value: "Mixed" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "View or change" }));
-    const box = await screen.findByRole("textbox", { name: "Chat template" });
-    expect(box).toHaveValue("{{ messages }}");
+    const { dialog, client } = await open();
+    choose("Speculative Decoding", "Smaller model as helper");
+    choose("Helper model", "Mixed");
+    fireEvent.click(dialog.getByRole("button", { name: "Open the chat template" }));
+    const box = await dialog.findByRole("textbox", { name: "Chat template" });
+    await waitFor(() => expect(box).toHaveValue("{{ messages }}"));
     fireEvent.change(box, { target: { value: "mine" } });
-    fireEvent.click(screen.getByRole("button", { name: "Use this template" }));
-    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(dialog.getByRole("button", { name: "Use this template" }));
+    load();
     await waitFor(() => expect(client.saveModelSettings).toHaveBeenCalled());
     expect(client.saveModelSettings.mock.calls[0][1].load).toMatchObject({
       speculation: "draft",
       draft_model: "Mixed",
       chat_template: "mine",
     });
+  });
+
+  it("switches arguments off, changes, adds and pastes them", async () => {
+    const { dialog, client } = await open();
+    expect(dialog.queryByRole("table")).toBeNull();
+    fireEvent.click(dialog.getByRole("switch", { name: "llama.cpp Arguments Override" }));
+    const table = within(dialog.getByRole("table", { name: "Arguments" }));
+    const lines = () => table.getAllByRole("row").map((row) => row.textContent);
+    expect(lines()).toContain("--port<dynamic>");
+
+    fireEvent.click(table.getByRole("checkbox", { name: "Use --jinja" }));
+    expect(table.getByRole("checkbox", { name: "Use --jinja" })).not.toBeChecked();
+
+    fireEvent.click(table.getByRole("button", { name: "Change --ctx-size" }));
+    fireEvent.change(table.getByRole("textbox", { name: "Value" }), { target: { value: "4096" } });
+    fireEvent.click(table.getByRole("button", { name: "Set" }));
+    expect(lines()).toContain("--ctx-size4096");
+
+    fireEvent.click(dialog.getByRole("button", { name: "Import overrides from clipboard" }));
+    fireEvent.change(dialog.getByRole("textbox", { name: "Command line" }), { target: { value: "-t 4" } });
+    fireEvent.click(dialog.getByRole("button", { name: "Use these" }));
+    await waitFor(() => expect(lines()).toContain("--threads4"));
+
+    fireEvent.click(table.getByRole("button", { name: "Add argument" }));
+    fireEvent.change(table.getByRole("textbox", { name: "Argument" }), { target: { value: "--unheard-of" } });
+    fireEvent.click(table.getByRole("button", { name: "Set" }));
+    await waitFor(() => expect(lines()).toContain("--unheard-ofnot in this engine"));
+
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Export overrides to clipboard" })));
+    expect(navigator.clipboard.writeText).toHaveBeenCalledWith("--ctx-size 4096 --threads 4 --unheard-of");
+
+    // Switched off, nothing of it reaches the engine; switched on again, it is back
+    const override = dialog.getByRole("switch", { name: "llama.cpp Arguments Override" });
+    fireEvent.click(override);
+    expect(dialog.queryByRole("table")).toBeNull();
+    fireEvent.click(override);
+    fireEvent.click(within(dialog.getByRole("table")).getByRole("checkbox", { name: "Exclude all" }));
+    load();
+    await waitFor(() => expect(client.saveModelSettings).toHaveBeenCalled());
+    const args = client.saveModelSettings.mock.calls[0][1].load.arguments;
+    expect(args.filter((a) => !a.enabled).map((a) => a.flag).sort()).toEqual(["--ctx-size", "--jinja"]);
+    expect(args).toHaveLength(4);
   });
 });
 
