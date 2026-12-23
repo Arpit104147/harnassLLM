@@ -1,3 +1,4 @@
+import { compressionWords } from "../utils/models";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -176,7 +177,7 @@ describe("one model", () => {
     setup();
     const versions = await screen.findByRole("region", { name: "Versions to download" });
     await within(versions).findByText("Q4_K_M");
-    const names = () => within(versions).getAllByRole("listitem").map((r) => r.querySelector(".option-name")?.textContent);
+    const names = () => within(versions).getAllByRole("listitem").map((r) => r.querySelector(".option-name .mono")?.textContent);
     expect(names().slice(0, 5)).toEqual(["Q3_K_M", "Q4_K_S", "Q4_K_M", "Q5_K_M", "Q6_K"].slice(0, 5));
     const best = within(versions).getByText("Q4_K_M").closest("li")!;
     expect(within(best).getByText("Recommended")).toBeInTheDocument();
@@ -288,4 +289,14 @@ it("writes ages and times in plain words", () => {
   const ages = ["2026-12-23T11:50:00Z", "2026-12-23T07:00:00Z", "2026-12-20T07:00:00Z", "2026-10-01T00:00:00Z", "2024-01-01T00:00:00Z", "?"];
   expect(ages.map((a) => formatAge(a, now))).toEqual(["this hour", "5 hours ago", "3 days ago", "2 months ago", "2 years ago", ""]);
   expect([0.2, 45, 540, 9000].map(formatDuration)).toEqual(["1 s", "45 s", "9 min", "2.5 h"]);
+});
+
+describe("plain words for versions", () => {
+  it("says how strongly a version is compressed", () => {
+    const names = ["IQ2_XXS", "Q3_K_M", "UD-Q4_K_XL", "Q5_K_M", "Q6_K", "Q8_0", "BF16", "mmproj"];
+    expect(names.map(compressionWords)).toEqual([
+      "smallest", "small", "balanced", "better quality", "better quality",
+      "nearly the original", "original quality", "",
+    ]);
+  });
 });

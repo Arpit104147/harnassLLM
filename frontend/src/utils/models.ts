@@ -69,3 +69,19 @@ export function contextUse(t: TelemetryEventData | null): {
   const limit = Math.min(t?.soft_token_cap || 10_000, t?.engine_context_length || Infinity);
   return { used, limit, percent: Math.min(100, Math.round((used / limit) * 100)) };
 }
+
+/**
+ * What a name such as `Q4_K_M` means, after the bits kept for each number of the model. The fewer
+ * there are, the smaller the file and the more gets lost. Empty for a name that does not say it.
+ */
+export function compressionWords(label: string): string {
+  const found = label.match(/(?:^|[-_. ])(?:I?Q|TQ|BF|FP|F)(\d+)/i);
+  if (!found) return "";
+  const bits = Number(found[1]);
+  if (bits <= 2) return "smallest";
+  if (bits === 3) return "small";
+  if (bits === 4) return "balanced";
+  if (bits <= 6) return "better quality";
+  if (bits === 8) return "nearly the original";
+  return "original quality";
+}

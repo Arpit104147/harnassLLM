@@ -5,6 +5,7 @@ import { CopyButton, Markdown } from "../conversation/Markdown";
 import { downloadedShare } from "./DownloadsButton";
 import { formatAge, formatBytes } from "./parts";
 import type { Downloads } from "./useModelSearch";
+import { compressionWords } from "../../utils/models";
 
 const FEW = 5;
 const FITS: Record<DownloadOption["fits"], string> = {
@@ -37,6 +38,7 @@ function OptionRow({
 }) {
   const [starting, setStarting] = useState(false);
   const active = downloads.items.find((d) => d.repo === repo && d.option === option.id);
+  const words = option.kind === "model" ? compressionWords(option.label) : "";
   const size = formatBytes(option.size_bytes);
   let state: ReactNode = (
     <button
@@ -64,7 +66,10 @@ function OptionRow({
   } else if (closed) state = null;
   return (
     <li className="option">
-      <span className="option-name mono">{option.label}</span>
+      <span className="option-name">
+        <span className="mono">{option.label}</span>
+        {words && <small className="muted">{words}</small>}
+      </span>
       <span className="option-marks">
         {option.vision && (
           <span role="img" aria-label="With its file for pictures" title={`With its file for pictures, ${formatBytes(option.vision.size)}`}>
