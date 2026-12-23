@@ -6,7 +6,8 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 - **The right skill, or none:** Chat sometimes sent the rules of a wrong skill along with a message. The small Qwen3-VL-4B then answered "make a timetable for my exams" with a quiz question. Now a skill is added only when your message clearly asks for what it does, such as "summarize this" or "quiz me". Of 75 everyday messages that were new to the app, 69 were handled right, before it was 56.
 - **Shorter answers:** in Chat, the model is told to do exactly what the latest message asks, briefly and in its language. For the same seven questions, Qwen3-VL-4B needed 93 seconds instead of 153.
-- Code mode, your own skills and skills you choose yourself work as before.
+- **Long chats:** two sliders under **Settings**, **Long chats** set when older messages are put away and how much stays. A chat is now always shortened before the context of your model is full. Until now, a model with a small context could reach its limit first.
+- Your own skills and skills you choose yourself work as before.
 
 New in 0.3.2: the load window with all settings in one place, a gear for each model, the same window in Chat and Code, the settings for models with experts, and **Memory-map (mmap)** for models bigger than your memory.
 

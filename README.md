@@ -158,7 +158,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 - **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
-- **Long chats**: the size from which older messages are put away, 10,000 tokens at the start.
+- **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full.
 - **Thinking** (model menu): more thinking can give better answers and takes longer.
 
 ## What it needs

@@ -840,6 +840,28 @@ describe("settings", () => {
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 200 }));
   });
 
+  it("sets with a slider from when on a chat is long, and keeps what is left shorter than that", async () => {
+    const models = [{ model_id: "m", context_length: 8192, is_loaded: true }];
+    const h = setup({ models } as unknown as Partial<Harness>);
+    fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+    const size = screen.getByRole("textbox", { name: "Long means more than, in tokens" });
+    const rest = screen.getByRole("textbox", { name: "Shorten it to about, in tokens" });
+    expect([size, rest].map((f) => (f as HTMLInputElement).value)).toEqual(["10000", "2800"]);
+    // More than the model can hold does no harm, and the app says so
+    expect(screen.getByText(/context of 8,192 tokens.*shortened at 6,144/)).toBeInTheDocument();
+    const slider = screen.getByRole("slider", { name: "Long means more than, in tokens slider" });
+    fireEvent.change(slider, { target: { value: "0" } });
+    fireEvent.pointerUp(slider);
+    expect(size).toHaveValue("2000");
+    expect(rest).toHaveValue("1000");
+    expect(screen.queryByText(/context of 8,192/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ soft_token_cap: 2000, rollover_floor_tokens: 1000 }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to standard for Long means more than, in tokens" }));
+    expect(size).toHaveValue("10000");
+    expect(rest).toHaveValue("2800");
+  });
+
   it("saves only what was changed, across pages", async () => {
     const h = setup();
     const save = screen.getByRole("button", { name: "Save" });

@@ -12,8 +12,10 @@ import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
 import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
+import { findMatchingModel } from "../../utils/models";
 import { workspaceDisplayName } from "../../utils/workspace";
 import { McpPage } from "../mcp/McpPage";
+import { doubling, SliderSetting } from "../models/load/controls";
 
 export type SettingsSection = "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions";
 
@@ -41,6 +43,11 @@ const ACTION_WORDS: Record<string, string> = {
   network: "Web",
   mcp_tool: "Use",
 };
+
+/** What the app starts with, and how far the sliders go. A larger number can still be typed */
+const LONG_CHAT = { soft_token_cap: 10_000, rollover_floor_tokens: 2_800 };
+const SLIDER_END = 100_000;
+const MOST = 1_000_000;
 
 /** The settings this window can change, as they are now. */
 function editable(s: RuntimeSettingsResponse) {
@@ -119,7 +126,7 @@ export function SettingsDialog({
     }
   };
   const number = (
-    key: "soft_token_cap" | "rollover_floor_tokens" | "max_output_tokens" | "max_steps_per_turn",
+    key: "max_output_tokens" | "max_steps_per_turn",
     min: number,
     max?: number,
   ) => (
@@ -145,6 +152,8 @@ export function SettingsDialog({
     />
   );
   const tokens = h.settings?.profile_tokens ?? 0;
+  const half = Math.floor(draft.soft_token_cap / 2);
+  const context = findMatchingModel(h.models, h.activeModelId)?.context_length ?? 0;
   const own = h.projectPrompts?.notes_file ? h.projectPrompts : null;
   const usesNotes = own !== null && !draft.ignored_notes.includes(own.workspace_root);
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
@@ -400,8 +409,49 @@ export function SettingsDialog({
             <option value="off">Do nothing</option>
           </select>
         </Field>
-        <Field label="Long means more than, in tokens">{number("soft_token_cap", 1024)}</Field>
-        <Field label="Shorten it to about, in tokens">{number("rollover_floor_tokens", 512)}</Field>
+        <div className="load-rows narrow">
+          <SliderSetting
+            label="Long means more than, in tokens"
+            value={draft.soft_token_cap}
+            knob={draft.soft_token_cap}
+            min={2_000}
+            max={MOST}
+            scale={doubling(2_000, Math.max(SLIDER_END, draft.soft_token_cap), 500)}
+            unit=" tokens"
+            text="Smaller makes answers start sooner. Larger lets the model remember more by itself."
+            row={{
+              setting: "soft_token_cap",
+              changed: draft.soft_token_cap !== LONG_CHAT.soft_token_cap,
+              onReset: () => set(LONG_CHAT),
+            }}
+            onChange={(size) => {
+              if (size === null) return;
+              // What is left has to be clearly shorter than what is long
+              set({ soft_token_cap: size, rollover_floor_tokens: Math.min(draft.rollover_floor_tokens, Math.floor(size / 2)) });
+            }}
+          />
+          <SliderSetting
+            label="Shorten it to about, in tokens"
+            value={draft.rollover_floor_tokens}
+            knob={draft.rollover_floor_tokens}
+            min={500}
+            max={Math.max(half, draft.rollover_floor_tokens)}
+            scale={doubling(500, Math.max(half, draft.rollover_floor_tokens), 100)}
+            unit=" tokens"
+            row={{
+              setting: "rollover_floor_tokens",
+              changed: draft.rollover_floor_tokens !== LONG_CHAT.rollover_floor_tokens,
+              onReset: () => set({ rollover_floor_tokens: Math.min(LONG_CHAT.rollover_floor_tokens, half) }),
+            }}
+            onChange={(size) => size !== null && set({ rollover_floor_tokens: size })}
+          />
+        </div>
+        {context > 0 && context * 0.75 < draft.soft_token_cap && (
+          <p className="hint">
+            Your model has a context of {context.toLocaleString("en-US")} tokens. Its chats are shortened at{" "}
+            {Math.floor(context * 0.75).toLocaleString("en-US")}, so that there is room for the answer.
+          </p>
+        )}
       </>
     ),
     permissions: (
