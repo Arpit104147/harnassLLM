@@ -185,7 +185,7 @@ def test_edge_cases(text: str, now: dict[str, bool], expected: str) -> None:
     "text",
     [
         "give me 3 ideas for dinner",
-        "make a timetable for my exams",
+        "make a playlist for my run",
         "plan a trip to goa for 3 days",
         "how many tests are in the ashes",
         "tell me a fact about space",

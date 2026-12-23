@@ -208,6 +208,7 @@ _CHAT_ASKS_FOR = {
         r"|grub|kernel|command not found|permission denied|bootable|tar\.gz"
         # Things of a computer count when something is wrong with them or somebody asks how
         r"|(?:my|the|no|how|which)\b.*\b(?:wi-?fi|bluetooth|drivers?|printer|touchpad|usb)"
+        r"|(?:wi-?fi|bluetooth|drivers?|printer|touchpad|usb)\b.*\b(?:not|stopped|broken|gone|problems?)"
         r"|(?:un)?install\w*|disk (?:space|is full)|(?:free|more) (?:up )?space|running processes|kill a process|ip address"
         r"|(?:laptop|computer|pc)\b.*\b(?:slow\w*|hot|freez\w*|hangs?|sound)|speed up my (?:laptop|computer|pc)|sound is gone"
         r"|screen stays black)\b|\.deb\b|\bdeb file"
