@@ -37,6 +37,8 @@ from harnass.engine.skills import SkillRegistry
 from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
+    JOB_CHECK,
+    JOB_TASK,
     AnswerTiming,
     Attachment,
     ChatMessage,
@@ -91,7 +93,7 @@ def _with_unique_ids(
     return unique
 
 
-async def _until_cancelled(
+async def until_cancelled(
     stream: AsyncIterator[_T], cancel_event: asyncio.Event | None
 ) -> AsyncIterator[_T]:
     """Relay `stream`, but end as soon as the user presses Stop.
@@ -402,13 +404,21 @@ class AgentLoop:
         session: SessionInfo,
         user_text: str,
         cancel_event: asyncio.Event | None = None,
-        injected_skill_note: str = "",
         forced_skill: str | None = None,
         plan_mode: bool = False,
         engine_context_length: int | None = None,
         attachments: list[Attachment] | None = None,
+        name: str | None = None,
+        about: str = "",
+        closing: str = "",
     ) -> AsyncIterator[StreamEvent]:
-        """Run one user turn (potentially multi-step tool loop) and yield SSE events."""
+        """Run one user turn (potentially multi-step tool loop) and yield SSE events.
+
+        The last three are for the messages of a long job: `name` is the kind of message, `about`
+        the part that picks the skill and what comes back from earlier, and `closing` is what the
+        model reads last, behind the skill.
+        """
+        in_job = name in (JOB_TASK, JOB_CHECK)
         workspace_root = Path(session.workspace_root)
         ws_layout = WorkspaceLayout(workspace_root, self.layout.global_config_dir)
         paths = ws_layout.session_paths(session.id)
@@ -430,7 +440,8 @@ class AgentLoop:
             recent_steps[-1].model_id if recent_steps else None
         )
         handoff_block = ""
-        model_switched = bool(prev_model and prev_model != session.active_model_id)
+        # A task starts with a clean slate, also if a bigger model made the plan
+        model_switched = bool(prev_model and prev_model != session.active_model_id) and name != JOB_TASK
         if model_switched and session.chat_only and prev_model:
             handoff_block = (
                 f"[MODEL SWITCH FROM `{prev_model}`] Continue the conversation naturally."
@@ -478,45 +489,53 @@ class AgentLoop:
         )
 
         # Route matching `.md` skill (0 static tokens; saved inside user_msg.skill_note for 100% KV stability)
-        persisted_skill_note = injected_skill_note.strip()
+        persisted_skill_note = ""
         existing_chunks = await self.store.list_archive_chunks(session.id)
-        earlier = await find_earlier(self.store, session.id, user_text) if existing_chunks else ""
-        if not persisted_skill_note:
-            routed = choose_skill(
-                user_text,
-                SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
-                Situation(
-                    chat_only=session.chat_only,
-                    web_enabled=session.web_enabled,
-                    # Nothing to look up if the app has already found it
-                    has_archives=bool(existing_chunks) and not earlier,
-                    model_switched=model_switched,
-                    recent_error=last_step_failed(recent_steps),
-                    plan_mode=plan_mode,
-                ),
-                forced_skill,
+
+        async def _look_up() -> str:
+            if name == JOB_CHECK:  # the task it belongs to is just above, with what was found for it
+                return ""
+            shown = user_text if in_job else ""
+            return await find_earlier(self.store, session.id, about or user_text, shown=shown)
+
+        earlier = await _look_up() if existing_chunks else ""
+        routed = choose_skill(
+            about or user_text,
+            SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
+            Situation(
+                chat_only=session.chat_only,
+                web_enabled=session.web_enabled,
+                # Nothing to look up if the app has already found it
+                has_archives=bool(existing_chunks) and not earlier and not in_job,
+                model_switched=model_switched,
+                recent_error=last_step_failed(recent_steps) and not in_job,
+                plan_mode=plan_mode,
+            ),
+            forced_skill,
+        )
+        if routed is not None:
+            already_active = not forced_skill and any(
+                m.role == "user" and routed.injected_block in (m.skill_note or "")
+                for m in prior_messages
             )
-            if routed is not None:
-                already_active = not forced_skill and any(
-                    m.role == "user" and routed.injected_block in (m.skill_note or "")
-                    for m in prior_messages
+            if not already_active:
+                persisted_skill_note = routed.injected_block
+                yield StreamEvent(
+                    type="skill_routed",
+                    data={
+                        "name": routed.skill.name,
+                        "reason": routed.reason,
+                        "source": routed.skill.source,
+                    },
                 )
-                if not already_active:
-                    persisted_skill_note = routed.injected_block
-                    yield StreamEvent(
-                        type="skill_routed",
-                        data={
-                            "name": routed.skill.name,
-                            "reason": routed.reason,
-                            "source": routed.skill.source,
-                        },
-                    )
+        persisted_skill_note = "\n\n".join(part for part in (persisted_skill_note, closing) if part)
 
         # Persist user message (with skill_note stored separately from display content)
         turn_idx = await self.store.next_turn_index(session.id)
         user_msg = ChatMessage(
             role="user",
             content=user_text,
+            name=name,
             model_id=session.active_model_id,
             skill_note="\n\n".join(part for part in (persisted_skill_note, earlier) if part),
             attachments=attachments or [],
@@ -554,7 +573,8 @@ class AgentLoop:
                 session=session,
                 layout=ws_layout,
                 force=False,
-                protect_turn_index=turn_idx,
+                # In a job, the task stays in sight until it is done. Long outputs are shortened below
+                protect_turn_index=0 if in_job else turn_idx,
                 preserve_handoff_note=model_switched,
             )
             if rollover.triggered:
@@ -568,7 +588,7 @@ class AgentLoop:
                 yield StreamEvent(type="rollover", data=rollover.model_dump())
 
             if loop_idx == 1 and rollover.triggered:  # this message itself made the chat too long
-                earlier = await find_earlier(self.store, session.id, user_text)
+                earlier = await _look_up()
                 note = "\n\n".join(part for part in (persisted_skill_note, earlier) if part)
                 await self.store.set_note(user_message_id, note)
             if loop_idx == 1 and earlier:
@@ -583,6 +603,8 @@ class AgentLoop:
             archive_manifest = rollover.manifest or build_archive_manifest(
                 await self.store.list_archive_chunks(session.id), chat_only=session.chat_only
             )
+            if in_job:  # the message itself says what was done before
+                archive_manifest = ""
 
             def _assemble(messages: list[ChatMessage], cached_messages: int) -> AssembledPrompt:
                 return PromptAssembler.assemble(
@@ -769,7 +791,7 @@ class AgentLoop:
 
             engine_stream = self.adapter.stream_chat(request, cancel_event)
             try:
-                async with aclosing(_until_cancelled(engine_stream, cancel_event)) as chunks:
+                async with aclosing(until_cancelled(engine_stream, cancel_event)) as chunks:
                     async for chunk in chunks:
                         if cancel_event is not None and cancel_event.is_set():
                             break

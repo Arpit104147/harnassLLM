@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.loop import AgentLoop
 from harnass.engine.session_start import SessionStart
@@ -126,8 +126,12 @@ def attach_phase2_tools(
     *,
     cancel_event: asyncio.Event | None = None,
     on_terminal_output: Callable[[str], Awaitable[None]] | None = None,
+    terminal_mode: TerminalMode | None = None,
 ) -> None:
-    """Register all Phase 2 & Phase 3 workspace tools cleanly on an AgentLoop."""
+    """Register all Phase 2 & Phase 3 workspace tools cleanly on an AgentLoop.
+
+    With `terminal_mode`, the tools follow it in place of what the session allows.
+    """
     if bundle.store is None:
         bundle.store = store
         for ws_tools in bundle._by_workspace.values():
@@ -136,7 +140,10 @@ def attach_phase2_tools(
     async def get_session() -> SessionInfo:
         """Return the session as it is now. The user may just have changed what is allowed."""
         known = session_or_getter() if callable(session_or_getter) else session_or_getter
-        return await store.get_session(known.id) or known
+        current = await store.get_session(known.id) or known
+        if terminal_mode is not None:
+            return current.model_copy(update={"terminal_mode": terminal_mode})
+        return current
 
     last_snap_id = 0
 

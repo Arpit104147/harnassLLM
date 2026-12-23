@@ -13,6 +13,9 @@ from harnass.engine import token_scale
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
+    JOB_CHECK,
+    JOB_GOAL,
+    JOB_TASK,
     ArchiveChunkRecord,
     ChatMessage,
     RolloverOutcome,
@@ -140,8 +143,12 @@ def format_turns_markdown(
                 role_hdr = f"### {msg.role.title()}"
 
             lines.append(role_hdr)
-            # Remarks between two steps, such as "Let me look", are no answers
-            role = "step" if msg.tool_calls else msg.role
+            # Remarks between two steps, such as "Let me look", are no answers. In a long job, the app
+            # writes the tasks, and the user may have changed the list since the plan
+            of_job = msg.name in (JOB_TASK, JOB_CHECK) or (
+                msg.role == "assistant" and items[0].message.name == JOB_GOAL
+            )
+            role = "step" if msg.tool_calls or of_job else msg.role
             body = SecretScrubber.scrub(msg.content or "").strip()
             if msg.attachments:
                 body += f"\n[Attached: {', '.join(a.name for a in msg.attachments)}]"

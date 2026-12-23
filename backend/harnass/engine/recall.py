@@ -43,6 +43,11 @@ def _telling_words(text: str) -> list[str]:
     return sorted((w for w in words if len(w) > 2 or w.isdigit()), key=lambda w: (-len(w), w))
 
 
+def _bare(text: str) -> str:
+    """Return a text without Markdown, to compare it."""
+    return text.translate(str.maketrans("", "", "`*_")).strip("- …")
+
+
 def _passage(hit: FtsHit, lines: list[str]) -> tuple[str, range]:
     """Return the found text with the rest of its paragraph, and which lines of the file that is."""
     text, end = hit.snippet, hit.line_no
@@ -62,8 +67,11 @@ def with_note(text: str, note: str) -> str:
     return "\n\n".join(part.strip() for part in (head + earlier, text, skill) if part.strip())
 
 
-async def find_earlier(store: SessionStore, session_id: str, message: str) -> str:
-    """Return what was put away and fits a new message, in its order, or nothing."""
+async def find_earlier(store: SessionStore, session_id: str, message: str, *, shown: str = "") -> str:
+    """Return what was put away and fits a new message, in its order, or nothing.
+
+    What `shown` contains is left out, because the model reads that text anyway.
+    """
     words = _telling_words(message)
     if not words or len(words) > _MAX_WORDS:
         return ""
@@ -71,7 +79,7 @@ async def find_earlier(store: SessionStore, session_id: str, message: str) -> st
     hits = [
         hit
         for hit in await store.search_archive_fts(session_id, " ".join(words), limit=60)
-        if hit.role in _SPEAKERS
+        if hit.role in _SPEAKERS and not (shown and _bare(hit.snippet)[:30] in _bare(shown))
     ]
 
     def _has(hit: FtsHit, word: str) -> bool:
@@ -84,12 +92,12 @@ async def find_earlier(store: SessionStore, session_id: str, message: str) -> st
     fitting.sort(key=lambda found: -found[0])  # hits with the same count stay in the order of the search
 
     files: dict[str, list[str]] = {}
-    shown: set[tuple[str, int]] = set()
+    used: set[tuple[str, int]] = set()
     passages: list[tuple[int, int, str]] = []
     for _, hit in fitting:
         if len(passages) == _MAX_PASSAGES:
             break
-        if (hit.file_path, hit.line_no) in shown:
+        if (hit.file_path, hit.line_no) in used:
             continue
         if hit.file_path not in files:
             try:
@@ -97,6 +105,6 @@ async def find_earlier(store: SessionStore, session_id: str, message: str) -> st
             except OSError:
                 files[hit.file_path] = []
         text, part = _passage(hit, files[hit.file_path])
-        shown |= {(hit.file_path, n) for n in part}
+        used |= {(hit.file_path, n) for n in part}
         passages.append((hit.turn_index, hit.line_no, f'- {_SPEAKERS[hit.role]} said: "{text}"'))
     return "\n".join([_HEAD, *(p[2] for p in sorted(passages))]) if passages else ""

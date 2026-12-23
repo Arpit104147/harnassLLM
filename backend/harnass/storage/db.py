@@ -632,6 +632,15 @@ class SessionStore:
             )
         await conn.commit()
 
+    async def forget_archive_lines(self, session_id: str, from_turn: int) -> None:
+        """Let the search no longer find what was put away from a message on. The files stay."""
+        conn = self._require_conn()
+        await conn.execute(
+            "DELETE FROM turns_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
+            (session_id, from_turn),
+        )
+        await conn.commit()
+
     async def search_archive_fts(
         self,
         session_id: str | None,

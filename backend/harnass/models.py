@@ -164,6 +164,12 @@ class AnswerTiming(BaseModel):
         return ", ".join(parts)
 
 
+# The name of a user message that belongs to a long job (`engine/job_runner.py`)
+JOB_GOAL = "job_goal"  # what the user wants, sent to get a plan
+JOB_TASK = "job_task"  # one task, written by the app
+JOB_CHECK = "job_check"  # what the tests said about it, written by the app
+
+
 class ChatMessage(BaseModel):
     """Single message stored in session history."""
 
@@ -290,6 +296,9 @@ class StreamEvent(BaseModel):
         "preflight_warning",
         "model_loading",
         "prompt_progress",
+        "job",
+        "job_task",
+        "job_check",
         "done",
         "aborted",
         "error",
