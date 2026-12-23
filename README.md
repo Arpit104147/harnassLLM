@@ -209,6 +209,7 @@ Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and
 
 - **Chat mode**: Claude Opus 5.6
 - **Code mode**: Gemini 4 Hydrogen, with small fixes in the skills and the testing by Claude Opus 5.6
+- **Built-in engine, Models page, extra tools (MCP) and installer**: Claude Opus 5.6
 
 ## License
 
