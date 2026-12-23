@@ -1509,6 +1509,12 @@ button.list-row:hover {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.headlines span {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.7;
+}
 .text-box {
   margin: 0;
   padding: 11px 13px;

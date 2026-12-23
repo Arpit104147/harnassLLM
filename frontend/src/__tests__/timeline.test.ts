@@ -9,6 +9,7 @@ import {
   formatSeconds,
   modelName,
   readDiff,
+  readableMessages,
 } from "../utils/describe";
 
 function row(id: number, message: Partial<StoredMessage["message"]>, archived = false) {
@@ -174,6 +175,15 @@ describe("wording", () => {
     const extra = today("calendar_add", { title: "Dentist", day: 24, guests: ["ann"] });
     expect(describeTool(extra)).toBe('calendar_add title: Dentist, day: 24, guests: ["ann"]');
     expect(describeTools([extra])).toBe("Used calendar_add");
+  });
+
+  it("shows saved messages without the headings for the model", () => {
+    const saved =
+      "# Rollover Chunk: `chunk_001_t001-t002.md` (Turns 1-2)\n- **Topic:** Tea\n\n## Turn 1\n\n### User\nWhich tea?\n\n" +
+      "### Assistant (`some/model`)\n## Darjeeling\nIt is light.\n";
+    expect(readableMessages(saved)).toBe(
+      "## Message 1\n\n**You**\n\nWhich tea?\n\n**Answer**\n\n## Darjeeling\nIt is light.\n",
+    );
   });
 
   it("numbers diff lines and hides the headers", () => {

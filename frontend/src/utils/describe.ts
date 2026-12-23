@@ -89,6 +89,17 @@ export function describeTools(items: ToolItem[]): string {
   return line.charAt(0).toUpperCase() + line.slice(1);
 }
 
+/** Saved messages as people read them, without the headings that are meant for the model. */
+export function readableMessages(saved: string): string {
+  const first = saved.search(/^## Turn /m);
+  return saved
+    .slice(Math.max(0, first))
+    .replace(/^## Turn (\d+)$/gm, "## Message $1")
+    .replace(/^### User$/gm, "**You**\n")
+    .replace(/^### Assistant(?: \(`.*`\))?$/gm, "**Answer**\n")
+    .replace(/^### Tool \(`(.*)`\)$/gm, "**Tool: $1**\n");
+}
+
 /** Short time for people: "8 s", "1 min 20 s". */
 export function formatSeconds(seconds: number): string {
   const total = Math.max(0, Math.round(seconds));

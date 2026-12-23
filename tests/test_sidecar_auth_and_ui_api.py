@@ -12,6 +12,7 @@ from harnass.config import HarnessConfig, ProviderType, TerminalMode
 from harnass.models import LoadedModelInfo
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
+from harnass.storage import WorkspaceLayout
 
 
 class _FakeUiAdapter(BaseProviderAdapter):
@@ -138,6 +139,14 @@ async def test_bearer_auth_settings_workspace_files_and_drawer_endpoints(tmp_pat
                 )
             ).json()
             assert sc_slice["content"] == "line2\nline3"
+
+            # Archived messages open in full, not only the part a model gets at once
+            archive = WorkspaceLayout(ws, cfg.global_config_dir).session_paths(sid).archive_dir
+            (archive / "chunk_009.md").write_text("\n".join(f"line {i}" for i in range(1, 401)))
+            opened = await client.get(
+                f"/sessions/{sid}/archives/read", headers=headers, params={"chunk_name": "chunk_009.md"}
+            )
+            assert opened.json()["content"].endswith("line 400")
 
             # 6. Chat-only session flag persists and toggles cleanly via PATCH
             chat_sess = (

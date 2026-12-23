@@ -4,7 +4,7 @@ import type { RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
-import { editOf, formatDuration, formatSpeed, readDiff } from "../../utils/describe";
+import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from "../../utils/describe";
 import { contextUse } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
@@ -186,8 +186,30 @@ function ChangesTab({ h }: { h: Harness }) {
   );
 }
 
+type ArchivedPart = NonNullable<Harness["archives"]>["chunks"][number];
+
+const HEADLINES = 8;
+
+/** How each message of an archived part begins. Parts from earlier versions only know the first one. */
+function Headlines({ part }: { part: ArchivedPart }) {
+  const known = part.metadata?.topics;
+  const all = Array.isArray(known) && known.length > 0 ? known.map(String) : [part.summary || part.chunk_name];
+  const count = part.turn_end - part.turn_start + 1;
+  return (
+    <>
+      <span className="list-row-text headlines">
+        {all.slice(0, HEADLINES).map((headline, index) => (
+          <span key={index}>{headline}</span>
+        ))}
+        {all.length > HEADLINES && <span className="muted">and {all.length - HEADLINES} more</span>}
+      </span>
+      <span className="muted">{count === 1 ? "1 message" : `${count} messages`}</span>
+    </>
+  );
+}
+
 function ArchiveTab({ h }: { h: Harness }) {
-  const [open, setOpen] = useState<TextSliceResponse | null>(null);
+  const [open, setOpen] = useState<(TextSliceResponse & { isMessages?: boolean }) | null>(null);
   const [error, setError] = useState("");
   const sessionId = h.activeSession?.id;
   useEffect(() => {
@@ -195,9 +217,11 @@ function ArchiveTab({ h }: { h: Harness }) {
     setError("");
   }, [sessionId]);
 
-  const show = (read: Promise<TextSliceResponse> | undefined) => {
+  const show = (read: Promise<TextSliceResponse> | undefined, isMessages = false) => {
     setError("");
-    read?.then(setOpen).catch((err) => setError(err instanceof Error ? err.message : String(err)));
+    read
+      ?.then((text) => setOpen({ ...text, isMessages }))
+      .catch((err) => setError(err instanceof Error ? err.message : String(err)));
   };
   const chunks = h.archives?.chunks ?? [];
   const files = h.scratch?.files ?? [];
@@ -207,7 +231,18 @@ function ArchiveTab({ h }: { h: Harness }) {
         <button type="button" className="btn plain" onClick={() => setOpen(null)}>
           Back
         </button>
-        <pre className="text-box">{open.content}</pre>
+        {open.isMessages ? (
+          <div className="text-box">
+            <Markdown text={readableMessages(open.content)} />
+          </div>
+        ) : (
+          <pre className="text-box">{open.content}</pre>
+        )}
+        {open.end_line < open.total_lines && (
+          <p className="hint">
+            The first {open.end_line.toLocaleString()} of {open.total_lines.toLocaleString()} lines.
+          </p>
+        )}
       </>
     );
   }
@@ -222,10 +257,9 @@ function ArchiveTab({ h }: { h: Harness }) {
             <button
               type="button"
               className="list-row"
-              onClick={() => sessionId && show(h.client?.readArchiveSlice(sessionId, chunk.chunk_name))}
+              onClick={() => sessionId && show(h.client?.readArchiveSlice(sessionId, chunk.chunk_name), true)}
             >
-              <span className="list-row-text">{chunk.summary || chunk.chunk_name}</span>
-              <span className="muted">{chunk.line_count} lines</span>
+              <Headlines part={chunk} />
             </button>
           </li>
         ))}

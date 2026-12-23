@@ -151,7 +151,8 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await box.press("Enter");
   await expect(chat.getByText(/^Older messages archived/)).toBeVisible();
   await details.getByRole("tab", { name: "Archive" }).click();
-  await details.getByRole("button", { name: /lines$/ }).first().click();
+  await details.getByRole("button", { name: /edit app.* \d+ messages?$/ }).click();
+  await expect(details.getByRole("heading", { name: "Message 1" })).toBeVisible();
   await expect(details.getByText(/edit app/).first()).toBeVisible();
 
   await details.getByRole("tab", { name: "Context" }).click();

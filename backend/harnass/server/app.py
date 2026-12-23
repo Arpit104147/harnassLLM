@@ -386,6 +386,8 @@ def _host_name(header: str) -> str:
 
 # How long a stopped turn may take to save its partial answer and clean up
 _STOP_GRACE_S = 8.0
+# How much of a saved file the side panel shows. The model gets far less at once
+_LINES_TO_SHOW = 2_000
 
 
 @dataclass
@@ -1079,7 +1081,7 @@ def create_app(
         lines = target.read_text(encoding="utf-8").splitlines()
         total = len(lines)
         start = min(start_line, max(1, total))
-        end = min(total, start + cfg.recall_line_cap - 1)
+        end = min(total, start + _LINES_TO_SHOW - 1)
         return TextSliceResponse(
             name=target.name,
             path=str(target),
@@ -1131,7 +1133,7 @@ def create_app(
         lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
         total = len(lines)
         start = min(start_line, max(1, total))
-        end = min(total, start + 199)
+        end = min(total, start + _LINES_TO_SHOW - 1)
         return TextSliceResponse(
             name=target.name,
             path=str(target),
