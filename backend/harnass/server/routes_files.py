@@ -6,6 +6,7 @@ read here reaches a model. Every path is one inside a project that the app knows
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import hashlib
 import os
@@ -358,6 +359,7 @@ def _delete(path: Path, body: DeleteRequest) -> None:
 
 
 def build_files_router(known_projects: Callable[[], Awaitable[list[str]]]) -> APIRouter:
+    """Create the routes. What works on the disk runs beside the server, so that a chat never waits for it."""
     router = APIRouter(prefix="/files", tags=["files"])
 
     async def project(raw: str) -> Path:
@@ -375,13 +377,13 @@ def build_files_router(known_projects: Callable[[], Awaitable[list[str]]]) -> AP
         root = await project(workspace_root)
         with _plain_errors():
             place = _inside(root, path, allow_root=True)
-            return _list(root, place, path.strip("/"), hidden)
+            return await asyncio.to_thread(_list, root, place, path.strip("/"), hidden)
 
     @router.get("/read", response_model=FileResponseModel)
     async def read(workspace_root: str = Query(...), path: str = Query(...)) -> FileResponseModel:
         root = await project(workspace_root)
         with _plain_errors():
-            return _read(_inside(root, path), path)
+            return await asyncio.to_thread(_read, _inside(root, path), path)
 
     @router.get("/raw")
     async def raw(workspace_root: str = Query(...), path: str = Query(...)) -> Response:
@@ -391,7 +393,7 @@ def build_files_router(known_projects: Callable[[], Awaitable[list[str]]]) -> AP
             place = _inside(root, path)
             if _regular_file(place).st_size > _MAX_IMAGE_BYTES:
                 raise HTTPException(413, "This picture is too large to show.")
-            data = place.read_bytes()
+            data = await asyncio.to_thread(place.read_bytes)
         mime = _image_type(data[:16])
         if mime is None:
             raise HTTPException(400, "This is not a picture.")
@@ -400,20 +402,24 @@ def build_files_router(known_projects: Callable[[], Awaitable[list[str]]]) -> AP
     @router.post("/versions", response_model=VersionsResponse)
     async def versions(body: VersionsRequest) -> VersionsResponse:
         root = await project(body.workspace_root)
-        found: dict[str, str | None] = {}
-        for path in body.paths[:100]:
-            try:
-                found[path] = _disk_version(_inside(root, path))
-            except (OSError, HTTPException):
-                found[path] = None
-        return VersionsResponse(versions=found)
+
+        def look() -> dict[str, str | None]:
+            found: dict[str, str | None] = {}
+            for path in body.paths[:100]:
+                try:
+                    found[path] = _disk_version(_inside(root, path))
+                except (OSError, HTTPException):
+                    found[path] = None
+            return found
+
+        return VersionsResponse(versions=await asyncio.to_thread(look))
 
     @router.put("/save", response_model=SaveResponse)
     async def save(body: SaveRequest) -> SaveResponse:
         root = await project(body.workspace_root)
         with _plain_errors():
             # A link that stays in the project stays a link: its target gets the text
-            return _save(_inside(root, body.path).resolve(), body)
+            return await asyncio.to_thread(_save, _inside(root, body.path).resolve(), body)
 
     @router.post("/new", response_model=FileEntry)
     async def new(body: NewRequest) -> FileEntry:
@@ -446,12 +452,13 @@ def build_files_router(known_projects: Callable[[], Awaitable[list[str]]]) -> AP
         with _plain_errors():
             place = _inside(root, body.path)
             is_folder = stat.S_ISDIR(place.lstat().st_mode)
-            return DeleteInfoResponse(folder=is_folder, files=_count_files(place) if is_folder else 0)
+            files = await asyncio.to_thread(_count_files, place) if is_folder else 0
+            return DeleteInfoResponse(folder=is_folder, files=files)
 
     @router.post("/delete", status_code=204)
     async def delete(body: DeleteRequest) -> None:
         root = await project(body.workspace_root)
         with _plain_errors():
-            _delete(_inside(root, body.path), body)
+            await asyncio.to_thread(_delete, _inside(root, body.path), body)
 
     return router

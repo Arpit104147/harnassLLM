@@ -242,11 +242,15 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
     [keepSoon],
   );
 
+  /** One save of a file at a time: the next one starts from what the one before wrote */
+  const saving = useRef(new Map<Doc, Promise<boolean>>());
+
   /** Look whether the files on disk are still the ones that were read */
   const check = useCallback(async () => {
     const client = api.current;
     const docs = state.current.docs.filter((d) => d.project === project && d.kind !== "loading");
     if (!client || docs.length === 0) return;
+    const asked = new Map(docs.map((d) => [d, d.version]));
     let now: Record<string, string | null>;
     try {
       now = await client.fileVersions(project, docs.map((d) => d.path));
@@ -256,17 +260,19 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
     for (const doc of docs) {
       const version = now[doc.path];
       if (version === undefined || !state.current.docs.includes(doc)) continue;
+      // Saved while the answer was on its way: it says nothing about that any more
+      if (saving.current.has(doc) || doc.version !== asked.get(doc)) continue;
       if (version === null) {
         if (!doc.missing && doc.conflict !== "deleted" && doc.kind !== "error") {
           doc.conflict = "deleted";
           changed();
         }
-      } else if (version !== doc.version || doc.conflict === "deleted") {
-        if (!isDirty(doc)) await load(doc);
-        else if (version === doc.version) {
+      } else if (version !== doc.version || doc.conflict) {
+        if (version === doc.version) {
           doc.conflict = undefined; // it is back as it was
           changed();
-        } else if (doc.conflict !== "changed") {
+        } else if (!isDirty(doc)) await load(doc);
+        else if (doc.conflict !== "changed") {
           doc.conflict = "changed";
           changed();
         }
@@ -293,8 +299,8 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
     };
   }, [visible, client, check]);
 
-  const save = useCallback(
-    async (doc: Doc, utf8 = false): Promise<boolean> => {
+  const write = useCallback(
+    async (doc: Doc, utf8: boolean): Promise<boolean> => {
       const client = api.current;
       if (!client || doc.kind !== "text" || doc.conflict) return false;
       if (!isDirty(doc) && !utf8) return true;
@@ -329,6 +335,20 @@ export function useEditor(client: HarnassClient | null, currentProject: string, 
       }
     },
     [changed, check],
+  );
+
+  const save = useCallback(
+    (doc: Doc, utf8 = false): Promise<boolean> => {
+      const before = saving.current.get(doc) ?? Promise.resolve(true);
+      const mine = before
+        .then(() => write(doc, utf8))
+        .finally(() => {
+          if (saving.current.get(doc) === mine) saving.current.delete(doc);
+        });
+      saving.current.set(doc, mine);
+      return mine;
+    },
+    [write],
   );
 
   /** "Keep mine": the unsaved text stays, and the next save replaces what is on disk */

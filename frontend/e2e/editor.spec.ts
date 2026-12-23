@@ -221,6 +221,23 @@ test("indenting, comments, search and replace can all be undone", async ({ page,
   await expect(fieldOf(page, "notes.txt")).toBeFocused();
 });
 
+test("saving twice in a row is no conflict", async ({ page, project }) => {
+  // A slow disk: the second Ctrl+S comes while the first one still writes
+  await page.route("**/files/save", async (route) => {
+    await new Promise((done) => setTimeout(done, 400));
+    await route.continue();
+  });
+  const field = await openApp(page, project);
+  await field.press("Control+End");
+  await field.pressSequentially("# one");
+  await field.press("Control+s");
+  await field.pressSequentially(" two");
+  await field.press("Control+s");
+  await expect.poll(() => readFileSync(join(project, "src", "app.py"), "utf8")).toBe(`${APP}# one two`);
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeDisabled();
+  await expect(page.getByText(/changed on disk/)).toHaveCount(0);
+});
+
 test("typing in a file with 5,000 lines does not wait", async ({ page, project }) => {
   const lines = Array.from({ length: 5_000 }, (_, i) =>
     i % 5 ? `    total_${i} = price * ${i}  # line ${i}` : `def part_${i}(price: int) -> int:`,

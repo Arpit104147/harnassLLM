@@ -130,6 +130,15 @@ export class Colouring {
       if (this.sent) return;
       this.sent = this.version;
       this.worker.postMessage({ id: this.version, code, language: this.language });
+      const asked = this.version;
+      window.setTimeout(() => {
+        if (this.closed || this.sent !== asked) return;
+        // Neither an answer nor an error: do it here from now on
+        this.worker?.terminate();
+        this.worker = null;
+        this.sent = 0;
+        this.later(0);
+      }, 5_000);
     } else if (this.highlighter?.getLanguage(this.language)) {
       const html = this.highlighter.highlight(code, { language: this.language, ignoreIllegals: true }).value;
       this.apply(splitLines(html));
