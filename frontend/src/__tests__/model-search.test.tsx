@@ -196,6 +196,8 @@ describe("one model", () => {
     const start = await screen.findByRole("button", { name: "Download Q4_K_M, 5.0 GB" });
     fireEvent.click(start);
     expect(await screen.findByRole("alert")).toHaveTextContent("only 4.0 GB are free");
+    const after = await client.pauseModelDownload();
+    client.modelDownloads.mockResolvedValue({ ...after, items: [download()] }); // the server remembers it
     fireEvent.click(start);
     expect(await screen.findByText("40%", { selector: ".option-progress" })).toBeInTheDocument();
     expect(client.startModelDownload).toHaveBeenLastCalledWith("maker/Tiny-GGUF", "Q4_K_M.gguf");
@@ -229,15 +231,19 @@ describe("downloads", () => {
     expect(screen.getByRole("progressbar", { name: "Download of Tiny Q4_K_M" })).toHaveAttribute("aria-valuenow", "40");
     expect(screen.getByText("2.0 GB of 5.0 GB · 20 MB/s · about 9 min left")).toBeInTheDocument();
     client.modelDownloads.mockImplementation(client.pauseModelDownload);
-    fireEvent.click(screen.getByRole("button", { name: "Pause Tiny Q4_K_M" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Continue: Tiny Q4_K_M" }));
+    fireEvent.click(screen.getByRole("button", { name: "Pause: Tiny Q4_K_M" }));
+    const goOn = await screen.findByRole("button", { name: "Continue: Tiny Q4_K_M" });
+    goOn.focus();
+    client.modelDownloads.mockImplementation(client.continueModelDownload);
+    fireEvent.click(goOn);
+    expect(await screen.findByRole("button", { name: "Pause: Tiny Q4_K_M" })).toHaveFocus(); // not lost
     await waitFor(() => expect(client.continueModelDownload).toHaveBeenCalledWith("d1"));
     client.modelDownloads.mockImplementation(client.removeModelDownload);
     fireEvent.click(screen.getByRole("button", { name: "Delete the download of Tiny Q4_K_M" }));
     expect(client.removeModelDownload).not.toHaveBeenCalledWith("d1"); // it asks first
     fireEvent.click(screen.getByRole("button", { name: "Confirm delete the download of Tiny Q4_K_M" }));
     expect(await screen.findByText("Nothing is being downloaded.")).toBeInTheDocument();
-    fireEvent.keyDown(screen.getByText("Nothing is being downloaded."), { key: "Escape" });
+    fireEvent.keyDown(document.body, { key: "Escape" });
     expect(screen.queryByText("Nothing is being downloaded.")).toBeNull();
     expect(screen.getByRole("button", { name: "Downloads" })).toHaveFocus();
   });

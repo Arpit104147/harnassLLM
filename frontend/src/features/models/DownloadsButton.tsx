@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowDownToLine, Pause, Play, RotateCcw, X } from "lucide-react";
 import type { ModelDownload } from "../../api/client";
 import { useMenu } from "../../components/Menu";
@@ -17,6 +17,12 @@ function progressText(d: ModelDownload): string {
   return `${amount} · ${formatBytes(d.speed)}/s${left}`;
 }
 
+const ACTIONS: Record<Exclude<ModelDownload["state"], "done">, [string, typeof Pause]> = {
+  running: ["Pause", Pause],
+  paused: ["Continue", Play],
+  failed: ["Try again", RotateCcw],
+};
+
 function DownloadRow({
   item,
   downloads,
@@ -33,6 +39,7 @@ function DownloadRow({
   };
   const what = `${item.name} ${item.label}`;
   const done = item.state === "done";
+  const [action, ActionIcon] = ACTIONS[item.state === "done" ? "running" : item.state];
   return (
     <li className="download">
       <div className="field-row">
@@ -40,26 +47,16 @@ function DownloadRow({
           <strong title={item.repo}>{item.name}</strong>
           <span className="tag">{item.label}</span>
         </span>
-        {item.state === "running" && (
-          <button
-            type="button"
-            className="ghost-btn"
-            aria-label={`Pause ${what}`}
-            title="Pause"
-            onClick={() => void run(downloads.pause(item.id))}
-          >
-            <Pause size={15} />
-          </button>
-        )}
-        {(item.state === "paused" || item.state === "failed") && (
+        {!done && (
+          // One button for all three, so the keyboard stays on it when its meaning changes
           <button
             type="button"
             className="btn small"
-            aria-label={`${item.state === "paused" ? "Continue" : "Try again"}: ${what}`}
-            onClick={() => void run(downloads.goOn(item.id))}
+            aria-label={`${action}: ${what}`}
+            onClick={() => void run(item.state === "running" ? downloads.pause(item.id) : downloads.goOn(item.id))}
           >
-            {item.state === "paused" ? <Play size={13} /> : <RotateCcw size={13} />}
-            {item.state === "paused" ? "Continue" : "Try again"}
+            <ActionIcon size={13} />
+            {action}
           </button>
         )}
         {done && item.model_id && (
@@ -113,7 +110,14 @@ export function DownloadsButton({
   /** Open a finished model in the library */
   onShow: (modelId: string) => void;
 }) {
-  const { open, setOpen, close, rootRef, buttonRef, onKeyDown } = useMenu();
+  const { open, setOpen, close, rootRef, buttonRef } = useMenu();
+  // Everywhere, because the button that had the keyboard can go away with its download
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [open, close]);
   const { items } = downloads;
   const running = items.filter((d) => d.state === "running");
   const failed = items.some((d) => d.state === "failed");
@@ -122,7 +126,7 @@ export function DownloadsButton({
   const share = total ? Math.floor((running.reduce((sum, d) => sum + d.received, 0) / total) * 100) : 0;
   const text = running.length ? `${share}%` : failed ? "Stopped" : paused ? "Paused" : "";
   return (
-    <div className="downloads" ref={rootRef} onKeyDown={onKeyDown}>
+    <div className="downloads" ref={rootRef}>
       <button
         ref={buttonRef}
         type="button"

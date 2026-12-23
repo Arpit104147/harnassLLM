@@ -368,7 +368,7 @@ test("a model can be found, read about and downloaded with the keyboard alone", 
 
   await model.getByRole("button", { name: /^Download Q4_K_M/ }).press("Enter");
   await page.getByRole("button", { name: /^Downloads: \d+%/ }).press("Enter");
-  await page.getByRole("button", { name: "Pause Pocket Helper 4B Q4_K_M" }).press("Enter");
+  await page.getByRole("button", { name: "Pause: Pocket Helper 4B Q4_K_M" }).press("Enter");
   await expect(page.getByText(/^Paused · /)).toBeVisible();
   await page.getByRole("button", { name: "Continue: Pocket Helper 4B Q4_K_M" }).press("Enter");
   await expect(page.getByText(/ MB\/s · about /)).toBeVisible();
