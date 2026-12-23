@@ -273,7 +273,7 @@ async def test_unsloth_loaded_flags_alias_ctx_enrichment_and_oom_diagnosis(tmp_p
     crash_diag = diagnose_provider_error(
         "Lost connection to the model server. It may have crashed -- try reloading the model."
     )
-    assert "parallel slots" in crash_diag
+    assert "one answer at a time" in crash_diag
     auth_diag = diagnose_provider_error('HTTP 401: {"error":{"message":"Not authenticated"}}')
     assert "sk-unsloth-" in auth_diag
 
