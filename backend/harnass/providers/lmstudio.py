@@ -23,6 +23,7 @@ from harnass.providers.base import (
     ProviderError,
     ProviderRequest,
     ProviderStreamChunk,
+    long_context_warning,
 )
 
 
@@ -55,13 +56,7 @@ class LMStudioAdapter(BaseProviderAdapter):
             await self._client.aclose()
 
     def _make_warning(self, context_length: int | None) -> str | None:
-        if context_length is not None and context_length > self.warn_ctx_threshold:
-            return (
-                f"Loaded context_length={context_length:,} exceeds iGPU safe limit "
-                f"({self.warn_ctx_threshold:,}); reduce to 16,384–24,576 in LM Studio "
-                "with Flash Attention + Q8_0 KV cache to prevent slowdowns."
-            )
-        return None
+        return long_context_warning(context_length, self.warn_ctx_threshold)
 
     async def list_models(self) -> list[LoadedModelInfo]:
         """Discover models from `/api/v1/models` with `/api/v0/models` and `/v1/models` fallbacks."""

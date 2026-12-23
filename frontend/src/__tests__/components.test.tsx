@@ -10,6 +10,7 @@ import { PermissionCard } from "../features/conversation/PermissionCard";
 import { TurnStatus } from "../features/conversation/TurnStatus";
 import type { RuntimeSettingsResponse } from "../api/client";
 import { userNames } from "../utils/profile";
+import { Welcome } from "../features/conversation/Welcome";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import { Sidebar } from "../features/sidebar/Sidebar";
 import type { LiveTurn } from "../state/liveTurn";
@@ -508,6 +509,33 @@ describe("conversation", () => {
     });
     expect(screen.getByRole("button", { name: /Edit src\/app\.py/ })).toBeInTheDocument();
     expect(screen.queryByText(/edited 1 file/i)).toBeNull();
+  });
+});
+
+describe("first screen", () => {
+  const props = {
+    mode: "chat" as const,
+    project: "/p",
+    notes: null,
+    onIdea: vi.fn(),
+    onOpenProject: vi.fn(),
+    onSetUp: vi.fn(),
+    onOpenModels: vi.fn(),
+    onShowNotes: vi.fn(),
+  };
+
+  it("leads somebody without a model to the Models screen", () => {
+    const { rerender } = render(<Welcome {...props} missing="model" />);
+    fireEvent.click(screen.getByRole("button", { name: "Open Models" }));
+    expect(props.onOpenModels).toHaveBeenCalled();
+    expect(props.onSetUp).not.toHaveBeenCalled();
+
+    rerender(<Welcome {...props} missing="server" />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose another server" }));
+    expect(props.onSetUp).toHaveBeenCalled();
+
+    rerender(<Welcome {...props} missing={null} />);
+    expect(screen.getByRole("heading", { name: "What can I help with?" })).toBeDefined();
   });
 });
 

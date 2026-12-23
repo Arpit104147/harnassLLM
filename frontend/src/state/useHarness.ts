@@ -85,9 +85,10 @@ export function useHarness() {
   const [project, setProject] = useState(saved("workspace") || ".");
   const [projects, setProjects] = useState<string[]>([]);
 
-  const [provider, setProvider] = useState<ProviderType>("lmstudio");
+  const [provider, setProvider] = useState<ProviderType>("llamacpp");
   const [models, setModels] = useState<LoadedModelInfo[]>([]);
   const [modelsError, setModelsError] = useState<string | null>(null);
+  const [modelsChecked, setModelsChecked] = useState(false);
   const [activeModelId, setActiveModelId] = useState(saved("model"));
   const [loadingModelId, setLoadingModelId] = useState<string | null>(null);
 
@@ -173,6 +174,7 @@ export function useHarness() {
     // Callers go on with these right away, before the next render
     Object.assign(now.current, { models: list, activeModelId: id });
     setModels(list);
+    setModelsChecked(true);
     setModelsError(problem);
     setActiveModelId(id);
   }, []);
@@ -928,7 +930,7 @@ export function useHarness() {
   return {
     bootError, connected: client !== null, client, mode, banner, setBanner,
     settings, skills, rules, project, projects, projectPrompts, notes,
-    provider, models, modelsError, activeModelId, model, effort, loadingModelId,
+    provider, models, modelsError, modelsChecked, activeModelId, model, effort, loadingModelId,
     sessions, activeSession, timeline, live, liveStatus,
     web: activeSession?.web_enabled ?? drafts.web,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,

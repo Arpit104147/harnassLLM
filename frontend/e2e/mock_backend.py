@@ -356,6 +356,7 @@ def main() -> None:
         workspace_root=_WS,
         global_config_dir=_GLOBAL_CFG,
         auto_index_graph=True,
+        default_provider=ProviderType.LM_STUDIO,
         model_folders=[str(_MODELS)],
         custom_engines=[llama_server.__file__],
         default_engine=llama_server.__file__,

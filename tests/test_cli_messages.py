@@ -42,7 +42,7 @@ def test_a_mistyped_mode_does_not_end_the_chat(tmp_path: Path) -> None:
 
 def test_a_missing_model_server_is_explained(tmp_path: Path) -> None:
     for args in (["models"], ["chat", "-m", "hi", "--workspace", str(tmp_path)]):
-        done = _run(tmp_path, *args)
+        done = _run(tmp_path, *args, "--provider", "lmstudio")
         assert done.returncode == 1
         assert "Traceback" not in done.stderr
         assert "Could not reach local inference server" in done.stderr

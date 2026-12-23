@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
+from contextlib import closing
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -98,6 +100,18 @@ def write_private(path: Path, text: str) -> None:
     os.replace(draft, path)
 
 
+def _provider_of_last_chat(database: Path) -> str | None:
+    """Return where the model of the newest chat ran, or None if there are no chats yet."""
+    if not database.is_file():
+        return None
+    try:
+        with closing(sqlite3.connect(f"{database.as_uri()}?mode=ro", uri=True)) as chats:
+            newest = chats.execute("SELECT provider FROM sessions ORDER BY updated_at DESC LIMIT 1").fetchone()
+    except sqlite3.Error:
+        return None
+    return newest[0] if newest and newest[0] in ProviderType else None
+
+
 class HarnessConfig(BaseModel):
     """Top-level configuration tuned for iGPU 26B-36B MoE execution."""
 
@@ -107,7 +121,7 @@ class HarnessConfig(BaseModel):
     )
 
     # Provider endpoints
-    default_provider: ProviderType = ProviderType.LM_STUDIO
+    default_provider: ProviderType = ProviderType.LLAMA_CPP
     lmstudio_url: str = "http://localhost:1234"
     lmstudio_api_key: str = "lmstudio"
     unsloth_url: str = "http://127.0.0.1:8888"
@@ -202,6 +216,9 @@ class HarnessConfig(BaseModel):
             )
         )
         data = read_json_object(cfg_dir / "settings.json")
+        if "default_provider" not in data and (used := _provider_of_last_chat(cfg_dir / "sessions.db")):
+            # The app once started with LM Studio. Who used it like that keeps it.
+            data["default_provider"] = used
         if workspace_root is not None:
             data["workspace_root"] = workspace_root
         data["global_config_dir"] = cfg_dir

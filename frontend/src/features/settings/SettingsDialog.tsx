@@ -302,7 +302,7 @@ export function SettingsDialog({
           {report && (
             <div className="check-report" role="status">
               <strong>
-                {report.ok && !report.warnings?.length ? "Ready to use" : "Works, with remarks"}
+                {!report.ok ? "Not ready yet" : report.warnings?.length ? "Works, with remarks" : "Ready to use"}
               </strong>
               {[...(report.warnings ?? []), ...(report.recommendations ?? [])].map((line) => (
                 <p key={line}>{line}</p>

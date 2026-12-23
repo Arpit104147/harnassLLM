@@ -23,6 +23,7 @@ from harnass.providers.base import (
     ProviderError,
     ProviderRequest,
     ProviderStreamChunk,
+    long_context_warning,
 )
 
 
@@ -139,11 +140,8 @@ class UnslothStudioAdapter(BaseProviderAdapter):
                             max_ctx = inherited_max
                         break
 
-            warning = (
-                f"Loaded context_length={ctx_len:,} exceeds iGPU safe limit "
-                f"({self.warn_ctx_threshold:,}); prefer 16,384–24,576."
-                if isinstance(ctx_len, int) and ctx_len > self.warn_ctx_threshold
-                else None
+            warning = long_context_warning(
+                ctx_len if isinstance(ctx_len, int) else None, self.warn_ctx_threshold
             )
             info = LoadedModelInfo(
                 model_id=mid,

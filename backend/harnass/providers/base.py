@@ -79,6 +79,16 @@ class ProviderError(RuntimeError):
     """Raised when a local inference server returns an HTTP or transport error."""
 
 
+def long_context_warning(context_length: int | None, limit: int) -> str | None:
+    """Warn about a context that slows a laptop down, and say what to do."""
+    if context_length is None or context_length <= limit:
+        return None
+    return (
+        f"The model is loaded with a very long context of {context_length:,} tokens. That makes it slow "
+        "and takes a lot of memory. Load it again with 16,000 to 24,000 tokens."
+    )
+
+
 class BaseProviderAdapter(ABC):
     """Abstract base class for local inference providers."""
 

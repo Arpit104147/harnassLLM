@@ -41,6 +41,7 @@ from harnass.tools import attach_phase2_tools, build_phase2_bundle
 
 _E = TypeVar("_E", bound=StrEnum)
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_NO_MODEL = "There is no model yet. Get one in the app under Models."
 _STOP_LIMIT_S = 20  # stopping the engine takes up to 10
 
 
@@ -67,7 +68,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Where the model runs. Default: your choice in Settings",
     )
 
-    p_pre = sub.add_parser("preflight", help="Run iGPU preflight check for a model")
+    p_pre = sub.add_parser("preflight", help="Check whether a model is ready to use")
     p_pre.add_argument(
         "--provider",
         choices=[p.value for p in ProviderType],
@@ -170,7 +171,7 @@ async def _cmd_models(provider: ProviderType, cfg: HarnessConfig) -> int:
     try:
         models = await adapter.list_models()
         if not models:
-            print(f"No models reported by {provider.value}.")
+            print(_NO_MODEL)
             return 0
         for m in models:
             ctx = f"{m.context_length:,}" if m.context_length else "unknown"
@@ -190,12 +191,8 @@ async def _cmd_preflight(
     adapter = create_provider_adapter(provider, cfg)
     try:
         report = await EnginePreflightCheck.run(adapter, provider, model_id, cfg)
-        print(f"Provider: {report.provider.value} | Model: {report.model_id}")
-        print(f"Dialect: {report.dialect.value} | Loaded ctx: {report.loaded_context_length}")
-        for w in report.warnings:
-            print(f"WARNING: {w}")
-        for rec in report.recommendations:
-            print(f"TIP: {rec}")
+        lines = [*report.warnings, *report.recommendations] or ["Ready to use."]
+        print("\n".join([report.model_id, *lines]))
         return 0 if report.ok else 1
     finally:
         close_fn = getattr(adapter, "close", None)
@@ -283,7 +280,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 models[0] if models else None
             )
             if loaded is None:
-                print("No models loaded. Pass --model or load one in LM Studio/Unsloth.")
+                print(_NO_MODEL)
                 return 1
             model_id = loaded.model_id
             loaded_ctx = loaded.context_length
@@ -292,7 +289,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         if loaded_ctx is None:
             loaded_ctx = report.loaded_context_length
         for w in report.warnings:
-            print(f"[PREFLIGHT WARNING] {w}", file=sys.stderr)
+            print(f"[Note] {w}", file=sys.stderr)
 
         session = await store.create_session(
             workspace_root=cfg.resolve_workspace(),

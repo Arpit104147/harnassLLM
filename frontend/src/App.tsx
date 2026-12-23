@@ -231,6 +231,8 @@ export function App() {
     />
   );
 
+  const withoutModel = h.provider === "llamacpp" && h.modelsChecked && h.models.length === 0;
+
   return (
     <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""}`}>
       {sidebarOpen && (
@@ -379,10 +381,11 @@ export function App() {
                     project={h.project}
                     name={user?.greeting}
                     notes={h.notes}
-                    noModels={h.modelsError !== null}
+                    missing={h.modelsError ? "server" : withoutModel ? "model" : null}
                     onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
+                    onOpenModels={() => setPage("all")}
                     onShowNotes={() => openSettings("project")}
                   />
                 }

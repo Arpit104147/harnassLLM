@@ -24,10 +24,11 @@ export function Welcome({
   project,
   name,
   notes,
-  noModels,
+  missing,
   onIdea,
   onOpenProject,
   onSetUp,
+  onOpenModels,
   onShowNotes,
 }: {
   mode: AppMode;
@@ -36,13 +37,28 @@ export function Welcome({
   name?: string;
   /** The project's own AGENTS.md or CLAUDE.md, if the model gets it */
   notes: { file: string; tokens: number } | null;
-  noModels: boolean;
+  /** What is missing before anything can be asked */
+  missing: "server" | "model" | null;
   onIdea: (text: string) => void;
   onOpenProject: () => void;
   onSetUp: () => void;
+  onOpenModels: () => void;
   onShowNotes: () => void;
 }) {
-  if (noModels) {
+  if (missing === "model") {
+    return (
+      <div className="welcome">
+        <h2>First, get a model</h2>
+        <p className="welcome-text">
+          It runs on your own computer. Search for one that fits, or use one that you already have.
+        </p>
+        <button type="button" className="btn" onClick={onOpenModels}>
+          Open Models
+        </button>
+      </div>
+    );
+  }
+  if (missing === "server") {
     return (
       <div className="welcome">
         <h2>First, start a model</h2>

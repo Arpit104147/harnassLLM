@@ -38,6 +38,9 @@ function builtIn(h: Harness, overview: EngineOverview, run: (work: Promise<unkno
     case "failed":
       return { dot: "off", title, text: status.error ?? "", detail: status.error };
     default:
+      if (h.modelsChecked && h.provider === "llamacpp" && h.models.length === 0) {
+        return { dot: "off", title: "No model yet", text: "Get one under Models" };
+      }
       return { dot: "off", title: h.model?.display_name ?? "No model loaded", text: "Loads with your first message" };
   }
 }

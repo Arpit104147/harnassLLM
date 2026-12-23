@@ -4,11 +4,31 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import httpx
+
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import LoadedModelInfo, PreflightReport, StepRecord
 from harnass.providers.base import BaseProviderAdapter, ProviderError
 from harnass.scrubber import SecretScrubber
+
+
+# What the user calls each source of models, and what to do when it does not answer
+_SERVERS: dict[ProviderType, tuple[str, str]] = {
+    ProviderType.LLAMA_CPP: ("The built-in engine", "Open Models and load a model there."),
+    ProviderType.LM_STUDIO: (
+        "LM Studio",
+        "Open LM Studio, load a model and start its server. Then check again.",
+    ),
+    ProviderType.UNSLOTH_STUDIO: (
+        "Unsloth Studio",
+        "Open Unsloth Studio and load a model. Then check again.",
+    ),
+    ProviderType.OPENAI_COMPAT: (
+        "Your model server",
+        "Start it, and compare its address and key with the ones in Settings. Then check again.",
+    ),
+}
 
 
 class WorklogManager:
@@ -95,7 +115,7 @@ class WorklogManager:
 
 
 class EnginePreflightCheck:
-    """Checks loaded model capabilities and iGPU context limits before running."""
+    """Checks whether a model is ready to use, and says in plain words what to do if not."""
 
     @staticmethod
     async def run(
@@ -104,25 +124,25 @@ class EnginePreflightCheck:
         model_id: str,
         config: HarnessConfig,
     ) -> PreflightReport:
-        """Inspect provider models and return iGPU health warnings/recommendations."""
+        """Look at the model where it runs and report what stands in the way."""
         dialect = ModelDialectRegistry.detect(model_id)
         profile = ModelDialectRegistry.get_profile(dialect)
         warnings: list[str] = []
         recommendations: list[str] = []
         loaded_ctx: int | None = None
+        server, start_it = _SERVERS[provider]
 
         try:
             models: list[LoadedModelInfo] = await adapter.list_models()
         except ProviderError as exc:
+            silent = isinstance(exc.__cause__, httpx.HTTPError)
             return PreflightReport(
                 ok=False,
                 provider=provider,
                 model_id=model_id,
                 dialect=dialect,
-                warnings=[f"Provider unreachable: {exc}"],
-                recommendations=[
-                    "Start LM Studio (port 1234) or Unsloth Studio (port 8888) and load a model."
-                ],
+                warnings=[f"{server} does not answer." if silent else str(exc)],
+                recommendations=[start_it],
             )
 
         matched = next(
@@ -130,26 +150,29 @@ class EnginePreflightCheck:
             None,
         )
         if matched is None:
-            warnings.append(
-                f"Model `{model_id}` not currently reported as loaded on {provider.value}."
-            )
+            warnings.append(f"{server} does not have the model {model_id}.")
+            recommendations.append("Choose another model, or download this one first.")
         else:
             loaded_ctx = matched.context_length
             if matched.igpu_warning:
                 warnings.append(matched.igpu_warning)
-            if not matched.is_loaded:
-                warnings.append(f"Model `{model_id}` is present on disk but not loaded.")
+            if not matched.is_loaded and provider == ProviderType.LLAMA_CPP:
+                recommendations.append("The model loads with your first message. That can take a minute.")
+            elif not matched.is_loaded:
+                warnings.append("The model is not loaded.")
+                recommendations.append(f"Load it in {server} first, or your first answer takes long.")
+            elif loaded_ctx and loaded_ctx < config.recommended_ctx_min:
+                recommendations.append(
+                    f"The context is short: {loaded_ctx:,} tokens. For long chats and big files, load the "
+                    f"model with {config.recommended_ctx_min:,} or more."
+                )
 
         if profile.approx_ram_gb and profile.approx_ram_gb >= 34.0:
-            warnings.append(
-                f"`{model_id}` requires ~{profile.approx_ram_gb:.1f} GB weights alone; "
-                "watch unified RAM headroom on iGPU to avoid OS swap."
+            warnings.append(f"This model needs about {profile.approx_ram_gb:.1f} GB of memory.")
+            recommendations.append(
+                "Close other big programs first, or choose a smaller model. Once the memory is full, the "
+                "whole computer gets slow."
             )
-
-        recommendations.append(
-            f"Recommended iGPU engine window: {config.recommended_ctx_min:,}–"
-            f"{config.recommended_ctx_max:,} context_length, Flash Attention ON, Q8_0 KV cache."
-        )
 
         return PreflightReport(
             ok=True,
