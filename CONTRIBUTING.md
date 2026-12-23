@@ -73,7 +73,7 @@ npm --prefix frontend run gen:types
 
 ## Add a skill
 
-A skill is a folder in `backend/harnass/builtin_skills` with a `SKILL.md` in the [open format](https://agentskills.io/specification). The folder has the same name as the skill. Under `metadata` it says in which `group` it is shown, if it works in `code`, `chat` or `any` mode, and if it `changes` files.
+A skill is a folder in `backend/harnass/builtin_skills` with a `SKILL.md` in the [open format](https://agentskills.io/specification). The folder has the same name as the skill. Under `metadata` it has a short `title` for the interface, and says in which `group` it is shown, if it works in `code`, `chat` or `any` mode, and if it `changes` files.
 
 - **Say only what a small model would otherwise forget.** At most 115 tokens. The tests check this.
 - **Show the app when it fits.** Add a part with the name of the skill to `backend/harnass/builtin_skills/examples.txt`, with at least five messages, better thirty. Write them the way people type, short ones and long ones. The line `words:` has typical words and short phrases. The app compares every message with this file, so built-in skills need no `triggers`. Those are for the skills people write for themselves.
