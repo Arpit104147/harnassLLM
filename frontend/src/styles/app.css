@@ -3688,3 +3688,8 @@ button.row-button:hover {
   font-weight: 400;
   opacity: 0.85;
 }
+/* A link inside a sentence */
+.model-panel .hint .text-link {
+  font-size: inherit;
+  vertical-align: baseline;
+}

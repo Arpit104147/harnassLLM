@@ -210,6 +210,19 @@ describe("one model", () => {
     expect(client.unloadEngine).toHaveBeenCalled();
   });
 
+  it("leads to the window again from the settings of a loaded model", async () => {
+    const loaded = { ...idle, status: { ...idle.status, state: "ready" as const, model_id: "Tiny" } };
+    const { client } = setup("all", loaded);
+    client.modelSettings.mockResolvedValue({ ...planFor(STANDARD), in_use: STANDARD.load });
+    client.previewModelSettings.mockImplementation(async (_id, s) => ({ ...planFor(s), in_use: STANDARD.load }));
+    await pick("Tiny");
+    expect(await screen.findByText(/Loaded with these settings/)).toBeInTheDocument();
+    type(field("Context Length"), "8192");
+    expect(screen.getByText(/runs with other ones/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Load again" }));
+    expect(await windowOf()).toBeInTheDocument();
+  });
+
   it("explains what is wrong with a broken model instead of offering to load it", async () => {
     setup();
     await pick("Broken");

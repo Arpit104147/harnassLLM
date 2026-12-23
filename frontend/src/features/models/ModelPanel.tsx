@@ -236,9 +236,16 @@ export function ModelPanel({
             )}
             <p className="hint">
               Saved for this model as you change them.
-              {draft.plan.in_use && JSON.stringify(draft.plan.in_use) !== JSON.stringify(load)
-                ? " The model runs with other ones until it is loaded again."
-                : ""}
+              {loaded && (
+                <>
+                  {draft.plan.in_use && JSON.stringify(draft.plan.in_use) !== JSON.stringify(load)
+                    ? " The model runs with other ones until it is loaded again. "
+                    : " Loaded with these settings. "}
+                  <button type="button" className="text-link" disabled={tuning?.running} onClick={onLoad}>
+                    Load again
+                  </button>
+                </>
+              )}
             </p>
             <div className="load-rows narrow">
               <LoadRows
