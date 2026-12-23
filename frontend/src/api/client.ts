@@ -241,8 +241,22 @@ export function parseSseBuffer(
   return { events, rest };
 }
 
+/** The server does not take this page's password: it has none, or one of an earlier start */
+const NO_PASSWORD =
+  "This page does not have the password. Open the link that `harnassllm serve` printed in the " +
+  "terminal. It starts with http://127.0.0.1:5173/#token= and the password in it is new on " +
+  "every start.";
+
+function notRunning(): string {
+  return window.__TAURI_INTERNALS__
+    ? "The harnassLLM server does not answer. Close the app and open it again."
+    : "The harnassLLM server is not running. Start it in a terminal with `harnassllm serve`, " +
+        "then open the link that it prints.";
+}
+
 /** Pick the sentence meant for people out of an error response. */
 function readableError(status: number, body: string): string {
+  if (status === 401) return NO_PASSWORD;
   try {
     const detail = JSON.parse(body)?.detail;
     if (typeof detail === "string") return detail;
@@ -273,8 +287,18 @@ export class HarnassClient {
     return out;
   }
 
+  private async call(path: string, init: RequestInit): Promise<Response> {
+    try {
+      return await fetch(`${this.baseUrl}${path}`, init);
+    } catch (err) {
+      // The browser only says "Failed to fetch" when nothing listens there
+      if (err instanceof TypeError) throw new Error(notRunning());
+      throw err;
+    }
+  }
+
   private async fetchRaw(path: string, init?: RequestInit): Promise<Response> {
-    const resp = await fetch(`${this.baseUrl}${path}`, {
+    const resp = await this.call(path, {
       ...init,
       headers: this.headers(init?.headers as Record<string, string> | undefined),
     });
@@ -751,7 +775,7 @@ export class HarnassClient {
     onEvent: (ev: SseEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const resp = await fetch(`${this.baseUrl}/sessions/${sessionId}/chat`, {
+    const resp = await this.call(`/sessions/${sessionId}/chat`, {
       method: "POST",
       headers: this.headers(),
       body: JSON.stringify(body),

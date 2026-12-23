@@ -119,6 +119,9 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Run without a password. Any program on this computer can then use the API",
     )
     p_serve.add_argument(
+        "--verbose", action="store_true", help="Print a line for every request, for finding faults"
+    )
+    p_serve.add_argument(
         "--print-ready-json",
         action="store_true",
         help="Print single JSON readiness handshake with actual bound port to stdout",
@@ -584,6 +587,7 @@ async def _run_daemon_server(
     auth_token: str | None,
     print_ready_json: bool,
     stop_with_app: bool = False,
+    verbose: bool = False,
 ) -> None:
     """Bind socket (supporting ephemeral port 0), signal readiness, and serve FastAPI."""
     # Names other than this computer's own are refused, unless the user opened it to a network
@@ -603,7 +607,9 @@ async def _run_daemon_server(
         app,
         host=host,
         port=actual_port,
-        log_level="warning" if print_ready_json else "info",
+        # A line for every request would soon push the link below out of sight
+        log_level="info" if verbose and not print_ready_json else "warning",
+        access_log=verbose,
         timeout_graceful_shutdown=3 if stop_with_app else None,
     )
     server = uvicorn.Server(u_cfg)
@@ -617,6 +623,7 @@ async def _run_daemon_server(
             print(f"harnassLLM is running on http://{host}:{actual_port}")
             if auth_token:
                 port_part = "" if actual_port == 8765 else f"&port={actual_port}"
+                print("Press Ctrl+C to stop.")
                 print("Browser mode: start `npm --prefix frontend run dev`, then open")
                 print(f"  http://127.0.0.1:5173/#token={auth_token}{port_part}", flush=True)
         if server.started and print_ready_json:
@@ -725,6 +732,7 @@ def _run_command(
                 auth_token=token,
                 print_ready_json=bool(args.print_ready_json),
                 stop_with_app=bool(args.stop_with_app),
+                verbose=bool(args.verbose),
             )
         )
         return

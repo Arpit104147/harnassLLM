@@ -54,19 +54,25 @@ def test_no_auth_is_only_for_this_computer(tmp_path: Path, extra: list[str]) -> 
     assert done.returncode == 2 and "--no-auth only works" in done.stderr
 
 
-def test_serve_makes_its_own_password(tmp_path: Path) -> None:
+@pytest.mark.parametrize("verbose", [False, True])
+def test_serve_prints_its_password_link_last(tmp_path: Path, verbose: bool) -> None:
+    command = [sys.executable, "-m", "harnass.cli", "serve", "--port", "0"]
+    command += ["--workspace", str(tmp_path), *(["--verbose"] if verbose else [])]
     server = subprocess.Popen(
-        [sys.executable, "-m", "harnass.cli", "serve", "--port", "0", "--workspace", str(tmp_path)],
+        command,
         stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
+        stderr=subprocess.STDOUT,
         text=True,
         env={**_env(tmp_path), "PYTHONUNBUFFERED": "1"},
     )
     try:
         assert server.stdout is not None
-        base = server.stdout.readline().split()[-1]
-        link = [server.stdout.readline() for _ in range(2)][-1]
-        token = link.split("#token=")[1].split("&")[0].strip()
+        lines: list[str] = []
+        while not lines or "#token=" not in lines[-1]:
+            lines.append(server.stdout.readline())
+            assert lines[-1], lines
+        base = next(line for line in lines if "is running on" in line).split()[-1]
+        token = lines[-1].split("#token=")[1].split("&")[0].strip()
         assert httpx.get(f"{base}/sessions").status_code == 401
         headers = {"Authorization": f"Bearer {token}"}
         assert httpx.get(f"{base}/sessions", headers=headers).status_code == 200
@@ -74,4 +80,7 @@ def test_serve_makes_its_own_password(tmp_path: Path) -> None:
         assert httpx.get(f"{base}/sessions", headers=strange).status_code == 403
     finally:
         server.terminate()
-        server.wait(timeout=10)
+        after, _ = server.communicate(timeout=10)
+    # Without --verbose the link stays at the bottom of the terminal
+    assert ("/sessions" in after) is verbose, after
+    assert verbose or not after.strip(), after
