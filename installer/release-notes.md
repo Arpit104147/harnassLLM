@@ -2,14 +2,14 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-**An editor of its own**, next to Chat, Code and Models, to write code by hand. No model takes part in it.
+**After a model was unloaded, it does not have to read your whole chat again.** The engine now keeps what it has read on the disk.
 
-- **Your project:** a tree of its files; make, rename and delete files and folders; open several files as tabs.
-- **Writing:** line numbers, colours for many languages, Tab and Shift+Tab, comments with Ctrl+/, find and replace, go to a line, find a file by its name. Undo works for all of it.
-- **Nothing gets lost:** unsaved text is kept when you change the mode or restart the app, and closing asks first. A file that changed on disk is never overwritten without your yes.
-- Encoding, line endings and rights of a file stay as they were.
+- Measured with one small model (Qwen3-VL-4B) and one chat of 3,740 tokens: the answer began after 57 seconds before, and after about 1 second now. Other models and computers will differ.
+- It costs disk space, about 550 MB for that chat. It is limited to 4 GB at the start, and 5 GB of your disk always stay free.
+- The files hold the text of your chats and stay on your computer. Deleting a chat or project deletes them all, so other chats are read once more.
+- llama.cpp calls this experimental, and it needs an engine that can do it. Switch it off, set the limit or delete the files under **Settings**, **Long chats**.
 
-**The app now tells you when a new version is out**, with a quiet line in the sidebar. You can switch this off under **Settings**, **General**.
+New in 0.4.0: an editor of its own next to Chat, Code and Models, to write code by hand without a model, and a quiet line in the sidebar when a new version is out (switch it off under **Settings**, **General**).
 
 ![The editor](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/editor.png)
 

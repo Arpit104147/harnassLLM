@@ -180,6 +180,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 - **Context Length** (load settings): how much text the model can keep in mind. More needs more memory.
 - **GPU Offload** (load settings): how much of the model runs on the graphics chip. `Auto` picks what fits.
 - **Unload when idle**: after 30 minutes the model leaves the memory. The next message loads it again.
+- **Keep read chats on the disk** (Settings, Long chats): on at the start, with at most 4 GB. After a model was unloaded, it does not have to read your chats again. It needs an engine that can do this, and llama.cpp calls it experimental.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
 - **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full.
@@ -231,7 +232,7 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
 - **Extra tools** you add can send data wherever their makers built them to.
 
-**What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs.
+**What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs. With **Keep read chats on the disk**, `~/.config/local-harness/runtime/read_chats` holds what the model has read, with the text of your chats as it is. Only your user can open the folder. Deleting a chat or a project with its sessions empties it, and so does **Delete all** under **Settings**, **Long chats**.
 
 **What is asked first**: changes to files and commands that do more than read, as set in the table above, and files outside the project or files that often hold passwords or keys. In a long job, the app itself runs the test command from your list after each task. A model can be fooled by text it reads, so read what you approve. More in [SECURITY.md](SECURITY.md).
 
