@@ -74,7 +74,7 @@ The app finds the model files on your computer (LM Studio's folder by itself), s
 
 ![Searching for a model to download](docs/pictures/find-models.png)
 
-For the engine, the app downloads the official llama.cpp build and checks that it arrived unchanged, or uses your own `llama-server`, or one that another program installed. You can also leave the app's engine aside and connect to LM Studio, Unsloth Studio or any server that speaks the OpenAI API.
+For the engine, the app looks which graphics chip you have and recommends an official llama.cpp build for it: processor only, Vulkan, CUDA for NVIDIA or ROCm for AMD. It checks that the download arrived unchanged. When a newer build is out, one button gets it, and you can go back to the one before. The app can also use your own `llama-server`, or one that another program installed. You can also leave the app's engine aside and connect to LM Studio, Unsloth Studio or any server that speaks the OpenAI API.
 
 **App Engram** is on by default. It remembers which words followed which in earlier text and guesses ahead where text repeats, which makes writing faster there.
 
@@ -141,7 +141,7 @@ Open the link that the first one prints. `--workspace` is the project folder for
 
 ## First start
 
-1. Open **Models**, then **Engine**, and press **Download** (about 30 MB).
+1. Open **Models**, then **Engine**, and press **Download** in the row marked **Recommended** (about 30 MB, CUDA and ROCm are much larger).
 2. Open **Find models** and download a model, or add the folder where you already have some under **Model folders**.
 3. Choose the model in the message box and write. It loads with your first message.
 
@@ -195,6 +195,7 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
 - If you connect another model server, it gets your chats. If it runs on another computer, they go there.
 - **Web search** is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
+- When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
 - **Extra tools** you add can send data wherever their makers built them to.
 
