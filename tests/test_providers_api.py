@@ -355,7 +355,7 @@ async def test_fastapi_daemon_endpoints_and_sse_stream(tmp_path: Path) -> None:
 
             worklog_data = (await client.get(f"/sessions/{sid}/worklog")).json()
             assert worklog_data["session_id"] == sid
-            assert "What was done" in worklog_data["worklog"]
+            assert "Steps of this session" in worklog_data["worklog"]
 
 
 async def test_lmstudio_api_capabilities_and_load_model(tmp_path: Path) -> None:
@@ -640,7 +640,7 @@ def test_notes_use_plain_words_and_a_short_path(tmp_path: Path) -> None:
     WorklogManager.append_step(paths.worklog_path, layout.handoff_path, step)
     worklog = paths.worklog_path.read_text(encoding="utf-8")
     handoff = layout.handoff_path.read_text(encoding="utf-8")
-    assert worklog.startswith("# What was done")
+    assert worklog.startswith("# Steps of this session")
     assert "- **What went wrong:** wrong name" in worklog
     assert "`.harness/sessions/s_notes/WORKLOG.md`" in handoff and str(tmp_path) not in handoff
     for jargon in ("Handoff", "Worklog", "Diagnosis", "diagnosis", "Blockers", "Intent"):

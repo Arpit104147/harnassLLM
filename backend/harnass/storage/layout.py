@@ -122,7 +122,7 @@ class WorkspaceLayout:
         worklog_path = session_dir / "WORKLOG.md"
         if not worklog_path.exists():
             worklog_path.write_text(
-                f"# What was done (`{session_id}`)\n\n"
+                f"# Steps of this session (`{session_id}`)\n\n"
                 "_Every step and every error is written down here._\n\n",
                 encoding="utf-8",
             )

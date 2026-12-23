@@ -115,11 +115,11 @@ def test_worklog_and_handoff_append_scrubbed_steps(tmp_path: Path) -> None:
     wl_text = worklog.read_text(encoding="utf-8")
     ho_text = handoff.read_text(encoding="utf-8")
     assert "### Step 2" in wl_text
-    assert "Mistake / Diagnosis:" in wl_text
+    assert "What went wrong:" in wl_text
     assert "Forgot to handle ExpiredSignatureError" in wl_text
     assert "sk-unsloth-secretkey999999" not in wl_text
     assert ".harness/scratch/cmd_002.log" in wl_text
-    assert "Unresolved Errors / Blockers" in ho_text
+    assert "Errors not solved yet" in ho_text
     assert "google/gemma-4-26b-a4b-qat" in ho_text
 
 
