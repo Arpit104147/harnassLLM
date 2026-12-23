@@ -478,3 +478,26 @@ def test_typical_mistakes_with_commands_get_a_hint(
     result = ToolExecutionResult(tool_call_id="1", tool_name="run", ok=False, output="", error=error, exit_code=code)
     found = _targeted_recovery_hint(result)
     assert hint in found and bool(found) == bool(hint)
+
+
+async def test_a_missing_program_is_explained_even_behind_a_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/python3" if name == "python3" else None)
+    call = '<tool_call>{"name":"run","arguments":{"command":"python x.py | head"}}</tool_call>'
+    adapter = ScriptedProviderAdapter(
+        [[ProviderStreamChunk(content_delta=call)], [ProviderStreamChunk(content_delta="Done.")]]
+    )
+    _cfg, _layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+
+    async def _run(tc: ToolCall) -> ToolExecutionResult:
+        output = "/bin/bash: line 1: python: command not found"  # `head` worked, so this counts as done
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output=output)
+
+    try:
+        loop.register_tool("run", _run)
+        _ = [ev async for ev in loop.run_turn(session=session, user_text="Run x.py")]
+        answer = adapter.requests[1].messages[-1]["content"]
+        assert answer.endswith("[This computer has `python3`, not `python`.]")
+    finally:
+        await store.close()

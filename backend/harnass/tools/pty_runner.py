@@ -16,6 +16,7 @@ from pathlib import Path
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
+from harnass.permissions.policy import uses_only_system_programs
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
 
@@ -52,7 +53,20 @@ _BASIC_ENV_KEYS = frozenset(
     }
 )
 
+# Nobody can press a key here. Without this, `git log` would wait for one after the first screen
+_NEVER_WAIT = {
+    "PAGER": "cat",
+    "MANPAGER": "cat",
+    "GIT_PAGER": "cat",
+    "GIT_EDITOR": "true",  # keeps the message git suggests
+    "GIT_TERMINAL_PROMPT": "0",
+}
+
 _USUAL_TIMEOUT_S = 120
+# A loop that prints forever would otherwise fill the computer's memory
+_MAX_OUTPUT_BYTES = 10_000_000
+# How much of it is shown while the command is still running
+_MAX_LIVE_BYTES = 200_000
 _CMD_LOG_RE = re.compile(r"^cmd_(\d+)\.log$")
 
 
@@ -64,8 +78,23 @@ def clean_terminal_output(raw_text: str) -> str:
     return SecretScrubber.scrub(cleaned)
 
 
-def build_command_env(cwd: Path, mode: TerminalMode) -> dict[str, str]:
-    """Construct scrubbed or full process environment according to TerminalMode."""
+def find_python_environment(*folders: Path) -> Path | None:
+    """Return the first `.venv` or `venv` in these folders."""
+    for folder in folders:
+        for environment in (folder / ".venv", folder / "venv"):
+            if os.access(environment / "bin" / "python", os.X_OK):
+                return environment
+    return None
+
+
+def build_command_env(
+    cwd: Path, mode: TerminalMode, python_environment: Path | None = None
+) -> dict[str, str]:
+    """Construct scrubbed or full process environment according to TerminalMode.
+
+    With `python_environment`, `python` and `pytest` are the ones installed there, as after
+    `source .venv/bin/activate`.
+    """
     if mode == TerminalMode.BYPASS:
         env = dict(os.environ)
     elif mode == TerminalMode.BASIC:
@@ -74,8 +103,12 @@ def build_command_env(cwd: Path, mode: TerminalMode) -> dict[str, str]:
         env = {k: v for k, v in os.environ.items() if not _SENSITIVE_ENV_KEY_RE.search(k)}
 
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    if python_environment is not None:
+        env["VIRTUAL_ENV"] = str(python_environment)
+        env["PATH"] = f"{python_environment / 'bin'}{os.pathsep}{env['PATH']}"
+        env.pop("PYTHONHOME", None)
     env["PWD"] = str(cwd)
-    env["GIT_TERMINAL_PROMPT"] = "0"
+    env |= _NEVER_WAIT
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     if mode != TerminalMode.BYPASS:
         env["TERM"] = "xterm-256color"
@@ -111,11 +144,11 @@ async def _terminate_process_group(pid: int) -> None:
 
 
 def _drain_fd_nonblocking(fd: int, chunks: list[bytes]) -> bool:
-    """Drain all immediately available bytes from non-blocking PTY master fd.
+    """Read what is available from the non-blocking PTY, at most 64 pieces so that others get a turn.
 
     Returns True if EOF/EIO was reached.
     """
-    while True:
+    for _ in range(64):
         try:
             data = os.read(fd, 8192)
         except BlockingIOError:
@@ -127,6 +160,7 @@ def _drain_fd_nonblocking(fd: int, chunks: list[bytes]) -> bool:
         if not data:
             return True
         chunks.append(data)
+    return False
 
 
 class PtyTerminalRunner:
@@ -279,7 +313,8 @@ class PtyTerminalRunner:
                 is_mutating=True,
             )
 
-        env = build_command_env(cwd, session.terminal_mode)
+        own = None if uses_only_system_programs(command) else find_python_environment(cwd, ws_root)
+        env = build_command_env(cwd, session.terminal_mode, own)
         loop = asyncio.get_running_loop()
         master_fd, slave_fd = pty.openpty()
         slave_open = True
@@ -287,15 +322,21 @@ class PtyTerminalRunner:
         chunks: list[bytes] = []
         pending_output_tasks: set[asyncio.Task[object]] = set()
         eof_event = asyncio.Event()
+        too_much = asyncio.Event()
+        received = 0
         timed_out = False
         cancelled = False
         exit_code: int | None = None
 
         def _emit_since(before_idx: int) -> None:
-            if on_output is None or len(chunks) <= before_idx:
+            nonlocal received
+            new = b"".join(chunks[before_idx:])
+            shown, received = received, received + len(new)
+            if on_output is None or not new or shown > _MAX_LIVE_BYTES:
                 return
-            raw_chunk = b"".join(chunks[before_idx:]).decode("utf-8", errors="replace")
-            cleaned_delta = clean_terminal_output(raw_chunk)
+            cleaned_delta = clean_terminal_output(new.decode("utf-8", errors="replace"))
+            if received > _MAX_LIVE_BYTES:
+                cleaned_delta += "\n... (there is more, but it is not shown here) ...\n"
             if cleaned_delta:
                 task = loop.create_task(on_output(cleaned_delta))
                 pending_output_tasks.add(task)
@@ -307,12 +348,15 @@ class PtyTerminalRunner:
             _emit_since(before)
             if eof:
                 eof_event.set()
+            elif received > _MAX_OUTPUT_BYTES:
+                loop.remove_reader(master_fd)
+                too_much.set()
 
         try:
             try:
                 proc = await asyncio.create_subprocess_exec(
                     *argv,
-                    stdin=slave_fd,
+                    stdin=asyncio.subprocess.DEVNULL,
                     stdout=slave_fd,
                     stderr=slave_fd,
                     cwd=str(cwd),
@@ -329,36 +373,25 @@ class PtyTerminalRunner:
             reader_registered = True
 
             wait_proc_task = asyncio.create_task(proc.wait())
-            cancel_task = (
-                asyncio.create_task(cancel_event.wait())
-                if cancel_event is not None
-                else None
-            )
+            stop_events = [too_much] if cancel_event is None else [too_much, cancel_event]
+            stop_tasks = [asyncio.create_task(event.wait()) for event in stop_events]
 
             try:
-                pending: set[asyncio.Task[object]] = {wait_proc_task}
-                if cancel_task is not None:
-                    pending.add(cancel_task)
                 done, _ = await asyncio.wait(
-                    pending,
+                    {wait_proc_task, *stop_tasks},
                     timeout=float(timeout_s),
                     return_when=asyncio.FIRST_COMPLETED,
                 )
-                if not done:
-                    timed_out = True
-                    await _terminate_process_group(proc.pid)
-                    with suppress(asyncio.TimeoutError):
-                        await asyncio.wait_for(wait_proc_task, timeout=1.0)
-                elif cancel_task is not None and cancel_task in done and not wait_proc_task.done():
-                    cancelled = True
+                if wait_proc_task not in done:
+                    timed_out = not done
+                    cancelled = cancel_event is not None and cancel_event.is_set()
                     await _terminate_process_group(proc.pid)
                     with suppress(asyncio.TimeoutError):
                         await asyncio.wait_for(wait_proc_task, timeout=1.0)
             finally:
-                if cancel_task is not None and not cancel_task.done():
-                    cancel_task.cancel()
-                    with suppress(asyncio.CancelledError):
-                        await cancel_task
+                for task in stop_tasks:
+                    task.cancel()
+                await asyncio.gather(*stop_tasks, return_exceptions=True)
 
             if wait_proc_task.done() and not wait_proc_task.cancelled():
                 exit_code = wait_proc_task.result()
@@ -403,6 +436,21 @@ class PtyTerminalRunner:
                 ok=False,
                 output=preview,
                 error="Command aborted due to user cancellation.",
+                exit_code=exit_code,
+                scratch_path=scratch_path,
+                is_mutating=True,
+            )
+
+        if too_much.is_set():
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output=preview,
+                error=(
+                    f"Stopped, because the command printed more than {_MAX_OUTPUT_BYTES // 1_000_000} MB. "
+                    "Does a loop never end? Otherwise show less, such as with `| head -50`."
+                ),
                 exit_code=exit_code,
                 scratch_path=scratch_path,
                 is_mutating=True,

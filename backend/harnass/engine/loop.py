@@ -32,7 +32,7 @@ from harnass.engine.prompt import (
 )
 from harnass.engine.skill_router import Situation, choose_skill, last_step_failed
 from harnass.engine.skills import SkillRegistry
-from harnass.engine.tool_schemas import MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
+from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     AnswerTiming,
@@ -135,6 +135,14 @@ def _error_signature(res: ToolExecutionResult) -> str:
     return f"{res.tool_name}:{first}"
 
 
+def _right_name_hint(output: str) -> str:
+    """Say so if a missing program such as `python` exists as `python3`."""
+    missing = re.search(r"(\w+): command not found", output)
+    if missing and shutil.which(f"{missing[1]}3"):
+        return f"This computer has `{missing[1]}3`, not `{missing[1]}`."
+    return ""
+
+
 def _targeted_recovery_hint(res: ToolExecutionResult) -> str:
     """Return a concise actionable hint alongside mistake reflection (0 extra turns)."""
     err = res.error or ""
@@ -144,9 +152,8 @@ def _targeted_recovery_hint(res: ToolExecutionResult) -> str:
         return " Read the target lines before editing."
     if "syntax check rejected" in err or "SyntaxError" in err:
         return f" Fix the reported line syntax and retry `{res.tool_name}`."
-    missing = re.search(r"(\w+): command not found", err)
-    if missing and shutil.which(f"{missing[1]}3"):
-        return f" This computer has `{missing[1]}3`, not `{missing[1]}`."
+    if right_name := _right_name_hint(err):
+        return f" {right_name}"
     if re.search(r"/(?:workspace|app|project|repo)\b.*No such file", err):
         return " You are already in the project folder. Use relative paths."
     if "File not found" in err:
@@ -1119,6 +1126,9 @@ class AgentLoop:
 
                 if res.ok:
                     tool_payload = res.output
+                    # In `python x.py | head` the command counts as done, because `head` worked
+                    if tc.name in COMMAND_TOOLS and (right_name := _right_name_hint(res.output)):
+                        tool_payload += f"\n[{right_name}]"
                 else:
                     tool_payload = f"ERROR: {res.error}"
                     if res.output and res.output not in (res.error or ""):

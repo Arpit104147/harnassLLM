@@ -435,6 +435,7 @@ _READERS = frozenset(
     "ls pwd head tail wc rg grep cat stat file which echo find".split()
 )
 _READ_ONLY_GIT = frozenset({"status", "diff", "log", "show"})
+_SYSTEM_PROGRAMS = _READERS | {"cd", "git", "cargo", "node", "npx", "tsc"}
 # Options that make a reading command write files or start other programs
 _ACTIVE_OPTIONS: dict[str, tuple[str, ...]] = {
     "rg": ("--pre", "--hostname-bin"),
@@ -720,6 +721,17 @@ def _after_cd(
     if not os.path.isdir(folder) or not is_within_workspace(folder, workspace_root):
         return None
     return commands[1], folder
+
+
+def uses_only_system_programs(command: str) -> bool:
+    """Return True for commands such as `ls` and `git log`, most of which run without a question.
+
+    They must start the computer's own programs, never one of the same name from the project.
+    """
+    commands = parse_shell(command)
+    unwrapped = (_unwrap(c.words, through_sudo=True) for c in commands)
+    heads = {Path(words[0].text).name for words in unwrapped if words}
+    return heads <= _SYSTEM_PROGRAMS and not any(c.nested for c in commands)
 
 
 # ----------------------------------------------------------------------------- the four modes

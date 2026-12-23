@@ -71,6 +71,7 @@ def _with_earlier_names(*names: str) -> frozenset[str]:
 
 READ_ONLY_TOOLS = _with_earlier_names("read", "search", "map", "web")
 MUTATING_TOOLS = _with_earlier_names("edit", "run")
+COMMAND_TOOLS = _with_earlier_names("run")
 
 
 def build_tool_schemas(
