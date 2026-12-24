@@ -1091,3 +1091,14 @@ test("an answer can be shown as a picture and stepped through, and formulas are 
   await expect(chat.locator(".katex")).toHaveCount(2);
   await expect(chat.getByText("It costs $5 and $10.")).toBeVisible();
 });
+
+test("a picture that is only the copied example is left out, and can be drawn again", async ({ page }) => {
+  const { chat } = parts(page);
+  await start(page, "Chat");
+  await ask(page, "animate breadth first search from A on these edges: A-B, A-C, B-D");
+  await expect(chat.getByText(/^The model copied an example/)).toBeVisible();
+  await expect(chat.locator(".picture")).toHaveCount(0);
+  await chat.getByRole("button", { name: "Draw it again" }).click();
+  await expect(chat.getByRole("img", { name: /^Graph/ })).toBeVisible();
+  await expect(chat.getByText(/^The model copied an example/)).toHaveCount(0);
+});

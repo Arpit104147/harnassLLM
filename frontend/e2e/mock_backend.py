@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import atexit
 from collections.abc import AsyncIterator
+import itertools
 import json
 import os
 from pathlib import Path
@@ -162,6 +163,11 @@ from harnass.server import create_app  # noqa: E402
 
 
 _TREE = "kind: tree\nvalues: 50 30 70 20 40\ninsert: 45\n"
+
+
+_BREADTH_FIRST = itertools.cycle(
+    ("kind: tree\nvalues: 42 17 68\ninsert: 29", "kind: graph\nedges: A-B, A-C, B-D\nstart: A\nshow: breadth")
+)
 
 
 def _question(messages: list[dict]) -> tuple[str, int]:
@@ -428,6 +434,11 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 yield ProviderStreamChunk(content_delta=token)
                 await asyncio.sleep(0.02)
             yield ProviderStreamChunk(content_delta="", finish_reason="stop")
+            return
+
+        if "breadth first search" in user_text:  # like a small model, it copies an example at first
+            block = next(_BREADTH_FIRST)
+            yield ProviderStreamChunk(content_delta=f"Here it is.\n\n```picture\n{block}\n```\n", finish_reason="stop")
             return
 
         if "formula test" in user_text:
