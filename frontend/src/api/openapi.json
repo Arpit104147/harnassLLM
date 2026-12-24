@@ -8048,8 +8048,7 @@
                   "find",
                   "solve",
                   "discover",
-                  "compare",
-                  "data"
+                  "compare"
                 ]
               }
             ],
@@ -8282,8 +8281,7 @@
               "way",
               "known",
               "idea",
-              "paper",
-              "analysis"
+              "paper"
             ],
             "title": "Kind",
             "default": "look_up"
@@ -8712,8 +8710,7 @@
               "find",
               "solve",
               "discover",
-              "compare",
-              "data"
+              "compare"
             ],
             "title": "Aim",
             "default": "find"

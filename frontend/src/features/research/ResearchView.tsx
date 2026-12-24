@@ -15,7 +15,6 @@ const AIM = {
   solve: "Solve a problem",
   discover: "Find new ideas",
   compare: "Compare papers",
-  data: "Analyse data",
 };
 
 function PartIcon({ status }: { status: Part["status"] }) {

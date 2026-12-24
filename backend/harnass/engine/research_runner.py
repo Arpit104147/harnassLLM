@@ -16,7 +16,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
-from harnass.engine import doc_text, research_compare, research_data, research_discover, research_files, research_solve
+from harnass.engine import doc_text, research_compare, research_discover, research_files, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
 from harnass.engine.dialects import ModelDialectRegistry
@@ -301,8 +301,6 @@ class ResearchRunner:
                     await research_discover.discover(self)
                 case "compare":
                     await research_compare.compare(self)
-                case "data":
-                    await research_data.analyse(self)
                 case _:
                     await self._find()
         except _Enough as limit:
@@ -703,7 +701,7 @@ class ResearchRunner:
         """Write the short answer, number the sources, and put the report into the conversation."""
         research = self.research
         done = [p for p in research.parts if p.status == "done"]
-        results = {"solve": research_solve, "discover": research_discover, "compare": research_compare, "data": research_data}
+        results = {"solve": research_solve, "discover": research_discover, "compare": research_compare}
         if research.aim in results and (own := results[research.aim].result(research)):
             research.answer = own
         elif done and len(research.parts) == 1:

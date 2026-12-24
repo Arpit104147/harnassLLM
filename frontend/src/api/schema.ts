@@ -3480,7 +3480,7 @@ export interface components {
              * Aim
              * @default auto
              */
-            aim: "auto" | ("find" | "solve" | "discover" | "compare" | "data");
+            aim: "auto" | ("find" | "solve" | "discover" | "compare");
             /** Engine Context Length */
             engine_context_length?: number | null;
             /** Files */
@@ -3633,7 +3633,7 @@ export interface components {
              * @default look_up
              * @enum {string}
              */
-            kind: "look_up" | "way" | "known" | "idea" | "paper" | "analysis";
+            kind: "look_up" | "way" | "known" | "idea" | "paper";
             /**
              * Result
              * @default
@@ -3858,7 +3858,7 @@ export interface components {
              * @default find
              * @enum {string}
              */
-            aim: "find" | "solve" | "discover" | "compare" | "data";
+            aim: "find" | "solve" | "discover" | "compare";
             problem?: components["schemas"]["Problem"] | null;
             /**
              * Status

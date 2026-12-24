@@ -25,8 +25,8 @@ WebChoice = Literal["auto", "always", "never"]
 Depth = Literal["short", "thorough"]
 PartStatus = Literal["open", "deciding", "searching", "reading", "writing", "done", "not_found"]
 
-Aim = Literal["find", "solve", "discover", "compare", "data"]
-PartKind = Literal["look_up", "way", "known", "idea", "paper", "analysis"]
+Aim = Literal["find", "solve", "discover", "compare"]
+PartKind = Literal["look_up", "way", "known", "idea", "paper"]
 SourceKind = Literal["web", "paper", "file"]
 
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
