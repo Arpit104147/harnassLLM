@@ -3,6 +3,8 @@ import react from "@vitejs/plugin-react";
 
 export default defineConfig({
   plugins: [react()],
+  // A test compares the pictures with the skill that asks for them
+  server: { fs: { allow: [".."] } },
   test: {
     environment: "jsdom",
     // Style files are empty in tests unless they are named here

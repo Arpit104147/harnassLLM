@@ -11,6 +11,8 @@ import {
 } from "../../state/timeline";
 import { dayLines } from "../../utils/days";
 import { AttachmentList } from "../composer/AttachmentList";
+import { QuestionContext } from "../pictures/PictureBlock";
+import { SHOW_IT, leavesOutItsPicture } from "../pictures/copied";
 import { placeName, sourceLine } from "../composer/fileFacts";
 import { AnswerStats } from "./AnswerStats";
 import { CopyButton, Markdown } from "./Markdown";
@@ -145,6 +147,14 @@ function Source({ source }: { source: DocumentSource }) {
   );
 }
 
+/** What an answer is about. "Show it" says nothing about that, so then it is the question before. */
+function askedFor(timeline: TimelineEntry[], before: number): string | undefined {
+  for (let idx = before - 1; idx >= 0; idx--) {
+    const entry = timeline[idx];
+    if (entry.kind === "user" && entry.text !== SHOW_IT) return entry.text;
+  }
+}
+
 const Answer = memo(function Answer({
   entry,
   question,
@@ -177,12 +187,24 @@ const Answer = memo(function Answer({
           {note}
         </div>
       ))}
-      {toBlocks(entry.parts).map((block, idx) =>
-        block.kind === "text" ? (
-          <Markdown key={idx} text={block.text} writing={live} question={question} />
-        ) : (
-          <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
-        ),
+      <QuestionContext.Provider value={question}>
+        {toBlocks(entry.parts).map((block, idx) =>
+          block.kind === "text" ? (
+            <Markdown key={idx} text={block.text} writing={live} />
+          ) : (
+            <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
+          ),
+        )}
+      </QuestionContext.Provider>
+      {!live && leavesOutItsPicture(text, question) && (
+        <div className="cut-off-row">
+          <span>The model copied an example instead of drawing what you asked for, so its picture is left out.</span>
+          {onRetry && (
+            <button type="button" className="btn" onClick={onRetry}>
+              Draw it again
+            </button>
+          )}
+        </div>
       )}
       {entry.error && (
         <div className="stream-error-card" role="alert">
@@ -320,7 +342,7 @@ export function Conversation({
           return dated(
             <Answer
               entry={entry}
-              question={question?.kind === "user" ? question.text : undefined}
+              question={askedFor(timeline, idx)}
               skills={skills}
               onRetry={retry}
               onContinue={isLast ? actions.continueAnswer : undefined}
@@ -333,7 +355,7 @@ export function Conversation({
           <>
             <Answer
               entry={live.answer}
-              question={lastEntry?.kind === "user" ? lastEntry.text : undefined}
+              question={askedFor(timeline, timeline.length)}
               skills={skills}
               live
               actions={actions}

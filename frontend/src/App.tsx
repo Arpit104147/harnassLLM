@@ -14,6 +14,7 @@ import { LoadWindow } from "./features/models/load/LoadWindow";
 import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview, useOfficialEngines } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
+import { SHOW_IT } from "./features/pictures/copied";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { FirstSetup } from "./features/setup/FirstSetup";
 import { useFirstSetup } from "./features/setup/useFirstSetup";
@@ -238,7 +239,7 @@ export function App() {
       undoEdit: (step) => void h.undoEdit(step),
       resend: (entry, text) => void h.resend(entry, text),
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
-      showPicture: () => void h.send("Show this as a picture.", { skill: "show-it" }),
+      showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
       resolvePermission: (scope, note) => void h.resolvePermission(scope, note),
       loadAttachment: h.loadAttachment,
     }),

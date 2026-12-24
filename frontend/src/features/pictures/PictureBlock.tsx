@@ -1,4 +1,4 @@
-import { type ReactNode, useMemo } from "react";
+import { type ReactNode, createContext, useContext, useMemo } from "react";
 import { Chart } from "./Chart";
 import { Flow } from "./Flow";
 import { FunctionPlot } from "./FunctionPlot";
@@ -7,7 +7,8 @@ import { Sequence } from "./Sequence";
 import { Sort } from "./Sort";
 import { Timeline } from "./Timeline";
 import { Tree } from "./Tree";
-import { isCopiedExample, type Picture, readPicture } from "./read";
+import { isCopied } from "./copied";
+import { type Picture, readPicture } from "./read";
 import "./pictures.css";
 
 function draw(picture: Picture) {
@@ -31,21 +32,17 @@ function draw(picture: Picture) {
   }
 }
 
-/** The drawing of a `picture` block, or `otherwise` when it cannot be read. */
-export function PictureBlock({
-  code,
-  question,
-  otherwise,
-}: {
-  code: string;
-  question?: string;
-  otherwise: ReactNode;
-}) {
-  const raw = useMemo(() => readPicture(code), [code]);
-  if (!raw) return otherwise;
-  if (isCopiedExample(raw, question)) return null;
+/** What the answer around a picture was asked for */
+export const QuestionContext = createContext<string | undefined>(undefined);
+
+/** The drawing of a `picture` block, or `otherwise` when it cannot be read. The answer says if one is left out. */
+export function PictureBlock({ code, otherwise }: { code: string; otherwise: ReactNode }) {
+  const question = useContext(QuestionContext);
+  const picture = useMemo(() => readPicture(code), [code]);
+  if (!picture) return otherwise;
+  if (isCopied(picture, question)) return null;
   // Keyed by the text, so another picture starts at its first step
-  return <figure key={code} className="picture">{draw(raw)}</figure>;
+  return <figure key={code} className="picture">{draw(picture)}</figure>;
 }
 
 export function PicturePlaceholder() {

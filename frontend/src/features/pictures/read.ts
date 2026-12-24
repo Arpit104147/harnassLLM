@@ -35,7 +35,7 @@ const BULLET_RE = /^\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?/;
 const KIND_RE = /(?:^|\n)[^\S\n]*(?:[-*•]\s+)?kind\s*[:=]\s*([a-z][a-z -]*?)[^\S\n]*(?=\n|$|[,;]|\s\w+\s*[:=])/i;
 const NUMBER_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
-export function readPicture(source: string, question?: string): Picture | null {
+export function readPicture(source: string): Picture | null {
   if (source.length > 4_000) return null;
   const named = KIND_RE.exec(source);
   if (!named) return null;
@@ -67,8 +67,7 @@ export function readPicture(source: string, question?: string): Picture | null {
     const chart = /^(bar|line)?[ -]?chart$|^(bar|line)$/.exec(name);
     if (chart) picture = readChart(lines, chart[1] ?? chart[2]);
   }
-  if (!picture) return null;
-  return isCopiedExample(picture, question) ? null : picture;
+  return picture;
 }
 
 /** The fields of a kind, also when several of them stand on one line. */
@@ -84,7 +83,8 @@ function fields(lines: string[], keys: string[]): Fields {
     marks.forEach((mark, i) => {
       last = mark[1].toLowerCase();
       const value = line.slice(mark.index + mark[0].length, marks[i + 1]?.index).trim();
-      found[last] = value.replace(/[,;]$/, "");
+      // The skill lists its choices with a bar between them, and a model may copy that
+      found[last] = value.replace(/\s*[,;|]$/, "");
     });
   }
   return found;
@@ -276,109 +276,4 @@ function readChart(lines: string[], named?: string): Picture | null {
   }
   if (!bars.length || bars.length > 24) return null;
   return { kind: "chart", type: type as "bar" | "line", title, bars };
-}
-
-const sameList = (a: (number | string)[], b: (number | string)[]) =>
-  a.length === b.length && a.every((v, i) => String(v).toLowerCase() === String(b[i]).toLowerCase());
-
-/** Tell whether a small model echoed an example from the `show-it` skill instead of the user's values. */
-export function isCopiedExample(picture: Picture, question?: string): boolean {
-  const ask = question?.trim() ?? "";
-  if (!ask || /^show (?:this|it) as a picture\.?$/i.test(ask)) return false;
-  const lower = ask.toLowerCase();
-  const askedNumbers = [...ask.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
-  const hasOwnNumbers = (sample: number[]) =>
-    askedNumbers.length > 0 && !sample.every((n) => askedNumbers.includes(n));
-
-  switch (picture.kind) {
-    case "tree": {
-      const isSample42 = sameList(picture.values, [42, 17, 68]);
-      const isSample50 =
-        sameList(picture.values, [50, 30, 70]) &&
-        !!picture.action &&
-        "insert" in picture.action &&
-        picture.action.insert === 40;
-      if (!isSample42 && !isSample50) return false;
-      const sample = isSample42 ? [42, 17, 68] : [50, 30, 70];
-      const asksTree = /\b(?:trees?|bst|binary search|root|nodes?|inorder|preorder|postorder)\b/.test(lower);
-      if (!asksTree || hasOwnNumbers(sample)) return true;
-      if (/\b(?:walk|travers|inorder|preorder|postorder|level[- ]order)\b/.test(lower)) {
-        return !picture.action || !("walk" in picture.action);
-      }
-      if (/\b(?:find|search for|look up)\b/.test(lower) && askedNumbers.length > 0) {
-        return !picture.action || !("find" in picture.action);
-      }
-      return false;
-    }
-    case "sort": {
-      const sample = sameList(picture.values, [8, 3, 6, 1])
-        ? [8, 3, 6, 1]
-        : sameList(picture.values, [5, 2, 9])
-          ? [5, 2, 9]
-          : null;
-      if (!sample) return false;
-      const asksSort = /\b(?:sort\w*|bubble|insertion|selection|merge|quick)\b/.test(lower);
-      return !asksSort || hasOwnNumbers(sample);
-    }
-    case "sequence": {
-      const touched = [...picture.values, ...picture.actions.map((a) => a.value ?? "")].filter(Boolean);
-      const isSample10 = sameList(touched, ["10", "20"]) || sameList(touched, ["10", "20", "30"]);
-      const isSampleXY = sameList(touched, ["X", "Y"]) || sameList(touched, ["X", "Y", "Z"]);
-      const isSampleAB =
-        sameList(picture.values, ["A", "B"]) &&
-        picture.actions.length === 2 &&
-        picture.actions[0].add &&
-        picture.actions[0].value === "C" &&
-        !picture.actions[1].add;
-      if (isSample10) {
-        const asksSeq = /\b(?:stacks?|queues?|lists?|push|pop|enqueue|dequeue)\b/.test(lower);
-        if (!asksSeq || hasOwnNumbers([10, 20])) return true;
-        return /\b(?:push|add|enqueue)\s+(?!10\b|20\b)[a-z0-9]/i.test(ask);
-      }
-      if (isSampleXY) {
-        return !/\b(?:push|add|enqueue|values?)\b.*\bx\b.*\by\b/i.test(ask);
-      }
-      if (isSampleAB) {
-        return !/\ba\b.*\bb\b.*\bc\b/i.test(ask);
-      }
-      return false;
-    }
-    case "graph": {
-      if (!sameList(picture.graph.nodes, ["P", "Q", "R"])) return false;
-      return !/\bp\s*[-–—>]\s*q\b/i.test(ask);
-    }
-    case "flow": {
-      const joined = picture.boxes.map((b) => b.toLowerCase());
-      if (joined.includes("first step") && joined.includes("check?")) {
-        return !(lower.includes("first step") && lower.includes("check"));
-      }
-      if (joined.includes("step 1") && joined.includes("condition?")) {
-        return !(lower.includes("step 1") && lower.includes("condition"));
-      }
-      if (joined.includes("even?") && joined.includes("halve")) {
-        return !/\b(?:even|odd|halve|divis|collatz)\b/.test(lower);
-      }
-      return false;
-    }
-    case "timeline": {
-      const years = picture.events.map((e) => e.when);
-      if (sameList(years, ["1969", "1989"])) return !lower.includes("1969");
-      if (sameList(years, ["1947"]) && /india is free/i.test(picture.events[0].what)) {
-        return !/\b(?:1947|india|independ|freedom)\b/.test(lower);
-      }
-      return false;
-    }
-    case "chart": {
-      const labels = picture.bars.map((b) => b.label);
-      if (sameList(labels, ["Jan", "Feb"]) && /^sample$/i.test(picture.title)) {
-        return !(lower.includes("jan") && lower.includes("feb"));
-      }
-      if (sameList(labels, ["Mon"]) && /^sales$/i.test(picture.title) && picture.bars[0].value === 4) {
-        return !/\bsales\b.*\bmon\b|\bmon\b.*\b4\b/.test(lower);
-      }
-      return false;
-    }
-    case "function":
-      return false;
-  }
 }
