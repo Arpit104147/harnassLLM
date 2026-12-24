@@ -549,7 +549,8 @@ def _read(text: str, own: Sequence[str]) -> _Message:
     """Take a message apart. `own` are words the user chose, which are no typing mistakes."""
     prose = _CODE_BLOCK_RE.sub(" ", text)
     lines = [line for line in prose.splitlines() if not _OUTPUT_LINE_RE.match(line)]
-    typed = " ".join(lines).split()
+    # A long stretch without spaces is no word, and would make the patterns below slow
+    typed = [word[:80] for word in " ".join(lines).split()]
     if len(typed) > _FIRST_WORDS + _LAST_WORDS:
         typed = [*typed[:_FIRST_WORDS], ".", *typed[-_LAST_WORDS:]]
     # Without accents, because the words are compared letter by letter

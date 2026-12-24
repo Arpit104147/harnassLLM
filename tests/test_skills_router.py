@@ -701,3 +701,8 @@ def test_asking_to_see_something_gets_the_picture_skill(text: str) -> None:
 def test_other_uses_of_show_and_draw_are_no_picture(text: str) -> None:
     assert _chosen(text, chat_only=True) != "show-it"
     assert _chosen(text) != "show-it"
+
+
+def test_a_long_stretch_without_spaces_is_cut() -> None:
+    message = _read("draw " + "x=" * 20_000, [])
+    assert max(map(len, message.plain.split())) == 80
