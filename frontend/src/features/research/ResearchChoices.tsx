@@ -14,6 +14,7 @@ const AIM: [Choices["aim"], string, string][] = [
   ["find", "Find out", "Looks up the parts of a question"],
   ["solve", "Solve a problem", "Two ways, the app does the arithmetic"],
   ["compare", "Compare papers", "One table of what up to 20 papers say"],
+  ["discover", "Find new ideas", "Gaps, ideas, and whether they exist already"],
 ];
 const WEB: [WebChoice, string, string][] = [
   ["auto", "Automatic", "Searches when the model is not sure"],

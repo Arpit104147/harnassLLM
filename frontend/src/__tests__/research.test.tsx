@@ -22,6 +22,8 @@ const WEB = aPart({
 const aResearch = (patch: Partial<Research> = {}): Research => ({
   id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null, summary: "",
   status: "paused", parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
+  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null,
+  status: "paused", gaps: [], parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
   sources: [
     { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },
   ],
@@ -127,4 +129,18 @@ describe("useResearch", () => {
     await waitFor(() => expect(result.current.current?.answer).toBe("Rotations [1]."));
     expect(reloadChat).toHaveBeenCalledWith("s1");
   });
+});
+
+it("shows each idea with its state in words, and starts the next question on a click", () => {
+  const onNext = vi.fn();
+  const research = aResearch({
+    aim: "discover",
+    status: "done",
+    parts: [aPart({ id: "i1", kind: "idea", question: "Use black sand.", status: "done", result: "Nothing found", text: "Searched for: black sand" })],
+    next: ["What speaks against this idea: Use black sand?"],
+  });
+  render(<ResearchView research={research} running={false} onContinue={vi.fn()} onFinish={vi.fn()} onNext={onNext} />);
+  expect(screen.getByText("Nothing found")).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "What speaks against this idea: Use black sand?" }));
+  expect(onNext).toHaveBeenCalledWith("What speaks against this idea: Use black sand?");
 });

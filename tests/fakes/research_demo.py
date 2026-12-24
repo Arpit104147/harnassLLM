@@ -89,6 +89,8 @@ def research_answer(request: ProviderRequest) -> str | None:
         return None
     prompt = request.messages[-1]["content"]
     part = _asked(prompt)
+    if kind in ("gaps", "ideas", "closest", "judge"):
+        return json.dumps(_idea_step(kind, prompt))
     if kind == "problem":
         given = [("distance", "150", "km"), ("time", "2.5", "hours"), ("new distance", "240", "km")]
         given = [{"name": n, "value": v, "unit": u} for n, v, u in given]
@@ -123,6 +125,33 @@ def research_answer(request: ProviderRequest) -> str | None:
         return json.dumps({"text": " ".join(f"{fact} {mark}." for fact, mark in lines)})
     lines = re.findall(r"((?:A balanced|A rotation|PostgreSQL creates|TreeMap is)[^.]*?) (\[\d+\])", prompt)
     return json.dumps({"text": " ".join(f"{said} {mark}." for said, mark in dict.fromkeys(lines))})
+
+
+IDEA_QUESTION = "Find new ideas for a project about balanced search trees"
+_SEEN = "Show how a rotation keeps a balanced search tree low, with a picture of each step."
+_OPEN = "Count the rotations of balanced search trees while words of a book are added."
+
+
+def _idea_step(kind: str, prompt: str) -> dict[str, Any]:
+    if kind == "gaps":
+        passage = prompt.split("<<<PASSAGE 1", 1)[1].split("\n", 1)[1]
+        quote = " ".join(passage.split()[:8])
+        gap = "Few pages say how often a balanced tree has to rotate in real use."
+        return {"gaps": [{"gap": gap, "passage": 1, "quote": quote}]}
+    if kind == "ideas":
+        return {"ideas": [{"idea": _SEEN, "gap": 1}, {"idea": _OPEN, "gap": 1}]}
+    if kind == "closest":
+        quote = "a rotation moves a child up and its parent down"
+        if f"Idea: {_SEEN}" in prompt and quote in prompt:
+            return {"verdict": "similar", "result": 1, "quote": quote}
+        return {"verdict": "different", "result": 1, "quote": ""}
+    return {
+        "for": "It needs only one program and a free book.",
+        "against": "The order of the words may matter more than their number.",
+        "do": "Add the words of one book to an AVL tree and a red-black tree.",
+        "measure": "The number of rotations in each.",
+        "wrong_if": "Both trees rotate equally often.",
+    }
 
 
 class DemoWeb(FakeWeb):

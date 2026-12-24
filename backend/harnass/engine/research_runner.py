@@ -36,6 +36,7 @@ from harnass.engine.research import (
     Source,
     report_text,
 )
+from harnass.engine.research_ending import next_questions
 from harnass.models import Attachment, ChatMessage, SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
 from harnass.runtime.awake import keep_awake
@@ -718,6 +719,7 @@ class ResearchRunner:
         elif all(p.way == "knows" for p in done) and not research.note and research.aim == "find":
             research.note = OWN_KNOWLEDGE
         research.renumber()
+        research.next = next_questions(research)
         self._check_stop()
         await self._put_report()
         research.status = "done"

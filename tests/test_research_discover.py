@@ -103,3 +103,19 @@ async def test_stop_and_continue_in_the_middle(serve: Callable[..., ResearchServ
         assert research["status"] == "done"
         assert [p["result"] for p in research["parts"] if p["kind"] == "idea"] == ["Nothing found", "Already done"]
         assert len(server.model.asked("ideas")) == 1
+
+
+async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+    async with serve(thinker(), web()) as server:
+        research = await _run(server, QUESTION)
+        assert "## Still open" in await _report(server)
+        assert research["next"][0] == f"What speaks against this idea: {FIRST.rstrip('.')}?"
+        assert research["next"][1].startswith("What is known about this open point: ")
+
+
+async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+    async with serve(thinker(), web()) as server:
+        research = await _run(server, QUESTION)
+        assert "## Still open" in await _report(server)
+        assert research["next"][0] == f"What speaks against this idea: {FIRST.rstrip('.')}?"
+        assert research["next"][1].startswith("What is known about this open point: ")

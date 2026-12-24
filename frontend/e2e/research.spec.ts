@@ -90,3 +90,30 @@ test("a problem is solved in two ways, and the app does the arithmetic", async (
   await picture(page, "solve");
   expect(errors).toEqual([]);
 });
+
+test("new ideas are checked, and a next question starts a new research", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Research" }).click();
+  await page.getByRole("button", { name: "New research" }).click();
+  await page.getByRole("button", { name: "Aim: Automatic" }).click();
+  await page.getByRole("menuitemradio", { name: /^Find new ideas/ }).click();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("Find new ideas for a project about balanced search trees");
+  await box.press("Enter");
+
+  const research = page.getByRole("article", { name: "Research" });
+  const ideas = research.getByRole("region", { name: "Ideas" });
+  await expect(ideas).toContainText("Nothing found", { timeout: 40_000 });
+  await expect(research.getByRole("region", { name: "Still open" })).toBeVisible();
+  const next = research.getByRole("region", { name: "Ask next" }).getByRole("button").first();
+  await next.scrollIntoViewIfNeeded();
+  await ideas.scrollIntoViewIfNeeded();
+  await picture(page, "ideas");
+  const question = (await next.textContent()) ?? "";
+  await next.click();
+  await expect(research.getByRole("heading", { level: 2 })).toHaveText(question);
+  expect(errors).toEqual([]);
+});

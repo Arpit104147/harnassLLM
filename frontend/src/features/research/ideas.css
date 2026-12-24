@@ -1,0 +1,27 @@
+.ideas {
+  list-style: none;
+  padding: 0;
+}
+.ideas li {
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  padding: 10px 14px;
+  margin-bottom: 10px;
+}
+.ideas h4 {
+  margin: 0 0 6px;
+}
+.idea-state {
+  display: inline-block;
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 1px 10px;
+  font-size: 0.85em;
+}
+.research-next button {
+  display: block;
+  margin-bottom: 6px;
+  text-align: left;
+  height: auto;
+  white-space: normal;
+}

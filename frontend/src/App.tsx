@@ -249,6 +249,14 @@ export function App() {
   const chat = research ? followUps(timeline, research.question) : timeline;
   /** The next message starts a research: there is none yet, and nothing was asked */
   const startsResearch = mode === "research" && !research && !timeline.some((e) => e.kind === "user");
+  // A next question of a report starts once the new, empty conversation is there
+  const [askNext, setAskNext] = useState("");
+  const startResearch = h.research.start;
+  useEffect(() => {
+    if (!askNext || !startsResearch) return;
+    setAskNext("");
+    void startResearch(askNext);
+  }, [askNext, startsResearch, startResearch]);
 
   const actions: PaletteAction[] = [
     { id: "new", label: startWord, hint: "/clear", run: () => h.newConversation() },
@@ -529,6 +537,10 @@ export function App() {
                       onContinue={() => void h.research.goOn("continue")}
                       onFinish={() => void h.research.goOn("finish")}
                       onCite={h.research.cite}
+                      onNext={(question) => {
+                        setAskNext(question);
+                        h.newConversation();
+                      }}
                     />
                   )
                 }

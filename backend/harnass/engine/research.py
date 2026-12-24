@@ -218,6 +218,8 @@ OWN_KNOWLEDGE = "This comes from the model's own knowledge. The app did not chec
 
 def report_text(research: Research) -> str:
     """Return the whole report as Markdown, as it is put into the conversation."""
+    from harnass.engine.research_ending import still_open
+
     blocks = [research.answer] if research.answer else []
     only_known = all(p.way == "knows" for p in research.parts if p.status == "done")
     if blocks and only_known:
@@ -234,6 +236,8 @@ def report_text(research: Research) -> str:
         missing = [f"- {p.question}" for p in research.parts if p.status == status]
         if missing:
             blocks.append(f"## {heading}\n\n" + "\n".join(missing))
+    if opened := still_open(research):
+        blocks.append("## Still open\n\n" + "\n".join(f"- {line}" for line in opened))
     if research.sources:
         listed = (_listed(s) for s in research.sources)
         blocks.append("## Sources\n\n" + "\n".join(listed))

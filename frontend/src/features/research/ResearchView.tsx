@@ -5,6 +5,7 @@ import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLin
 import { OwnFiles } from "./OwnFiles";
 import { SourcePanel } from "./SourcePanel";
 import { type Cite, CitationButtons } from "./citations";
+import { IdeaList } from "./IdeaList";
 import type { ResearchPart as Part, Research } from "../../api/client";
 
 const WEB = { auto: "Web: Automatic", always: "Web: Always", never: "Web: Never" };
@@ -32,6 +33,7 @@ export function ResearchView({
   onContinue,
   onFinish,
   onCite,
+  onNext,
 }: {
   research: Research;
   /** This window or another one works on it right now */
@@ -41,6 +43,8 @@ export function ResearchView({
   onContinue: () => void;
   onFinish: () => void;
   onCite?: Cite;
+  /** Start a new research with one of the next questions */
+  onNext?: (question: string) => void;
 }) {
   const [shown, setShown] = useState<number | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
@@ -78,7 +82,7 @@ export function ResearchView({
 
   // The text of a single part is the answer already
   const single = research.parts.length === 1 && research.parts[0].kind !== "way" && Boolean(research.answer);
-  const written = single ? [] : research.parts.filter((p) => p.status === "done" && p.text);
+  const written = single ? [] : research.parts.filter((p) => p.status === "done" && p.text && p.kind !== "idea");
   const missing = research.parts.filter((p) => p.status === "not_found");
   const ways = research.parts.filter((p) => p.kind === "way");
   const solving = research.aim === "solve";
@@ -159,6 +163,7 @@ export function ResearchView({
             <Markdown text={linkSources(part.text, known)} />
           </section>
         ))}
+        <IdeaList research={research} known={known} />
         {missing.length > 0 && (
           <section aria-label="Not found">
             <h3>Not found</h3>
@@ -167,6 +172,22 @@ export function ResearchView({
                 <li key={part.id}>{part.question}</li>
               ))}
             </ul>
+          </section>
+        )}
+        {research.status === "done" && (research.gaps?.length ?? 0) > 0 && (
+          <section aria-label="Still open">
+            <h3>Still open</h3>
+            <Markdown text={linkSources(research.gaps!.map((g) => `- ${g.text} [${g.source}]`).join("\n"), known)} />
+          </section>
+        )}
+        {onNext && !running && research.status === "done" && (research.next?.length ?? 0) > 0 && (
+          <section className="research-next" aria-label="Ask next">
+            <h3>Ask next</h3>
+            {research.next!.map((question) => (
+              <button key={question} type="button" className="btn" onClick={() => onNext(question)}>
+                {question}
+              </button>
+            ))}
           </section>
         )}
         {research.sources.length > 0 && (

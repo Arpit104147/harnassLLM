@@ -118,6 +118,7 @@ export function useResearch({
           // The server's rules decide "auto", and say which with the first event
           aim: chosen.current.aim === "auto" ? "find" : chosen.current.aim,
           parts: [], sources: [], files: [], next: [], summary: "", answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
+          parts: [], sources: [], files: [], next: [], gaps: [], answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
         };
         const body = { question, ...chosen.current, ...(files.length > 0 && { files }), engine_context_length: contextLength };
         return follow(begun, onEvent, (listen) => api.startResearch(session.id, body, listen, signal));
