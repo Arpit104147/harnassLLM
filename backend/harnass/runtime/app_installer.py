@@ -84,6 +84,7 @@ class AppInstaller:
         self._file = self._folder
         self._task: asyncio.Task[None] | None = None
         self.possible = bool(appimage or helper)
+        self.kind = "AppImage" if appimage else "installed as a package" if helper else "from its source code"
         self.status = AppInstall()
 
     def start(self) -> None:

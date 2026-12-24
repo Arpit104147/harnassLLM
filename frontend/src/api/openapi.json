@@ -2958,6 +2958,45 @@
         }
       }
     },
+    "/app/report": {
+      "post": {
+        "summary": "Problem Report",
+        "description": "Describe the system, the engine and the last errors, without chats, names and keys.",
+        "operationId": "problem_report_app_report_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ReportRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemReport"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/hub/search": {
       "get": {
         "summary": "Search",
@@ -7914,6 +7953,25 @@
         "title": "PreflightRequest",
         "description": "Payload to run an iGPU engine preflight check."
       },
+      "ProblemReport": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "system": {
+            "type": "string",
+            "title": "System"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "system"
+        ],
+        "title": "ProblemReport",
+        "description": "The text for a report, and one line about the computer for the form on GitHub."
+      },
       "ProjectPromptsResponse": {
         "properties": {
           "workspace_root": {
@@ -8044,6 +8102,22 @@
           "new_path"
         ],
         "title": "RenameRequest"
+      },
+      "ReportRequest": {
+        "properties": {
+          "in_window": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "In Window",
+            "default": []
+          }
+        },
+        "type": "object",
+        "title": "ReportRequest",
+        "description": "The mistakes that the interface noticed itself."
       },
       "RewindRequest": {
         "properties": {

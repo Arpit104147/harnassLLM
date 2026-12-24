@@ -1,0 +1,16 @@
+.report {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.report h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 500;
+}
+.report textarea {
+  height: 270px;
+  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
+  line-height: 1.55;
+  white-space: pre;
+}

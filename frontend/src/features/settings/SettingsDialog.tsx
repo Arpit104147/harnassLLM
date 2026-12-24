@@ -14,13 +14,15 @@ import type { Harness } from "../../state/useHarness";
 import { ALWAYS_SAFE, PERMISSIONS } from "../../utils/permissions";
 import { findMatchingModel } from "../../utils/models";
 import { workspaceDisplayName } from "../../utils/workspace";
+import { ReportProblem } from "../help/ReportProblem";
 import { McpPage } from "../mcp/McpPage";
 import { UpdateSettings } from "../updates/UpdateSettings";
 import type { AppUpdates } from "../updates/useAppUpdate";
 import { doubling, SliderSetting } from "../models/load/controls";
 import { ReadChatsSettings } from "./ReadChatsSettings";
 
-export type SettingsSection = "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions";
+export type SettingsSection =
+  | "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
 
 const SECTIONS: [SettingsSection, string][] = [
   ["profile", "Profile"],
@@ -30,6 +32,7 @@ const SECTIONS: [SettingsSection, string][] = [
   ["project", "This project"],
   ["length", "Long chats"],
   ["permissions", "Permissions"],
+  ["help", "Help"],
 ];
 
 const PROVIDERS: [ProviderType, string][] = [
@@ -169,7 +172,7 @@ export function SettingsDialog({
   const hasKey = !["", "none"].includes(h.settings?.unsloth_api_key_preview ?? "");
   const hasCustomKey = !["", "none"].includes(h.settings?.custom_api_key_preview ?? "");
 
-  const pages: Record<Exclude<SettingsSection, "tools">, ReactNode> = {
+  const pages: Record<Exclude<SettingsSection, "tools" | "help">, ReactNode> = {
     profile: (
       <>
         <p className="hint">
@@ -540,11 +543,15 @@ export function SettingsDialog({
             </button>
           ))}
         </nav>
-        {section === "tools" ? (
+        {section === "tools" || section === "help" ? (
           // Every change here counts at once, so there is nothing to save
           <div className="settings-page" role="tabpanel">
             <div className="settings-fields">
-              {h.client && <McpPage client={h.client} onRulesChanged={() => void h.refreshRules()} />}
+              {section === "help" ? (
+                <ReportProblem client={h.client} />
+              ) : (
+                h.client && <McpPage client={h.client} onRulesChanged={() => void h.refreshRules()} />
+              )}
             </div>
           </div>
         ) : (

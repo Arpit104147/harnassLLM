@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import secrets
 import shutil
@@ -57,6 +58,7 @@ from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
 from harnass.runtime.app_updates import AppUpdates
 from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
+from harnass.runtime.problem_report import LastErrors
 from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
@@ -65,6 +67,7 @@ from harnass.server.routes_job import Busy, JobWork, build_job_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_read_chats import build_read_chats_router
+from harnass.server.routes_report import build_report_router
 from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
@@ -540,6 +543,7 @@ def create_app(
     engine_manager = EngineManager(cfg)
     app_updates = AppUpdates(cfg)
     app_installer = AppInstaller(cfg, app_updates, appimage=own_appimage(), helper=own_helper())
+    last_errors = LastErrors()
 
     def get_adapter(provider: ProviderType) -> BaseProviderAdapter:
         if provider not in adapters:
@@ -548,6 +552,7 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        last_errors.listen()
         layout.ensure_initialized()
         await store.initialize()
         await bundle.initialize()
@@ -568,6 +573,7 @@ def create_app(
                     res = close_fn()
                     if asyncio.iscoroutine(res):
                         await res
+            last_errors.close()
 
     app = FastAPI(title="harnassLLM Daemon", version=__version__, lifespan=lifespan)
     if effective_token:
@@ -1434,6 +1440,7 @@ def create_app(
             )
             raise
         except Exception as exc:  # pragma: no cover - defensive SSE error boundary
+            logging.getLogger(__name__).exception("An answer ended with an error")
             turn.events.put_nowait(
                 StreamEvent(
                     type="error",
@@ -1501,6 +1508,7 @@ def create_app(
     app.include_router(build_engine_router(engine_manager))
     app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))
     app.include_router(build_read_chats_router(engine_manager))
+    app.include_router(build_report_router(cfg, engine_manager, last_errors, app_installer.kind))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     app.include_router(build_mcp_router(bundle.mcp))

@@ -1,9 +1,12 @@
 import { Component, type ErrorInfo, type ReactNode } from "react";
 import { AlertTriangle } from "lucide-react";
+import { noteProblem, problemForm } from "../utils/problems";
 
 interface Props {
   /** The part of the app this guards, such as "The conversation" */
   title: string;
+  /** Opens the page for reporting a problem. Without it there is only the form on GitHub */
+  onReport?: () => void;
   children: ReactNode;
 }
 
@@ -21,6 +24,7 @@ export class ErrorBoundary extends Component<Props, State> {
 
   componentDidCatch(error: Error, info: ErrorInfo): void {
     console.error(`[${this.props.title}]`, error, info);
+    noteProblem(this.props.title, error);
   }
 
   render(): ReactNode {
@@ -34,6 +38,15 @@ export class ErrorBoundary extends Component<Props, State> {
           <br />
           {error.message}
         </div>
+        {this.props.onReport ? (
+          <button type="button" className="btn" onClick={this.props.onReport}>
+            Report it
+          </button>
+        ) : (
+          <a className="btn" href={problemForm()} target="_blank" rel="noreferrer">
+            Report it
+          </a>
+        )}
         <button type="button" className="btn" onClick={() => this.setState({ error: null })}>
           Try again
         </button>

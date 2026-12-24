@@ -30,6 +30,7 @@ import { isBegun } from "./state/useJob";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
+import { noteProblem, problemForm } from "./utils/problems";
 import { userNames } from "./utils/profile";
 import { workspaceDisplayName } from "./utils/workspace";
 
@@ -126,6 +127,11 @@ export function App() {
   useEffect(() => window.localStorage.setItem(SCREEN_KEY, inEditor ? "editor" : ""), [inEditor]);
   const closeDialog = useCallback(() => setDialog(null), []);
   const openSettings = (section: SettingsSection) => setDialog({ kind: "settings", section });
+  const report = () => openSettings("help");
+  // What went wrong before the user reports it often says more than the last thing they saw
+  useEffect(() => {
+    if (h.banner) noteProblem("Shown to the user", h.banner);
+  }, [h.banner]);
   const user = userNames(h.settings);
   const title = activeSession?.title || (mode === "chat" ? "New chat" : "New session");
   const use = contextUse(h.telemetry);
@@ -261,6 +267,7 @@ export function App() {
     { id: "skills", label: "Skills", run: () => setPage("skills") },
     { id: "settings", label: "Settings", run: () => openSettings("profile") },
     { id: "tools", label: "Extra tools (MCP)", run: () => openSettings("tools") },
+    { id: "report", label: "Report a problem", run: report },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
   ];
 
@@ -269,9 +276,14 @@ export function App() {
       <main className="boot" role="alert">
         <h1>harnassLLM could not start</h1>
         <p>{h.bootError}</p>
-        <button type="button" className="btn primary" onClick={() => window.location.reload()}>
-          Try again
-        </button>
+        <div className="field-row">
+          <button type="button" className="btn primary" onClick={() => window.location.reload()}>
+            Try again
+          </button>
+          <a className="btn" href={problemForm()} target="_blank" rel="noreferrer">
+            Report it
+          </a>
+        </div>
       </main>
     );
   }
@@ -326,7 +338,7 @@ export function App() {
           editorNav={
             inEditor && (
               <Suspense fallback={<div className="grow" />}>
-                <ErrorBoundary title="The files of the editor">
+                <ErrorBoundary title="The files of the editor" onReport={report}>
                   <EditorNav
                     editor={editor}
                     projects={[
@@ -396,7 +408,7 @@ export function App() {
         <main className="main" hidden={!inEditor}>
           {showSidebar && <div className="page-bar">{showSidebar}</div>}
           {banner}
-          <ErrorBoundary title="The editor">
+          <ErrorBoundary title="The editor" onReport={report}>
             <Suspense fallback={null}>
               <EditorScreen editor={editor} visible={inEditor} onFindFile={findFile} apiRef={editorScreen} />
             </Suspense>
@@ -408,7 +420,7 @@ export function App() {
         <main className="main">
           {showSidebar && <div className="page-bar">{showSidebar}</div>}
           {banner}
-          <ErrorBoundary key={page} title={modelsPage ? "The Models screen" : "The Skills screen"}>
+          <ErrorBoundary key={page} title={modelsPage ? "The Models screen" : "The Skills screen"} onReport={report}>
             {modelsPage ? (
               <ModelsScreen
                 h={h}
@@ -485,7 +497,7 @@ export function App() {
 
             {banner}
 
-            <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation">
+            <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation" onReport={report}>
               <Conversation
                 timeline={timeline}
                 live={live}

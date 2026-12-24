@@ -1097,6 +1097,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/report": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Problem Report
+         * @description Describe the system, the engine and the last errors, without chats, names and keys.
+         */
+        post: operations["problem_report_app_report_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/hub/search": {
         parameters: {
             query?: never;
@@ -3483,6 +3503,16 @@ export interface components {
             model_id: string;
         };
         /**
+         * ProblemReport
+         * @description The text for a report, and one line about the computer for the form on GitHub.
+         */
+        ProblemReport: {
+            /** Text */
+            text: string;
+            /** System */
+            system: string;
+        };
+        /**
          * ProjectPromptsResponse
          * @description Per-project agent rules prompt and project brief stored in `<ws>/.harness/`.
          */
@@ -3557,6 +3587,17 @@ export interface components {
             path: string;
             /** New Path */
             new_path: string;
+        };
+        /**
+         * ReportRequest
+         * @description The mistakes that the interface noticed itself.
+         */
+        ReportRequest: {
+            /**
+             * In Window
+             * @default []
+             */
+            in_window: string[];
         };
         /**
          * RewindRequest
@@ -6776,6 +6817,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReadChats"];
+                };
+            };
+        };
+    };
+    problem_report_app_report_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReportRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProblemReport"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

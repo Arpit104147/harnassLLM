@@ -29,6 +29,7 @@ export type EnginesResponse = Schema["EnginesResponse"];
 export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
 export type AppUpdate = Schema["AppUpdate"];
 export type AppInstall = Schema["AppInstall"];
+export type ProblemReport = Schema["ProblemReport"];
 export type ReadChats = Schema["ReadChats"];
 export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
@@ -431,6 +432,11 @@ export class HarnassClient {
   /** Whether there is a newer version of the app. `again` is the user asking */
   appUpdate(again = false) {
     return this.req<AppUpdate>(`/app/update${again ? "?refresh=true" : ""}`);
+  }
+
+  /** The text for reporting a problem. `inWindow` are the mistakes that this page noticed */
+  problemReport(inWindow: string[]) {
+    return this.req<ProblemReport>("/app/report", { method: "POST", body: JSON.stringify({ in_window: inWindow }) });
   }
 
   /** How far getting the new version of the app is */

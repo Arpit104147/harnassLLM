@@ -86,6 +86,9 @@ button:disabled {
   line-height: 1.4;
   white-space: nowrap;
 }
+a.btn {
+  text-decoration: none;
+}
 .btn:hover:not(:disabled) {
   border-color: var(--border-strong);
   background: var(--bg-hover);
