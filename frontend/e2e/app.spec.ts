@@ -1062,7 +1062,7 @@ test("a long job is planned, changed, run, paused, taken back and finished", asy
     "Task 2 of 4: Find a word in all notes",
     "Task 3 of 4: Tick off a note",
     /^1 test fails: .*test_unknown_number\. Try 2 of 3$/,
-    /^1 test fails: .*test_unknown_number\. Try 3 of 3$/,
+    "Task 3 of 4: Tick off a note Try 3 of 3", // it starts over, with the files as before the task
     "Task 4 of 4: Write a short help text",
   ]);
   await page.getByRole("button", { name: "Details", exact: true }).click();

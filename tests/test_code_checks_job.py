@@ -274,3 +274,35 @@ def test_a_long_diff_is_cut_to_the_largest_parts() -> None:
     lines[900:1000] = [f"mid{i} = 1\n" for i in range(100)]
     diff = second_look.diff_of([("a.py", before, "".join(lines).encode())])
     assert len(diff.splitlines()) <= 301 and "-a500 = 500" in diff and "small = 1" not in diff
+
+
+async def test_pause_while_the_proving_test_runs(looking: JobServer) -> None:
+    started = looking.root.parent / "started"
+    slow = f"import pathlib, time\n\ndef test_slow():\n    pathlib.Path('{started}').touch()\n    time.sleep(30)\n"
+    looking.model.script = [*WORK, said({**REAL, "test": slow})]
+    running = asyncio.create_task(looking.post("/run"))
+    async with asyncio.timeout(20):
+        while not started.exists():
+            await asyncio.sleep(0.02)
+    await looking.pause()
+    await asyncio.wait_for(running, timeout=10)
+    assert _leftovers(looking) == [] and looking.files()["calc.py"] == SUB_WRONG
+    assert (await looking.job())["status"] == "done"
+
+
+async def test_pause_while_the_question_about_the_test_is_open(looking: JobServer) -> None:
+    await looking.http.patch(f"/sessions/{looking.id}", json={"terminal_mode": "advanced"})
+    looking.model.script = [edit("calc.py", SUB_WRONG), "Added both.", said(REAL)]
+    running = asyncio.create_task(looking.post("/run"))
+    seen = 0
+    async with asyncio.timeout(30):
+        while seen < 2:
+            for question in (await looking.http.get(f"/sessions/{looking.id}/permissions")).json():
+                seen += 1
+                if seen == 1:
+                    url = f"/sessions/{looking.id}/permissions/{question['request_id']}"
+                    await looking.http.post(url, json={"scope": "once"})
+            await asyncio.sleep(0.05)
+    await looking.pause()
+    await asyncio.wait_for(running, timeout=10)
+    assert _leftovers(looking) == [] and (await looking.job())["status"] == "done"
