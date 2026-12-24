@@ -206,3 +206,31 @@ def test_sentences_keep_their_marks() -> None:
 
 def test_links_and_addresses_are_taken_out() -> None:
     assert checks.tidy("**See** [the site](http://evil.example) at www.evil.example [1, 2]") == "See the site at  [1][2]"
+
+
+def test_search_results_without_shops_videos_and_doubles() -> None:
+    urls = [
+        "https://www.amazon.de/tower", "https://youtube.com/watch?v=1", "https://blog.example.com/tower",
+        "https://www.facebook.com/tower", "https://shop.example.net/search?q=tower",
+        "https://example.net/tower.pdf", "/go/v1/x", "https://en.wikipedia.org/wiki/Tower",
+        "https://en.wikipedia.org/wiki/Tower_height", "https://www.nps.gov/tower",
+    ]  # fmt: skip
+    results = [{"href": url, "title": "Eiffel Tower height", "body": ""} for url in urls]
+    picked = [url for url, _ in checks.pick_pages(results, "How tall is the Eiffel Tower?", 4)]
+    assert picked == [
+        "https://en.wikipedia.org/wiki/Tower",
+        "https://www.nps.gov/tower",
+        "https://blog.example.com/tower",
+    ]
+
+
+def test_passages_are_short_and_the_fitting_ones_are_picked() -> None:
+    filler = "Visitors come to see it all year and take many pictures of it. " * 30
+    page = f"# Tower\n\n## Visit\n\n{filler}\n\n## Height\n\nThe [tower](x) is **330 metres** tall. It stands in Paris."
+    cut = checks.page_passages(page)
+    assert all(len(text.split()) <= 150 for _, text in cut) and len(cut) > 2
+    [first, *_] = checks.best_passages([cut], "How tall is the tower in metres?")
+    assert first == (0, "Height", "The tower is 330 metres tall. It stands in Paris.")
+    long = [[("", "tower " * 150)] * 4] * 4
+    assert len(checks.best_passages(long, "tower")) == 4
+    assert len(checks.best_passages(long, "tower", room=500)) == 2

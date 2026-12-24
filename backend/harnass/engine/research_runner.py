@@ -298,8 +298,9 @@ class ResearchRunner:
     async def _ask_question(self) -> None:
         """Put the question into the conversation, and name the session after it."""
         session_id = self.research.session_id
-        if await self.store.get_all_messages(session_id):
-            return
+        rows = await self.store.get_all_messages(session_id)
+        if any(r.message.role == "user" and r.message.content == self.research.question for r in rows):
+            return  # planning was stopped, and goes on now
         if self.session.title.strip() in ("", "New Session", "Untitled"):
             title = derive_session_title(self.research.question)
             if title:

@@ -2,6 +2,7 @@
 
 import asyncio
 import re
+import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
@@ -10,6 +11,7 @@ import pytest
 
 from harnass.engine import research_runner
 from harnass.engine.doc_text import rough_tokens
+from harnass.engine.research import Fact, Part, Research
 from harnass.providers.base import ProviderError
 from tests.fakes.jobs import SILENT, events
 from tests.fakes.research import TOWER, FakeWeb, ResearchModel, ResearchServer, kind_of, quoting
@@ -147,6 +149,29 @@ async def test_a_short_research_has_at_most_three_parts(serve: Callable[..., Res
     async with serve(model(split={"parts": parts}, answer={"answer": "Paris"})) as server:
         research = await _run(server, depth="short")
         assert [p["question"] for p in research["parts"]] == ["How tall is it?", "Who built it?", "Where is it?"]
+
+
+async def test_the_screen_is_told_at_most_five_times_a_second(serve: Callable[..., ResearchServer]) -> None:
+    async with serve() as server:
+        began = time.monotonic()
+        stream = events(await server.start("Tell me about the Eiffel Tower."))
+        took = time.monotonic() - began
+        told = [kind for kind, _ in stream if kind == "research"]
+        assert len(told) <= took / 0.2 + 3  # the first, one per 200 ms, and the end
+        assert sum(kind == "status" for kind, _ in stream) > 8
+
+
+def test_sources_are_numbered_as_the_report_first_uses_them() -> None:
+    research = Research(session_id="s", question="q")
+    first, second = (research.source_for(f"https://{n}.org", n, n) for n in ("a", "b"))
+    unused = research.source_for("https://c.org", "c", "c")
+    facts = [Fact(text="x", source=s.n, quote="x") for s in (first, second)]
+    research.parts = [Part(question="p", text="One [1].", facts=facts)]
+    research.answer = "Two [2]."
+    research.renumber()
+    assert [(s.n, s.title) for s in research.sources] == [(1, "b"), (2, "a")] and unused.title == "c"
+    assert (research.answer, research.parts[0].text) == ("Two [1].", "One [2].")
+    assert [f.source for f in research.parts[0].facts] == [2, 1]
 
 
 # --------------------------------------------------------------------------- the checks
@@ -334,9 +359,7 @@ async def test_it_goes_on_after_the_app_was_closed(serve: Callable[..., Research
     async with serve() as server:
         await _stopped_at(server, "write")
         session = server.id
-        saved = next(server.config.resolve_workspace().parent.rglob(f"{session}/research.json"), None) or next(
-            server.config.global_config_dir.parent.rglob(f"{session}/research.json")
-        )
+        saved = server.job_file.with_name("research.json")
         saved.write_text(saved.read_text().replace('"status": "paused"', '"status": "running"'))
     async with serve() as again:
         again.id = session
