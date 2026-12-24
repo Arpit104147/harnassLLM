@@ -51,6 +51,7 @@ NewLoop = Callable[[SessionInfo, TerminalMode | None], AgentLoop]
 _LIST_TOKENS = 3_000
 _CHECK_TIMEOUT_S = 600
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
+_NO_CLEAN_START_ENV = "HARNASS_NO_CLEAN_START"  # set by the evals to compare
 _UNKNOWN = 1_000_000  # failing tests of a try whose tests did not run or name none
 # After an error of the model server, before the next try. An engine that crashed needs a moment
 _ERROR_WAITS_S = (5, 30)
@@ -259,7 +260,8 @@ class JobRunner:
             yield self._changed()
             place = {"index": number, "count": len(job.tasks), "title": task.title}
             yield StreamEvent(type="job_task", data={**place, "attempt": attempt})
-            if attempt == MAX_TRIES and not self._answer.error and changes.changed():
+            fresh = attempt == MAX_TRIES and not os.environ.get(_NO_CLEAN_START_ENV)
+            if fresh and not self._answer.error and changes.changed():
                 yield self._doing("save_point", "Starting over from the state before this task")
                 changes.bring_back()
                 started_over = True
