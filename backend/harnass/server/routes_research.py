@@ -6,14 +6,15 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.research import Depth, Research, SavedResearch, WebChoice
+from harnass.engine import research_checks as checks
+from harnass.engine.research import Aim, Depth, Research, SavedResearch, WebChoice
 from harnass.engine.research_runner import ResearchRunner, Web
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter
@@ -31,6 +32,7 @@ class NewResearchRequest(BaseModel):
     question: str = Field(max_length=4_000)
     web: WebChoice = "auto"
     depth: Depth = "thorough"
+    aim: Literal["auto"] | Aim = "auto"
     engine_context_length: int | None = None  # every request of a research is small anyway
 
 
@@ -118,7 +120,10 @@ def build_research_router(
         question = body.question.strip()
         if not question:
             raise HTTPException(status_code=422, detail="Ask a question.")
-        research = Research(session_id=session_id, question=question, web=body.web, depth=body.depth)
+        aim = checks.aim_rule(question) if body.aim == "auto" else body.aim
+        research = Research(
+            session_id=session_id, question=question, web=body.web, depth=body.depth, aim=aim
+        )
         return await _run(session_id, SavedResearch(research=research))
 
     @router.post("/sessions/{session_id}/research/continue")

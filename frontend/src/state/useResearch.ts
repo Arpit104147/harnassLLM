@@ -12,9 +12,9 @@ const CHOICES_KEY = "harnass_research";
 
 function savedChoices(): Choices {
   try {
-    return { web: "auto", depth: "thorough", ...JSON.parse(window.localStorage.getItem(CHOICES_KEY) ?? "{}") };
+    return { aim: "auto", web: "auto", depth: "thorough", ...JSON.parse(window.localStorage.getItem(CHOICES_KEY) ?? "{}") };
   } catch {
-    return { web: "auto", depth: "thorough" };
+    return { aim: "auto", web: "auto", depth: "thorough" };
   }
 }
 
@@ -108,7 +108,9 @@ export function useResearch({
       runTurn(newQuestion(question), ({ api, session, contextLength, signal, onEvent }) => {
         const at = new Date().toISOString();
         const begun: Research = {
-          id: "", session_id: session.id, question, ...chosen.current, status: "planning",
+          id: "", session_id: session.id, question, ...chosen.current, status: "planning", problem: null,
+          // The server's rules decide "auto", and say which with the first event
+          aim: chosen.current.aim === "auto" ? "find" : chosen.current.aim,
           parts: [], sources: [], answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
         };
         const body = { question, ...chosen.current, engine_context_length: contextLength };

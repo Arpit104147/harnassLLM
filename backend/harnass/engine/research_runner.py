@@ -16,7 +16,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
-from harnass.engine import doc_text
+from harnass.engine import doc_text, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
 from harnass.engine.dialects import ModelDialectRegistry
@@ -287,24 +287,30 @@ class ResearchRunner:
     # ------------------------------------------------------------------------- the whole
 
     async def _work(self) -> None:
-        research = self.research
         stopped_early = ""
         try:
-            if not research.parts:
-                await self._ask_question()
-                self._doing("Splitting the question into parts")
-                research.parts = await self._split()
-            research.status = "running"
-            self._changed()
-            for part in research.parts:
-                if not part.finished:
-                    self._check()
-                    await self._look_into(part)
-                    self._changed()
+            if self.research.aim == "solve":
+                await research_solve.solve(self)
+            else:
+                await self._find()
         except _Enough as limit:
-            research.reset_unfinished()
+            self.research.reset_unfinished()
             stopped_early = f"{limit} Some parts were not looked into."
         await self._conclude(stopped_early)
+
+    async def _find(self) -> None:
+        research = self.research
+        if not research.parts:
+            await self._ask_question()
+            self._doing("Splitting the question into parts")
+            research.parts = await self._split()
+        research.status = "running"
+        self._changed()
+        for part in research.parts:
+            if not part.finished:
+                self._check()
+                await self._look_into(part)
+                self._changed()
 
     async def _ask_question(self) -> None:
         """Put the question into the conversation, and name the session after it."""
@@ -646,7 +652,9 @@ class ResearchRunner:
         """Write the short answer, number the sources, and put the report into the conversation."""
         research = self.research
         done = [p for p in research.parts if p.status == "done"]
-        if done and len(research.parts) == 1:
+        if research.aim == "solve":
+            research.answer = research_solve.result(research)
+        elif done and len(research.parts) == 1:
             research.answer = done[0].text
         elif done:
             self._doing("Writing the short answer")
@@ -656,7 +664,7 @@ class ResearchRunner:
             research.note = note
         elif not done:
             research.note = "Nothing reliable was found for this question."
-        elif all(p.way == "knows" for p in done) and not research.note:
+        elif all(p.way == "knows" for p in done) and not research.note and research.aim == "find":
             research.note = OWN_KNOWLEDGE
         research.renumber()
         self._check_stop()

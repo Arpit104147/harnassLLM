@@ -2,10 +2,20 @@
 import type { TimelineEntry } from "../../state/timeline";
 import type { ResearchPart as Part, Research } from "../../api/client";
 
+export type Aim = Research["aim"];
+
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
 /** The small label under a part. */
 export function partLabel(part: Part): string {
+  if (part.kind === "way") {
+    const labels: Partial<Record<Part["status"], string>> = {
+      open: "Waiting",
+      done: "Worked out",
+      not_found: "Could not be worked out",
+    };
+    return labels[part.status] ?? "Working it out";
+  }
   const why = part.why ? `, ${part.why.charAt(0).toLowerCase()}${part.why.slice(1)}` : "";
   const toTheWeb = part.why ? `${part.why}, so it searches the web` : "Searching the web";
   switch (part.status) {
@@ -41,7 +51,10 @@ export const isWorking = (research: Research) => research.status === "planning" 
 export function progressLine(research: Research): string {
   const { parts, status } = research;
   if (status === "done") return "The research is done.";
-  if (parts.length === 0) return status === "planning" ? "Splitting your question into parts." : "";
+  if (parts.length === 0) {
+    if (status !== "planning") return "";
+    return research.aim === "solve" ? "Reading the problem." : "Splitting your question into parts.";
+  }
   return `${parts.filter(isSettled).length} of ${count(parts.length, "part")} done.`;
 }
 

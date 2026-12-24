@@ -349,11 +349,13 @@ async def test_a_model_that_does_not_answer_can_be_tried_again(serve: Callable[.
 # -------------------------------------------------------------------- stop, go on, end early
 
 
-async def _stopped_at(server: ResearchServer, kind: str, answer: Any = SILENT) -> dict:
+async def _stopped_at(
+    server: ResearchServer, kind: str, answer: Any = SILENT, question: str = "Tell me about the Eiffel Tower."
+) -> dict:
     """Start, and press Stop while the model is silent at a request of this kind."""
     held = server.model.answers[kind]
     server.model.answers[kind] = [answer] if answer is SILENT else answer
-    running = asyncio.create_task(server.start("Tell me about the Eiffel Tower."))
+    running = asyncio.create_task(server.start(question))
     await asyncio.wait_for(server.model.waiting.wait(), timeout=20)
     server.model.waiting.clear()
     assert (await server.go_on()).status_code == 409  # it runs already

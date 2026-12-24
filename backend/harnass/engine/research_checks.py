@@ -616,3 +616,32 @@ def best_passages(pages: list[list[tuple[str, str]]], question: str, most: int =
         if len(chosen) == most:
             break
     return chosen
+
+
+# --------------------------------------------------------------------------------- aims
+
+_WANTS_IDEAS = re.compile(
+    r"\bideas?\b|\bnew (way|approach|method)s?\b|\bnobody has\b|\bimprov(e|ing|ement)s?\b|"
+    r"\binvent|\btopic for (my|a|the) (project|thesis)\b"
+)
+_WANTS_A_SOLUTION = re.compile(r"\b(calculate|compute|solve|prove)\b")
+_HOW_MUCH_IF = re.compile(r"\bhow (long|fast|much|many|far|high)\b.*\b(if|when)\b")
+_QUANTITY = re.compile(
+    r"\d\s*(?:%|°|(?:mm|cm|m|km|mg|g|kg|t|ms|s|min|h|hours?|minutes?|seconds?|days?|metres?|meters?|"
+    r"km/h|m/s|mph|l|ml|litres?|liters?|n|j|w|kw|v|a|ohm|hz|pa|k|mol|bytes?|kb|mb|gb|bits?)\b)"
+)
+
+
+def aim_rule(question: str) -> str:
+    """Return what a question asks for: `"find"`, `"solve"` or `"discover"`. No model is asked."""
+    low = question.lower()
+    if _WANTS_A_SOLUTION.search(low):
+        return "solve"
+    if _WANTS_IDEAS.search(low):
+        return "discover"
+    if web_rule(question) == "web":
+        return "find"
+    figures = [n for n in re.findall(r"\d+(?:[.,]\d+)*", low) if not re.fullmatch(r"(19|20)\d\d", n)]
+    if figures and (_HOW_MUCH_IF.search(low) or (len(figures) > 1 and _QUANTITY.search(low))):
+        return "solve"
+    return "find"

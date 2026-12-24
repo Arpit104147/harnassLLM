@@ -92,8 +92,8 @@ export function Welcome({
       </h2>
       {mode === "research" && (
         <p className="welcome-text">
-          It splits your question into parts, finds out about each and shows its sources. Only search words leave
-          this computer.
+          It splits your question into parts, finds out about each and shows its sources. The web only gets
+          short search words, never your files or chats.
         </p>
       )}
       <div className="ideas">

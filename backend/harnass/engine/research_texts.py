@@ -216,3 +216,70 @@ def read_facts(written: str) -> list[tuple[str, int, str]]:
         if isinstance(fact, str) and isinstance(quote, str) and fact.strip():
             found.append((" ".join(fact.split()), number, quote.strip()))
     return found
+
+
+# ------------------------------------------------------------------------------ solving
+
+_GIVEN = {
+    "type": "object",
+    "properties": {"name": STR, "value": STR, "unit": STR},
+    "required": ["name", "value", "unit"],
+    "additionalProperties": False,
+}
+PROBLEM_SHAPE = _shape(
+    "problem", {"given": _list(_GIVEN, 8), "wanted": STR, "unit": STR, "needs": _list(STR, 2)}
+)
+_CALC_STEP = {
+    "type": "object",
+    "properties": {"say": STR, "calc": STR},
+    "required": ["say", "calc"],
+    "additionalProperties": False,
+}
+WORK_SHAPE = _shape("work", {"steps": _list(_CALC_STEP, 6), "answer": STR})
+
+
+def ways_shape(most: int) -> dict[str, Any]:
+    return _shape("ways", {"ways": _list(STR, most)})
+
+
+PROBLEM = """Read this problem. Write down what it gives and what it asks for.
+
+The problem:
+{question}
+
+Rules:
+- given: each number of the problem, with its name and unit. Only numbers that stand in the problem.
+- wanted: what is asked for, in a few words. unit: its unit, or "".
+- needs: at most 2 constants or formulas that are needed and not in the problem, each as a question \
+such as "What is the speed of sound in air?". Usually the list is empty.
+
+Answer as JSON: {{"given": [{{"name": "...", "value": "...", "unit": "..."}}], "wanted": "...", \
+"unit": "...", "needs": []}}"""
+
+WAYS = """Give {count} to solve this problem, one sentence each. Do not solve it.
+{other}
+The problem:
+{question}
+
+Answer as JSON: {{"ways": ["..."]}}"""
+
+WORK = """Work out this problem in at most 6 steps, in the way that is named.
+
+The problem:
+{question}
+{known}
+Wanted: {wanted}
+The way: {way}
+
+Rules:
+- say: one short sentence about the step.
+- calc: the calculation of the step, such as "3.5*12" or "sqrt(s1^2+4)". s1 is the result of step 1, \
+s2 of step 2. Use only numbers, + - * / ^, brackets, sqrt, sin, cos, tan, deg, ln, log, exp, pi, e. \
+No units, no words, no "=". A program calculates it, so write no result yourself. A step without \
+arithmetic has calc "".
+- The last calculation gives what is wanted, in the wanted unit.
+- answer: only for a problem that needs no arithmetic: the answer in a few words. Else "".
+
+Answer as JSON: {{"steps": [{{"say": "...", "calc": "..."}}], "answer": ""}}"""
+
+CALC_AGAIN = """The calculation “{calc}” cannot be read: {why}. Write all the steps again."""

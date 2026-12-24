@@ -2704,6 +2704,18 @@ export interface components {
             /** About Bytes */
             about_bytes?: number | null;
         };
+        /** Given */
+        Given: {
+            /** Name */
+            name: string;
+            /** Value */
+            value: string;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
+        };
         /**
          * GoBackPreview
          * @description What going back would do right now.
@@ -3439,6 +3451,11 @@ export interface components {
              * @enum {string}
              */
             depth: "short" | "thorough";
+            /**
+             * Aim
+             * @default auto
+             */
+            aim: "auto" | ("find" | "solve" | "discover");
             /** Engine Context Length */
             engine_context_length?: number | null;
         };
@@ -3584,6 +3601,19 @@ export interface components {
              * @default
              */
             text: string;
+            /**
+             * Kind
+             * @default look_up
+             * @enum {string}
+             */
+            kind: "look_up" | "way" | "known" | "idea";
+            /**
+             * Result
+             * @default
+             */
+            result: string;
+            /** Assumed */
+            assumed?: string[];
         };
         /**
          * Passage
@@ -3660,6 +3690,24 @@ export interface components {
             provider: components["schemas"]["ProviderType"];
             /** Model Id */
             model_id: string;
+        };
+        /**
+         * Problem
+         * @description What a problem to be solved gives and asks for.
+         */
+        Problem: {
+            /** Given */
+            given?: components["schemas"]["Given"][];
+            /**
+             * Wanted
+             * @default
+             */
+            wanted: string;
+            /**
+             * Unit
+             * @default
+             */
+            unit: string;
         };
         /**
          * ProblemReport
@@ -3778,6 +3826,13 @@ export interface components {
              * @enum {string}
              */
             depth: "short" | "thorough";
+            /**
+             * Aim
+             * @default find
+             * @enum {string}
+             */
+            aim: "find" | "solve" | "discover";
+            problem?: components["schemas"]["Problem"] | null;
             /**
              * Status
              * @default planning

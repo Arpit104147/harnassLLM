@@ -41,6 +41,10 @@ def kind_of(request: ProviderRequest) -> str:
         ("Answer a question in 2 to 5", "write"),
         ("Answer in 2 to 5 short", "knows"),
         ("Write the short answer", "summary"),
+        ("Read this problem", "problem"),
+        ("Give two different ways", "ways"),
+        ("Give one more way", "ways"),
+        ("Work out this problem", "work"),
     ):
         if text.startswith(start):
             return kind

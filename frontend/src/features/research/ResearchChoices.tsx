@@ -1,12 +1,19 @@
-import { ChevronDown, Globe, Layers } from "lucide-react";
+import { ChevronDown, Globe, Layers, Target } from "lucide-react";
 import { Choice, useMenu } from "../../components/Menu";
 import type { Depth, WebChoice } from "../../api/client";
+import type { Aim } from "./report";
 
 export interface Choices {
+  aim: Aim | "auto";
   web: WebChoice;
   depth: Depth;
 }
 
+const AIM: [Choices["aim"], string, string][] = [
+  ["auto", "Automatic", "The app tells from your question"],
+  ["find", "Find out", "Looks up the parts of a question"],
+  ["solve", "Solve a problem", "Two ways, the app does the arithmetic"],
+];
 const WEB: [WebChoice, string, string][] = [
   ["auto", "Automatic", "Searches when the model is not sure"],
   ["always", "Always", "Searches for every part"],
@@ -79,6 +86,14 @@ function Pick<T extends string>({
 export function ResearchChoices({ value, onChange }: { value: Choices; onChange: (value: Choices) => void }) {
   return (
     <>
+      <Pick
+        name="Aim"
+        before="Aim: "
+        icon={<Target size={14} />}
+        options={AIM}
+        value={value.aim}
+        onChange={(aim) => onChange({ ...value, aim })}
+      />
       <Pick
         name="Web"
         before="Web: "

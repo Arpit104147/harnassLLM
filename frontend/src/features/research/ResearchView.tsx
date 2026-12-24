@@ -7,6 +7,7 @@ import type { ResearchPart as Part, Research } from "../../api/client";
 
 const WEB = { auto: "Web: Automatic", always: "Web: Always", never: "Web: Never" };
 const DEPTH = { short: "Short", thorough: "Thorough" };
+const AIM = { find: "Find out", solve: "Solve a problem", discover: "Find new ideas" };
 
 function PartIcon({ status }: { status: Part["status"] }) {
   if (status === "done") return <Check size={15} className="part-done" />;
@@ -66,9 +67,12 @@ export function ResearchView({
   );
 
   // The text of a single part is the answer already
-  const single = research.parts.length === 1 && Boolean(research.answer);
+  const single = research.parts.length === 1 && research.parts[0].kind !== "way" && Boolean(research.answer);
   const written = single ? [] : research.parts.filter((p) => p.status === "done" && p.text);
   const missing = research.parts.filter((p) => p.status === "not_found");
+  const ways = research.parts.filter((p) => p.kind === "way");
+  const solving = research.aim === "solve";
+  const answerName = solving ? "Result" : "Short answer";
   const stopped = !running && research.status !== "done";
   const canFinish = stopped && !research.answer && research.parts.some((p) => p.status === "done");
 
@@ -78,7 +82,7 @@ export function ResearchView({
         <header>
           <h2 className="research-question">{research.question}</h2>
           <p className="research-choices">
-            {WEB[research.web]} · {DEPTH[research.depth]}
+            {AIM[research.aim]} · {WEB[research.web]} · {DEPTH[research.depth]}
           </p>
         </header>
         {research.note && <p className="research-note">{research.note}</p>}
@@ -122,18 +126,25 @@ export function ResearchView({
         )}
 
         {research.answer && (
-          <section className="research-answer" aria-label="Short answer">
-            <h3>Short answer</h3>
+          <section className="research-answer" aria-label={answerName}>
+            <h3>{answerName}</h3>
             <Markdown text={linkSources(research.answer, known)} />
           </section>
         )}
         {!research.answer && running && written.length > 0 && (
-          <p className="research-later">The short answer comes when all parts are done.</p>
+          <p className="research-later">The {answerName.toLowerCase()} comes when all parts are done.</p>
         )}
         {written.map((part) => (
           <section key={part.id} aria-label={part.question}>
-            <h3>{part.question}</h3>
-            {!citesASource(part.text) && <p className="unchecked">From the model, not checked</p>}
+            <h3>
+              {part.kind === "way" && `Way ${ways.indexOf(part) + 1}: `}
+              {part.question}
+            </h3>
+            {part.kind === "way" ? (
+              <p className="unchecked">The steps are the model's. The app did the arithmetic.</p>
+            ) : (
+              !citesASource(part.text) && <p className="unchecked">From the model, not checked</p>
+            )}
             <Markdown text={linkSources(part.text, known)} />
           </section>
         ))}

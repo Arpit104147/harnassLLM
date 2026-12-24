@@ -6397,6 +6397,29 @@
         "title": "FoundModel",
         "description": "One model on Hugging Face, as far as it is known without its files."
       },
+      "Given": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "value": {
+            "type": "string",
+            "title": "Value"
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "value"
+        ],
+        "title": "Given"
+      },
       "GoBackPreview": {
         "properties": {
           "restores": {
@@ -7950,6 +7973,24 @@
             "title": "Depth",
             "default": "thorough"
           },
+          "aim": {
+            "anyOf": [
+              {
+                "type": "string",
+                "const": "auto"
+              },
+              {
+                "type": "string",
+                "enum": [
+                  "find",
+                  "solve",
+                  "discover"
+                ]
+              }
+            ],
+            "title": "Aim",
+            "default": "auto"
+          },
           "engine_context_length": {
             "anyOf": [
               {
@@ -8159,6 +8200,29 @@
             "type": "string",
             "title": "Text",
             "default": ""
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "look_up",
+              "way",
+              "known",
+              "idea"
+            ],
+            "title": "Kind",
+            "default": "look_up"
+          },
+          "result": {
+            "type": "string",
+            "title": "Result",
+            "default": ""
+          },
+          "assumed": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Assumed"
           }
         },
         "type": "object",
@@ -8342,6 +8406,30 @@
         ],
         "title": "PreflightRequest",
         "description": "Payload to run an iGPU engine preflight check."
+      },
+      "Problem": {
+        "properties": {
+          "given": {
+            "items": {
+              "$ref": "#/components/schemas/Given"
+            },
+            "type": "array",
+            "title": "Given"
+          },
+          "wanted": {
+            "type": "string",
+            "title": "Wanted",
+            "default": ""
+          },
+          "unit": {
+            "type": "string",
+            "title": "Unit",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "Problem",
+        "description": "What a problem to be solved gives and asks for."
       },
       "ProblemReport": {
         "properties": {
@@ -8541,6 +8629,26 @@
             ],
             "title": "Depth",
             "default": "thorough"
+          },
+          "aim": {
+            "type": "string",
+            "enum": [
+              "find",
+              "solve",
+              "discover"
+            ],
+            "title": "Aim",
+            "default": "find"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Problem"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "status": {
             "type": "string",

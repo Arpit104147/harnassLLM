@@ -44,6 +44,13 @@ _DATABASE_PAGES = {
 }
 _LIBRARY_PAGES = {"https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html": _TREEMAP}
 
+PROBLEM = "A train travels 150 km in 2.5 hours. How long does it take for 240 km at the same speed?"
+_WAYS = ["Find the speed first, then the time.", "Compare the two distances."]
+_STEPS = {
+    _WAYS[0]: [("The speed is distance over time.", "150/2.5"), ("Then the time for 240 km.", "240/s1")],
+    _WAYS[1]: [("The second distance is longer by this factor.", "240/150"), ("The time grows alike.", "2.5*s1")],
+}
+
 _SHORT_ANSWERS = {
     BALANCED: "All paths from the root are about equally long.",
     ROTATE: "It rotates nodes.",
@@ -82,6 +89,15 @@ def research_answer(request: ProviderRequest) -> str | None:
         return None
     prompt = request.messages[-1]["content"]
     part = _asked(prompt)
+    if kind == "problem":
+        given = [("distance", "150", "km"), ("time", "2.5", "hours"), ("new distance", "240", "km")]
+        given = [{"name": n, "value": v, "unit": u} for n, v, u in given]
+        return json.dumps({"given": given, "wanted": "the time", "unit": "hours", "needs": []})
+    if kind == "ways":
+        return json.dumps({"ways": _WAYS})
+    if kind == "work":
+        way = next(w for w in _WAYS if f"The way: {w}" in prompt)
+        return json.dumps({"steps": [{"say": s, "calc": c} for s, c in _STEPS[way]], "answer": ""})
     if kind == "split":
         return json.dumps({"parts": [BALANCED, ROTATE, DATABASES, LIBRARIES]})
     if kind == "answer":

@@ -1,4 +1,14 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+/** Light and dark, to look at, when SHOTS names a folder. */
+async function picture(page: Page, name: string) {
+  if (!process.env.SHOTS) return;
+  await page.setViewportSize({ width: 1100, height: 1400 });
+  for (const theme of ["light", "dark"] as const) {
+    await page.evaluate((t) => document.documentElement.setAttribute("data-theme", t), theme);
+    await page.screenshot({ path: `${process.env.SHOTS}/044-R2-${name}-${theme}.png` });
+  }
+}
 
 const QUESTION = "Tell me about balanced search trees and their use in practice";
 const DATABASES = "Which trees do databases and file systems use today?";
@@ -11,7 +21,7 @@ test("a research can be watched, stopped, continued, checked and asked about", a
   await page.getByRole("tab", { name: "Research" }).click();
   await page.getByRole("button", { name: "New research" }).click();
   await expect(page.getByRole("heading", { name: "What should I look into?" })).toBeVisible();
-  await expect(page.getByText("Only search words leave this computer.")).toBeVisible();
+  await expect(page.getByText("The web only gets short search words")).toBeVisible();
   const box = page.getByRole("textbox", { name: "Message", exact: true });
   await box.fill(QUESTION);
   await box.press("Enter");
@@ -54,5 +64,29 @@ test("a research can be watched, stopped, continued, checked and asked about", a
   await expect(page.locator(".user-message")).toHaveCount(1);
   await page.getByRole("tab", { name: "Chat" }).click();
   await expect(page.getByRole("article", { name: "Research" })).toBeHidden();
+  expect(errors).toEqual([]);
+});
+
+test("a problem is solved in two ways, and the app does the arithmetic", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (err) => errors.push(err.message));
+
+  await page.goto("/");
+  await page.getByRole("tab", { name: "Research" }).click();
+  await page.getByRole("button", { name: "New research" }).click();
+  await page.getByRole("button", { name: "Aim: Automatic" }).click();
+  await page.getByRole("menuitemradio", { name: /^Solve a problem/ }).click();
+  const box = page.getByRole("textbox", { name: "Message", exact: true });
+  await box.fill("A train travels 150 km in 2.5 hours. How long does it take for 240 km at the same speed?");
+  await box.press("Enter");
+
+  const research = page.getByRole("article", { name: "Research" });
+  const result = research.getByRole("region", { name: "Result" });
+  await expect(result).toContainText("Result: 4 hours", { timeout: 25_000 });
+  await expect(result).toContainText("Two ways give the same result.");
+  await expect(research.getByRole("heading", { name: /^Way 2:/ })).toBeVisible();
+  await expect(research).toContainText("240/60 = 4");
+  await expect(research.getByRole("list", { name: "Parts of the question" })).toContainText("Worked out");
+  await picture(page, "solve");
   expect(errors).toEqual([]);
 });

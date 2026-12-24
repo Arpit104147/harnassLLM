@@ -24,6 +24,9 @@ WebChoice = Literal["auto", "always", "never"]
 Depth = Literal["short", "thorough"]
 PartStatus = Literal["open", "deciding", "searching", "reading", "writing", "done", "not_found"]
 
+Aim = Literal["find", "solve", "discover"]
+PartKind = Literal["look_up", "way", "known", "idea"]
+
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
 
 
@@ -58,10 +61,27 @@ class Part(BaseModel):
     facts: list[Fact] = Field(default_factory=list)
     dropped: int = 0  # facts that failed the checks
     text: str = ""
+    kind: PartKind = "look_up"
+    result: str = ""  # of a way: what the app worked out
+    assumed: list[str] = Field(default_factory=list)  # numbers of a way that nothing gives
 
     @property
     def finished(self) -> bool:
         return self.status in ("done", "not_found")
+
+
+class Given(BaseModel):
+    name: str
+    value: str
+    unit: str = ""
+
+
+class Problem(BaseModel):
+    """What a problem to be solved gives and asks for."""
+
+    given: list[Given] = Field(default_factory=list)
+    wanted: str = ""
+    unit: str = ""
 
 
 class Research(BaseModel):
@@ -70,6 +90,8 @@ class Research(BaseModel):
     question: str
     web: WebChoice = "auto"
     depth: Depth = "thorough"
+    aim: Aim = "find"
+    problem: Problem | None = None
     status: Literal["planning", "running", "paused", "done", "failed"] = "planning"
     parts: list[Part] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
@@ -92,7 +114,7 @@ class Research(BaseModel):
         """Open every part that was stopped half way, so that it is done again from its start."""
         for number, part in enumerate(self.parts):
             if not part.finished:
-                self.parts[number] = Part(id=part.id, question=part.question)
+                self.parts[number] = Part(id=part.id, question=part.question, kind=part.kind)
         self._drop_unused_sources()
 
     def settle(self) -> None:
@@ -182,10 +204,13 @@ def report_text(research: Research) -> str:
     only_known = all(p.way == "knows" for p in research.parts if p.status == "done")
     if blocks and only_known:
         blocks.append(_NOT_CHECKED)
+    ways = [p.id for p in research.parts if p.kind == "way"]
+    single = len(research.parts) == 1 and not ways  # its text is the answer already
     for part in research.parts:
-        if part.status == "done" and not (blocks and len(research.parts) == 1):  # it is the answer already
+        if part.status == "done" and not (blocks and single):
             mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" and not only_known else ""
-            blocks.append(f"## {part.question}\n\n{part.text}{mark}")
+            number = f"Way {ways.index(part.id) + 1}: " if part.kind == "way" else ""
+            blocks.append(f"## {number}{part.question}\n\n{part.text}{mark}")
     for heading, status in (("Not found", "not_found"), ("Not looked into", "open")):
         missing = [f"- {p.question}" for p in research.parts if p.status == status]
         if missing:

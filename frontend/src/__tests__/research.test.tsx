@@ -11,6 +11,7 @@ import type { RunTurn } from "../state/useTurns";
 
 const aPart = (patch: Partial<Part>): Part => ({
   id: "p1", question: "What is it?", status: "open", way: "", why: "", pages: 0, facts: [], dropped: 0, text: "",
+  kind: "look_up", result: "", assumed: [],
   ...patch,
 });
 const WEB = aPart({
@@ -19,7 +20,7 @@ const WEB = aPart({
   text: "Databases use it [1].",
 });
 const aResearch = (patch: Partial<Research> = {}): Research => ({
-  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short",
+  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null,
   status: "paused", parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
   sources: [
     { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", passages: ["B-trees are used by most\ndatabases."] },
@@ -117,11 +118,11 @@ describe("useResearch", () => {
       return useResearch({ now, sessionId: "s1", live: false, runTurn, report, reloadChat });
     });
 
-    act(() => result.current.setChoices({ web: "never", depth: "thorough" }));
+    act(() => result.current.setChoices({ aim: "auto", web: "never", depth: "thorough" }));
     await act(() => result.current.start("How?"));
 
     expect(startResearch.mock.calls[0][1]).toEqual({
-      question: "How?", web: "never", depth: "thorough", engine_context_length: 4096,
+      question: "How?", aim: "auto", web: "never", depth: "thorough", engine_context_length: 4096,
     });
     await waitFor(() => expect(result.current.current?.answer).toBe("Rotations [1]."));
     expect(reloadChat).toHaveBeenCalledWith("s1");
