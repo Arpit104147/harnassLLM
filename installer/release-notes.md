@@ -2,13 +2,26 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-**Set everything up with one click.** On a new computer, one button gets the engine that fits it and a small model, and starts it. Then you can write.
+**Research.** A new tab beside Chat. Ask a question that needs more than one look, and the app splits it into parts, decides for each whether the model knows it or the web is needed, reads the pages and writes a report. Every fact from the web has a quote that the app checks, and a click on its number shows where it is from. What only the model says is marked.
 
-**Update with one click, from the next version on.** The app downloads a new version, checks that it is exactly the file published here, installs it and starts again. For the `.deb`, your system asks for your password. This version still has to be installed by hand.
+![A finished research with its short answer and its sources](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/research.png)
 
-- **Report a problem:** **Settings**, **Help** puts together a text with your system, the engine and the last errors, without your chats. You look it over and decide whether to send it.
-- **Chats and sessions** can get another name and be pinned to the top, with the "…" beside their name.
-- Links, such as those in answers, now open in your browser. In the installed app they did nothing before.
+**Pictures that move.** Ask "Show me how bubble sort works", or press **Show it** under an answer. The app draws trees, sorting, graphs, flow charts, timelines, functions and charts, and you go through them step by step. Math formulas are shown as formulas.
+
+![An answer with a search tree that can be gone through step by step](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/show-it.png)
+
+**Code mode looks at its own work.**
+
+- After every change, the app reads the file again and names a new mistake with its line, so that the model repairs it at once.
+- In a long job, the third try starts over with clean files. If nothing works, the best try stays.
+- After a finished task, the model looks at its changes once more. A mistake only counts if a small test proves it.
+- A new switch under **Settings**, **General** runs your project's tests after each answer that changed files.
+
+**Settings** are simpler: one setting in each row, and **Model source** asks only for what your choice needs.
+
+If you have version 0.4.3, press **Update now** in the sidebar.
+
+New in 0.4.3: set everything up with one click on a new computer, update with one click, **Report a problem** under **Settings**, **Help**, other names for chats, chats pinned to the top, and links that open in your browser.
 
 New in 0.4.2: drop a PDF, Word or LibreOffice file into a chat and ask about it. Of a long one, the app looks up the pages that fit your question and says where they are from. It cannot read scanned pages. Also three skills: Linux help, Study plan and Short notes.
 

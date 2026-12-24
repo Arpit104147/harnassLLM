@@ -22,6 +22,23 @@ Normal chatting, without a project. You can attach PDF, Word, LibreOffice and te
 
 A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. It cannot read scanned pages (pictures of text), files locked with a password, old `.doc` files, or pictures inside a document, and tables arrive as plain lines.
 
+**Pictures that move.** Ask "Show me how a search tree works", or press **Show it** under an answer, and the app draws it: search trees, sorting, stacks, queues and lists, ways through a graph, flow charts, timelines, functions with a slider, and bar and line charts. You go through the steps with the arrows or press Play. The model only names the numbers. The steps are worked out by the app, so they are right even if the model is small. Math formulas are shown as formulas.
+
+![An answer with a search tree that can be gone through step by step](docs/pictures/show-it.png)
+
+### Research
+
+For questions that need more than one look. Ask, and the app splits the question into parts, finds out about each of them, and writes a report with a short answer first and its sources at the end.
+
+![A finished research with its short answer and its sources](docs/pictures/research.png)
+
+- **It decides whether the web is needed.** Prices, versions, news and other things that change are always looked up. For the rest, the model answers three times, and only if all three answers agree does the app take its word. You can also choose **Always** or **Never**.
+- **Every fact from the web has a quote.** The app checks that the quote, the numbers and the names really stand on the page, and throws away what does not. A click on a number such as [1] shows the passage and the link.
+- **What only the model says is marked** as not checked.
+- You can stop it at any time and go on later, also after closing the app, or finish with what is there. Afterwards, ask further questions about the pages it read.
+
+The checks catch invented numbers and quotes, but not every misunderstanding, so look at the passage before you rely on something important. PDF files among the search results are left out.
+
 ### Code
 
 The model works in a project folder. It reads files, searches them, changes them and runs commands. You choose what it may do without asking:
@@ -41,7 +58,7 @@ Known commands that could destroy your system are blocked in all four. No such l
 
 If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of it. If it has a Python environment in `.venv`, commands use the `python` and `pytest` from there. In **Settings** you can add a short description and rules for each project.
 
-Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
+Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. After every change it reads the file again, in more than 20 programming languages, and names a new mistake with its line, so that the model repairs it at once. If the project has its own `ruff` or `tsc`, it asks them too. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
 
 ### Editor
 
@@ -67,8 +84,8 @@ A big piece of work is too much for one message, above all for a small model. Sw
 
 1. The model looks at the project without changing anything and writes a list of small tasks.
 2. You check the list. You can change, add, delete and move tasks, and set the command that runs your tests.
-3. After **Start**, the app gives the model one task at a time and runs the tests after each one. If they fail, the model reads the errors and tries again, up to three times.
-4. If a task still does not work, the job waits for you.
+3. After **Start**, the app gives the model one task at a time and runs the tests after each one. If they fail, the model reads the errors and tries again. The third and last try starts over, with the files as they were before the task.
+4. If a task still does not work, the state with the fewest failing tests stays, and the job waits for you.
 
 ![A long job that waits after a task failed, with the list of tasks at the side](docs/pictures/long-job.png)
 
@@ -195,6 +212,8 @@ Open **Settings**, then **Help**. The app puts together a text with your system,
 - **Keep read chats on the disk** (Settings, Long chats): on at the start, with at most 4 GB. After a model was unloaded, it does not have to read your chats again. It needs an engine that can do this, and llama.cpp calls it experimental.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
+- **Look over finished tasks again** (Settings, General): after each task of a long job whose tests pass, the model looks at its changes once more. A mistake only counts if a small test proves it.
+- **Run the project's tests after an answer** (Settings, General): off at first. In Code mode, the app then runs your tests before and after an answer that changes files, and the model repairs once what it broke.
 - **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full.
 - **Thinking** (model menu): more thinking can give better answers and takes longer.
 
@@ -238,7 +257,8 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 
 - With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
 - If you connect another model server, it gets your chats. If it runs on another computer, they go there.
-- **Web search** is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
+- **Web search** in Chat and Code is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
+- **Research** searches the web by itself when it is needed. Short search words go to public search engines, never your files or chats, and the app opens the pages it finds. With **Web: Never** nothing is sent.
 - At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
 - When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
