@@ -19,6 +19,7 @@ from harnass.engine.research_runner import ResearchRunner, Web
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.papers import Papers
 from harnass.tools.registry import Phase2ToolBundle
 from harnass.tools.web import _sync_ddgs_search
 
@@ -85,6 +86,8 @@ def build_research_router(
                 adapter=get_adapter(session.provider),
                 web=web or _PublicWeb(bundle.for_workspace(layout.workspace_root).web_tools.fetch_page),
                 cancel=cancel,
+                # A stand-in web of the tests brings its own papers, or none
+                papers=Papers() if web is None else getattr(web, "papers", None),
             )
             async for event in runner.finish() if finish else runner.run():
                 yield event

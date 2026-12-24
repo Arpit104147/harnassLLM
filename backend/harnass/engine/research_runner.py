@@ -40,7 +40,7 @@ from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderR
 from harnass.runtime.awake import keep_awake
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
-from harnass.tools.papers import Papers, PaperSearch
+from harnass.tools.papers import NoPapers, PaperSearch
 from harnass.tools.web import extract_clean_markdown
 
 REPORT = "research_report"  # the name of the message that holds the whole report
@@ -113,7 +113,7 @@ class ResearchRunner:
         self.store = store
         self.adapter = adapter
         self.web = web
-        self.papers: PaperSearch = papers or Papers()
+        self.papers: PaperSearch = papers or NoPapers()
         self.cancel = cancel
         self._events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
         self._fixed_forms = True
