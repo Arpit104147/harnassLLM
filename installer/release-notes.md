@@ -2,7 +2,13 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-**Research.** A new tab beside Chat. Ask a question that needs more than one look, and the app splits it into parts, decides for each whether the model knows it or the web is needed, reads the pages and writes a report. Every fact from the web has a quote that the app checks, and a click on its number shows where it is from. What only the model says is marked.
+**Research.** A new tab beside Chat. Ask a question that needs more than one look, and the app splits it into parts, decides for each whether the model knows it or the web is needed, reads the pages and writes a report. Every fact from the web has a quote that the app checks, and a click on its number shows where it is from. What only the model says is marked. It can also:
+
+- **solve a problem** in two ways, where the app does the arithmetic
+- **compare papers** in one table. It searches OpenAlex, arXiv and Europe PMC and reads free papers whole
+- **find new ideas** and look for each one whether it exists already
+- use **your own PDF and Word files** as sources
+- copy the sources or save them as BibTeX
 
 ![A finished research with its short answer and its sources](https://github.com/Arpit104147/harnassLLM/raw/main/docs/pictures/research.png)
 

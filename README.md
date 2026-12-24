@@ -28,13 +28,23 @@ A short file goes to the model whole. Of a long one, the app looks up the pages 
 
 ### Research
 
-For questions that need more than one look. Ask, and the app splits the question into parts, finds out about each of them, and writes a report with a short answer first and its sources at the end.
+For questions that need more than one look. Ask, and the app splits the question into parts, finds out about each of them, and writes a report with a short answer first and its sources at the end. It tells from your question what you want, or you choose:
+
+| Choice | What you get |
+|---|---|
+| **Find out** | The parts of a question, each with its sources |
+| **Solve a problem** | Two ways to the result. The model writes the steps and the app does the arithmetic. If the two results differ, a third way decides |
+| **Compare papers** | One table of what up to 20 papers say |
+| **Find new ideas** | What is still open in a field, ideas for it, and a search for each idea whether it exists already |
 
 ![A finished research with its short answer and its sources](docs/pictures/research.png)
 
-- **It decides whether the web is needed.** Prices, versions, news and other things that change are always looked up. For the rest, the model answers three times, and only if all three answers agree does the app take its word. You can also choose **Always** or **Never**.
+- **It decides whether the web is needed.** Prices, versions, news and other things that change are always looked up. For the rest, the model answers three times, and the app only takes its word if all three answers agree and a quick search says the same. You can also choose **Always** or **Never**.
 - **Every fact from the web has a quote.** The app checks that the quote, the numbers and the names really stand on the page, and throws away what does not. A click on a number such as [1] shows the passage and the link.
-- **What only the model says is marked** as not checked.
+- **It reads papers.** For questions about science it also searches OpenAlex, arXiv and Europe PMC, and reads free papers whole.
+- **Your own files can be sources.** Add PDF, Word or text files at the message box, and the report quotes them like pages from the web.
+- **What only the model says is marked** as not checked. The end of the report says what is still open, with questions you can ask next.
+- **Copy references** and **Save BibTeX** give you the sources for your own text.
 - You can stop it at any time and go on later, also after closing the app, or finish with what is there. Afterwards, ask further questions about the pages it read.
 
 The checks catch invented numbers and quotes, but not every misunderstanding, so look at the passage before you rely on something important. PDF files among the search results are left out.
@@ -258,7 +268,7 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
 - If you connect another model server, it gets your chats. If it runs on another computer, they go there.
 - **Web search** in Chat and Code is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
-- **Research** searches the web by itself when it is needed. Short search words go to public search engines, never your files or chats, and the app opens the pages it finds. With **Web: Never** nothing is sent.
+- **Research** searches the web by itself when it is needed. Short search words go to public search engines, and for questions about science to OpenAlex, arXiv and Europe PMC. Your files and chats are never sent. The app opens the pages it finds. With **Web: Never** nothing is sent.
 - At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
 - When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
