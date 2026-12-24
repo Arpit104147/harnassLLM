@@ -130,6 +130,13 @@ class SavePoints:
         """Say what `go_back` would do now. Nothing in the project changes."""
         return await asyncio.to_thread(self._locked, self._preview, point)
 
+    async def changed_since(self, point: SavePoint) -> dict[str, bytes | None]:
+        """Each file that differs from `point`, with what it held then. None means it was not there.
+
+        Only what Git saved can be told. Nothing in the project changes.
+        """
+        return await asyncio.to_thread(self._locked, self._changed_since, point)
+
     async def forget(self) -> None:
         """Drop the save points of this session."""
         if self.meta_dir.is_dir():  # otherwise there are none
@@ -595,6 +602,18 @@ class SavePoints:
             deletes=[_shown(p) for p in plan.deletes],
             note=plan.note,
         )
+
+    def _changed_since(self, point: SavePoint) -> dict[str, bytes | None]:
+        saved, meta = self._load(point)
+        if saved.kind == "edits":
+            return {}
+        plan = self._plan(saved, meta)
+        changed: dict[str, bytes | None] = dict.fromkeys(plan.deletes)
+        for path in plan.restores:
+            mode, sha = plan.then[path]
+            if mode != _LINK:
+                changed[path] = self._git("cat-file", "blob", sha)
+        return changed
 
     def _go_back(self, point: SavePoint) -> WentBack:
         saved, meta = self._load(point)

@@ -191,6 +191,7 @@ class AnswerTiming(BaseModel):
 JOB_GOAL = "job_goal"  # what the user wants, sent to get a plan
 JOB_TASK = "job_task"  # one task, written by the app
 JOB_CHECK = "job_check"  # what the tests said about it, written by the app
+TEST_CHECK = "test_check"  # what the tests said after an answer, written by the app
 # The name of a user message in which the app asks the model to do what it only described
 ACT_NOW = "act_now"
 
@@ -266,6 +267,7 @@ class ToolExecutionResult(BaseModel):
     scratch_path: str | None = None
     is_mutating: bool = False
     diff: str = ""  # only shown to the user
+    wrote: str = ""  # of an edit: what `task_changes.digest` says about the file it saved
 
 
 class TelemetrySnapshot(BaseModel):

@@ -73,8 +73,11 @@ LIST_SHAPE = {
 # ------------------------------------------------------------------------- to the model
 
 
-def task_text(job: Job, task: JobTask) -> tuple[str, str]:
-    """Return the message for one task and its closing line."""
+def task_text(job: Job, task: JobTask, *, again: str = "") -> tuple[str, str]:
+    """Return the message for one task and its closing line.
+
+    `again` says what went wrong before, when the task starts over with the files as they were.
+    """
     number = job.number_of(task.id)
     parts = [f"Task {number} of {len(job.tasks)}: {task.title}\n{task.details}".strip()]
     goal = job.goal.strip()
@@ -84,7 +87,9 @@ def task_text(job: Job, task: JobTask) -> tuple[str, str]:
     if done := [t for t in job.tasks[: number - 1] if t.status == "done"]:
         lines = [f"- {one_line(f'{t.title}: {t.result}'.rstrip(': '), 130)}" for t in done]
         parts.append("\n".join(["Done before:", *lines[-_FINISHED_SHOWN:]]))
-    if task.started_at:
+    if again:
+        parts.append(again)
+    elif task.started_at:
         said = f" The last check said: {task.check}" if task.check else ""
         parts.append(f"A part of this task may be done already, so look first.{said}")
     closing = (
@@ -101,6 +106,21 @@ def check_text(job: Job, task: JobTask, for_user: str, for_model: str) -> tuple[
         "Then say in one sentence what you did."
     )
     return f"{for_user}\n\n{for_model}".strip(), closing
+
+
+_AGAIN_WORDS = 60
+
+
+def again_text(tried: str, error: str) -> str:
+    """What the model is told about the tries that did not work, after the files are back."""
+    text = "Two tries did not work, so the files are as before this task again."
+    if tried:
+        text += f" Tried: {one_line(tried, 100)}"
+    text += f" Error: {one_line(error, 160)}"
+    words = f"{text} Do it in another way.".split()
+    if len(words) > _AGAIN_WORDS:
+        words = [*words[: _AGAIN_WORDS - 5], "...", "Do", "it", "another", "way."]
+    return " ".join(words)
 
 
 def one_line(text: str, length: int) -> str:

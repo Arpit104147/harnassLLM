@@ -22,6 +22,7 @@ from harnass.engine.job_texts import (
     LIST_PROMPT,
     LIST_SHAPE,
     PLAN_CLOSING,
+    again_text,
     check_text,
     first_sentence,
     one_line,
@@ -31,19 +32,24 @@ from harnass.engine.job_texts import (
 from harnass.engine.loop import AgentLoop, until_cancelled
 from harnass.engine.parser import parse_model_output
 from harnass.engine.project_facts import find_test_command
+from harnass.engine.task_changes import TaskChanges
+from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
 from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
 from harnass.permissions.policy import TerminalPolicyEngine
 from harnass.providers.base import ProviderError, ProviderRequest
 from harnass.runtime.awake import keep_awake
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.fs import FileSystemTools
 from harnass.tools.pty_runner import PtyTerminalRunner
-from harnass.tools.save_points import SavePointError, SavePoints
+from harnass.tools.save_points import SavePoint, SavePointError, SavePoints
 
 #: Makes the loop for one message. A mode given here counts in place of what the session allows
 NewLoop = Callable[[SessionInfo, TerminalMode | None], AgentLoop]
 
 _LIST_TOKENS = 3_000
 _CHECK_TIMEOUT_S = 600
+_EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
+_UNKNOWN = 1_000_000  # failing tests of a try whose tests did not run or name none
 # After an error of the model server, before the next try. An engine that crashed needs a moment
 _ERROR_WAITS_S = (5, 30)
 
@@ -84,6 +90,9 @@ class JobRunner:
         self.archiver = ChunkArchiver(config=config, store=store)
         self.points = SavePoints(layout, self.job.session_id)
         self._answer = _Answer()
+        self._changes: TaskChanges | None = None  # of the task that is worked on
+        self._calls: dict[str, str | None] = {}  # calls that may change files: the edited one
+        self._before_command: SavePoint | None = None
         self._hint = ""  # for the user, added to the note at the end
         self._worked_before = self.job.worked_seconds
         self._start = time.monotonic()
@@ -227,17 +236,29 @@ class JobRunner:
             saved.first_turns[task.id] = first_turn
             if self.cancel.is_set():
                 return
+        self._changes = changes = TaskChanges(self.layout, job.session_id)
+        changes.start(f"{task.id}:{task.save_point.id}")
         text, closing = task_text(job, task)
         name = JOB_TASK
         task.started_at = task.started_at or utc_now_iso()
         task.status, task.result, task.check, task.ended_at = "running", "", "", None
         asked_to_act = False
+        started_over = False
+        error = ""  # the first line of the last failing test
 
         for attempt in range(1, MAX_TRIES + 1):
             task.tries = attempt
             yield self._changed()
             place = {"index": number, "count": len(job.tasks), "title": task.title}
             yield StreamEvent(type="job_task", data={**place, "attempt": attempt})
+            if attempt == MAX_TRIES and not self._answer.error and changes.changed():
+                yield self._doing("save_point", "Starting over from the state before this task")
+                changes.bring_back()
+                started_over = True
+                said = f"{task.check} {error}".strip()
+                text, closing = task_text(job, task, again=again_text(first_sentence(self._answer.text), said))
+                name = JOB_CHECK  # nothing from the failed tries is looked up again
+                await self._put_away(f"{task.title}: two tries did not work")
             about = f"{task.title}\n{task.details}"
             async for event in self._ask(text, name=name, about=about, closing=closing):
                 yield event
@@ -253,7 +274,8 @@ class JobRunner:
                     if self.cancel.is_set():
                         return
             verdict = self._judge(after)
-            if verdict.good and await self._is_unchanged(task):
+            # After a clean start, only what the model does from then on counts: the user may have typed
+            if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task)):
                 verdict = Verdict(
                     good=asked_to_act,  # a small model often only says what it would do
                     for_user=f"Nothing was changed. {verdict.for_user if asked_to_act else ''}".strip(),
@@ -273,6 +295,13 @@ class JobRunner:
                 yield self._changed()
                 await self._put_away(f"{task.title}: {task.result}")
                 return
+            error = after.first_error.strip().rsplit("\n", 1)[-1] if after is not None else ""
+            # A try that left nothing behind is no better than one that did some of the work
+            failing = _failing(after) if changes.changed() else _UNKNOWN
+            if attempt < MAX_TRIES:
+                changes.keep_if_best(attempt, failing, task.check)
+            else:
+                task.check = changes.back_to_best(failing) or task.check
             yield self._changed()
             text, closing = check_text(job, task, verdict.for_user, verdict.for_model)
             name = JOB_CHECK
@@ -396,9 +425,13 @@ class JobRunner:
             cancel_event=self.cancel,
             engine_context_length=self.engine_context_length,
         )
+        self._calls, self._before_command = {}, None
         async with aclosing(turn) as events:
             async for event in events:
                 data = event.data
+                # The tool runs only when the next event is asked for, so this comes before it
+                if self._changes is not None and event.type in ("tool_call", "tool_result"):
+                    await self._note_changes(event)
                 if event.type == "done":
                     self._answer = _Answer(
                         text=data.get("content", ""),
@@ -409,6 +442,42 @@ class JobRunner:
                     self._answer = _Answer(error=data["message"])
                 elif event.type != "aborted":  # the stream of a job ends only once
                     yield event
+
+    async def _note_changes(self, event: StreamEvent) -> None:
+        """Keep track of what the model's tools do to the files."""
+        changes, data = self._changes, event.data
+        assert changes is not None
+        if event.type == "tool_call":
+            if data["name"] in _EDIT_TOOLS:
+                arguments = data["arguments"]
+                raw = str(arguments.get("path") or arguments.get("file_path") or "").strip()
+                with suppress(OSError, ValueError, RuntimeError):
+                    name = changes.name_of(FileSystemTools._resolve_path(raw, changes.root))
+                    if raw and name:
+                        changes.before(name)
+                        self._calls[data["id"]] = name
+            elif data["name"] not in READ_ONLY_TOOLS:
+                self._calls[data["id"]] = None
+                if self._before_command is None:
+                    with suppress(SavePointError):
+                        self._before_command = await self.points.make("Before a command")
+            return
+        if data["tool_call_id"] not in self._calls:
+            return
+        name = self._calls[data["tool_call_id"]]
+        if name is not None:
+            if data["ok"]:
+                changes.after(name, data.get("wrote") or None)
+            else:
+                changes.not_made(name)
+        elif self._before_command is not None:
+            point, self._before_command = self._before_command, None
+            edited = set(self._calls.values())
+            with suppress(SavePointError):
+                for path, held in (await self.points.changed_since(point)).items():
+                    if path not in edited:
+                        changes.before(path, held, given=True)
+                        changes.after(path)
 
     async def _put_away(self, note: str = "") -> None:
         """Let the next message start light. What was said can still be found."""
@@ -431,6 +500,13 @@ class JobRunner:
     def _save(self) -> None:
         self.job.worked_seconds = self._worked_before + int(time.monotonic() - self._start)
         self.saved.save(self.layout)
+
+
+def _failing(after: CheckResult | None) -> int:
+    """How many tests failed after a try, to compare the tries with each other."""
+    if after is None or not after.ran:
+        return _UNKNOWN
+    return 0 if after.ok else len(after.failing) or _UNKNOWN
 
 
 def _to_compare(result: CheckResult) -> CheckResult:

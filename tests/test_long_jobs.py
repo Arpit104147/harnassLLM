@@ -266,7 +266,7 @@ async def test_a_task_that_fails_twice_and_then_works(calc: JobServer) -> None:
     stream = await calc.run(
         edit("calc.py", MUL_WRONG), edit("test_mul.py", TEST_MUL), "Added mul.",
         edit("calc.py", MUL_WRONG + "\n# better?\n"), "Fixed it.",
-        edit("calc.py", MUL), "Now mul multiplies.",
+        call("read", path="calc.py"), edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now mul multiplies.",
     )  # fmt: skip
     assert [c["good"] for c in only("job_check", stream)] == [False, False, True]
     assert [t["attempt"] for t in only("job_task", stream)] == [1, 2, 3]
@@ -284,7 +284,9 @@ async def test_a_task_that_fails_twice_and_then_works(calc: JobServer) -> None:
     assert estimate_tokens(message) < 500
     assert any("Task 1 of 1" in str(m["content"]) for m in request.messages[:-1])
     named = [m["content"] for m in await calc.messages() if m["name"] == "job_check"]
-    assert len(named) == 2 and named[0].splitlines()[0] == "1 test fails: test_mul."
+    assert named[0].splitlines()[0] == "1 test fails: test_mul."
+    third = calc.model.requests[-4].messages
+    assert len(third) == 2 and "Two tries did not work" in third[-1]["content"] and "Added mul" not in third[-1]["content"]
 
 
 async def test_a_long_first_try_does_not_push_the_task_out_of_sight(tmp_path: Path) -> None:
@@ -309,13 +311,15 @@ async def test_a_task_that_fails_three_times_and_is_tried_again(calc: JobServer)
     )  # fmt: skip
     job = await calc.job()
     assert (job["status"], _states(job), job["tasks"][0]["tries"]) == ("failed", ["failed", "open"], 3)
-    assert job["note"] == "Task 1 did not work out after 3 tries. 1 test fails: test_mul."
+    left = "1 test fails: test_mul. The files are as after try 2, which had fewer failing tests."
+    assert job["note"] == f"Task 1 did not work out after 3 tries. {left}"
+    assert calc.files()["calc.py"] == MUL_WRONG
     assert stream[-1] == ("done", {"content": "", "message": job["note"]})
     point = job["tasks"][0]["save_point"]
 
     stream = await calc.run(edit("calc.py", MUL), "Now it multiplies.", edit("next.txt", "1"), "Did the next.")
-    message = next(r for r in calc.model.requests[-5:] if len(r.messages) == 2).messages[-1]["content"]
-    assert "may be done already, so look first. The last check said: 1 test fails: test_mul." in message
+    message = next(r for r in calc.model.requests[-4:] if len(r.messages) == 2).messages[-1]["content"]
+    assert f"may be done already, so look first. The last check said: {left}" in message
     job = await calc.job()
     assert (job["status"], job["tasks"][0]["tries"]) == ("done", 1)
     assert job["tasks"][0]["save_point"] == point

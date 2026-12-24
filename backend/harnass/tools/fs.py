@@ -413,7 +413,8 @@ class FileSystemTools:
         # session_id -> next step counter for local edit snapshots when called standalone
         self._local_edit_seq: dict[str, int] = {}
 
-    def _resolve_path(self, raw_path: str, workspace_root: Path) -> Path:
+    @staticmethod
+    def _resolve_path(raw_path: str, workspace_root: Path) -> Path:
         path = Path(raw_path).expanduser()
         if path.is_absolute() and not path.exists() and not is_within_workspace(path, workspace_root):
             path = _meant_in_project(path, workspace_root) or path
@@ -848,6 +849,7 @@ class FileSystemTools:
             output="\n".join(out_parts),
             is_mutating=True,
             diff=SecretScrubber.scrub(kept_diff),
+            wrote=hashlib.sha256(new_bytes).hexdigest(),
         )
 
     def _unread(
