@@ -178,6 +178,8 @@ _NOT_CHECKED = "*From the model's own knowledge, not checked by the app.*"
 def report_text(research: Research) -> str:
     """Return the whole report as Markdown, as it is put into the conversation."""
     blocks = [research.answer] if research.answer else []
+    if blocks and all(p.way == "knows" for p in research.parts if p.status == "done"):
+        blocks.append(_NOT_CHECKED)
     for part in research.parts:
         if part.status == "done":
             mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" else ""

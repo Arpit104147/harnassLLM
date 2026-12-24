@@ -256,7 +256,8 @@ def agree(a: str, b: str, c: str, question: str = "") -> bool:
     if all(short):
         words = short
     elif numbers(a):  # the same numbers, and some say nothing beyond the question
-        return True
+        more = [w for w in short if w]
+        return all(overlap(x, y) >= 0.6 for x in more for y in more)
     elif any(short):  # one says something that the others do not
         return False
     if not any(words):
@@ -368,6 +369,9 @@ def fact_problem(fact: str, quote: str, passage: str) -> str:
     lost = sorted(numbers(fact) - numbers(f"{quote}\n{passage}"))
     if lost:
         return f"the number {lost[0]} is not in the passage"
+    said, quoted = numbers(fact), numbers(quote)
+    if said and quoted and not said & quoted:  # another number of the same passage, about something else
+        return f"the number {sorted(said)[0]} is not in the quote, quote the words that hold it"
     unknown = missing_names(fact, passage)
     if unknown:
         return f"the name {unknown[0].title()} is not in the passage"

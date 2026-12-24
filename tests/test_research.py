@@ -123,6 +123,7 @@ async def test_answers_that_agree_need_no_web(serve: Callable[..., ResearchServe
         assert (part["way"], part["why"], part["status"]) == ("knows", "3 of 3 answers agree", "done")
         assert research["sources"] == [] and server.web.queries == []
         assert "did not check" in research["note"]
+        assert (await _report(server)).split("\n\n")[1].startswith("*From the model's own knowledge")
         assert "not checked by the app" in await _report(server)
         seeds = [r.extra_body.get("seed") for r in server.model.requests if kind_of(r) == "answer"]
         assert seeds == [1, 2, 3]

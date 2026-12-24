@@ -99,6 +99,7 @@ DISAGREE = [
     ("Who invented the telephone?", "Alexander Graham Bell", "Not sure, maybe Bell", "Alexander Graham Bell"),
     ("What is the currency of Japan?", "", "Yen", "Yen"),
     ("How tall is the tower?", "330 metres", "300 metres", "324 metres"),
+    ("How fast is light?", "300000", "300,000 km", "300,000 miles"),
     ("What colour is the ruby?", "Red", "Red or pink, often", "Blue"),
 ]
 
@@ -185,8 +186,14 @@ def test_a_wrong_quote_is_refused(quote: str) -> None:
     ],
 )
 def test_a_fact_has_to_stand_in_its_passage(fact: str, problem: str) -> None:
-    got = checks.fact_problem(fact, "It is 330 metres tall", PAGE)
+    quote = "it was completed in 1889" if "1889" in fact else "It is 330 metres tall"
+    got = checks.fact_problem(fact, quote, PAGE)
     assert (problem in got) if problem else not got
+
+
+def test_a_fact_may_not_take_another_number_of_its_passage() -> None:
+    page = "It is 330 metres tall, about the same height as an 81-storey building."
+    assert "quote" in checks.fact_problem("The tower is 81 metres tall.", "It is 330 metres tall", page)
 
 
 def test_a_fact_may_not_turn_its_quote_around() -> None:
