@@ -1,0 +1,413 @@
+"""What the app checks by itself in a research, so that a small model cannot get it wrong.
+
+All of it is pure: text in, answer out. No number and no quote gets into a report without passing here.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Iterable
+from difflib import SequenceMatcher
+
+from harnass.engine import recall
+from harnass.engine.skill_router import stem
+
+# ------------------------------------------------------------------- does it need the web?
+
+_MONTHS = "january february march april may june july august september october november december".split()
+_MONTH = "|".join(_MONTHS)
+
+# Nothing on the web can help with these
+_NEVER = (
+    r"^\W*(please\s+)?(translate|rewrite|rephrase|reword|paraphrase|proofread|shorten|summari[sz]e (this|the following|my))\b",
+    r"\bhow (do|would) (you|i) say\b.*\bin \w+",
+    r"\b(correct|fix|improve|check) (the |my )?(grammar|spelling|wording|sentences?)\b",
+    r"\b(what do you think|your opinion|feedback|is (this|it) (any )?good|how good)\b.*\bmy\b",
+    r"\bmy (own )?(essay|poem|story|text|letter|e-?mail|draft|paragraph|sentence|code)\b",
+)
+_ASKS_SUM = re.compile(
+    r"^\W*(what('s| is)|calculate|compute|solve|evaluate|work out|how much is|find)?\W*", re.IGNORECASE
+)
+_SUM = re.compile(
+    r"(?:\d|[\s.,+\-*/^()=%×÷√!?]|\b(?:plus|minus|times|divided|multiplied|by|of|the|sum|product|and|"
+    r"percent|squared|cubed|square|cube|root|to|power)\b)+",
+    re.IGNORECASE,
+)
+# Answers to these change, or are exactly what a small model mixes up
+_ALWAYS = (
+    r"\b(latest|currently|today|tonight|yesterday|right now|nowadays|these days|at the moment|as of)\b",
+    r"(?<!electric )(?<!alternating )(?<!direct )\bcurrent\b",
+    r"\bnow\b",
+    r"\bthis (year|month|week|season)\b",
+    r"\b(recent|recently|newest|upcoming|so far)\b",
+    r"\bnew\b(?! (york|delhi|zealand|england|jersey|mexico|guinea|testament|moon))",
+    r"\b(price|prices|priced|cost|costs|salary|exchange rate|stock)\b",
+    r"\b(version|release|released|releases|update|updates|changelog)\b",
+    r"\b(news|election|elections)\b",
+    r"(?<!'s )\b(law|laws|legal|illegal|regulation|regulations|tax|taxes|visa)\b(?! of (gravit|thermo|motion|cosine|sine))",
+    r"\b(population|record|records|ranking|ranked)\b",
+    r"\bwho (is|are) (the|our)\b",
+    r"\bhow many\b.*\b(are|is) there\b",
+    r"\b(202[4-9]|20[3-9]\d)\b",
+    r"(?i:\bhow old is) [A-Z]|(?i:\bnet worth)\b",
+)
+_NAMED = re.compile(
+    r"\b(Apple|Google|Microsoft|Amazon|Meta|Tesla|SpaceX|OpenAI|Anthropic|Nvidia|NVIDIA|AMD|Intel|Samsung|"
+    r"Sony|Nintendo|Netflix|Spotify|Toyota|iPhone|iPad|MacBook|Android|Windows|Ubuntu|Linux|Python|Java|"
+    r"ChatGPT|Gemini|Claude|Llama|Qwen|PlayStation|Xbox|GeForce|Ryzen|Pixel|Galaxy)\b"
+    r"|\b[A-Z][\w&-]* (Inc|Ltd|Corp|GmbH|LLC)\b"
+)
+# A name with a number behind it, such as RTX 4060 or Ubuntu 24.04
+_MODEL_NUMBER = re.compile(r"\b(?!In\b|Is\b|Of\b|On\b|The\b)[A-Z][A-Za-z]+[- ]\d[\d.]*[a-z]*\b|\b[A-Z]{2,}\d+\b")
+_NUMBER_OR_DATE = re.compile(
+    rf"\d|\b({_MONTH})\b|\b(when|what year|which year|date|born|died|founded|how (many|much|old|tall|long))\b",
+    re.IGNORECASE,
+)
+
+
+def web_rule(question: str) -> str:
+    """Return `"web"` or `"never"` where a rule of the app decides, else nothing."""
+    low = question.lower().replace("’", "'")
+    if any(re.search(rule, low) for rule in _NEVER):
+        return "never"
+    rest = question[_ASKS_SUM.match(question).end() :]  # type: ignore[union-attr]
+    if re.search(r"\d", rest) and _SUM.fullmatch(rest) and re.search(r"[+\-*/^×÷√%]|[a-z]{2}", rest):
+        return "never"
+    if any(re.search(rule, question if "[A-Z]" in rule else low) for rule in _ALWAYS):
+        return "web"
+    if (_NAMED.search(question) or _MODEL_NUMBER.search(question)) and _NUMBER_OR_DATE.search(question):
+        return "web"
+    return ""
+
+
+# ------------------------------------------------------------------------------- numbers
+
+_SMALL = (
+    "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen "
+    "sixteen seventeen eighteen nineteen"
+).split()
+_TENS = "twenty thirty forty fifty sixty seventy eighty ninety".split()
+_WORTH = {**{w: n for n, w in enumerate(_SMALL)}, **{w: (n + 2) * 10 for n, w in enumerate(_TENS)}}
+_TIMES = {"hundred": 100, "thousand": 1_000, "lakh": 100_000, "million": 10**6, "crore": 10**7,
+          "billion": 10**9, "bn": 10**9, "trillion": 10**12}  # fmt: skip
+_TOKEN = re.compile(
+    r"(?P<num>\d+(?:,\d{2,3})*(?:,\d{3})?(?:\.\d+)*)(?P<pct>\s*(?:%|percent\b|per cent\b))?|(?P<word>[^\W\d_]+)",
+    re.IGNORECASE,
+)
+
+
+def _plain_dates(text: str) -> str:
+    """Write dates given in numbers with the name of the month, so that every order reads the same."""
+
+    def named(year: str, month: int, day: int, whole: str) -> str:
+        return f"{day} {_MONTHS[month - 1].title()} {year}" if 1 <= month <= 12 and 1 <= day <= 31 else whole
+
+    text = re.sub(
+        r"\b([12]\d{3})-(\d{2})-(\d{2})\b", lambda m: named(m[1], int(m[2]), int(m[3]), m[0]), text
+    )
+
+    def slashed(m: re.Match[str]) -> str:
+        first, second = int(m[1]), int(m[3])
+        if m[2] == "." or first > 12:  # dots are day first
+            return named(m[4], second, first, m[0])
+        if second > 12:
+            return named(m[4], first, second, m[0])
+        return m[0]
+
+    return re.sub(r"\b(\d{1,2})([./])(\d{1,2})\2([12]\d{3})\b", slashed, text)
+
+
+def _canonical(value: float) -> str:
+    return str(int(value)) if value == int(value) else f"{value:.10g}"
+
+
+def numbers(text: str) -> set[str]:
+    """Return the numbers of a text in one form: 1,000 = 1000 = "one thousand", 5% = 5 percent.
+
+    A single "one" is left alone, since it is mostly not meant as a number.
+    """
+    found: set[str] = set()
+    total = current = 0.0
+    words: list[str] = []
+    percent = False
+
+    def close() -> None:
+        nonlocal total, current, percent
+        if words and words != ["one"]:
+            found.add(_canonical(total + current) + ("%" if percent else ""))
+        words.clear()
+        total = current = 0.0
+        percent = False
+
+    end = 0
+    for match in _TOKEN.finditer(_plain_dates(text)):
+        gap = match.string[end : match.start()]
+        end = match.end()
+        word = (match["word"] or "").lower()
+        if words and (gap.strip(" -\u00a0") or "\n" in gap):
+            close()
+        if match["num"]:
+            close()
+            digits = match["num"].replace(",", "")
+            if digits.count(".") > 1:  # a version
+                found.add(digits)
+                continue
+            current, words[:] = float(digits), [digits]
+            percent = bool(match["pct"])
+            if percent:
+                close()
+        elif word in _WORTH:
+            if words and words[-1] not in _TIMES and words[-1] not in _TENS and words[-1] != "and":
+                close()
+            current += _WORTH[word]
+            words.append(word)
+        elif word in _TIMES and (words or (word != "bn" and gap.lower().endswith(" "))):
+            if not words:  # "a million", but not "millions of"
+                if not re.search(r"\b(a|per)\s+$", match.string[: match.start()], re.IGNORECASE):
+                    continue
+                current = 1
+            if word == "hundred":
+                current *= 100
+            else:
+                total, current = total + current * _TIMES[word], 0.0
+            words.append(word)
+        elif word == "and" and words and words[-1] in _TIMES:
+            words.append(word)
+        elif word in ("percent", "per") and words:
+            percent = True
+            close()
+        else:
+            close()
+    close()
+    return found
+
+
+# --------------------------------------------------------------------------------- words
+
+_NEGATION = re.compile(r"\b(not|no|never|none|neither|nor|without|cannot)\b|n't\b|n’t\b", re.IGNORECASE)
+_FILLER = recall._COMMON - {"not", "no", "new"}
+_WORD = re.compile(r"[^\W_]+(?:['’.,][^\W_]+)*")
+
+
+def _fold(word: str) -> str:
+    """Return a word in small letters, without accents and without a possessive ending."""
+    plain = unicodedata.normalize("NFKD", word.lower().replace("’", "'"))
+    return "".join(c for c in plain if not unicodedata.combining(c)).removesuffix("'s")
+
+
+_UNITS = {"km": "kilometre", "kilometer": "kilometre", "m": "metre", "meter": "metre", "kg": "kilogram",
+          "cm": "centimetre", "centimeter": "centimetre", "ft": "feet", "foot": "feet"}  # fmt: skip
+
+
+def telling(text: str) -> set[str]:
+    """Return the stems of the words that say what a text is about. Numbers are not among them."""
+    words = (_UNITS.get(w, w) for w in map(_fold, _WORD.findall(text)))
+    return {
+        _UNITS.get(stem(w), stem(w))
+        for w in words
+        if w not in _FILLER
+        and w not in _WORTH
+        and w not in _TIMES
+        and w not in ("percent", "per", "cent")
+        and not any(c.isdigit() for c in w)
+        and len(w) > 1
+    }
+
+
+def negated(text: str) -> bool:
+    return bool(_NEGATION.search(text))
+
+
+def overlap(a: set[str], b: set[str]) -> float:
+    """How much of the smaller set is in the other one."""
+    return len(a & b) / min(len(a), len(b)) if a and b else 0.0
+
+
+def alike(a: str, b: str) -> float:
+    """How much two statements speak of the same, from 0 to 1."""
+    first, second = telling(a), telling(b)
+    return len(first & second) / len(first | second) if first | second else 0.0
+
+
+_NO_IDEA = re.compile(
+    r"\b(i do ?n'?o?t know|not sure|unsure|unknown|cannot|can'?t|no (information|idea|data)|uncertain|unclear)\b",
+    re.IGNORECASE,
+)
+
+
+def agree(a: str, b: str, c: str, question: str = "") -> bool:
+    """Say whether three short answers say the same: equal numbers, and mostly the same telling words."""
+    answers = [a.strip(), b.strip(), c.strip()]
+    if not all(answers) or any(_NO_IDEA.search(x) for x in answers):
+        return False
+    if len({frozenset(numbers(x)) for x in answers}) > 1 or len({negated(x) for x in answers}) > 1:
+        return False
+    if len({x.split()[0].strip(".,!").lower() for x in answers} & {"yes", "no"}) > 1:
+        return False
+    # The words of the question are in every answer, so they prove nothing
+    asked = telling(question)
+    words = [telling(x) for x in answers]
+    short = [w - asked for w in words]
+    if all(short):
+        words = short
+    elif numbers(a):  # the same numbers, and some say nothing beyond the question
+        return True
+    elif any(short):  # one says something that the others do not
+        return False
+    if not any(words):
+        return len({x.lower().strip(" .!") for x in answers}) == 1
+    pairs = ((words[0], words[1]), (words[0], words[2]), (words[1], words[2]))
+    return all(overlap(x, y) >= 0.6 for x, y in pairs)
+
+
+# --------------------------------------------------------------------------------- names
+
+# Words that often begin a sentence with a capital letter without being a name
+_OPENERS = frozenset(
+    """
+    the a an this that these those it its they their there he she his her we our you your i
+    in on at of for from to by with as if and but or so yet because although while when where
+    what which who how why is are was were be been has have had do does did can could will would
+    may might must should not no only also both each every all some most many few several more
+    less other another such one two three first second third last next then thus therefore however
+    after before during since until over under about around between among according today now here
+    scientists researchers people experts users studies data results sources water air light
+    """.split()
+)
+
+
+def names(text: str) -> set[str]:
+    """Return the words written like names: with a capital, but not merely for starting a sentence."""
+    found = set()
+    for sentence in re.split(r"(?<=[.!?:;])\s+|\n+", text):
+        words = _WORD.findall(sentence)
+        for at, word in enumerate(words):
+            if not (word[0].isupper() or any(c.isupper() for c in word[1:])) or len(word) < 2:
+                continue
+            folded = _fold(word)
+            ordinary = folded in _OPENERS or re.search(r"(ly|ing|ed)$", folded)
+            if at == 0 and ordinary and not word.isupper():
+                continue
+            if folded not in _OPENERS:
+                found.add(folded)
+    return found
+
+
+def _holds(words: set[str], stems: set[str], name: str) -> bool:
+    return name in words or stem(name) in stems or name.rstrip("s") in words
+
+
+def missing_names(text: str, sources: str) -> list[str]:
+    """Return the names of `text` that do not stand in `sources`."""
+    words = {_fold(w) for w in _WORD.findall(sources)}
+    words |= {part for w in words for part in re.split(r"[.,']", w)}
+    stems = {stem(w) for w in words}
+    return sorted(n for n in names(text) if not _holds(words, stems, n))
+
+
+def support(text: str, sources: str) -> float:
+    """How much of what `text` speaks of is in `sources`, from 0 to 1."""
+    words = telling(text)
+    return len(words & telling(sources)) / len(words) if words else 1.0
+
+
+# -------------------------------------------------------------------------------- quotes
+
+_MIN_QUOTE_WORDS = 4
+
+
+def _words_with_places(text: str) -> list[tuple[str, int, int]]:
+    return [(_fold(m[0]).replace(",", ""), m.start(), m.end()) for m in _WORD.finditer(text)]
+
+
+def quote_in(passage: str, quote: str) -> str | None:
+    """Return the words of the passage that a quote stands for, or None if they are not there.
+
+    Case, spaces, quotation marks and dashes do not count, and a small slip is fine: nine of ten
+    words in the same order. A changed number or a lost "not" is no small slip.
+    """
+    have = _words_with_places(passage)
+    wanted = [w for w, _, _ in _words_with_places(quote)]
+    count = len(wanted)
+    if count < _MIN_QUOTE_WORDS:
+        return None
+    words = [w for w, _, _ in have]
+    needed = -(-count * 9 // 10)
+    best: tuple[int, int, int] | None = None  # words found, -length, start
+    slack = count - needed
+    for start in range(len(words)):
+        for length in range(count - slack, count + slack + 1):
+            window = words[start : start + length]
+            if len(window) < needed:
+                continue
+            blocks = SequenceMatcher(None, wanted, window, autojunk=False).get_matching_blocks()
+            found = sum(b.size for b in blocks)
+            if found >= needed and (best is None or (found, -length) > best[:2]):
+                best = (found, -length, start)
+        if best and best[0] == count and -best[1] == count:
+            break
+    if best is None:
+        return None
+    start, length = best[2], -best[1]
+    real = passage[have[start][1] : have[min(start + length, len(have)) - 1][2]]
+    if not numbers(quote) <= numbers(real) or negated(quote) != negated(real):
+        return None
+    return " ".join(real.split())
+
+
+# --------------------------------------------------------------------------------- facts
+
+
+def fact_problem(fact: str, quote: str, passage: str) -> str:
+    """Say what is wrong with a fact, whose quote is known to stand in the passage. Nothing if all is well."""
+    lost = sorted(numbers(fact) - numbers(f"{quote}\n{passage}"))
+    if lost:
+        return f"the number {lost[0]} is not in the passage"
+    unknown = missing_names(fact, passage)
+    if unknown:
+        return f"the name {unknown[0].title()} is not in the passage"
+    if negated(fact) and not negated(passage) or negated(quote) and not negated(fact):
+        return "it says the opposite of the quote"
+    if support(fact, passage) < 0.5:
+        return "it says more than the passage does"
+    return ""
+
+
+# ------------------------------------------------------------------------------ sentences
+
+_ABBREVIATION = re.compile(r"\b(e\.g|i\.e|etc|vs|approx|ca|Dr|Mr|Mrs|Prof|St|No|U\.S|U\.K)\.$", re.IGNORECASE)
+
+
+def sentences(text: str) -> list[str]:
+    """Cut a text into sentences. A mark such as [1] belongs to the sentence before it."""
+    pieces: list[str] = []
+    for line in text.split("\n"):
+        line = re.sub(r"^\s*(?:[-*•]|\d+[.)]|#+)\s+", "", line).strip()
+        for piece in re.split(r"(?<=[.!?])\s+(?=\S)|(?<=[.!?]\])\s+", line):
+            if not piece:
+                continue
+            marks = re.match(r"(?:\s*\[\d+(?:\s*,\s*\d+)*\]\.?)+", piece)
+            if marks and pieces:
+                pieces[-1] += " " + marks[0].strip(" .")
+                piece = piece[marks.end() :].strip()
+            if piece and pieces and _ABBREVIATION.search(pieces[-1]):
+                pieces[-1] += " " + piece
+            elif piece:
+                pieces.append(piece)
+    return pieces
+
+
+def tidy(text: str) -> str:
+    """Take out what a report never takes over from a model: links, addresses and headings."""
+    text = re.sub(r"!?\[([^\]\d][^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"(https?://|www\.)\S+", "", text)
+    text = re.sub(r"\[(\d+(?:\s*,\s*\d+)+)\]", lambda m: "".join(f"[{n.strip()}]" for n in m[1].split(",")), text)
+    return re.sub(r"[<>]|\*\*|__|`", "", text).strip()
+
+
+def most_alike(sentence: str, choices: Iterable[tuple[int, str]]) -> list[int]:
+    """Return the number of the source whose words support a sentence best, if one does."""
+    scored = [(support(sentence, text), -n) for n, text in choices if numbers(sentence) <= numbers(text)]
+    best = max(scored, default=(0.0, 0))
+    return [-best[1]] if best[0] >= 0.6 else []
