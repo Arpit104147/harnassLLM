@@ -84,10 +84,12 @@ def _asked(prompt: str) -> str:
 
 def research_answer(request: ProviderRequest) -> str | None:
     """Answer one small job of a research, or nothing if the request is not one."""
+    prompt = request.messages[-1]["content"]
+    if not isinstance(prompt, str):  # a chat message with pictures is a list
+        return None
     kind = kind_of(request)
     if kind == "chat":
         return None
-    prompt = request.messages[-1]["content"]
     part = _asked(prompt)
     if kind in ("gaps", "ideas", "closest", "judge"):
         return json.dumps(_idea_step(kind, prompt))

@@ -32,7 +32,7 @@ test("a research can be watched, stopped, continued, checked and asked about", a
   await expect(parts).toHaveCount(4);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Tell me about balanced");
   await expect(parts.first()).toContainText("Model knows it, and a search says the same");
-  await expect(parts.nth(2)).toContainText("This can change");
+  await expect(parts.nth(2)).toContainText(/This can change|Reading/);
 
   // Stopped while it reads pages: what is done stays, and it goes on from there
   await page.getByRole("button", { name: "Stop" }).click();

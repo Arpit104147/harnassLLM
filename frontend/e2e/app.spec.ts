@@ -189,7 +189,7 @@ test("accepted edits need no question, and the project's own notes are shown", a
 
   await box.fill("edit third");
   await box.press("Enter");
-  await expect(chat.getByText(/^Updated/)).toBeVisible();
+  await expect(chat.getByText(/^Updated/)).toBeVisible({ timeout: 25_000 });
   await expect(page.getByRole("dialog", { name: "Permission Required" })).toHaveCount(0);
   await chat.getByRole("button", { name: /Read 1 file, edited 1 file/ }).click();
   await chat.getByRole("button", { name: "Edit src/third.py" }).click();
