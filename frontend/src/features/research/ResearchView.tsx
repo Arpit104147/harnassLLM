@@ -128,7 +128,8 @@ export function ResearchView({
         {research.answer && (
           <section className="research-answer" aria-label={answerName}>
             <h3>{answerName}</h3>
-            <Markdown text={linkSources(research.answer, known)} />
+            {/* The heading says "Result" already, the saved report needs the word */}
+            <Markdown text={linkSources(research.answer.replace(/^\*\*Result: /, "**"), known)} />
           </section>
         )}
         {!research.answer && running && written.length > 0 && (

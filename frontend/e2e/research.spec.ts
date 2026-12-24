@@ -82,7 +82,7 @@ test("a problem is solved in two ways, and the app does the arithmetic", async (
 
   const research = page.getByRole("article", { name: "Research" });
   const result = research.getByRole("region", { name: "Result" });
-  await expect(result).toContainText("Result: 4 hours", { timeout: 25_000 });
+  await expect(result).toContainText("4 hours", { timeout: 25_000 });
   await expect(result).toContainText("Two ways give the same result.");
   await expect(research.getByRole("heading", { name: /^Way 2:/ })).toBeVisible();
   await expect(research).toContainText("240/60 = 4");
