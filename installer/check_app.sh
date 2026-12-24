@@ -4,6 +4,7 @@
 #   check_app.sh AppImage
 # The package lies in the folder above. This installs programs, so it belongs in a container.
 set -euo pipefail
+trap 'echo "Stopped in line $LINENO: $BASH_COMMAND"' ERR
 
 package=$(realpath "$(dirname "$0")"/../harnassLLM_*."$1")
 export DEBIAN_FRONTEND=noninteractive
@@ -90,6 +91,7 @@ backend() { # asks the backend itself, with the password that the app gave it
 clean_environment() { ! tr '\0' '\n' <"/proc/$(pgrep -u student -x harnassllm)/environ" | grep -E '^(PYTHONHOME|PERLLIB|APPDIR)='; }
 chats() { backend /sessions | jq length; }
 one_chat() { [[ $(chats) == 1 ]]; }
+has_window() { [[ $(wmctrl -l) == *harnassLLM* ]]; }
 running() { pgrep -u student -x "harnassllm|harnassllm-desk" | sort | xargs; }
 started_again() { # with two new programs, and the chat is still there
   local now
@@ -160,6 +162,7 @@ if [[ $package == *.deb ]]; then
 else
   cmp $program /srv/github/harnassLLM_99.0.0_amd64.AppImage
 fi
+wait_until 20 "the window is there again" has_window # the backend is ready before it
 wmctrl -c harnassLLM
 wait_until 20 "every program of the app is gone" all_gone
 driver DELETE "/$session" >/dev/null || true
