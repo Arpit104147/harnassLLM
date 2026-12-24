@@ -70,4 +70,12 @@ describe("a formula in an answer", () => {
     await waitFor(() => expect(container.querySelector(".katex")).not.toBeNull());
     expect(container).toHaveTextContent("$\\frac{1$ and");
   });
+
+  it("does not take the money beside one that cannot be read for a formula", async () => {
+    // The good formula loads the reader of formulas, which the second text must not get
+    const { container } = render(<Markdown text={"So $x$.\n\nWrong: $\\frac{1$. A pen costs $5 and a book $10."} />);
+    await waitFor(() => expect(container.querySelector(".katex")).not.toBeNull());
+    expect(container.querySelectorAll(".katex, .katex-error")).toHaveLength(1);
+    expect(container).toHaveTextContent("A pen costs $5 and a book $10.");
+  });
 });

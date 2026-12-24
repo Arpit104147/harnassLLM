@@ -125,11 +125,14 @@ const OPEN_PICTURE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*picture\b(?![\s\S]*\n[ \t]*\1
 const Block = memo(function Block({ text }: { text: string }) {
   const found = useMemo(() => prepareMath(text), [text]);
   const formulas = useFormulas(found.math);
-  const shown = useMemo(() => (formulas ? prepareMath(text, formulas.fits).text : text), [text, formulas]);
+  const prepared = useMemo(() => (formulas ? prepareMath(text, formulas.fits) : null), [text, formulas]);
+  // If no formula can be drawn, the dollars left in the text are none either
+  const drawn = prepared?.math ? formulas : null;
+  const shown = prepared?.math ? prepared.text : text;
   return (
     <ReactMarkdown
-      remarkPlugins={formulas ? [...PLUGINS, ...formulas.remark] : PLUGINS}
-      rehypePlugins={formulas?.rehype}
+      remarkPlugins={drawn ? [...PLUGINS, ...drawn.remark] : PLUGINS}
+      rehypePlugins={drawn?.rehype}
       components={COMPONENTS}
     >
       {shown}
