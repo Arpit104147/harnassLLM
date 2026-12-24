@@ -33,6 +33,7 @@ from harnass.engine.research import (
     Page,
     Part,
     SavedResearch,
+    Source,
     report_text,
 )
 from harnass.models import Attachment, ChatMessage, SessionInfo, StreamEvent
@@ -40,7 +41,7 @@ from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderR
 from harnass.runtime.awake import keep_awake
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
-from harnass.tools.papers import NoPapers, PaperSearch
+from harnass.tools.papers import NoPapers, Paper, PaperSearch
 from harnass.tools.web import extract_clean_markdown
 
 REPORT = "research_report"  # the name of the message that holds the whole report
@@ -116,6 +117,7 @@ class ResearchRunner:
         self.papers: PaperSearch = papers or NoPapers()
         self.cancel = cancel
         self._events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
+        self._papers: dict[str, Paper] = {}  # by address, of the papers read this time
         self._fixed_forms = True
         self._offline = False
         self._searched = False  # a search has worked, so the internet is there
@@ -495,10 +497,14 @@ class ResearchRunner:
             chosen = checks.pick_pages(results, part.question, wanted + len(seen))
             chosen = [c for c in chosen if c not in seen][:wanted]
             seen += chosen
-            if not chosen:
+            papers = [] if again else await self._papers_on(part)
+            if not chosen and not papers:
                 continue
-            self._step(part, "reading", f"reading {len(chosen)} page{'s' if len(chosen) > 1 else ''}")
-            passages = await self._read(part, chosen, " ".join([part.question, *tried]))
+            passages = []
+            if chosen:
+                self._step(part, "reading", f"reading {len(chosen)} page{'s' if len(chosen) > 1 else ''}")
+                passages = await self._read(part, chosen, " ".join([part.question, *tried]))
+            passages += papers
             if passages:
                 await self._take_facts(part, passages)
             if part.facts:
@@ -509,6 +515,26 @@ class ResearchRunner:
         self._step(part, "writing", "writing the section")
         await self._write(part)
         part.status = "done"
+
+    async def _papers_on(self, part: Part) -> list[_Passage]:
+        """For a question of science, up to 3 papers, their abstracts as the text of a page."""
+        if not (checks.about_science(self.research.question) or checks.about_science(part.question)):
+            return []
+        words = checks.search_words(part.question)
+        try:
+            found = await self._unless_stopped(self.papers.search(words))
+        except OSError:
+            return []
+        fit = [p for p in found if p.abstract and checks.shares_subject(words, f"{p.title} {p.abstract}")]
+        passages = []
+        for paper in fit[:3]:
+            text = SecretScrubber.scrub(" ".join(paper.abstract.split()[:220]))
+            page = next((p for p in self.saved.pages if p.url == paper.url), None)
+            page = page or self._keep_page(paper.url, paper.title, text)
+            self._papers[page.url] = paper
+            part.pages += 1
+            passages.append(_Passage(page, page.title, text))
+        return passages
 
     async def _queries(self, part: Part, tried: list[str], seen: list[tuple[str, str]]) -> list[str]:
         other = ""
@@ -637,6 +663,8 @@ class ResearchRunner:
     def _keep_fact(self, part: Part, text: str, quote: str, passage: _Passage) -> None:
         page = passage.page
         source = self.research.source_for(page.url, page.title, page.site)
+        if paper := self._papers.get(page.url):
+            describe(source, paper)
         held = next((f for f in part.facts if _same(f, text)), None)
         if held is not None:
             if held.source != source.n and source.n not in held.confirmed_by:
@@ -722,6 +750,12 @@ class ResearchRunner:
 
 
 # --------------------------------------------------------------------------------- helpers
+
+
+def describe(source: Source, paper: Paper) -> None:
+    """Note what a citation of a paper needs."""
+    source.kind, source.authors, source.year = "paper", paper.authors, paper.year
+    source.venue, source.doi = paper.venue, paper.doi
 
 
 async def _gather(works: Any) -> list[Any]:

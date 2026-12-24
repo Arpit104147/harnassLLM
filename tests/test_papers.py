@@ -9,6 +9,7 @@ import pytest
 
 from harnass.tools.papers import Paper, Papers, _without_references
 from tests.fakes.pdf import make_pdf
+from tests.fakes.research import FakeWeb, ResearchModel, ResearchServer
 
 OPENALEX = {
     "results": [
@@ -136,3 +137,40 @@ async def test_a_free_pdf_is_read_by_pages_without_its_references():
     found = await reader.read(Paper(title="t", url="u", full_text="https://arxiv.org/pdf/2301.00001"))
     assert found[0][0] == "1" and "Recall rose." in found[-1][1]
     assert "Someone" not in " ".join(text for _, text in found)
+
+
+class FoundPapers:
+    """Papers without any service."""
+
+    def __init__(self, *found: Paper) -> None:
+        self.found = list(found)
+
+    async def search(self, words: str, count: int = 8) -> list[Paper]:
+        return self.found[:count]
+
+    async def read(self, paper: Paper) -> list[tuple[str, str]]:
+        return []
+
+
+async def test_a_question_of_science_also_reads_papers(tmp_path, monkeypatch):
+    abstract = "Sleep and memory were studied in 40 students. Students who slept remembered 20 percent more words."
+    web = FakeWeb({})
+    web.papers = FoundPapers(
+        Paper(title="Sleep and memory", url="https://doi.org/10.1/a", authors=["Ann Miller"], year="2023",
+              abstract=abstract, doi="10.1/a"),
+        Paper(title="Cooking rice", url="https://doi.org/10.1/b", abstract="How rice is cooked in a pot at home."),
+    )
+    fact = {"fact": "Students who slept remembered 20 percent more words.", "passage": 1,
+            "quote": "Students who slept remembered 20 percent more words."}
+    model = ResearchModel(
+        split={"parts": ["Does sleep help the memory of students?"]},
+        queries={"queries": []},
+        facts={"facts": [fact]},
+        write={"text": "Students who slept remembered 20 percent more words [1]."},
+    )
+    async with ResearchServer(tmp_path, model, web) as server:
+        await server.new_session()
+        await server.start("Does sleep help the memory of students?", web="always")
+        research = await server.research()
+    assert [s["url"] for s in research["sources"]] == ["https://doi.org/10.1/a"]
+    assert (research["sources"][0]["kind"], research["sources"][0]["authors"]) == ("paper", ["Ann Miller"])

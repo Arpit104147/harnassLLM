@@ -662,3 +662,24 @@ def aim_rule(question: str) -> str:
     if figures and (_HOW_MUCH_IF.search(low) or (len(figures) > 1 and _QUANTITY.search(low))):
         return "solve"
     return "find"
+
+
+_SCIENCE = re.compile(
+    r"\b(stud(y|ies) (on|of|about|show|find)|research (on|about|shows)|scientific|clinical|trial|"
+    r"effects? of .+ on|symptoms?|diseases?|treatment|vaccine|cancer|diabetes|sleep|brain|memory|"
+    r"protein|genes?|dna|cells?|bacteria|virus|quantum|neural networks?|machine learning|algorithms?|"
+    r"language models?|transformers?|batter(y|ies)|solar cells?|semiconductors?|catalyst|polymer|"
+    r"climate|emissions?)\b",
+    re.IGNORECASE,
+)
+
+
+def about_science(question: str) -> bool:
+    """Say whether papers could tell more than web pages: science, medicine or technology."""
+    return bool(_SCIENCE.search(question))
+
+
+def shares_subject(words: str, text: str) -> bool:
+    """Say whether a text has at least two of the telling words, or the only one there is."""
+    wanted = telling(words)
+    return bool(wanted) and len(wanted & telling(text)) >= min(2, len(wanted))
