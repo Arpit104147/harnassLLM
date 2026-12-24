@@ -249,3 +249,30 @@ def test_a_sentence_from_the_model_says_so_before_its_full_stop() -> None:
     marked = _unchecked("Water boils at 100 degrees.")
     assert marked == "Water boils at 100 degrees (not checked)."
     assert checks.sentences(f"{marked} It freezes at 0 [1].") == [marked, "It freezes at 0 [1]."]
+
+
+@pytest.mark.parametrize(
+    ("question", "one"),
+    [
+        ("At what temperature in degrees Celsius does water boil at sea level?", True),
+        ("Who wrote the play Romeo and Juliet?", True),
+        ("In which month and year was Ubuntu 22.04 released?", True),
+        ("how many people live in india", True),
+        ("How tall is the Eiffel Tower today, and in which year was it completed?", False),
+        ("Who is the prime minister of India and since when?", False),
+        ("How does a solar cell work?", False),
+        ("What is quantum entanglement?", False),
+        ("Is nuclear energy safe?", False),
+        ("Compare Mercury and Venus.", False),
+        ("best laptop for students", False),
+    ],
+)
+def test_a_question_for_one_thing_is_told_from_the_others(question: str, one: bool) -> None:
+    assert checks.asks_for_one(question) is one
+
+
+def test_a_fact_speaks_of_the_matter_and_not_of_the_page() -> None:
+    passage = "The page of the city says that the tower is 330 metres tall."
+    quote = "the tower is 330 metres tall"
+    assert "about the page" in checks.fact_problem("The passages mention that the tower is 330 metres tall.", quote, passage)
+    assert checks.fact_problem("The tower is 330 metres tall.", quote, passage) == ""

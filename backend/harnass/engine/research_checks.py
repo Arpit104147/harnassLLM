@@ -85,6 +85,34 @@ def web_rule(question: str) -> str:
     return ""
 
 
+# ------------------------------------------------------------------- one question or several?
+
+_ASKS = r"(?:who|whom|whose|what|when|where|which|why|how)"
+_FROM = r"(?:(?:in|at|on|from|by|for|to|of|since|until) )?"
+_ASKS_FOR_ONE = re.compile(
+    rf"^\W*{_FROM}(?:who|whom|whose|what|when|where|which|is|are|was|were|does|do|did|can|has|have"
+    r"|how (?:many|much|old|tall|long|high|far|fast|big|large|deep|heavy|hot|cold|often))\b",
+    re.IGNORECASE,
+)
+# A second question behind the first, or one that has several sides
+_ASKS_FOR_MORE = re.compile(
+    rf"\?.*\?|;|(?:,|\band\b|\bor\b) *(?:also |then )?{_FROM}{_ASKS}\b"
+    r"|\band (?:is|are|was|were|do|does|did|has|have|can)\b"
+    r"|^\W*what (?:is|are) (?!the\b|\d)"  # "what is a black hole" wants more than one sentence
+    r"|\b(?:good|bad|safe|dangerous|healthy|harmful|worth|effective|useful|possible)\b"
+    r"|\b(?:compare\w*|versus|vs|differ\w*|better|best|should|advantages?|disadvantages?|benefits?|risks?|pros|cons"
+    r"|strengths?|weakness\w*|causes?|effects?|reasons?|explain|describe|overview|history|work|works)\b",
+    re.IGNORECASE | re.DOTALL,
+)
+
+
+def asks_for_one(question: str) -> bool:
+    """Whether a question asks for one thing. A small model would only split it into something else."""
+    return bool(
+        len(question.split()) <= 20 and _ASKS_FOR_ONE.search(question) and not _ASKS_FOR_MORE.search(question)
+    )
+
+
 # ------------------------------------------------------------------------------- numbers
 
 _SMALL = (
@@ -364,8 +392,17 @@ def quote_in(passage: str, quote: str) -> str | None:
 # --------------------------------------------------------------------------------- facts
 
 
+# "The passage mentions the height" says nothing about the height
+_ABOUT_THE_PAGE = re.compile(
+    r"^\W*(?:the|this|these|all|both|one)?\s*(?:web ?)?(?:passages?|texts?|articles?|pages?|websites?|sources?|authors?)\b",
+    re.IGNORECASE,
+)
+
+
 def fact_problem(fact: str, quote: str, passage: str) -> str:
     """Say what is wrong with a fact, whose quote is known to stand in the passage. Nothing if all is well."""
+    if _ABOUT_THE_PAGE.search(fact):
+        return "it speaks about the page, write what is true instead"
     lost = sorted(numbers(fact) - numbers(f"{quote}\n{passage}"))
     if lost:
         return f"the number {lost[0]} is not in the passage"

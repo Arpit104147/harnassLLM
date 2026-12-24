@@ -317,9 +317,10 @@ class ResearchRunner:
 
     async def _split(self) -> list[Part]:
         question = self.research.question
-        short = self.research.depth == "short"
-        most = MAX_SHORT_PARTS if short else MAX_PARTS
-        count = f"1 to {most}" if short else f"3 to {most}"
+        if checks.web_rule(question) == "never" or checks.asks_for_one(question):
+            return [Part(question=question)]
+        most = MAX_SHORT_PARTS if self.research.depth == "short" else MAX_PARTS
+        count = f"2 to {most}"
         written = await self._ask(
             texts.SPLIT.format(count=count, question=question), texts.split_shape(most), 500
         )
