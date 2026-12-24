@@ -1205,26 +1205,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/hub/open": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Open Page
-         * @description Open the page of a model in the user's browser. The desktop window cannot do that itself.
-         */
-        post: operations["open_page_hub_open_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/downloads": {
         parameters: {
             query?: never;
@@ -7065,35 +7045,6 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["ModelCard"];
                 };
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    open_page_hub_open_post: {
-        parameters: {
-            query: {
-                repo: string;
-            };
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
             };
             /** @description Validation Error */
             422: {

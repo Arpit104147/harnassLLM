@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import asyncio
-import webbrowser
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from harnass.runtime.downloads import RESERVE_BYTES, Download, DownloadError, free_bytes
-from harnass.runtime.hub import FoundModel, HubError, HubGone, ModelDetails, SearchSort, is_repo, judge, safe_file_name
+from harnass.runtime.hub import FoundModel, HubError, HubGone, ModelDetails, SearchSort, judge, safe_file_name
 from harnass.runtime.manager import EngineManager
 from harnass.runtime.model_card import ModelCard
 
@@ -116,14 +114,6 @@ def build_models_search_router(manager: EngineManager) -> APIRouter:
             return await hub.card(repo)
         except HubError as exc:
             raise _refused(exc) from exc
-
-    @router.post("/hub/open", status_code=204)
-    async def open_page(repo: str = Query(...)) -> None:
-        """Open the page of a model in the user's browser. The desktop window cannot do that itself."""
-        if not is_repo(repo):
-            raise HTTPException(status_code=404, detail="This is not the name of a model on Hugging Face.")
-        if not await asyncio.to_thread(webbrowser.open, f"{hub.url}/{repo}"):
-            raise HTTPException(status_code=409, detail=f"No browser was found. The address is {hub.url}/{repo}")
 
     @router.get("/downloads", response_model=DownloadsResponse)
     async def list_downloads() -> DownloadsResponse:

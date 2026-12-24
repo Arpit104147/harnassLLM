@@ -191,15 +191,6 @@ async def test_shows_everything_about_one_model(app: httpx.AsyncClient, hub: Fak
     assert (await app.get("/hub/model", params={"repo": "maker/Gone"})).status_code == 404
 
 
-async def test_opens_only_pages_of_models(app: httpx.AsyncClient, hub: FakeHub, monkeypatch: pytest.MonkeyPatch) -> None:
-    opened: list[str] = []
-    monkeypatch.setattr("webbrowser.open", lambda address: opened.append(address) or len(opened) == 1)
-    assert (await app.post("/hub/open", params={"repo": "maker/Tiny"})).status_code == 204
-    assert (await app.post("/hub/open", params={"repo": "file:///etc/passwd"})).status_code == 404
-    assert opened == [f"{hub.url}/maker/Tiny"]
-    assert "The address is" in (await app.post("/hub/open", params={"repo": "maker/Tiny"})).json()["detail"]
-
-
 async def test_problems_are_explained_in_plain_words(client: HubClient, hub: FakeHub, app: httpx.AsyncClient) -> None:
     hub.add("maker/Closed-3B-GGUF", {}, gated="manual", card="secret")
     with pytest.raises(HubGone, match="sign in"):

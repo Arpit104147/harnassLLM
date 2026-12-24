@@ -54,5 +54,5 @@ body:
     id: log
     attributes:
       label: Error message or log
-      description: Please remove passwords, keys and private text first.
+      description: In the app, "Settings", then "Help" puts this text together for you. Please look it over and remove private text.
       render: text

@@ -4,9 +4,11 @@ import "./styles/theme.css";
 import "./styles/app.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { App } from "./App";
+import { openLinksOutside } from "./utils/links";
 import { watchForProblems } from "./utils/problems";
 
 watchForProblems();
+openLinksOutside();
 
 // A new link typed into an open tab only changes what is after the "#", which loads nothing
 window.addEventListener("hashchange", () => {

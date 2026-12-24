@@ -3202,39 +3202,6 @@
         }
       }
     },
-    "/hub/open": {
-      "post": {
-        "summary": "Open Page",
-        "description": "Open the page of a model in the user's browser. The desktop window cannot do that itself.",
-        "operationId": "open_page_hub_open_post",
-        "parameters": [
-          {
-            "name": "repo",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "title": "Repo"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Successful Response"
-          },
-          "422": {
-            "description": "Validation Error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/downloads": {
       "get": {
         "summary": "List Downloads",

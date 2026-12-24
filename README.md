@@ -18,7 +18,7 @@ The pictures show invented demo data. Most of the models in them do not exist.
 
 ### Chat
 
-Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them, switch web search on, edit a question, try an answer again, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
+Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them, switch web search on, edit a question, try an answer again, give a chat another name or pin it to the top, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
 
 A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. It cannot read scanned pages (pictures of text), files locked with a password, old `.doc` files, or pictures inside a document, and tables arrive as plain lines.
 
@@ -144,7 +144,9 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 
 ### Updating
 
-The app tells you in the sidebar when a new version is out. It does not download or install anything itself. For the `.deb`, download the new file and install it over the old one with the same command. For the AppImage, use the new file in place of the old one. Your chats, settings and models stay.
+When a new version is out, the app says so in the sidebar. **Update now** downloads it, checks that it is exactly the file published here, installs it and starts the app again. For the `.deb`, your system asks for your password. An AppImage is replaced by the new one. Your chats, settings and models stay, and nothing is installed without your click.
+
+This works from version 0.4.3 on. Update an older one by hand once: install the new `.deb` over the old one with the same command, or use the new AppImage in place of the old one.
 
 You can also look under **Settings**, **General**, and switch the daily look off there.
 
@@ -173,9 +175,17 @@ Open the link that the first one prints. `--workspace` is the project folder for
 
 ## First start
 
+Press **Set everything up**. The app gets the engine that fits your computer and Qwen3-VL 4B, a small model that chats, looks at pictures and uses tools (about 3 GB, or half of that if your computer has little memory). Then write your first message.
+
+Or choose for yourself:
+
 1. Open **Models**, then **Engine**, and press **Download** in the row marked **Recommended** (about 30 MB, CUDA and ROCm are much larger).
 2. Open **Find models** and download a model, or add the folder where you already have some under **Model folders**.
 3. Choose the model in the message box and write. It loads with your first message.
+
+## Something does not work?
+
+Open **Settings**, then **Help**. The app puts together a text with your system, the engine and the last errors, without your chats. Look it over, copy it and paste it into the form that opens. Nothing is sent by itself.
 
 ## Settings worth knowing
 

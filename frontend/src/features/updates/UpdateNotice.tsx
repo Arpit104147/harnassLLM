@@ -5,7 +5,7 @@ import { formatBytes } from "../models/parts";
 import type { AppUpdates } from "./useAppUpdate";
 import "./updates.css";
 
-/** The page with the download. The packaged app opens it in the browser of the system */
+/** The page with the download, see `openLinksOutside` */
 export function ReleaseLink({ url }: { url: string }) {
   return (
     <a href={url} target="_blank" rel="noreferrer">

@@ -2,12 +2,15 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
-**Drop a PDF, Word or LibreOffice file into a chat and ask about it.** Long text files work the same way.
+**Set everything up with one click.** On a new computer, one button gets the engine that fits it and a small model, and starts it. Then you can write.
 
-- A short file goes to the model whole. Of a long one, the app looks up the pages that fit your question and gives only those, so it also works with a small model. Under the answer it says where they are from, and a click shows them.
-- At the file you see how large it is, and you can choose between **Fitting pages** and **Whole document**.
-- The app finds pages by their words, not their meaning. It cannot read scanned pages, locked files or old `.doc` files.
-- Three new skills in Chat: **Linux help** looks for the cause first and warns before a risky command, **Study plan** makes timetables for exams and plans for learning, and **Short notes** writes notes to learn from.
+**Update with one click, from the next version on.** The app downloads a new version, checks that it is exactly the file published here, installs it and starts again. For the `.deb`, your system asks for your password. This version still has to be installed by hand.
+
+- **Report a problem:** **Settings**, **Help** puts together a text with your system, the engine and the last errors, without your chats. You look it over and decide whether to send it.
+- **Chats and sessions** can get another name and be pinned to the top, with the "…" beside their name.
+- Links, such as those in answers, now open in your browser. In the installed app they did nothing before.
+
+New in 0.4.2: drop a PDF, Word or LibreOffice file into a chat and ask about it. Of a long one, the app looks up the pages that fit your question and says where they are from. It cannot read scanned pages. Also three skills: Linux help, Study plan and Short notes.
 
 New in 0.4.1: after a model was unloaded, it does not have to read your whole chat again. It keeps what it has read on the disk (switch and limit under **Settings**, **Long chats**).
 
@@ -52,6 +55,8 @@ To check a file, run `sha256sum --check --ignore-missing SHA256SUMS.txt` in the 
 
 ## The first start
 
+Press **Set everything up**, and write when it is done. It downloads about 3 GB. Or choose for yourself:
+
 1. Open **Models**, then **Engine**, and press **Download** in the row marked **Recommended** (about 30 MB, CUDA and ROCm are much larger).
 2. Open **Find models** and download a model, or add the folder where you already have some.
 3. Choose the model in the message box and write. It loads with your first message.
@@ -72,7 +77,7 @@ The [README](https://github.com/Arpit104147/harnassLLM#readme) shows all of it, 
 - Small models make mistakes. Read what you approve.
 - With the built-in engine, your chats stay on your computer. Web search, downloads and extra tools use the internet when you use them.
 - Extra tools that need a sign-in on a website do not work yet.
-- The app does not update itself. To update, install the newer file in the same way.
-- Something does not work? [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what you did and what happened.
+- The app tells you about new versions, but only installs one when you press **Update now**.
+- Something does not work? [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what you did and what happened. **Settings**, **Help** has the text that goes with it.
 
 This project was made with the help of two AI models, Claude Opus 5.6 and Gemini 4 Hydrogen.

@@ -540,11 +540,6 @@ export class HarnassClient {
     return this.req<ModelCard>(`/hub/card?repo=${encodeURIComponent(repo)}`);
   }
 
-  /** Open a model's page in the browser. The desktop window cannot open other sites itself */
-  async openHubPage(repo: string): Promise<void> {
-    await this.fetchRaw(`/hub/open?repo=${encodeURIComponent(repo)}`, { method: "POST" });
-  }
-
   modelDownloads() {
     return this.req<ModelDownloads>("/downloads");
   }

@@ -187,11 +187,6 @@ export function SearchDetails({
           href={details?.page ?? page}
           target="_blank"
           rel="noreferrer"
-          onClick={(e) => {
-            if (!window.__TAURI_INTERNALS__) return;
-            e.preventDefault();
-            void client.openHubPage(repo).catch((err) => setProblem(String(err?.message ?? err)));
-          }}
         >
           <ExternalLink size={13} />
           Web page

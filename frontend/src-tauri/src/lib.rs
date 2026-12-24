@@ -381,6 +381,24 @@ async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String>
     Ok(picked.map(|fp| fp.to_string()))
 }
 
+fn is_web_link(url: &str) -> bool {
+    ["https://", "http://", "mailto:"].iter().any(|start| url.starts_with(start))
+}
+
+/// Open a link in the user's browser. The window itself only ever shows the app.
+#[tauri::command]
+fn open_link(url: String) -> Result<(), String> {
+    if !is_web_link(&url) {
+        return Err(format!("This is not a link to a web page: {url}"));
+    }
+    let mut cmd = Command::new("xdg-open");
+    with_users_variables(&mut cmd);
+    cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    let mut opener = cmd.spawn().map_err(|e| e.to_string())?;
+    thread::spawn(move || opener.wait()); // an ended program stays in the list until somebody asks
+    Ok(())
+}
+
 /// Close the app and start it again, after an update put a new version in its place.
 #[tauri::command]
 async fn restart_app(app: AppHandle) -> Result<(), String> {
@@ -409,6 +427,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_backend_connection,
             pick_workspace_folder,
+            open_link,
             restart_app,
         ])
         .build(context)
@@ -454,6 +473,14 @@ mod tests {
         let (dir, file) = vars("/tmp/.mount_terminal");
         assert_eq!(appimage_of(program, dir, file), None);
         assert_eq!(appimage_of(program, None, None), None);
+    }
+
+    #[test]
+    fn only_links_to_web_pages_are_opened() {
+        assert!(is_web_link("https://github.com/Arpit104147/harnassLLM"));
+        for other in ["file:///etc/passwd", "--version", "/usr/bin/id", "javascript:alert(1)", " https://a.b", ""] {
+            assert!(!is_web_link(other), "{other}");
+        }
     }
 
     #[test]
