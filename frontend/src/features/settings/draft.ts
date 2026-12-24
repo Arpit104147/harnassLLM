@@ -1,0 +1,33 @@
+import type { RuntimeSettingsResponse } from "../../api/client";
+
+/** The settings this window saves with its button, as they are now. */
+export function editable(s: RuntimeSettingsResponse) {
+  return {
+    profile_name: s.profile_name ?? "",
+    profile_call: s.profile_call ?? "",
+    profile_work: s.profile_work ?? "",
+    chat_instructions: s.chat_instructions ?? "",
+    profile_in_code: s.profile_in_code ?? true,
+    second_look: s.second_look ?? true,
+    test_after_answer: s.test_after_answer ?? false,
+    lmstudio_url: s.lmstudio_url,
+    unsloth_url: s.unsloth_url,
+    unsloth_api_key: "",
+    custom_url: s.custom_url,
+    custom_api_key: "",
+    soft_token_cap: s.soft_token_cap,
+    rollover_floor_tokens: s.rollover_floor_tokens,
+    max_output_tokens: s.max_output_tokens,
+    max_steps_per_turn: s.max_steps_per_turn,
+    rollover_mode: s.rollover_mode,
+    terminal_mode: s.terminal_mode,
+    ignored_notes: s.ignored_notes ?? [],
+    check_app_updates: s.check_app_updates,
+    keep_read_chats: s.keep_read_chats ?? true,
+    keep_read_chats_gb: s.keep_read_chats_gb ?? 4,
+  };
+}
+
+export type Draft = ReturnType<typeof editable>;
+
+export type PageProps = { draft: Draft; set: (patch: Partial<Draft>) => void };

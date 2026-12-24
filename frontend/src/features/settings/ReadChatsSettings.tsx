@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { HarnassClient, ReadChats } from "../../api/client";
 import { even, SliderSetting, Switch } from "../models/load/controls";
 import { formatBytes } from "../models/parts";
+import { SettingRow } from "./SettingRow";
 
 const STANDARD_GB = 4;
 const MOST_GB = 100;
@@ -39,12 +40,13 @@ export function ReadChatsSettings({
   }, [client, saved]);
 
   return (
-    <div className="field">
-      <div className="field-row">
-        <strong className="grow">Keep read chats on the disk</strong>
+    <>
+      <SettingRow
+        name="Keep read chats on the disk"
+        hint="The text of your chats, on this computer. Counts from the next model load."
+      >
         <Switch label="Keep read chats on the disk" on={on} onChange={(next) => onChange({ keep_read_chats: next })} />
-      </div>
-      <small>After a model was unloaded, it does not have to read your chats again.</small>
+      </SettingRow>
       {state && !state.engine_can && (
         <p className="hint warn-text">
           The engine in use cannot do this. You can get a newer one on the{" "}
@@ -73,8 +75,8 @@ export function ReadChatsSettings({
         />
       </div>
       {state && (
-        <div className="field-row">
-          <span className="grow" role="status">
+        <div className="setting-row">
+          <span role="status">
             In use now: {formatBytes(state.used_bytes)}
             {on && state.engine_can && state.limit_bytes > 0 && ` of at most ${formatBytes(state.limit_bytes)}`}
           </span>
@@ -89,10 +91,6 @@ export function ReadChatsSettings({
         </div>
       )}
       {failed && <p className="hint error-text">That did not work. Try again.</p>}
-      <small>
-        The files hold the text of your chats and stay on this computer. A change counts from the next time a
-        model is loaded.
-      </small>
-    </div>
+    </>
   );
 }

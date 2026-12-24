@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LoadedModelInfo, PermissionPrompt, SessionInfo } from "../api/client";
 import { Composer } from "../features/composer/Composer";
@@ -874,6 +874,7 @@ describe("settings", () => {
       savePrompts: vi.fn(async () => {}),
       revokeRule: vi.fn(async () => {}),
       changeProvider: vi.fn(async () => {}),
+      refreshModels: vi.fn(async () => {}),
       ...over,
     } as unknown as Harness;
     const updates: AppUpdates = {
@@ -944,6 +945,19 @@ describe("settings", () => {
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 200 }));
   });
 
+  it("turns the two checks of Code mode on and off", async () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    const look = screen.getByRole("switch", { name: "Look over finished tasks again (long jobs)" });
+    const tests = screen.getByRole("switch", { name: "Run the project's tests after an answer that changed files" });
+    expect(look).toBeChecked();
+    expect(tests).not.toBeChecked();
+    fireEvent.click(look);
+    fireEvent.click(tests);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ second_look: false, test_after_answer: true }));
+  });
+
   it("sets with a slider from when on a chat is long, and keeps what is left shorter than that", async () => {
     const models = [{ model_id: "m", context_length: 8192, is_loaded: true }];
     const h = setup({ models } as unknown as Partial<Harness>);
@@ -968,12 +982,11 @@ describe("settings", () => {
 
   it("saves only what was changed, across pages", async () => {
     const h = setup();
-    const save = screen.getByRole("button", { name: "Save" });
-    expect(save).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
     fireEvent.change(screen.getByLabelText("How do you like your answers, and what should the model know about you?"), { target: { value: "Be brief" } });
     fireEvent.click(screen.getByRole("tab", { name: "This project" }));
     fireEvent.change(screen.getByLabelText("Rules the model must follow"), { target: { value: "Run tests" } });
-    fireEvent.click(save);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(h.saveSettings).toHaveBeenCalledWith({ chat_instructions: "Be brief" });
     expect(h.savePrompts).toHaveBeenCalledWith({ project_rules: "Run tests", project_brief: "A shop" });
@@ -999,6 +1012,119 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Also in Code mode" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ profile_call: "Sam", profile_in_code: false }));
+  });
+
+  const openSource = (over: Partial<Harness> = {}) => {
+    const h = setup(over);
+    fireEvent.click(screen.getByRole("tab", { name: "Model source" }));
+    return h;
+  };
+
+  it("offers four sources, opens only the chosen one and says how it is", () => {
+    openSource({ models: [{ model_id: "a" }, { model_id: "b" }] } as unknown as Partial<Harness>);
+    expect(screen.getAllByRole("radio").map((r) => [r.getAttribute("aria-label"), (r as HTMLInputElement).checked])).toEqual([
+      ["Built-in engine", false],
+      ["LM Studio", true],
+      ["Unsloth Studio", false],
+      ["Another server or a cloud service", false],
+    ]);
+    expect(screen.getByRole("status")).toHaveTextContent("2 models");
+    expect(screen.getByLabelText("Address")).toHaveValue("http://localhost:1234");
+    expect(screen.queryByLabelText("Key")).toBeNull();
+    expect(screen.queryByText(/OpenAI format/)).toBeNull();
+  });
+
+  it("says when the source does not answer", () => {
+    openSource({ modelsError: "Connection refused" } as unknown as Partial<Harness>);
+    expect(screen.getByRole("status")).toHaveTextContent("Does not answer");
+  });
+
+  it("takes a chosen source at once and saves it as the one default, without the Save button", async () => {
+    const h = openSource();
+    fireEvent.click(screen.getByRole("radio", { name: "Unsloth Studio" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ default_provider: "unsloth" }));
+    expect(h.saveSettings).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    expect(screen.queryByLabelText("Start new conversations with")).toBeNull();
+  });
+
+  it("moves the open conversation back to the saved default", async () => {
+    const h = openSource({ provider: "unsloth" } as Partial<Harness>);
+    expect(screen.getByLabelText("Key")).toHaveAttribute("placeholder", "Saved: sk-…9f");
+    fireEvent.click(screen.getByRole("radio", { name: "LM Studio" }));
+    await waitFor(() => expect(h.changeProvider).toHaveBeenCalledWith("lmstudio"));
+    expect(h.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("leads to the engine page from the built-in engine", () => {
+    openSource({ provider: "llamacpp" } as Partial<Harness>);
+    expect(screen.getByRole("button", { name: "Engine and models" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Address")).toBeNull();
+  });
+
+  it("warns only when the address leads to another computer", () => {
+    openSource({ provider: "openai_compat" } as Partial<Harness>);
+    const warning = "Your chats are sent to this address.";
+    const address = screen.getByLabelText("Address");
+    for (const [typed, remote] of [
+      ["https://api.example.com/v1", true],
+      ["http://localhost:8080", false],
+      ["http://127.0.0.1:8080", false],
+      ["http://[::1]:8080", false],
+      ["http://192.168.1.20:8080", true],
+      ["http://127.example.com", true],
+      ["", false],
+    ] as const) {
+      fireEvent.change(address, { target: { value: typed } });
+      expect(screen.queryByText(warning) !== null, typed).toBe(remote);
+    }
+  });
+
+  it("looks for the models again when a saved address or key changed", async () => {
+    let found = () => {};
+    const refreshModels = vi.fn(() => new Promise<void>((done) => (found = done)));
+    const h = openSource({ refreshModels } as Partial<Harness>);
+    fireEvent.change(screen.getByLabelText("Address"), { target: { value: "http://localhost:4321" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(refreshModels).toHaveBeenCalledTimes(1));
+    expect(h.saveSettings).toHaveBeenCalledWith({ lmstudio_url: "http://localhost:4321" });
+    expect(screen.getByText("Looking")).toBeInTheDocument();
+    found();
+    expect(await screen.findByText("0 models")).toBeInTheDocument();
+  });
+
+  it("shows the footer only when there is something to say, and can discard", async () => {
+    const h = setup();
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Discard" })).toBeNull();
+    const name = screen.getByLabelText("Full name");
+    fireEvent.change(name, { target: { value: "Sam" } });
+    fireEvent.click(screen.getByRole("tab", { name: "This project" }));
+    fireEvent.change(screen.getByLabelText("Rules the model must follow"), { target: { value: "Run tests" } });
+    expect(screen.getByText("Not saved yet")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText("Rules the model must follow")).toHaveValue("");
+    expect(screen.queryByText("Not saved yet")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    fireEvent.click(screen.getByRole("tab", { name: "Profile" }));
+    expect(screen.getByLabelText("Full name")).toHaveValue("");
+    expect(h.saveSettings).not.toHaveBeenCalled();
+    expect(h.savePrompts).not.toHaveBeenCalled();
+  });
+
+  it("says Saved for two seconds, then the footer goes", async () => {
+    vi.useFakeTimers();
+    try {
+      setup();
+      fireEvent.change(screen.getByLabelText("Full name"), { target: { value: "Sam" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+      expect(screen.getByText("Saved")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+      act(() => void vi.advanceTimersByTime(2000));
+      expect(screen.queryByText("Saved")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("lists saved permissions and takes them back", () => {

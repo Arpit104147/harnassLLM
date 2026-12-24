@@ -30,7 +30,7 @@ test("a newer version is told about quietly, until it is waved away", async ({ p
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "General" }).click();
-  await expect(settings.getByText(/^This is version \d+\.\d+\.\d+\.$/)).toBeVisible();
+  await expect(settings.getByText(/^Version \d+\.\d+\.\d+$/)).toBeVisible();
   await expect(settings.getByRole("switch", { name: "Look for new versions once a day" })).toBeChecked();
 });
 

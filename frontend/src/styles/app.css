@@ -1713,6 +1713,162 @@ pre.text-box {
   padding: 18px;
   overflow-y: auto;
 }
+/* One setting in each row, with a thin line between them */
+.settings-fields.rows {
+  gap: 0;
+  padding: 4px 26px 10px;
+}
+.settings-fields.rows > * {
+  margin: 0;
+  padding: 14px 0;
+}
+.settings-fields.rows > * + * {
+  border-top: 1px solid var(--border-hairline);
+}
+.settings-fields.rows > pre {
+  flex: none;
+  padding: 11px 13px;
+  border: 1px solid var(--border-hairline);
+}
+.setting-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  font-size: 13.5px;
+}
+.setting-name {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-name small,
+.model-source small,
+.model-source-note {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.setting-control {
+  display: flex;
+  flex: none;
+  justify-content: flex-end;
+}
+.setting-control .input-line,
+.setting-control .select,
+.setting-control .select-button {
+  width: 260px;
+}
+.setting-control .input-line.number {
+  width: 90px;
+}
+.setting-control .select-button {
+  justify-content: space-between;
+}
+.setting-row.wide {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.setting-row.wide .setting-control {
+  flex-direction: column;
+  gap: 6px;
+}
+.setting-row.wide .input-line {
+  width: 100%;
+}
+.rows .load-rows {
+  flex: none;
+}
+.model-sources {
+  min-width: 0;
+  border: 0;
+}
+.settings-fields.rows > .model-sources {
+  padding: 6px 0;
+}
+.model-source + .model-source {
+  border-top: 1px solid var(--border-hairline);
+}
+.model-source-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 13.5px;
+}
+.model-source-row label {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 12px;
+  min-height: 50px;
+  padding: 8px 0;
+}
+.model-source-row label > span {
+  display: flex;
+  flex-direction: column;
+}
+.model-source-row input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent-fill);
+}
+.model-source-row:has(input:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  background: var(--bg-hover);
+}
+.model-source-row input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.model-source-state {
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.model-source-state.error-text {
+  color: var(--err);
+}
+.model-source-more {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 12px;
+  padding: 2px 0 16px 27px;
+}
+.model-source-more > .text-link {
+  align-self: flex-start;
+  font-size: 13px;
+}
+.model-source-note {
+  margin: 0;
+}
+.model-source-note.warn-text {
+  color: var(--warn);
+}
+.btn.check-model {
+  margin-left: -12px;
+}
+.settings-fields.rows .check-report {
+  margin-top: 8px;
+}
+@media (max-width: 860px) {
+  .setting-row:not(.wide) {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  .setting-control {
+    max-width: 100%;
+  }
+}
 .mcp-form {
   display: flex;
   flex-direction: column;

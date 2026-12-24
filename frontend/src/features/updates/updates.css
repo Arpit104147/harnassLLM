@@ -64,13 +64,11 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-hairline);
   font-size: 13px;
 }
 .update-settings p {
   margin: 0;
 }
-.update-settings .field-row {
-  flex-wrap: wrap;
+.update-settings > [role="status"]:empty {
+  display: none;
 }

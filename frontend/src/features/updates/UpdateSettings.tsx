@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { SettingRow } from "../settings/SettingRow";
 import { ReleaseLink, UpdateSteps } from "./UpdateNotice";
 import type { AppUpdates } from "./useAppUpdate";
 
@@ -31,12 +32,13 @@ export function UpdateSettings({
   };
 
   return (
-    <div className="update-settings">
-      {update && <p>This is version {update.current}.</p>}
-      <div className="field-row">
-        <button type="button" className="btn" disabled={asked === "now"} onClick={() => void look()}>
-          Look for a new version
-        </button>
+    <>
+      <div className="update-settings">
+        <SettingRow name={update ? `Version ${update.current}` : "Version"}>
+          <button type="button" className="btn" disabled={asked === "now"} onClick={() => void look()}>
+            Look for a new version
+          </button>
+        </SettingRow>
         <span role="status">
           {asked === "now" && "Looking"}
           {asked === "failed" && "That did not work. Try again."}
@@ -51,26 +53,24 @@ export function UpdateSettings({
                 "You have the newest version."
               )))}
         </span>
+        {(asked === "answered" || updates.install) && <UpdateSteps updates={updates} />}
       </div>
-      {(asked === "answered" || updates.install) && <UpdateSteps updates={updates} />}
-      <div className="field-row">
-        <span className="grow" id="daily-updates">
-          Look for new versions once a day
-        </span>
-        <button
-          type="button"
-          role="switch"
-          aria-checked={daily}
-          aria-labelledby="daily-updates"
-          aria-describedby="daily-updates-hint"
-          className={`switch ${daily ? "on" : ""}`}
-          onClick={() => onDaily(!daily)}
-        />
-      </div>
-      <p className="hint" id="daily-updates-hint">
-        The app asks GitHub which version is newest. Nothing else is sent, only the question. It installs nothing by
-        itself.
-      </p>
-    </div>
+      <SettingRow
+        name="Look for new versions once a day"
+        hint="Only asks GitHub for the newest version. Installs nothing by itself."
+      >
+        {(id, hintId) => (
+          <button
+            id={id}
+            type="button"
+            role="switch"
+            aria-checked={daily}
+            aria-describedby={hintId}
+            className={`switch ${daily ? "on" : ""}`}
+            onClick={() => onDaily(!daily)}
+          />
+        )}
+      </SettingRow>
+    </>
   );
 }

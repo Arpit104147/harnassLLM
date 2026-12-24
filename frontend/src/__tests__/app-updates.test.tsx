@@ -246,7 +246,7 @@ describe("the settings part", () => {
     const { client, appUpdate } = clientWith(() => answer);
     render(<Settings client={client} />);
     await wait(0);
-    expect(screen.getByText("This is version 0.4.0.")).toBeInTheDocument();
+    expect(screen.getByText("Version 0.4.0")).toBeInTheDocument();
     await look();
     expect(appUpdate).toHaveBeenLastCalledWith(true);
     expect(screen.getByText("You have the newest version.")).toBeInTheDocument();
