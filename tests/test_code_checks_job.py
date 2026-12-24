@@ -144,13 +144,15 @@ async def test_pause_in_the_clean_start(server: JobServer) -> None:
 SUB_WRONG = MUL + "\ndef sub(a, b):\n    return b - a\n"
 SUB = MUL + "\ndef sub(a, b):\n    return a - b\n"
 INVENTED = {
-    "file": "calc.py", "line": 5, "what": "mul is wrong",
+    "file": "calc.py", "line": 5, "what": "mul is wrong", "asked": "mul gives a times b",
     "test": "from calc import mul\n\ndef test_x():\n    assert mul(2, 3) == 6\n",
 }  # fmt: skip
 REAL = {
-    "file": "calc.py", "line": 8, "what": "sub subtracts the wrong way round",
+    "file": "calc.py", "line": 8, "what": "sub subtracts the wrong way round", "asked": "sub gives a minus b",
     "test": "from calc import sub\n\ndef test_y():\n    assert sub(3, 1) == 2\n",
 }  # fmt: skip
+# Its test fails as well, but nobody asked for what it expects
+NOT_ASKED = {**REAL, "asked": "sub never goes below zero"}
 CANNOT_LOAD = {**REAL, "test": "from calc import nothing\n\ndef test_z():\n    assert False\n"}
 
 
@@ -167,7 +169,8 @@ async def looking(tmp_path: Path) -> AsyncIterator[JobServer]:
     async with JobServer(tmp_path, second_look=True) as running:
         running.write("calc.py", CALC)
         running.write("test_calc.py", TESTS)
-        await running.plan("Add mul and sub", ("Add mul and sub", "In calc.py."), check=PYTEST)
+        details = "In calc.py. mul gives a times b, sub gives a minus b."
+        await running.plan("Add mul and sub", ("Add mul and sub", details), check=PYTEST)
         yield running
 
 
@@ -189,7 +192,7 @@ async def test_only_a_proven_mistake_is_repaired(looking: JobServer) -> None:
 
 
 async def test_nothing_is_said_when_nothing_is_proven(looking: JobServer) -> None:
-    stream = await looking.run(*WORK, said(INVENTED, CANNOT_LOAD))
+    stream = await looking.run(*WORK, said(NOT_ASKED, CANNOT_LOAD))
     job = await looking.job()
     assert (job["status"], job["tasks"][0]["check"]) == ("done", "All tests pass.")
     assert [c["good"] for c in only("job_check", stream)] == [True]

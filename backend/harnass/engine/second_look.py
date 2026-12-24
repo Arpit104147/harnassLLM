@@ -1,8 +1,9 @@
 """Looks over a finished task once more, with a fresh and short context.
 
 A small model often sees a mistake in its own work when it only has to look at the changes. It also
-sees mistakes that are not there. So a complaint counts only if a small test proves it, and the app
-runs that test. The test is in the project only while it runs.
+sees mistakes that are not there. So a complaint counts only if it quotes the words of the task that
+ask for something else, and if a small test proves it. The app checks both. The test is in the project
+only while it runs.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from typing import Any, NamedTuple
 
 from harnass.engine import syntax_check
 from harnass.engine.checks import CheckResult, _test_runs
+from harnass.engine.research_checks import quote_in
 from harnass.engine.task_changes import TaskChanges, digest
 from harnass.scrubber import SecretScrubber
 from harnass.storage import WorkspaceLayout
@@ -53,9 +55,9 @@ A test of this project ({sample_name}) begins like this:
 {sample}
 ```
 
-For each mistake, write the whole content of a small new test file in the same style that fails because of it.
+For each mistake, copy the exact words of the task that ask for something else, at least 4 words, and write the whole content of a small new test file in the same style that fails because of the mistake.
 Answer only with JSON like this, with at most 2 entries, or with an empty list:
-{{"mistakes": [{{"file": "...", "line": 1, "what": "...", "test": "..."}}]}}"""
+{{"mistakes": [{{"file": "...", "line": 1, "what": "...", "asked": "...", "test": "..."}}]}}"""
 
 SHAPE = {
     "type": "json_schema",
@@ -74,9 +76,10 @@ SHAPE = {
                             "file": {"type": "string"},
                             "line": {"type": "integer"},
                             "what": {"type": "string"},
+                            "asked": {"type": "string"},
                             "test": {"type": "string"},
                         },
-                        "required": ["file", "line", "what", "test"],
+                        "required": ["file", "line", "what", "asked", "test"],
                         "additionalProperties": False,
                     },
                 }
@@ -93,6 +96,7 @@ class Mistake(NamedTuple):
     line: int
     what: str
     test: str
+    asked: str = ""  # the words of the task that ask for something else
 
 
 class Runner(NamedTuple):
@@ -189,15 +193,19 @@ def place(root: Path, runner: Runner, sample: Path, mistake: Mistake) -> tuple[s
     return path.relative_to(root).as_posix(), command
 
 
-def read_mistakes(text: str) -> list[Mistake]:
-    """The complaints in an answer. Anything that is not in the asked form says nothing."""
+def read_mistakes(text: str, task: str) -> list[Mistake]:
+    """The complaints in an answer that rest on words of the task. Any other form says nothing."""
     start = text.find("{")
     try:
         entries = json.JSONDecoder().raw_decode(text[start:])[0]["mistakes"] if start >= 0 else []
         return [
-            Mistake(str(e["file"]), int(e["line"]), " ".join(str(e["what"]).split())[:200], str(e["test"]))
+            Mistake(
+                str(e["file"]), int(e["line"]), " ".join(str(e["what"]).split())[:200], str(e["test"]), str(e["asked"])
+            )
             for e in entries
-            if str(e.get("test", "")).strip() and len(str(e["test"])) <= _MAX_TEST_CHARS
+            if str(e.get("test", "")).strip()
+            and len(str(e["test"])) <= _MAX_TEST_CHARS
+            and quote_in(task, str(e["asked"])) is not None
         ][:_MAX_MISTAKES]
     except (ValueError, KeyError, TypeError, AttributeError):
         return []

@@ -344,7 +344,7 @@ class JobRunner:
         yield self._doing("tests", "Looking over the task again")
         about = one_line(f"{task.title}\n{task.details}", 1_200)
         answer = await self._ask_plain(second_look.prompt_for(about, diff, root, sample), second_look.SHAPE, 1_500)
-        for mistake in second_look.read_mistakes(answer):
+        for mistake in second_look.read_mistakes(answer, about):
             if self.cancel.is_set():
                 return
             placed = second_look.place(root, runner, sample, mistake)
