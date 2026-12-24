@@ -436,6 +436,8 @@ class ResearchRunner:
             part.way, part.why = "web", "This can change"
         elif rule == "never":
             part.way, part.why = "knows", "Nothing to look up"
+        elif not checks.asks_for_one(part.question):  # three short answers and one search would prove little
+            part.way, part.why = "web", "This has several sides"
         else:
             answers = []
             for seed in (1, 2, 3):
@@ -685,12 +687,8 @@ class ResearchRunner:
             found = checks.sentences(checks.tidy(texts.read_text(written)))[:4]
             kept = [_summed_up(s, facts, known, self.research.question, mixed) for s in found]
             if kept and all(kept):
-                return " ".join(kept)
-        first = []
-        for part in done[:4]:
-            if sentence := next(iter(checks.sentences(part.text)), ""):
-                first.append(_unchecked(sentence) if mixed and part.way == "knows" else sentence)
-        return " ".join(first)
+                return " ".join(_for_every_part(kept, done, mixed))
+        return " ".join(_for_every_part([], done, mixed))
 
     async def _put_report(self) -> None:
         """Put the report into the conversation, with the pages behind it for follow-up questions."""
@@ -735,6 +733,29 @@ def _capital(text: str) -> str:
 
 def _cited(sentence: str, *numbers: int) -> str:
     return f"{sentence.rstrip()} {''.join(f'[{n}]' for n in numbers)}"
+
+
+def _for_every_part(sentences: list[str], done: list[Part], mixed: bool) -> list[str]:
+    """Put a short answer in the order of the parts, so that none is left out and none takes all the room.
+
+    A small model likes to sum up only the first one.
+    """
+    of_part: dict[str, list[str]] = {part.id: [] for part in done}
+    for sentence in sentences:
+        marks = {int(n) for n in CITE_RE.findall(sentence)}
+
+        def fits(part: Part) -> tuple[bool, float]:
+            cited = {n for f in part.facts for n in (f.source, *f.confirmed_by)}
+            return bool(marks & cited), checks.support(sentence, part.text)
+
+        of_part[max(done, key=fits).id].append(sentence)
+    chosen = []
+    for part in done:
+        if mine := of_part[part.id][: 4 if len(done) == 1 else 2]:
+            chosen += mine
+        elif first := next(iter(checks.sentences(part.text)), ""):
+            chosen.append(_unchecked(first) if mixed and part.way == "knows" else first)
+    return chosen
 
 
 def _unchecked(sentence: str) -> str:

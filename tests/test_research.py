@@ -161,6 +161,24 @@ async def test_what_the_web_does_not_know_stays_the_word_of_the_model(serve: Cal
         assert report == "Paris is the capital of France.\n\n*From the model's own knowledge, not checked by the app.*"
 
 
+async def test_the_short_answer_leaves_no_part_out(serve: Callable[..., ResearchServer]) -> None:
+    only_first = "The tower is 330 metres tall [1]. The Eiffel Tower is 330 metres tall [1]. It is 330 metres tall [1]."
+    facts = [quoting(HEIGHT), quoting(DONE)]
+    async with serve(model(summary={"text": only_first}, facts=facts)) as server:
+        research = await _run(server)
+        assert research["answer"] == (
+            "The tower is 330 metres tall [1]. The Eiffel Tower is 330 metres tall [1]. "
+            "The tower was completed in March 1889 [1]."
+        )
+
+
+async def test_a_question_with_several_sides_goes_to_the_web_at_once(serve: Callable[..., ResearchServer]) -> None:
+    async with serve(model(split={"parts": ["Why is the Eiffel Tower famous?"]}, answer=AGREES)) as server:
+        research = await _run(server)
+        assert (research["parts"][0]["way"], research["parts"][0]["why"]) == ("web", "This has several sides")
+        assert server.model.asked("answer") == server.model.asked("compare") == []
+
+
 async def test_each_question_that_was_asked_gets_its_part(serve: Callable[..., ResearchServer]) -> None:
     question = "How tall is the Eiffel Tower, when was it completed, and who built it?"
     said = ["Something else?", "When was the Eiffel Tower completed?", "Who was the first engineer?"]
@@ -332,7 +350,7 @@ async def test_a_server_without_fixed_forms(serve: Callable[..., ResearchServer]
     async with serve(scripted) as server:
         research = await _run(server)
         assert len(research["parts"]) == 2
-        assert research["answer"] == "The tower is 330 metres tall [1]."
+        assert research["answer"] == "The tower is 330 metres tall [1]. The tower was completed in March 1889 [1]."
 
 
 async def test_a_model_that_does_not_answer_can_be_tried_again(serve: Callable[..., ResearchServer]) -> None:
