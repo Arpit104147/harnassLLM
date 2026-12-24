@@ -27,6 +27,7 @@ Fixes go into the newest version on the `main` branch.
 - **Extra tools (MCP servers)** that you add are asked about before each use, except with Full access or after you chose Always allow. They are programs with your own rights.
 - **Web search** is off until you switch it on, and pages on your own computer or home network are refused.
 - **Model files** are only read. Their chat templates run in a sandbox.
+- **Updates** are only installed when you press the button, and only if the file is exactly the one published in this repository. For the `.deb`, your system asks for your password every time, and the small program that then runs as root ([`installer/install-update`](installer/install-update)) checks the file once more against the checksums on GitHub.
 
 ## What to keep in mind
 

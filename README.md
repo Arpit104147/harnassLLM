@@ -144,7 +144,7 @@ sha256sum --check --ignore-missing SHA256SUMS.txt
 
 ### Updating
 
-When a new version is out, the app says so in the sidebar. **Update now** downloads it, checks that it is exactly the file published here, installs it and starts the app again. For the `.deb`, your system asks for your password. An AppImage is replaced by the new one. Your chats, settings and models stay, and nothing is installed without your click.
+When a new version is out, the app says so in the sidebar. **Update now** downloads it, checks that it is exactly the file published here, installs it and starts the app again. For the `.deb`, your system asks for your password. An AppImage is replaced by the new one and keeps its file name. Your chats, settings and models stay, and nothing is installed without your click.
 
 This works from version 0.4.3 on. Update an older one by hand once: install the new `.deb` over the old one with the same command, or use the new AppImage in place of the old one.
 

@@ -137,7 +137,8 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await box.fill("edit app");
   await box.press("Enter");
   const approval = page.getByRole("dialog", { name: "Permission Required" });
-  await expect(approval.getByText("Edit src/app.py?")).toBeVisible();
+  // The first message of a session also waits for the project map, and other tests build theirs beside it
+  await expect(approval.getByText("Edit src/app.py?")).toBeVisible({ timeout: 30_000 });
   await expect(approval.getByText("VERSION = 2")).toBeVisible();
   await approval.getByRole("button", { name: "Allow once" }).click();
   await expect(chat.getByText(/^Updated/)).toBeVisible();
