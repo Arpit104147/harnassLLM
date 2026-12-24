@@ -86,7 +86,9 @@ def _said(research: Research) -> str:
 
 def answered(research: Research, must: list[list[str]]) -> bool:
     """Say whether the report holds one word or number of each group."""
-    text = CITE_RE.sub("", _said(research)).replace(",", "")
+    # A problem counts by its result, not by the numbers on the way there
+    said = research.answer if research.aim == "solve" else _said(research)
+    text = CITE_RE.sub("", said).replace(",", "")
     return all(
         any(re.search(rf"(?<![\w.]){re.escape(word)}(?![\d])", text, re.IGNORECASE) for word in group)
         for group in must
@@ -120,7 +122,7 @@ async def run_question(
     await store.initialize()
     try:
         session = await store.create_session(folder, ProviderType.OPENAI_COMPAT, model, research=True)
-        saved = SavedResearch(research=Research(session_id=session.id, question=item["question"]))
+        saved = SavedResearch(research=Research(session_id=session.id, question=item["question"], aim=item.get("aim", "find")))
         runner = ResearchRunner(
             saved, session=session, layout=layout, store=store, adapter=adapter, web=web, cancel=asyncio.Event()
         )

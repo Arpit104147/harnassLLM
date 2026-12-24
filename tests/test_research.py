@@ -456,6 +456,7 @@ async def test_the_measurement_with_a_scripted_model(tmp_path: Path) -> None:
 
     items = json.loads(measure.QUESTIONS.read_text(encoding="utf-8"))
     assert [sum(i["kind"] == kind for i in items) for kind in ("knows", "web", "parts")] == [10, 10, 10]
+    assert sum(i["kind"] == "solve" for i in items) == 10
     item = {"id": "eiffel", "question": "Tell me about the Eiffel Tower.", "way": "web", "must": [["330"], ["1889"]]}
     web = measure.Recorded(tmp_path / "web", FakeWeb())
     result = await measure.run_question(item, adapter=model(), web=web, model="m", folder=tmp_path / "one")

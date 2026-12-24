@@ -28,5 +28,15 @@
  {"id": "mountains", "kind": "parts", "question": "How high are Mount Everest and K2, and in which mountain ranges are they?", "must": [["8849", "8848"], ["8611"], ["Himalaya"], ["Karakoram"]]},
  {"id": "www", "kind": "parts", "question": "Who invented the World Wide Web, where did he work then, and in which year did he propose it?", "must": [["Berners-Lee"], ["CERN"], ["1989"]]},
  {"id": "transport", "kind": "parts", "question": "What is the difference between TCP and UDP, and which of them do video calls usually use?", "must": [["TCP"], ["UDP"]]},
- {"id": "berlin", "kind": "parts", "question": "When was the Berlin Wall built, why was it built, and when did it fall?", "must": [["1961"], ["1989"]]}
+ {"id": "berlin", "kind": "parts", "question": "When was the Berlin Wall built, why was it built, and when did it fall?", "must": [["1961"], ["1989"]]},
+ {"id": "train", "kind": "solve", "aim": "solve", "question": "A train travels 150 km in 2.5 hours. How many hours does it need for 240 km at the same speed?", "must": [["4"]]},
+ {"id": "fall", "kind": "solve", "aim": "solve", "question": "A stone is dropped and falls freely for 3 seconds. Calculate how many metres it falls, with g = 9.8 m/s^2.", "must": [["44.1"]]},
+ {"id": "ohm", "kind": "solve", "aim": "solve", "question": "A resistor of 47 ohm has 9.4 V across it. Calculate the current in amperes.", "must": [["0.2"]]},
+ {"id": "kinetic", "kind": "solve", "aim": "solve", "question": "Calculate the kinetic energy in joules of a 1200 kg car that moves at 15 m/s.", "must": [["135000"]]},
+ {"id": "percent", "kind": "solve", "aim": "solve", "question": "A price of 80 euros is raised by 15% and then lowered by 10%. Calculate the final price in euros.", "must": [["82.8"]]},
+ {"id": "interest", "kind": "solve", "aim": "solve", "question": "Calculate what 2000 euros become after 3 years at 5% compound interest a year.", "must": [["2315.25"]]},
+ {"id": "triangle", "kind": "solve", "aim": "solve", "question": "Calculate the longest side of a right triangle whose other sides are 9 cm and 12 cm.", "must": [["15"]]},
+ {"id": "quadratic", "kind": "solve", "aim": "solve", "question": "Solve x^2 - 5x + 6 = 0 and calculate the sum of both solutions.", "must": [["5"]]},
+ {"id": "download", "kind": "solve", "aim": "solve", "question": "How many seconds does it take to download 750 MB if the line brings 12.5 MB each second?", "must": [["60"]]},
+ {"id": "search", "kind": "solve", "aim": "solve", "question": "A sorted list has 1024 entries. Calculate how many halvings a binary search needs to narrow it down to one entry.", "must": [["10"]]}
 ]
