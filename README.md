@@ -47,7 +47,7 @@ For questions that need more than one look. Ask, and the app splits the question
 - **Copy references** and **Save BibTeX** give you the sources for your own text.
 - You can stop it at any time and go on later, also after closing the app, or finish with what is there. Afterwards, ask further questions about the pages it read.
 
-The checks catch invented numbers and quotes, but not every misunderstanding, so look at the passage before you rely on something important. PDF files among the search results are left out.
+The checks catch invented numbers and quotes, but not every misunderstanding, so look at the passage before you rely on something important. PDF files among the web pages are left out, free papers are read.
 
 ### Code
 
@@ -154,7 +154,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.4.3_amd64.deb
+sudo apt install ./harnassLLM_0.4.4_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
