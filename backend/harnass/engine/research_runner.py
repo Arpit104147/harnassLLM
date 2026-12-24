@@ -117,7 +117,6 @@ class ResearchRunner:
         self.papers: PaperSearch = papers or NoPapers()
         self.cancel = cancel
         self._events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
-        self._papers: dict[str, Paper] = {}  # by address, of the papers read this time
         self._fixed_forms = True
         self._offline = False
         self._searched = False  # a search has worked, so the internet is there
@@ -307,7 +306,7 @@ class ResearchRunner:
                     await self._find()
         except _Enough as limit:
             self.research.reset_unfinished()
-            stopped_early = f"{limit} Some parts were not looked into."
+            stopped_early = f"{limit} Some parts were not looked into." if self.research.parts else str(limit)
         await self._conclude(stopped_early)
 
     async def _find(self) -> None:
@@ -531,7 +530,8 @@ class ResearchRunner:
             text = SecretScrubber.scrub(" ".join(paper.abstract.split()[:220]))
             page = next((p for p in self.saved.pages if p.url == paper.url), None)
             page = page or self._keep_page(paper.url, paper.title, text)
-            self._papers[page.url] = paper
+            if all(p.url != paper.url for p in self.saved.papers):
+                self.saved.papers.append(paper)
             part.pages += 1
             passages.append(_Passage(page, page.title, text))
         return passages
@@ -663,7 +663,7 @@ class ResearchRunner:
     def _keep_fact(self, part: Part, text: str, quote: str, passage: _Passage) -> None:
         page = passage.page
         source = self.research.source_for(page.url, page.title, page.site)
-        if paper := self._papers.get(page.url):
+        if paper := next((p for p in self.saved.papers if p.url == page.url), None):
             describe(source, paper)
         held = next((f for f in part.facts if _same(f, text)), None)
         if held is not None:

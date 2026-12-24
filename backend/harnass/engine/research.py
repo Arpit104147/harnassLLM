@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from harnass.models import Attachment, utc_now_iso
 from harnass.storage import WorkspaceLayout
+from harnass.tools.papers import Paper
 
 MAX_PARTS = 6
 MAX_SHORT_PARTS = 3
@@ -38,6 +39,7 @@ class Fact(BaseModel):
     source: int
     quote: str
     confirmed_by: list[int] = Field(default_factory=list)
+    column: str = ""  # of a paper that is compared: the field of the form
 
 
 class Source(BaseModel):
@@ -106,6 +108,7 @@ class Research(BaseModel):
     note: str = ""
     files: list[Attachment] = Field(default_factory=list)  # the user's own, looked into before the web
     next: list[str] = Field(default_factory=list)  # questions to go on with
+    summary: str = ""  # of a comparison: what the papers agree on
     worked_seconds: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
@@ -174,6 +177,7 @@ class SavedResearch(BaseModel):
 
     research: Research
     pages: list[Page] = Field(default_factory=list)
+    papers: list[Paper] = Field(default_factory=list)  # for their citations, and to go on after Stop
 
     @staticmethod
     def path(layout: WorkspaceLayout, session_id: str) -> Path:
@@ -216,7 +220,7 @@ def report_text(research: Research) -> str:
     ways = [p.id for p in research.parts if p.kind == "way"]
     single = len(research.parts) == 1 and not ways  # its text is the answer already
     for part in research.parts:
-        if part.status == "done" and not (blocks and single):
+        if part.status == "done" and part.kind != "paper" and not (blocks and single):  # papers are in the table
             mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" and not only_known else ""
             number = f"Way {ways.index(part.id) + 1}: " if part.kind == "way" else ""
             blocks.append(f"## {number}{part.question}\n\n{part.text}{mark}")
