@@ -113,6 +113,28 @@ def asks_for_one(question: str) -> bool:
     )
 
 
+_NEXT_QUESTION = re.compile(
+    rf"\s*(?:[,;?]+\s*(?:and |or |also )*|\b(?:and|or) (?:also )?)(?:then )?(?={_FROM}{_ASKS}\b)", re.IGNORECASE
+)
+_NARROWS = frozenset("first second third fourth fifth last next previous other another".split())
+
+
+def clauses(question: str) -> list[str]:
+    """Cut "Who built it, and when?" where the next question begins."""
+    return [p for piece in _NEXT_QUESTION.split(question) if (p := piece.strip(" ,;?.\n"))]
+
+
+def asks_the_same(clause: str, part: str, question: str) -> bool:
+    """Whether `part` only says in full what `clause` means in its question, and adds nothing."""
+    new = {_fold(w) for w in _WORD.findall(part)} - {_fold(w) for w in _WORD.findall(question)}
+    return (
+        support(clause, part) >= 0.6
+        and numbers(part) <= numbers(question)
+        and not missing_names(part, question)
+        and not new & _NARROWS
+    )
+
+
 # ------------------------------------------------------------------------------- numbers
 
 _SMALL = (

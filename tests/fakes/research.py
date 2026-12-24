@@ -33,7 +33,9 @@ def kind_of(request: ProviderRequest) -> str:
     text = request.messages[-1]["content"]
     for start, kind in (
         ("Split a question", "split"),
+        ("Write each question so", "alone"),
         ("Answer in at most 12 words", "answer"),
+        ("Compare an answer", "compare"),
         ("Write search words", "queries"),
         ("Read the passages", "facts"),
         ("Answer a question in 2 to 5", "write"),

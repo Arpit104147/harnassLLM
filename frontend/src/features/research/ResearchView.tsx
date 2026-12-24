@@ -65,7 +65,9 @@ export function ResearchView({
     [open],
   );
 
-  const written = research.parts.filter((p) => p.status === "done" && p.text);
+  // The text of a single part is the answer already
+  const single = research.parts.length === 1 && Boolean(research.answer);
+  const written = single ? [] : research.parts.filter((p) => p.status === "done" && p.text);
   const missing = research.parts.filter((p) => p.status === "not_found");
   const stopped = !running && research.status !== "done";
   const canFinish = stopped && !research.answer && research.parts.some((p) => p.status === "done");

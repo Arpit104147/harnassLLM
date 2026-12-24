@@ -14,7 +14,7 @@ export function partLabel(part: Part): string {
     case "deciding":
       return "Checking what the model knows";
     case "searching":
-      return toTheWeb;
+      return part.way === "knows" ? "Checking it with one search" : toTheWeb;
     case "reading":
       return part.pages ? `Reading, ${count(part.pages, "page")} so far` : "Reading pages from the web";
     case "writing":
@@ -23,6 +23,7 @@ export function partLabel(part: Part): string {
       return part.pages ? `Not found in ${count(part.pages, "page")}` : "Not found";
     case "done":
       if (part.way !== "web") return `Model knows it${why}`;
+      if (part.pages === 0) return "Model knows it, and a search says the same";
       return [
         `Web: ${count(part.pages, "page")} read`,
         `${count(part.facts.length, "fact")} kept`,

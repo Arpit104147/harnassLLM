@@ -31,6 +31,7 @@ def split_shape(most: int) -> dict[str, Any]:
 
 
 ANSWER_SHAPE = _shape("answer", {"answer": STR})
+COMPARE_SHAPE = _shape("compare", {"result": {"type": "string", "enum": ["same", "different", "nothing"]}})
 QUERIES_SHAPE = _shape("queries", {"queries": _list(STR, 2)})
 _FACT = {
     "type": "object",
@@ -53,11 +54,39 @@ The question:
 
 Answer as JSON: {{"parts": ["...", "..."]}}"""
 
+ALONE = """Write each question so that it can be understood on its own.
+
+All of it together: {question}
+
+The questions:
+{listed}
+
+Rules:
+- Exactly {count} questions in the same order.
+- Replace words such as "it", "they", "he" or "each one" with what they stand for. Change nothing else.
+
+Answer as JSON: {{"parts": ["...", "..."]}}"""
+
 ANSWER = """Answer in at most 12 words. Only the answer. If you do not know, say "I don't know".
 
 {question}
 
 Answer as JSON: {{"answer": "..."}}"""
+
+COMPARE = """Compare an answer with what web pages say.
+
+The question: {question}
+The answer: {answer}
+
+What the pages say:
+{facts}
+
+Choose one:
+- same: the pages say the same as the answer
+- different: the pages say something else
+- nothing: the pages do not answer the question
+
+Answer as JSON: {{"result": "..."}}"""
 
 QUERIES = """Write search words for a web search that finds the answer to a question.
 

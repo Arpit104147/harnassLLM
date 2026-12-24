@@ -26,6 +26,8 @@ def model(**changed: Any) -> ResearchModel:
     answers = {
         "split": {"parts": ["How tall is the Eiffel Tower?", "When was the Eiffel Tower completed?"]},
         "answer": lambda request: {"answer": f"{300 + request.extra_body['seed']} metres"},
+        "alone": {"parts": []},
+        "compare": {"result": "same"},
         "queries": {"queries": ["Eiffel Tower height metres", "Eiffel Tower completion date"]},
         "facts": quoting(HEIGHT, DONE),
         "write": [
@@ -115,18 +117,60 @@ async def test_a_follow_up_finds_the_passages_of_the_pages(serve: Callable[..., 
         assert "[File:" not in " ".join(str(m["content"]) for m in asked)
 
 
-async def test_answers_that_agree_need_no_web(serve: Callable[..., ResearchServer]) -> None:
-    async with serve(model(split={"parts": ["What is the capital of France?"]}, answer={"answer": "Paris"},
-                           summary={"text": "The capital of France is Paris."})) as server:  # fmt: skip
-        research = await _run(server, "What is the capital of France?")
+AGREES = {"answer": "It is 330 metres tall"}
+HOW_TALL = "How tall is the Eiffel Tower?"
+
+
+async def test_what_the_model_knows_is_checked_with_one_search(serve: Callable[..., ResearchServer]) -> None:
+    async with serve(model(answer=AGREES)) as server:
+        research = await _run(server, HOW_TALL)
         [part] = research["parts"]
-        assert (part["way"], part["why"], part["status"]) == ("knows", "3 of 3 answers agree", "done")
-        assert research["sources"] == [] and server.web.queries == []
-        assert "did not check" in research["note"]
-        assert (await _report(server)).split("\n\n")[1].startswith("*From the model's own knowledge")
-        assert "not checked by the app" in await _report(server)
+        assert (part["way"], part["why"], part["status"]) == ("web", "3 of 3 answers agree", "done")
+        assert (part["pages"], server.web.fetched, len(server.web.queries)) == (0, [], 1)
+        # Written from the search result, not from memory. The text of a single part is the answer
+        assert research["answer"] == part["text"] == "The Eiffel Tower is 330 metres tall [1]."
+        assert server.model.asked("knows") == server.model.asked("summary") == []
+        assert (await _report(server)).count("330 metres tall") == 1
         seeds = [r.extra_body.get("seed") for r in server.model.requests if kind_of(r) == "answer"]
         assert seeds == [1, 2, 3]
+
+
+@pytest.mark.parametrize(
+    ("answer", "result"),
+    [("It is 330 metres tall", "different"), ("It is 330 metres tall", "nothing"), ("It is 300 metres tall", "same")],
+)
+async def test_pages_are_read_when_the_search_says_something_else(
+    serve: Callable[..., ResearchServer], answer: str, result: str
+) -> None:
+    async with serve(model(answer={"answer": answer}, compare={"result": result})) as server:
+        research = await _run(server, HOW_TALL)
+        [part] = research["parts"]
+        assert (part["way"], part["why"]) == ("web", "A search did not confirm the model")
+        assert part["pages"] == 1 and server.web.fetched == [WIKI]
+        assert [f["text"] for f in part["facts"]] == [HEIGHT[0], DONE[0]]
+
+
+async def test_what_the_web_does_not_know_stays_the_word_of_the_model(serve: Callable[..., ResearchServer]) -> None:
+    scripted = model(answer={"answer": "Paris"}, facts={"facts": []})
+    async with serve(scripted) as server:
+        research = await _run(server, "What is the capital of France?")
+        [part] = research["parts"]
+        assert (part["way"], part["why"], part["status"]) == ("knows", "The web did not say", "done")
+        assert research["sources"] == [] and "did not check" in research["note"]
+        report = await _report(server)
+        assert report == "Paris is the capital of France.\n\n*From the model's own knowledge, not checked by the app.*"
+
+
+async def test_each_question_that_was_asked_gets_its_part(serve: Callable[..., ResearchServer]) -> None:
+    question = "How tall is the Eiffel Tower, when was it completed, and who built it?"
+    said = ["Something else?", "When was the Eiffel Tower completed?", "Who was the first engineer?"]
+    async with serve(model(alone={"parts": said})) as server:
+        research = await _run(server, question)
+        # The first one stands as it was typed, and what changes the question is not taken over
+        assert [p["question"] for p in research["parts"]] == [
+            HOW_TALL, "When was the Eiffel Tower completed?", "Who built it? (How tall is the Eiffel Tower)"
+        ]  # fmt: skip
+        assert server.model.asked("split") == []
 
 
 async def test_a_rule_of_the_app_sends_a_part_to_the_web(serve: Callable[..., ResearchServer]) -> None:
@@ -148,7 +192,7 @@ async def test_the_choice_of_the_user_counts(serve: Callable[..., ResearchServer
 async def test_a_short_research_has_at_most_three_parts(serve: Callable[..., ResearchServer]) -> None:
     parts = ["How tall is it?", "How tall is it then?", "Who built it?", "Where is it?", "Why was it built?",
              "Is it 500 metres tall?"]  # fmt: skip
-    async with serve(model(split={"parts": parts}, answer={"answer": "Paris"})) as server:
+    async with serve(model(split={"parts": parts}, answer=AGREES)) as server:
         research = await _run(server, depth="short")
         assert [p["question"] for p in research["parts"]] == ["How tall is it?", "Who built it?", "Where is it?"]
 

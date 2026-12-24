@@ -106,8 +106,9 @@ def unsourced_numbers(research: Research) -> list[str]:
 def right_way(research: Research, way: str | None) -> bool | None:
     if way is None:
         return None
-    ways = {p.way for p in research.parts}
-    return "web" in ways if way == "web" else ways == {"knows"}
+    # What the model knows is only checked with one search, without reading a page
+    read = any(p.way == "web" and p.pages for p in research.parts)
+    return read if way == "web" else not read
 
 
 async def run_question(

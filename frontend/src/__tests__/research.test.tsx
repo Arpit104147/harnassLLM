@@ -31,6 +31,8 @@ describe("what the research says", () => {
   it("labels how each part was answered", () => {
     expect(partLabel(aResearch().parts[0])).toBe("Model knows it, 3 of 3 answers agree");
     expect(partLabel(WEB)).toBe("Web: 3 pages read, 1 fact kept, 1 dropped");
+    expect(partLabel({ ...WEB, pages: 0 })).toBe("Model knows it, and a search says the same");
+    expect(partLabel(aPart({ status: "searching", way: "knows" }))).toBe("Checking it with one search");
     expect(partLabel(aPart({ status: "searching", why: "The answers differ" }))).toBe(
       "The answers differ, so it searches the web",
     );

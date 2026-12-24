@@ -8,7 +8,7 @@ from typing import Any
 from harnass.providers.base import ProviderRequest
 from tests.fakes.research import FakeWeb, kind_of, quoting
 
-QUESTION = "How does a search tree stay balanced, and where are such trees used?"
+QUESTION = "Tell me about balanced search trees and their use in practice"
 BALANCED = "What does it mean for a search tree to be balanced?"
 ROTATE = "How does a search tree keep its balance when items are added or removed?"
 DATABASES = "Which trees do databases and file systems use today?"
@@ -31,6 +31,13 @@ _TREEMAP = (
     "# Class TreeMap\n\nTreeMap is a Red-Black tree based NavigableMap implementation. The map is sorted "
     "according to the natural ordering of its keys, or by a comparator that is given when the map is made.\n",
 )
+_BALANCE_PAGES = {
+    "https://en.wikipedia.org/wiki/Self-balancing_binary_search_tree": (
+        "Self-balancing binary search tree - Wikipedia",
+        "A self-balancing binary search tree keeps its height small when items are added or removed. "
+        "After a change, a rotation moves a child up and its parent down, and the order of the items stays.",
+    )
+}
 _DATABASE_PAGES = {
     "https://www.postgresql.org/docs/current/indexes-types.html": _POSTGRES,
     "https://btrfs.readthedocs.io/en/latest/Introduction.html": _BTRFS,
@@ -48,6 +55,10 @@ _KNOWN = {
     "Its height then stays small, so finding, adding and removing stay fast even with very many items.",
     ROTATE: "After a change the tree looks at the nodes on the way back to the root. Where one side has grown "
     "too tall, a **rotation** moves a child up and its parent down, which keeps the order of the items.",
+}
+_CHECKED = {
+    BALANCED: ("A balanced search tree keeps its height small.", "keeps its height small when items are added or removed"),
+    ROTATE: ("A rotation moves a child up and its parent down.", "a rotation moves a child up and its parent down"),
 }
 _FACTS = (
     (
@@ -84,26 +95,31 @@ def research_answer(request: ProviderRequest) -> str | None:
     if kind == "facts":
         shown = " ".join(prompt.split())
         about = [(f, q) for f, q in _FACTS if q in shown or (part == DATABASES and q.startswith("every"))]
+        if part in _CHECKED:
+            about = [_CHECKED[part]]
         return json.dumps(quoting(*about)(request))
+    if kind == "compare":
+        return json.dumps({"result": "same"})
     if kind == "knows":
         return json.dumps({"text": _KNOWN.get(part, "A rotation keeps the tree low.")})
     if kind == "write":
         lines = re.findall(r"^- (.+?)\.? (\[\d+\])$", prompt, re.MULTILINE)
         return json.dumps({"text": " ".join(f"{fact} {mark}." for fact, mark in lines)})
-    lines = re.findall(r"(PostgreSQL creates[^.]*?|TreeMap is[^.]*?) (\[\d+\])", prompt)
-    summed = " ".join(f"{said} {mark}." for said, mark in lines)
-    start = "A search tree stays balanced when no path from the root to a leaf is much longer than the others."
-    return json.dumps({"text": f"{start} {summed}".strip()})
+    lines = re.findall(r"((?:A balanced|A rotation|PostgreSQL creates|TreeMap is)[^.]*?) (\[\d+\])", prompt)
+    return json.dumps({"text": " ".join(f"{said} {mark}." for said, mark in dict.fromkeys(lines))})
 
 
 class DemoWeb(FakeWeb):
     """Three pages. Reading one takes a moment, so that a research can be watched and stopped."""
 
     def __init__(self) -> None:
-        super().__init__({**_DATABASE_PAGES, **_LIBRARY_PAGES})
+        super().__init__({**_BALANCE_PAGES, **_DATABASE_PAGES, **_LIBRARY_PAGES})
 
     def search(self, query: str, max_results: int) -> list[dict[str, Any]]:
-        wanted = _LIBRARY_PAGES if "librar" in query.lower() or "java" in query.lower() else _DATABASE_PAGES
+        words = query.lower()
+        wanted = _LIBRARY_PAGES if "librar" in words or "java" in words else _DATABASE_PAGES
+        if "balance" in words and wanted is _DATABASE_PAGES:
+            wanted = _BALANCE_PAGES
         return [{"href": url, "title": title, "body": text[:200]} for url, (title, text) in wanted.items()]
 
     async def fetch(self, url: str) -> tuple[str, str]:

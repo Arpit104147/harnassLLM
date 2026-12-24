@@ -173,16 +173,18 @@ class SavedResearch(BaseModel):
 
 
 _NOT_CHECKED = "*From the model's own knowledge, not checked by the app.*"
+OWN_KNOWLEDGE = "This comes from the model's own knowledge. The app did not check it."
 
 
 def report_text(research: Research) -> str:
     """Return the whole report as Markdown, as it is put into the conversation."""
     blocks = [research.answer] if research.answer else []
-    if blocks and all(p.way == "knows" for p in research.parts if p.status == "done"):
+    only_known = all(p.way == "knows" for p in research.parts if p.status == "done")
+    if blocks and only_known:
         blocks.append(_NOT_CHECKED)
     for part in research.parts:
-        if part.status == "done":
-            mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" else ""
+        if part.status == "done" and not (blocks and len(research.parts) == 1):  # it is the answer already
+            mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" and not only_known else ""
             blocks.append(f"## {part.question}\n\n{part.text}{mark}")
     for heading, status in (("Not found", "not_found"), ("Not looked into", "open")):
         missing = [f"- {p.question}" for p in research.parts if p.status == status]
@@ -191,7 +193,7 @@ def report_text(research: Research) -> str:
     if research.sources:
         listed = (f"{s.n}. [{s.title.translate(_NO_BRACKETS)}]({s.url}) - {s.site}" for s in research.sources)
         blocks.append("## Sources\n\n" + "\n".join(listed))
-    if research.note:
+    if research.note and research.note != OWN_KNOWLEDGE:  # that is said above
         blocks.append(f"*{research.note}*")
     return "\n\n".join(blocks) or "Nothing reliable was found for this question."
 

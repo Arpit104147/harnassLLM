@@ -28,6 +28,7 @@ from harnass.engine.research import (
     MAX_PARTS,
     MAX_SECONDS,
     MAX_SHORT_PARTS,
+    OWN_KNOWLEDGE,
     Fact,
     Page,
     Part,
@@ -48,6 +49,7 @@ _EVENT_GAP_S = 0.2
 _ERROR_WAITS_S = (5, 30)
 _FETCH_TIMEOUT_S = 12
 _SEARCH_RESULTS = 8
+_DESCRIPTIONS = 5  # of search results, to check what the model believes to know
 _NOT_CHECKED = "(not checked)"
 _NO_INTERNET = "There is no internet connection, so nothing could be looked up."
 
@@ -65,8 +67,17 @@ class Web(Protocol):
 
 
 @dataclass
+class _Result:
+    """A search result whose page was not read."""
+
+    url: str
+    title: str
+    site: str
+
+
+@dataclass
 class _Passage:
-    page: Page
+    page: Page | _Result
     heading: str
     text: str
 
@@ -320,6 +331,9 @@ class ResearchRunner:
         if checks.web_rule(question) == "never" or checks.asks_for_one(question):
             return [Part(question=question)]
         most = MAX_SHORT_PARTS if self.research.depth == "short" else MAX_PARTS
+        asked = checks.clauses(question)
+        if len(asked) > 1:
+            return await self._one_for_each([*asked[: most - 1], " and ".join(asked[most - 1 :])][: len(asked)])
         count = f"2 to {most}"
         written = await self._ask(
             texts.SPLIT.format(count=count, question=question), texts.split_shape(most), 500
@@ -333,15 +347,75 @@ class ResearchRunner:
                 kept.append(part)
         return [Part(question=p) for p in kept[:most] or [question]]
 
+    async def _one_for_each(self, asked: list[str]) -> list[Part]:
+        """Make a part of each question that was asked. The model only says what "it" stands for."""
+        question = self.research.question
+        listed = "\n".join(f"{n}. {clause}?" for n, clause in enumerate(asked, 1))
+        written = await self._ask(
+            texts.ALONE.format(question=question, listed=listed, count=len(asked)), texts.split_shape(len(asked)), 400
+        )
+        whole = [checks.tidy(p)[:300] for p in texts.read_list(written, "parts")]
+        parts = [Part(question=f"{_capital(asked[0])}?")]
+        for n, clause in enumerate(asked[1:], 1):
+            said = whole[n] if len(whole) == len(asked) else ""
+            if not checks.asks_the_same(clause, said, question):
+                said = f"{_capital(clause)}? ({_capital(asked[0])})"
+            parts.append(Part(question=said))
+        return parts
+
     # ------------------------------------------------------------------------- one part
 
     async def _look_into(self, part: Part) -> None:
         self._step(part, "deciding", "deciding how to answer")
         short = await self._decide(part)
+        if short and await self._confirmed(part, short):
+            return
         if part.way == "web":
             await self._from_the_web(part)
+            if part.status == "not_found" and short:
+                part.way, part.why = "knows", "The web did not say"
         if part.way == "knows":  # also if there turned out to be no internet
             await self._from_the_model(part, short)
+
+    async def _confirmed(self, part: Part, short: str) -> bool:
+        """Check with one search what the model believes to know: it can agree with itself on a mistake.
+
+        The descriptions of the results are enough for that. If they say the same, the section is written
+        from them. If not, nothing of it is kept, and the pages have to be read.
+        """
+        self._step(part, "searching", "checking it with one search")
+        results = await self._search([checks.clean_query(checks.search_words(part.question))])
+        if results is None:
+            self._no_internet(part)
+            return False
+        told = {str(r.get("href") or r.get("url") or "").split("#")[0]: str(r.get("body") or "") for r in results}
+        passages = [
+            _Passage(_Result(url, title, checks.site_of(url)), title, " ".join(told[url].split()))
+            for url, title in checks.pick_pages(results, part.question, _DESCRIPTIONS)
+            if len(told.get(url, "").split()) >= 8
+        ]
+        if passages:
+            shown = "\n\n".join(texts.passage_block(n, p.heading, p.text) for n, p in enumerate(passages, 1))
+            asked = texts.FACTS.format(passages=shown, question=part.question)
+            self._add_facts(part, passages, await self._ask(asked, texts.FACTS_SHAPE, 500))
+        if part.facts:
+            said = "\n".join(f"- {f.text}" for f in part.facts)
+            asked = texts.COMPARE.format(question=part.question, answer=short, facts=said)
+            result = texts.read_text(await self._ask(asked, texts.COMPARE_SHAPE, 20), "result")
+            quoted = " ".join(f.quote for f in part.facts)
+            if result == "same" and checks.numbers(short) <= checks.numbers(f"{said}\n{quoted}"):
+                self._step(part, "writing", "writing the section")
+                await self._write(part)
+                part.way, part.status = "web", "done"
+                return True
+        part.facts = []
+        part.way, part.why = "web", "A search did not confirm the model"
+        return False
+
+    def _no_internet(self, part: Part) -> None:
+        self._offline = True
+        self.research.note = _NO_INTERNET
+        part.way, part.why = "knows", "No internet"
 
     async def _decide(self, part: Part) -> str:
         """Set how the part is answered. Returns the short answer if the model knows it."""
@@ -397,9 +471,7 @@ class ResearchRunner:
             tried += queries
             results = await self._search(queries)
             if results is None:
-                self._offline = True
-                self.research.note = _NO_INTERNET
-                part.way, part.why = "knows", "No internet"
+                self._no_internet(part)
                 return
             wanted = 3 if self.research.depth == "short" else 4
             chosen = checks.pick_pages(results, part.question, wanted + len(seen))
@@ -574,7 +646,9 @@ class ResearchRunner:
         """Write the short answer, number the sources, and put the report into the conversation."""
         research = self.research
         done = [p for p in research.parts if p.status == "done"]
-        if done:
+        if done and len(research.parts) == 1:
+            research.answer = done[0].text
+        elif done:
             self._doing("Writing the short answer")
             research.status = "running"
             research.answer = await self._short_answer(done)
@@ -583,7 +657,7 @@ class ResearchRunner:
         elif not done:
             research.note = "Nothing reliable was found for this question."
         elif all(p.way == "knows" for p in done) and not research.note:
-            research.note = "This comes from the model's own knowledge. The app did not check it."
+            research.note = OWN_KNOWLEDGE
         research.renumber()
         self._check_stop()
         await self._put_report()
@@ -645,6 +719,10 @@ def _passages_of(page: Page) -> list[tuple[str, str]]:
 def _short(text: str) -> str:
     text = " ".join(text.split())
     return text if len(text) <= 200 else f"{text[:199]}…"
+
+
+def _capital(text: str) -> str:
+    return text[:1].upper() + text[1:]
 
 
 def _cited(sentence: str, *numbers: int) -> str:
