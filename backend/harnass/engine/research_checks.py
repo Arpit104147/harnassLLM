@@ -124,8 +124,18 @@ def clauses(question: str) -> list[str]:
     return [p for piece in _NEXT_QUESTION.split(question) if (p := piece.strip(" ,;?.\n"))]
 
 
+# Words that stand for something said before
+_POINTS_BACK = re.compile(
+    r"\b(?:it|its|he|him|his|she|her|they|them|their|this|these|those|each one|each of (?:them|these)|both|ones?"
+    r"|the (?:former|latter|inventor|author|person|company|same))\b",
+    re.IGNORECASE,
+)
+
+
 def asks_the_same(clause: str, part: str, question: str) -> bool:
     """Whether `part` only says in full what `clause` means in its question, and adds nothing."""
+    if _POINTS_BACK.search(part):
+        return False
     new = {_fold(w) for w in _WORD.findall(part)} - {_fold(w) for w in _WORD.findall(question)}
     return (
         support(clause, part) >= 0.6
@@ -421,6 +431,13 @@ _ABOUT_THE_PAGE = re.compile(
 )
 
 
+def on_the_subject(fact: str, quote: str, question: str) -> bool:
+    """Whether a fact has anything to do with the question. A small model also writes down what does not."""
+    asked = names(question) or telling(question)
+    said = f"{fact} {quote}"
+    return not asked or bool(asked & (names(said) | telling(said)))
+
+
 def fact_problem(fact: str, quote: str, passage: str) -> str:
     """Say what is wrong with a fact, whose quote is known to stand in the passage. Nothing if all is well."""
     if _ABOUT_THE_PAGE.search(fact):
@@ -622,7 +639,7 @@ def best_passages(pages: list[list[tuple[str, str]]], question: str, most: int =
 
 _WANTS_IDEAS = re.compile(
     r"\bideas?\b|\bnew (way|approach|method)s?\b|\bnobody has\b|\bimprov(e|ing|ement)s?\b|"
-    r"\binvent|\btopic for (my|a|the) (project|thesis)\b"
+    r"\binvent (?:an?|some|something|new)\b|\btopic for (my|a|the) (project|thesis)\b"
 )
 _WANTS_A_SOLUTION = re.compile(r"\b(calculate|compute|solve|prove)\b")
 _HOW_MUCH_IF = re.compile(r"\bhow (long|fast|much|many|far|high)\b.*\b(if|when)\b")

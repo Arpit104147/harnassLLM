@@ -276,3 +276,33 @@ def test_a_fact_speaks_of_the_matter_and_not_of_the_page() -> None:
     quote = "the tower is 330 metres tall"
     assert "about the page" in checks.fact_problem("The passages mention that the tower is 330 metres tall.", quote, passage)
     assert checks.fact_problem("The tower is 330 metres tall.", quote, passage) == ""
+
+
+ROCKS = "What are the three main types of rock, and how does each one form?"
+
+
+@pytest.mark.parametrize(
+    ("part", "same"),
+    [
+        ("How does each of the three main types of rock form?", True),
+        ("How does each one form?", False),  # it says nothing on its own
+        ("How does the first main type of rock form?", False),
+        ("How does igneous rock from Hawaii form?", False),
+    ],
+)
+def test_a_part_stands_alone_and_adds_nothing(part: str, same: bool) -> None:
+    assert checks.asks_the_same("how does each one form", part, ROCKS) is same
+
+
+def test_a_fact_has_to_do_with_the_question() -> None:
+    web = "In which year did he propose it? (Who invented the World Wide Web)"
+    assert checks.on_the_subject("He proposed the World Wide Web in 1989.", "proposal for the World Wide Web", web)
+    assert not checks.on_the_subject("The Rubik's cube was invented in 1974.", "Rubik's cube invented in 1974", web)
+    form = "How does each one form? (What are the three main types of rock)"
+    assert checks.on_the_subject("Igneous rock forms when magma cools.", "magma cools", form)
+    assert not checks.on_the_subject("Protoplanets reach the mass of Mars.", "reach the mass of Mars", form)
+
+
+def test_who_invented_something_is_no_search_for_ideas() -> None:
+    assert checks.aim_rule("Who invented the World Wide Web?") == "find"
+    assert checks.aim_rule("Help me invent a new game for two people") == "discover"

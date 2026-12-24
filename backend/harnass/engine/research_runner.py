@@ -615,6 +615,8 @@ class ResearchRunner:
                 failed.append((fact, "the quote is not in the passage, copy the exact words"))
                 continue
             passage, real = found
+            if not checks.on_the_subject(fact, f"{real} {passage.page.title}", part.question):
+                continue  # asking again would not make it fit
             problem = checks.fact_problem(fact, real, passage.text)
             if problem:
                 failed.append((fact, problem))
