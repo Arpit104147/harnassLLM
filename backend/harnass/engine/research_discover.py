@@ -120,7 +120,7 @@ def result(research: Research) -> str:
         return f"**No idea could be kept:** {why}."
     exist = sum(p.result == DONE for p in ideas)
     said = f"**{len(ideas)} idea{'s' if len(ideas) > 1 else ''}. {exist or 'None'} of them "
-    said += "exists already.**" if exist == 1 else "exist already.**" if exist else "was found to exist already.**"
+    said += "exists already.**" if exist == 1 else "exist already.**" if exist else "was found by the search, but that does not prove that they are new.**"
     best = min(ideas, key=lambda p: _ORDER.index(p.result))
     why = {
         NOTHING: "nothing like it was found in what was searched",

@@ -6,7 +6,7 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 - **solve a problem** in two ways, where the app does the arithmetic
 - **compare papers** in one table. It searches OpenAlex, arXiv and Europe PMC and reads free papers whole. Not every paper it finds fits, so look through the list
-- **find new ideas** and look for each one whether it exists already
+- **find new ideas** and look for each one whether it exists already. Small models mostly have ordinary ideas
 - use **your own PDF and Word files** as sources
 - copy the sources or save them as BibTeX
 

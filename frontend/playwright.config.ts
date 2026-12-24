@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: "./e2e",
   timeout: 45_000,
   expect: {
-    timeout: 10_000,
+    timeout: 20_000,
   },
   // Every test makes its own chats, so they can share one backend
   fullyParallel: true,

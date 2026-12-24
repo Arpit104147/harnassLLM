@@ -35,7 +35,7 @@ For questions that need more than one look. Ask, and the app splits the question
 | **Find out** | The parts of a question, each with its sources |
 | **Solve a problem** | Two ways to the result. The model writes the steps and the app does the arithmetic. If the two results differ, a third way decides |
 | **Compare papers** | One table of what up to 20 papers say. It finds them by their words, so look whether each one fits |
-| **Find new ideas** | What is still open in a field, ideas for it, and a search for each idea whether it exists already |
+| **Find new ideas** | What is still open in a field, ideas for it, and a search for each idea whether it exists already. Small models mostly have ordinary ideas |
 
 ![A finished research with its short answer and its sources](docs/pictures/research.png)
 
