@@ -547,6 +547,11 @@ class EngineManager:
             self.download = EngineDownloadStatus(running=True, build=build, finished=self.download.finished)
             self._downloader = asyncio.create_task(self._download(build, asked))
 
+    async def engine_downloaded(self) -> None:
+        """Wait until the engine that is being downloaded is there, or failed."""
+        if self._downloader is not None:
+            await asyncio.wait({self._downloader})
+
     async def _download(self, row_id: str, asked: bool) -> None:
         status = self.download
         try:
@@ -579,8 +584,7 @@ class EngineManager:
         if build is None or (self._downloader is not None and not self._downloader.done()):
             return
         self.start_download(build.id, asked=False)
-        assert self._downloader is not None
-        await asyncio.wait({self._downloader})
+        await self.engine_downloaded()
         if self.download.error:
             self.official.auto_problem = f"Updating by itself did not work: {self.download.error}"
             self.download.error = ""

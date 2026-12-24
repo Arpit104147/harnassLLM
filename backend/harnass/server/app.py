@@ -57,6 +57,7 @@ from harnass.providers import BaseProviderAdapter, ProviderError, create_provide
 from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
 from harnass.runtime.app_updates import AppUpdates
 from harnass.runtime.downloads import DownloadError, usable_folder
+from harnass.runtime.first_setup import FirstSetup
 from harnass.runtime.manager import EngineManager
 from harnass.runtime.problem_report import LastErrors
 from harnass.server.routes_app_updates import build_app_updates_router
@@ -68,6 +69,7 @@ from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_read_chats import build_read_chats_router
 from harnass.server.routes_report import build_report_router
+from harnass.server.routes_setup import build_setup_router
 from harnass.server.routes_skills import build_skill_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
@@ -541,6 +543,7 @@ def create_app(
         return turn
 
     engine_manager = EngineManager(cfg)
+    first_setup = FirstSetup(engine_manager)
     app_updates = AppUpdates(cfg)
     app_installer = AppInstaller(cfg, app_updates, appimage=own_appimage(), helper=own_helper())
     last_errors = LastErrors()
@@ -564,6 +567,7 @@ def create_app(
                 _stop_turn(turn, "Server shutting down.")
             await asyncio.gather(*stopping_tasks, return_exceptions=True)
             await app_installer.close()
+            await first_setup.close()
             await engine_manager.close()
             await bundle.close()
             await store.close()
@@ -1506,6 +1510,7 @@ def create_app(
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
     app.include_router(build_engine_router(engine_manager))
+    app.include_router(build_setup_router(first_setup))
     app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))
     app.include_router(build_read_chats_router(engine_manager))
     app.include_router(build_report_router(cfg, engine_manager, last_errors, app_installer.kind))

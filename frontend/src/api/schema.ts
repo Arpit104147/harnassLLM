@@ -1014,6 +1014,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Setup Status
+         * @description Say how far the first setup is. Asks nobody on the internet.
+         */
+        get: operations["setup_status_setup_get"];
+        put?: never;
+        /**
+         * Start Setup
+         * @description Get an engine and a small model that fit this computer, and load the model.
+         */
+        post: operations["start_setup_setup_post"];
+        /**
+         * Stop Setup
+         * @description Stop for now. What was downloaded is kept.
+         */
+        delete: operations["stop_setup_setup_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/app/update": {
         parameters: {
             query?: never;
@@ -3973,6 +4001,45 @@ export interface components {
             updated_at?: string;
         };
         /**
+         * SetupStatus
+         * @description How far it is. The numbers are about what is being downloaded.
+         */
+        SetupStatus: {
+            /**
+             * Step
+             * @default
+             * @enum {string}
+             */
+            step: "" | "engine" | "model" | "loading" | "done";
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /** Seconds Left */
+            seconds_left?: number | null;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+        };
+        /**
          * SkillDocument
          * @description One skill.
          */
@@ -6666,6 +6733,66 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    setup_status_setup_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+        };
+    };
+    start_setup_setup_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
+                };
+            };
+        };
+    };
+    stop_setup_setup_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SetupStatus"];
                 };
             };
         };

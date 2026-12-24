@@ -30,6 +30,7 @@ export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
 export type AppUpdate = Schema["AppUpdate"];
 export type AppInstall = Schema["AppInstall"];
 export type ProblemReport = Schema["ProblemReport"];
+export type SetupStatus = Schema["SetupStatus"];
 export type ReadChats = Schema["ReadChats"];
 export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
@@ -432,6 +433,19 @@ export class HarnassClient {
   /** Whether there is a newer version of the app. `again` is the user asking */
   appUpdate(again = false) {
     return this.req<AppUpdate>(`/app/update${again ? "?refresh=true" : ""}`);
+  }
+
+  /** How far the first setup with one button is */
+  setupStatus() {
+    return this.req<SetupStatus>("/setup");
+  }
+
+  startSetup() {
+    return this.req<SetupStatus>("/setup", { method: "POST" });
+  }
+
+  stopSetup() {
+    return this.req<SetupStatus>("/setup", { method: "DELETE" });
   }
 
   /** The text for reporting a problem. `inWindow` are the mistakes that this page noticed */

@@ -2812,6 +2812,59 @@
         }
       }
     },
+    "/setup": {
+      "get": {
+        "summary": "Setup Status",
+        "description": "Say how far the first setup is. Asks nobody on the internet.",
+        "operationId": "setup_status_setup_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start Setup",
+        "description": "Get an engine and a small model that fit this computer, and load the model.",
+        "operationId": "start_setup_setup_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop Setup",
+        "description": "Stop for now. What was downloaded is kept.",
+        "operationId": "stop_setup_setup_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SetupStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/app/update": {
       "get": {
         "summary": "App Update",
@@ -8812,6 +8865,61 @@
         ],
         "title": "SessionInfo",
         "description": "Persisted harness session metadata."
+      },
+      "SetupStatus": {
+        "properties": {
+          "step": {
+            "type": "string",
+            "enum": [
+              "",
+              "engine",
+              "model",
+              "loading",
+              "done"
+            ],
+            "title": "Step",
+            "default": ""
+          },
+          "model": {
+            "type": "string",
+            "title": "Model",
+            "default": ""
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "seconds_left": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seconds Left"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "SetupStatus",
+        "description": "How far it is. The numbers are about what is being downloaded."
       },
       "SkillDocument": {
         "properties": {

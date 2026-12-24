@@ -122,6 +122,8 @@ export function useDownloads(client: HarnassClient | null) {
     folder: state?.folder ?? "",
     freeBytes: state?.free_bytes ?? 0,
     finished: state?.items.filter((d) => d.state === "done").length ?? 0,
+    /** Look again, because something else started or ended a download */
+    refresh: useCallback(() => setRound((n) => n + 1), []),
     start: useCallback((repo: string, option: string) => act(client?.startModelDownload(repo, option)), [client, act]),
     pause: useCallback((id: string) => act(client?.pauseModelDownload(id)), [client, act]),
     goOn: useCallback((id: string) => act(client?.continueModelDownload(id)), [client, act]),

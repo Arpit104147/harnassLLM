@@ -15,6 +15,8 @@ import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview, useOfficialEngines } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
+import { FirstSetup } from "./features/setup/FirstSetup";
+import { useFirstSetup } from "./features/setup/useFirstSetup";
 import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
 import { UpdateCover, UpdateNotice } from "./features/updates/UpdateNotice";
 import { useAppUpdate } from "./features/updates/useAppUpdate";
@@ -95,6 +97,12 @@ export function App() {
   const [wanted, setWanted] = useState<string | null>(null);
   // The model whose window to load it is open over the chat
   const [toLoad, setToLoad] = useState<string | null>(null);
+  const withoutModel = h.provider === "llamacpp" && h.modelsChecked && h.models.length === 0;
+  const setup = useFirstSetup(h.client, withoutModel, ({ step, model_id }) => {
+    downloads.refresh();
+    askEngine();
+    if (step === "done") void h.refreshModels().then(() => h.selectModel(model_id));
+  });
   const contextLength = h.model?.context_length ?? undefined;
   // What fits whole into a message depends on the model
   const inspectFile = useMemo(() => {
@@ -319,8 +327,6 @@ export function App() {
     />
   );
 
-  const withoutModel = h.provider === "llamacpp" && h.modelsChecked && h.models.length === 0;
-
   return (
     <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""}`}>
       {sidebarOpen && (
@@ -511,12 +517,12 @@ export function App() {
                     project={h.project}
                     name={user?.greeting}
                     notes={h.notes}
-                    missing={h.modelsError ? "server" : withoutModel ? "model" : null}
+                    missing={h.modelsError ? "server" : withoutModel || setup.running ? "model" : null}
+                    firstSetup={<FirstSetup setup={setup} onChoose={() => setPage("search")} />}
                     onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
                     onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
-                    onOpenModels={() => setPage("all")}
                     onShowNotes={() => openSettings("project")}
                   />
                 }

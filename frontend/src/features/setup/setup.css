@@ -1,0 +1,40 @@
+.setup-steps {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  width: min(420px, 100%);
+  margin: 0;
+  padding: 16px 18px;
+  border: 1px solid var(--border-hairline);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  list-style: none;
+}
+.setup-steps li {
+  display: flex;
+  gap: 10px;
+}
+.setup-steps li > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--accent-text);
+}
+.setup-steps li > span {
+  flex: 1;
+  min-width: 0;
+}
+.setup-steps .spin {
+  animation: turn 1.4s linear infinite;
+}
+.setup-steps .later,
+.setup-steps .later > svg {
+  color: var(--text-muted);
+}
+.setup-steps .progress-track,
+.setup-steps .progress-fill,
+.setup-steps .hint {
+  display: block;
+}
+.setup-steps .progress-track {
+  margin: 9px 0 5px;
+}

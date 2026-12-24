@@ -660,15 +660,13 @@ describe("first screen", () => {
     onIdea: vi.fn(),
     onOpenProject: vi.fn(),
     onSetUp: vi.fn(),
-    onOpenModels: vi.fn(),
     onShowNotes: vi.fn(),
+    firstSetup: <p>Everything with one click</p>,
   };
 
-  it("leads somebody without a model to the Models screen", () => {
+  it("leads somebody without a model or a server to one", () => {
     const { rerender } = render(<Welcome {...props} missing="model" />);
-    fireEvent.click(screen.getByRole("button", { name: "Open Models" }));
-    expect(props.onOpenModels).toHaveBeenCalled();
-    expect(props.onSetUp).not.toHaveBeenCalled();
+    expect(screen.getByText("Everything with one click")).toBeInTheDocument();
 
     rerender(<Welcome {...props} missing="server" />);
     fireEvent.click(screen.getByRole("button", { name: "Choose another server" }));

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { FolderOpen } from "lucide-react";
 import type { AppMode } from "../../state/useHarness";
 import { workspaceDisplayName } from "../../utils/workspace";
@@ -25,11 +26,11 @@ export function Welcome({
   name,
   notes,
   missing,
+  firstSetup,
   onIdea,
   onOpenProject,
   onSetUp,
   onUseOwnEngine,
-  onOpenModels,
   onShowNotes,
 }: {
   mode: AppMode;
@@ -40,27 +41,16 @@ export function Welcome({
   notes: { file: string; tokens: number } | null;
   /** What is missing before anything can be asked */
   missing: "server" | "model" | null;
+  /** Shown when the model is missing */
+  firstSetup: ReactNode;
   onIdea: (text: string) => void;
   onOpenProject: () => void;
   onSetUp: () => void;
   /** Given when the app's own engine is there and could step in */
   onUseOwnEngine?: () => void;
-  onOpenModels: () => void;
   onShowNotes: () => void;
 }) {
-  if (missing === "model") {
-    return (
-      <div className="welcome">
-        <h2>First, get a model</h2>
-        <p className="welcome-text">
-          It runs on your own computer. Search for one that fits, or use one that you already have.
-        </p>
-        <button type="button" className="btn" onClick={onOpenModels}>
-          Open Models
-        </button>
-      </div>
-    );
-  }
+  if (missing === "model") return firstSetup;
   if (missing === "server") {
     return (
       <div className="welcome">
