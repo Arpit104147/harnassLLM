@@ -17,7 +17,8 @@ export function ReleaseLink({ url }: { url: string }) {
 /** What comes after "there is a newer version": the button, the download, and what went wrong. */
 export function UpdateSteps({ updates }: { updates: AppUpdates }) {
   const { update, install, inTheWay } = updates;
-  if (!update?.can_install || !(update.newer || install?.state)) return null;
+  const replacing = install?.state === "installing" || install?.state === "installed";
+  if (!update?.can_install || !(update.newer || install?.state) || replacing) return null;
   if (install?.state === "downloading") {
     const share = install.size ? Math.floor((install.received / install.size) * 100) : 0;
     return (

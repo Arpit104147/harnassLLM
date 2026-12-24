@@ -8,6 +8,7 @@ set -euo pipefail
 package=$(realpath "$(dirname "$0")"/../harnassLLM_*."$1")
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -q
+useradd --create-home student
 
 if [[ $package == *.deb ]]; then
   apt-get install -yq "$package"
@@ -21,17 +22,19 @@ if [[ $package == *.deb ]]; then
     exit 1
   fi
 else
-  program=/opt/harnassLLM.AppImage
-  install -m 755 "$package" $program
+  program=/home/student/harnassLLM.AppImage
+  install -o student -m 755 "$package" $program
   apt-get install -yq --no-install-recommends fuse3 # every desktop has this, it opens the file like a disk
 fi
-apt-get install -yq --no-install-recommends xvfb openbox wmctrl webkit2gtk-driver curl jq procps
+apt-get install -yq --no-install-recommends xvfb openbox wmctrl webkit2gtk-driver curl jq procps iproute2 \
+  ca-certificates openssl dbus
 # Other packages may have brought a Python along. The app has to work without it.
 rm -f /usr/bin/python3*
 ! command -v python3 python
 
-useradd --create-home student
+"$(dirname "$0")"/fake_github.sh "$package"
 export DISPLAY=:99 TAURI_WEBVIEW_AUTOMATION=true LIBGL_ALWAYS_SOFTWARE=1 WEBKIT_DISABLE_DMABUF_RENDERER=1
+export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt # with the certificate of the stand-in for GitHub
 cd /home/student
 as_student() { runuser -u student -- "$@"; }
 Xvfb $DISPLAY -screen 0 1400x900x24 2>/dev/null &
@@ -50,6 +53,8 @@ page() { # runs JavaScript in the app's window and prints the result
 element() { # finds a part of the page
   driver POST "/$session/element" "$(jq -n --arg value "$1" '{using: "css selector", $value}')" | jq -r '.value[]'
 }
+click() { driver POST "/$session/element/$(element "$1")/click" '{}' >/dev/null; }
+shows() { [[ $(page 'return document.body.innerText') == *"$1"* ]]; }
 wait_until() { # seconds, what it is about, command
   local end=$((SECONDS + $1))
   until "${@:3}"; do
@@ -75,17 +80,22 @@ start_app() {
 has_message_box() { [[ $(page 'return !!document.querySelector("textarea[aria-label=Message]")') == true ]]; }
 all_gone() { ! pgrep -u student -f "$ours" >/dev/null; }
 backend() { # asks the backend itself, with the password that the app gave it
-  local pid url token
+  local pid port token
   pid=$(pgrep -u student -x harnassllm)
   token=$(tr '\0' '\n' <"/proc/$pid/environ" | sed -n 's/^HARNASS_AUTH_TOKEN=//p')
-  url=$(page 'return performance.getEntriesByType("resource").map((r) => new URL(r.name).origin)
-    .find((origin) => origin.startsWith("http://127.0.0.1:"))')
-  curl -sSf -H "Authorization: Bearer $token" "$url$1"
+  port=$(as_student ss -Hltnp | sed -n "s/.* 127\.0\.0\.1:\([0-9]*\) .*pid=$pid,.*/\1/p")
+  curl -sSf -H "Authorization: Bearer $token" "http://127.0.0.1:$port$1"
 }
 # An AppImage points these at itself, and then the user's own python3, git and others would fail
 clean_environment() { ! tr '\0' '\n' <"/proc/$(pgrep -u student -x harnassllm)/environ" | grep -E '^(PYTHONHOME|PERLLIB|APPDIR)='; }
 chats() { backend /sessions | jq length; }
 one_chat() { [[ $(chats) == 1 ]]; }
+running() { pgrep -u student -x "harnassllm|harnassllm-desk" | sort | xargs; }
+started_again() { # with two new programs, and the chat is still there
+  local now
+  now=$(running)
+  [[ $now == *" "* && $now != *" "*" "* ]] && ! grep -qwE "${before// /|}" <<<"$now" && one_chat 2>/dev/null
+}
 
 wait_until 10 "the window driver answers" curl -s -o /dev/null http://127.0.0.1:4444/status
 echo "=== First start"
@@ -100,7 +110,7 @@ page 'return document.body.innerText'
 
 echo "=== A new chat, made in the window"
 driver POST "/$session/element/$(element 'textarea[aria-label=Message]')/value" '{"text": "Hello from a clean computer"}' >/dev/null
-driver POST "/$session/element/$(element 'button[aria-label=Send]')/click" '{}' >/dev/null
+click 'button[aria-label=Send]'
 wait_until 20 "the backend has the new chat" one_chat
 backend /sessions | jq -c '.[] | {id, title, provider}'
 
@@ -114,6 +124,45 @@ start_app
 one_chat
 pkill -KILL -u student -x harnassllm-desk
 wait_until 25 "every program of the app is gone" all_gone
+driver DELETE "/$session" >/dev/null || true
+
+echo "=== One click gets the next version"
+start_app
+button='.update-notice .btn.primary'
+wait_until 20 "the next version is offered" shows "Version 99.0.0 is available"
+before=$(running)
+if [[ $package == *.deb ]]; then
+  mkdir -p /run/dbus
+  dbus-daemon --system --fork
+  action=com.arpit104147.harnassllm.update
+  pkaction --verbose --action-id $action | grep "auth_admin$"
+  echo "--- Nobody is here who could be asked for the password"
+  click "$button"
+  wait_until 60 "the command for a terminal is shown" shows "sudo apt install /home/student/"
+  page 'return document.querySelector(".update-notice").innerText'
+  echo "--- Now the system answers as if the password was typed, but only for this action"
+  mkdir -p /etc/polkit-1/rules.d /etc/polkit-1/localauthority/50-local.d
+  echo "polkit.addRule(function (action, subject) {
+    if (action.id == '$action' && subject.user == 'student') return polkit.Result.YES;
+  });" >/etc/polkit-1/rules.d/00-update.rules
+  printf '[update]\nIdentity=unix-user:student\nAction=%s\nResultAny=yes\n' $action \
+    >/etc/polkit-1/localauthority/50-local.d/update.pkla # Ubuntu 22.04 reads this one
+  sleep 2
+  code=0
+  as_student pkexec /usr/lib/harnassLLM/install-update "$package" 99.0.0 >/dev/null 2>&1 || code=$?
+  [[ $code == 11 ]] || { echo "A file that is not on GitHub ended with $code"; exit 1; }
+fi
+click "$button"
+wait_until 90 "the app starts again by itself" started_again
+clean_environment
+if [[ $package == *.deb ]]; then
+  [[ $(dpkg-query -W -f='${Version}' harnass-llm) == 99.0.0 && -f /usr/lib/harnassLLM/next-version ]]
+else
+  cmp $program /srv/github/harnassLLM_99.0.0_amd64.AppImage
+fi
+wmctrl -c harnassLLM
+wait_until 20 "every program of the app is gone" all_gone
+driver DELETE "/$session" >/dev/null || true
 
 if [[ $package == *.deb ]]; then
   echo "=== Removing the package"
