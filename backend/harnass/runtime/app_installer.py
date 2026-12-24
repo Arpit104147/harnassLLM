@@ -52,7 +52,7 @@ class InstallError(RuntimeError):
 
 def own_appimage() -> Path | None:
     """Return the AppImage that the app was started from. The app's window finds it out."""
-    path = os.environ.get("HARNASS_APPIMAGE", "")
+    path = os.environ.pop("HARNASS_APPIMAGE", "")  # it is nothing for the programs that are started from here
     return Path(path) if path else None
 
 

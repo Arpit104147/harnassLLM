@@ -135,7 +135,7 @@ if [[ $package == *.deb ]]; then
   mkdir -p /run/dbus
   dbus-daemon --system --fork
   action=com.arpit104147.harnassllm.update
-  pkaction --verbose --action-id $action | grep "auth_admin$"
+  { pkaction --verbose --action-id $action || true; } | grep "auth_admin$" # the one of 22.04 always ends with 1
   echo "--- Nobody is here who could be asked for the password"
   click "$button"
   wait_until 60 "the command for a terminal is shown" shows "sudo apt install /home/student/"
