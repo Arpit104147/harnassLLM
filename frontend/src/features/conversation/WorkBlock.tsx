@@ -47,10 +47,17 @@ function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
   );
 }
 
+/** What the app found wrong in the file it saved, without the sentence that is for the model. */
+function mistakeIn(output = ""): string {
+  const found = output.match(/^The file is saved, but (.+?)(?: Repair it now\.)?$/m)?.[1];
+  return found ? found[0].toUpperCase() + found.slice(1) : "";
+}
+
 function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) => void }) {
   const Icon = ICONS[toolName(item)] ?? Blocks;
   const { result } = item;
   const { diff, step } = editOf(item);
+  const mistake = mistakeIn(result?.output);
   return (
     <div className="tool-row">
       <Fold
@@ -59,11 +66,13 @@ function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) =>
             <Icon size={14} />
             <span className="tool-label">{describeTool(item)}</span>
             {result && !result.ok && <span className="tag err">failed</span>}
+            {mistake && <span className="tag warn">has a mistake</span>}
             {!result && <span className="tag">running</span>}
           </>
         }
       >
         {result?.error && <pre className="tool-output err">{result.error}</pre>}
+        {mistake && <p className="tool-note">{mistake}</p>}
         {diff ? (
           <DiffView diff={diff} />
         ) : (

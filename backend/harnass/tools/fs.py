@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from harnass.config import HarnessConfig
+from harnass.engine import syntax_check
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.policy import is_sensitive_path, is_within_workspace
@@ -833,6 +834,10 @@ class FileSystemTools:
             out_parts.append(compact_diff)
             if fresh_anchors := self._post_edit_anchors(split_lines(old_text), new_lines):
                 out_parts.append(f"Fresh anchors:\n{fresh_anchors}")
+        before = old_text if exists else None
+        found = await asyncio.to_thread(syntax_check.note_for, abs_path, ws_root, before, new_text, session.id)
+        if found:
+            out_parts.append(found)
         kept_diff = diff_preview[:_MAX_KEPT_DIFF_CHARS]
         if len(kept_diff) < len(diff_preview):
             kept_diff = kept_diff.rsplit("\n", 1)[0] + "\n"

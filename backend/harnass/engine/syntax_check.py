@@ -1,0 +1,294 @@
+"""Reads a file the model just changed, and names the mistakes that the change brought in.
+
+Only reading: nothing of the project is run or imported, except its own ruff and tsc. What was
+wrong before the change is not the model's fault, and any trouble of the check itself stays silent.
+"""
+
+from __future__ import annotations
+
+import difflib
+import importlib
+import json
+import os
+import re
+import subprocess
+import tomllib
+from collections import Counter
+from collections.abc import Iterator
+from pathlib import Path
+from typing import NamedTuple
+
+import yaml
+
+#: Set by the evals to compare with and without
+OFF_ENV = "HARNASS_NO_SYNTAX_CHECK"
+NOTE_START = "The file is saved, but "
+_MAX_BYTES = 1024 * 1024
+_MAX_PLACES = 2
+_LINE_CHARS = 120
+_RUFF_SECONDS = 5
+_TSC_SECONDS = 10
+_SKIP_TSC: set[str] = set()  # sessions where tsc once took too long
+_TSC_SEEN: dict[tuple[str, Path], tuple[str, Counter[str]]] = {}  # what it said about a text
+
+
+class Problem(NamedTuple):
+    line: int
+    what: str  # said after "line N "
+    text: str  # the line itself
+
+    @property
+    def key(self) -> str:
+        return f"{self.what}\0{self.text}"
+
+
+# suffix: (name for the model, module of the reader, function that gives the language)
+_TREE = {
+    **dict.fromkeys((".js", ".mjs", ".cjs", ".jsx"), ("JavaScript", "javascript", "language")),
+    **dict.fromkeys((".ts", ".mts", ".cts"), ("TypeScript", "typescript", "language_typescript")),
+    ".tsx": ("TypeScript", "typescript", "language_tsx"),
+    ".c": ("C", "c", "language"),
+    **dict.fromkeys((".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh"), ("C++", "cpp", "language")),
+    ".m": ("Objective-C", "objc", "language"),
+    ".cs": ("C#", "c_sharp", "language"),
+    ".go": ("Go", "go", "language"),
+    ".rs": ("Rust", "rust", "language"),
+    ".java": ("Java", "java", "language"),
+    **dict.fromkeys((".kt", ".kts"), ("Kotlin", "kotlin", "language")),
+    ".swift": ("Swift", "swift", "language"),
+    ".rb": ("Ruby", "ruby", "language"),
+    ".php": ("PHP", "php", "language_php"),
+    ".lua": ("Lua", "lua", "language"),
+    **dict.fromkeys((".sh", ".bash"), ("Bash", "bash", "language")),
+    ".scala": ("Scala", "scala", "language"),
+    **dict.fromkeys((".ex", ".exs"), ("Elixir", "elixir", "language")),
+    ".jl": ("Julia", "julia", "language"),
+    **dict.fromkeys((".f90", ".f95", ".f03"), ("Fortran", "fortran", "language")),
+    ".ps1": ("PowerShell", "powershell", "language"),
+    **dict.fromkeys((".v", ".sv"), ("Verilog", "verilog", "language")),
+    ".zig": ("Zig", "zig", "language"),
+}
+# Macros, or a weak reader, make good code look wrong here. So only a first mistake in an old file counts
+_UNSURE = {"C", "C++", "Objective-C", "Kotlin", "PowerShell", "Verilog", "Fortran"}
+
+
+def note_for(path: Path, root: Path, old: str | None, new: str, session_id: str = "") -> str:
+    """Return what to tell the model about `path`, now `new`, after it was `old`. Often nothing."""
+    if os.environ.get(OFF_ENV):
+        return ""
+    try:
+        if len(new) > _MAX_BYTES or "\0" in new or (old is not None and (len(old) > _MAX_BYTES or "\0" in old)):
+            return ""
+        found = _syntax(path, old, new)
+        if found is None:  # the syntax is fine, so the project's own tools may look
+            found = _by_tools(path, root, old, new, session_id)
+        return _say(found)
+    except Exception:  # the check must never get in the way of the work
+        return ""
+
+
+def _say(found: list[Problem] | None) -> str:
+    if not found:
+        return ""
+    first, rest = found[0], found[1:_MAX_PLACES]
+    more = f" Line {rest[0].line} {rest[0].what} too." if rest and rest[0].what != first.what else ""
+    if rest and not more:
+        more = f" So is line {rest[0].line}." if first.what.startswith("is ") else f" Line {rest[0].line} too."
+    lines = "\n".join(f"{p.line}: {p.text}" for p in found[:_MAX_PLACES])
+    return f"{NOTE_START}line {first.line} {first.what}.{more} Repair it now.\n{lines}"
+
+
+def _line_of(lines: list[str], number: int) -> str:
+    return lines[number - 1].strip()[:_LINE_CHARS] if 0 < number <= len(lines) else ""
+
+
+# ------------------------------------------------------------------------- the syntax
+
+
+def _syntax(path: Path, old: str | None, new: str) -> list[Problem] | None:
+    """New syntax mistakes, or None if the new file has none at all."""
+    suffix = path.suffix.lower()
+    if suffix in (".py", ".pyi", ".json", ".toml", ".yaml", ".yml"):
+        problem = _first_error(suffix, new)
+        if problem is None:
+            return None
+        # Only the first mistake is known, so a file that was broken before is left alone
+        return [] if old is not None and _first_error(suffix, old) else [problem]
+    if suffix not in _TREE:
+        return None
+    name, module, function = _TREE[suffix]
+    now = _nodes(module, function, name, new)
+    if not now:
+        return None
+    if name in _UNSURE and old is None:
+        return []
+    before = _nodes(module, function, name, old) if old is not None else []
+    if len(now) <= len(before) or (name in _UNSURE and before):
+        return []
+    seen = Counter(p.text for p in before)
+    new_ones = []
+    for problem in now:
+        if seen[problem.text]:
+            seen[problem.text] -= 1
+        else:
+            new_ones.append(problem)
+    return new_ones
+
+
+def _first_error(suffix: str, text: str) -> Problem | None:
+    lines = text.splitlines()
+    try:
+        if suffix in (".py", ".pyi"):
+            name = "Python"
+            compile(text, "<file>", "exec", dont_inherit=True)
+        elif suffix == ".json":
+            name = "JSON"
+            json.loads(text.removeprefix("\ufeff"))
+        elif suffix == ".toml":
+            name = "TOML"
+            tomllib.loads(text)
+        else:
+            name = "YAML"
+            list(yaml.compose_all(text, Loader=yaml.SafeLoader))
+        return None
+    except SyntaxError as exc:
+        number, message = exc.lineno or 1, exc.msg
+    except json.JSONDecodeError as exc:
+        number, message = exc.lineno, exc.msg
+    except tomllib.TOMLDecodeError as exc:
+        at = re.search(r"\(at line (\d+)", str(exc))
+        number, message = int(at[1]) if at else len(lines), str(exc).split(" (at ")[0]
+    except yaml.MarkedYAMLError as exc:
+        mark = exc.problem_mark or exc.context_mark
+        number, message = mark.line + 1 if mark else 1, exc.problem or "cannot be read"
+    number = min(number, max(1, len(lines)))
+    return Problem(number, f"is not valid {name}: {message}", _line_of(lines, number))
+
+
+def _nodes(module: str, function: str, name: str, text: str) -> list[Problem]:
+    """The places a tree-sitter reader could not make sense of, in order."""
+    from tree_sitter import Language, Parser
+
+    language = getattr(importlib.import_module(f"tree_sitter_{module}"), function)()
+    data = text.encode("utf-8", "replace")
+    root = Parser(Language(language)).parse(data).root_node
+    lines = text.split("\n")
+    return [_problem(node, name, lines) for node in _broken(root)]
+
+
+def _broken(node) -> Iterator:
+    stack = [node]
+    while stack:
+        node = stack.pop()
+        if node.is_error or node.is_missing:
+            yield node
+        elif node.has_error:
+            stack.extend(reversed(node.children))
+
+
+def _problem(node, name: str, lines: list[str]) -> Problem:
+    number = node.start_point[0] + 1
+    missing = f": `{node.type}` is missing" if node.is_missing else ""
+    return Problem(number, f"is not valid {name}{missing}", _line_of(lines, number))
+
+
+# ------------------------------------------------------------------- the project's tools
+
+
+def _by_tools(path: Path, root: Path, old: str | None, new: str, session_id: str) -> list[Problem]:
+    suffix = path.suffix.lower()
+    if suffix in (".py", ".pyi"):
+        return _by_ruff(path, root, old, new)
+    if suffix in (".ts", ".tsx"):
+        return _by_tsc(path, root, old, new, session_id)
+    return []
+
+
+def _own_tool(path: Path, root: Path, *places: str) -> tuple[Path, Path] | None:
+    """The tool in the folder of the file or one above it, inside the project."""
+    for folder in path.parents:
+        for place in places:
+            if (folder / place).is_file():
+                return folder / place, folder
+        if folder == root:
+            break
+    return None
+
+
+def _run(command: list[str], cwd: Path, seconds: float, stdin: str | None = None) -> str:
+    keep = ("PATH", "HOME", "LANG", "SYSTEMROOT", "TMPDIR", "TEMP", "USERPROFILE")
+    done = subprocess.run(
+        command,
+        cwd=cwd,
+        input=stdin,
+        capture_output=True,
+        text=True,
+        errors="replace",
+        timeout=seconds,
+        env={k: os.environ[k] for k in keep if k in os.environ},
+        stdin=None if stdin is not None else subprocess.DEVNULL,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return done.stdout[:100_000]
+
+
+def _by_ruff(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
+    tool = _own_tool(path, root, ".venv/bin/ruff", ".venv/Scripts/ruff.exe")
+    if tool is None:
+        return []
+
+    def look(text: str) -> list[Problem]:
+        command = [str(tool[0]), "check", "--select", "E9,F63,F7,F82", "--no-fix", "--no-cache"]
+        command += ["--output-format", "concise", "--stdin-filename", str(path), "-"]
+        lines = text.splitlines()
+        found = re.finditer(r"^.*?:(\d+):\d+: (\S+) (.*)$", _run(command, tool[1], _RUFF_SECONDS, text), re.M)
+        return [
+            Problem(int(m[1]), f"has a mistake (ruff {m[2]}: {m[3]})", _line_of(lines, int(m[1])))
+            for m in found
+        ]
+
+    now = look(new)
+    before = Counter(p.key for p in look(old)) if now and old is not None else Counter()
+    return _only_new(now, before)
+
+
+def _only_new(now: list[Problem], before: Counter[str]) -> list[Problem]:
+    found = []
+    for problem in now:
+        if before[problem.key]:
+            before[problem.key] -= 1
+        else:
+            found.append(problem)
+    return found
+
+
+def _by_tsc(path: Path, root: Path, old: str | None, new: str, session_id: str) -> list[Problem]:
+    """tsc reads the whole project from disk, so what it said before is kept from the last edit."""
+    tool = None if os.name == "nt" or session_id in _SKIP_TSC else _own_tool(path, root, "node_modules/.bin/tsc")
+    if tool is None or not (tool[1] / "tsconfig.json").is_file():
+        return []
+    command = [str(tool[0]), "--noEmit", "--pretty", "false", "--incremental", "false", "-p", "tsconfig.json"]
+    try:
+        output = _run(command, tool[1], _TSC_SECONDS)
+    except subprocess.TimeoutExpired:
+        _SKIP_TSC.add(session_id)
+        return []
+    lines = new.splitlines()
+    now = [
+        Problem(int(m[2]), f"has a mistake (tsc {m[3]})", _line_of(lines, int(m[2])))
+        for m in re.finditer(r"^(.+?)\((\d+),\d+\): error (TS\d+: .*)$", output, re.M)
+        if (tool[1] / m[1]).resolve() == path
+    ]
+    seen = _TSC_SEEN.get((session_id, path))
+    _TSC_SEEN[(session_id, path)] = (new, Counter(p.key for p in now))
+    if old is None:
+        return now
+    if seen and seen[0] == old:
+        return _only_new(now, Counter(seen[1]))
+    changed = _changed_lines(old, new)  # no look at the old file: only what was just written counts
+    return [p for p in now if p.line in changed]
+
+
+def _changed_lines(old: str, new: str) -> set[int]:
+    matcher = difflib.SequenceMatcher(None, old.splitlines(), new.splitlines(), autojunk=False)
+    return {n for tag, _, _, start, end in matcher.get_opcodes() if tag != "equal" for n in range(start + 1, end + 1)}

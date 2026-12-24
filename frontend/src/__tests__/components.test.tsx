@@ -629,6 +629,23 @@ describe("conversation", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeInTheDocument();
   });
 
+  it("says on the step that the saved file has a mistake, without calling it failed", () => {
+    const output =
+      "Edited `a.py` (+1 -1, snapshot=step_7).\nThe file is saved, but line 3 is not valid Python: expected ':'. Repair it now.\n3: def f()";
+    const items = [
+      {
+        call: { id: "e", name: "edit", arguments: { path: "a.py" } },
+        result: { tool_call_id: "e", tool_name: "edit", ok: true, output },
+      },
+    ];
+    setup({ timeline: [{ kind: "assistant", id: "1", notices: [], parts: [{ kind: "tools", items }] }] });
+    fireEvent.click(screen.getByRole("button", { name: "Edited 1 file" }));
+    expect(screen.getByRole("button", { name: /Edit a.py/ })).toHaveTextContent("has a mistake");
+    fireEvent.click(screen.getByRole("button", { name: /Edit a.py/ }));
+    expect(screen.getByText("Line 3 is not valid Python: expected ':'.")).toBeInTheDocument();
+    expect(screen.queryByText("failed")).toBeNull();
+  });
+
   it("does not claim steps that failed", () => {
     const failed = (id: string, name: string) => ({
       call: { id, name, arguments: { path: "a.py" } },
