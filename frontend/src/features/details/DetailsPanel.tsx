@@ -354,7 +354,7 @@ export function DetailsPanel({
   onSelectTab: (tab: InspectorTab) => void;
   onClose: () => void;
 }) {
-  const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode));
+  const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode === "code" ? "code" : "chat"));
   const shown = tabs.some(([id]) => id === tab) ? tab : "context";
   const sessionId = h.activeSession?.id;
   const { refreshInspector } = h;

@@ -42,6 +42,8 @@ export interface LiveTurn {
   permissionPrompt: PermissionPrompt | null;
   /** Works on a long job. The server pauses it and says how far it came, so the stream stays open */
   job?: boolean;
+  /** Works on a research, which the research screen shows. The server pauses it in the same way */
+  research?: boolean;
   /** What the model reads first, if it is not a message of the user */
   reads?: "the task" | "the results";
   /** What the app does while the stage is "app" */
@@ -103,7 +105,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
   const { answer } = turn;
   switch (ev.type) {
     case "status": {
-      if (["task_list", "save_point", "tests"].includes(ev.data.stage)) {
+      if (["task_list", "save_point", "tests", "research"].includes(ev.data.stage)) {
         return { ...turn, stage: "app", stageStartedAt: now, label: ev.data.label };
       }
       if (ev.data.stage !== "prefill") return turn;
@@ -191,6 +193,8 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         turn,
         `Older messages were archived to save space (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
       );
+    case "research":
+      return turn.research ? turn : { ...turn, research: true };
     case "job": {
       const next = turn.job ? turn : { ...turn, job: true };
       // Paused in the middle of an answer, which the server saves as stopped

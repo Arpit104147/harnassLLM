@@ -30,9 +30,10 @@ import { normalizeWorkspacePath, sameWorkspace } from "../utils/workspace";
 import { applyTurnEvent, newTurn } from "./liveTurn";
 import { type AssistantEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry } from "./timeline";
 import { useJob } from "./useJob";
+import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
 
-export type AppMode = "chat" | "code";
+export type AppMode = "chat" | "research" | "code";
 export type InspectorTab = "tasks" | "context" | "changes" | "archive" | "notes" | "map" | "terminal";
 
 /** Choices for the next conversation, before it is saved as a session */
@@ -49,7 +50,7 @@ const OPEN_KEY = "harnass_open";
 const saved = (key: string) => window.localStorage.getItem(`harnass_${key}`) ?? "";
 const save = (key: string, value: string) => window.localStorage.setItem(`harnass_${key}`, value);
 const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-const modeOf = (s: SessionInfo): AppMode => (s.chat_only ? "chat" : "code");
+const modeOf = (s: SessionInfo): AppMode => (s.research ? "research" : s.chat_only ? "chat" : "code");
 const isProject = (path: string) => path !== "" && path !== ".";
 
 /** Choose the model to use: the wanted one, unless it is unloaded and nobody insisted on it. */
@@ -70,7 +71,7 @@ function thinkingMode(level: string): "think" | "fast" {
 export function useHarness() {
   const [client, setClient] = useState<HarnassClient | null>(null);
   const [bootError, setBootError] = useState<string | null>(null);
-  const [mode, setMode] = useState<AppMode>(saved("mode") === "code" ? "code" : "chat");
+  const [mode, setMode] = useState<AppMode>((saved("mode") as AppMode) || "chat");
   const [banner, setBanner] = useState<string | null>(null);
 
   const [settings, setSettings] = useState<RuntimeSettingsResponse | null>(null);
@@ -111,7 +112,7 @@ export function useHarness() {
 
   const loading = useRef<Promise<void> | null>(null);
   const modelPicked = useRef(false);
-  const lastOpen = useRef<Record<AppMode, string | null>>({ chat: null, code: null });
+  const lastOpen = useRef<Record<AppMode, string | null>>({ chat: null, research: null, code: null });
   const newConversationRef = useRef<() => void>(() => {});
 
   /** Current values for actions, so they can stay the same function between renders */
@@ -433,8 +434,8 @@ export function useHarness() {
     if (!s.client) throw new Error("The backend is not connected yet.");
     const created = await s.client.createSession({
       title: "New Session",
-      chat_only: s.mode === "chat",
-      research: false,
+      chat_only: s.mode !== "code",
+      research: s.mode === "research",
       workspace_root: s.mode === "code" && isProject(s.project) ? s.project : undefined,
       provider: s.provider,
       active_model_id: s.activeModelId || PLACEHOLDER_MODEL,
@@ -482,6 +483,8 @@ export function useHarness() {
         if (current()) endTurn(id, end);
       };
 
+      /** A research names its session while it works, and no event says so */
+      let named = false;
       const onEvent = (ev: SseEvent) => {
         const turn = current();
         if (!turn) return;
@@ -503,6 +506,16 @@ export function useHarness() {
             break;
           case "terminal_delta":
             ifViewed<string>(id, (out) => setTerminal((prev) => [...prev, out]))(ev.data.delta);
+            break;
+          case "research":
+            if (named || ev.data.parts.length === 0) break;
+            named = true;
+            void refreshSessions()
+              .then((list) => {
+                const fresh = list.find((s) => s.id === id);
+                if (fresh) setActiveSession((prev) => (prev?.id === id ? fresh : prev));
+              })
+              .catch(drop);
             break;
           case "rollover":
             if (ev.data.triggered) {
@@ -618,13 +631,28 @@ export function useHarness() {
 
   const { load: loadJob, loadNewest: loadJobs } = job;
 
+  const reloadChat = useCallback(
+    async (id: string) => {
+      const transcript = await now.current.client?.getTranscript(id);
+      if (transcript && viewedId.current === id && !liveTurns.current.has(id)) {
+        setTimeline(buildTimeline(transcript.messages));
+      }
+    },
+    [setTimeline],
+  );
+  const research = useResearch({
+    now, sessionId: activeSession?.research ? activeSession.id : null, live: live !== null, runTurn, report,
+    reloadChat,
+  });
+  const { loadNewest: loadResearches } = research;
+
   const stop = useCallback(async () => {
     const id = viewedId.current;
     if (!id) return;
     const turn = liveTurns.current.get(id);
     const abort = async () => (await now.current.client?.abortSession(id).catch(() => null))?.aborted;
     // A job says how far it came until it is paused. Without a turn, another window runs it
-    if ((!turn || turn.job) && (await abort())) return;
+    if ((!turn || turn.job || turn.research) && (await abort())) return;
     turn?.controller.abort();
     // The server also notices the closed connection; this only makes it faster
     await abort();
@@ -790,7 +818,7 @@ export function useHarness() {
       text,
       {
         sessionId: session?.id,
-        chatOnly: where === "chat",
+        chatOnly: where !== "code",
         web: next.web,
         workspaceRoot: isProject(path) ? path : undefined,
       },
@@ -863,6 +891,7 @@ export function useHarness() {
       now.current.provider = source;
       if (back) await openSession(back);
       void loadJobs(list);
+      void loadResearches(list);
       await refreshModels();
     }
     boot().catch((err) => {
@@ -871,7 +900,7 @@ export function useHarness() {
     return () => {
       cancelled = true;
     };
-  }, [openSession, loadJobs, refreshModels]);
+  }, [openSession, loadJobs, loadResearches, refreshModels]);
 
   // Notice when the model server starts or loads another model
   useEffect(() => {
@@ -914,7 +943,7 @@ export function useHarness() {
     bootError, connected: client !== null, client, mode, banner, setBanner,
     settings, skills, rules, project, projects, projectPrompts, notes,
     provider, models, modelsError, modelsChecked, activeModelId, model, effort, loadingModelId,
-    sessions, activeSession, timeline, live, liveStatus, job,
+    sessions, activeSession, timeline, live, liveStatus, job, research,
     web: activeSession?.web_enabled ?? drafts.web,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,

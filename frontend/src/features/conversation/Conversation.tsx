@@ -224,8 +224,14 @@ export function Conversation({
   canRewrite,
   actions,
   empty,
+  lead,
+  follows = true,
   skills = [],
 }: {
+  /** Shown above the messages, such as the report of a research */
+  lead?: React.ReactNode;
+  /** Whether the view moves along with what is added */
+  follows?: boolean;
   skills?: SkillDocument[];
   timeline: TimelineEntry[];
   live: LiveTurn | null;
@@ -248,7 +254,7 @@ export function Conversation({
   }, [lastId]);
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !atBottom.current) return;
+    if (!el || !follows || !atBottom.current) return;
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, [timeline, live]);
@@ -266,7 +272,8 @@ export function Conversation({
       }}
     >
       <div className="chat-column">
-        {timeline.length === 0 && !live && empty}
+        {lead}
+        {timeline.length === 0 && !live && !lead && empty}
         {timeline.map((entry, idx) => {
           const day = days.get(entry.id);
           const dated = (message: React.ReactNode) => (

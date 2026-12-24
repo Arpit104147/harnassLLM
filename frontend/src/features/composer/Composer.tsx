@@ -5,6 +5,7 @@ import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
 import { FileCard, type FileUse } from "./FileCard";
 import { PermissionMenu } from "./PermissionMenu";
+import { type Choices, ResearchChoices } from "../research/ResearchChoices";
 
 export interface SendOptions {
   files?: File[];
@@ -38,11 +39,11 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/job", desc: "Let the app split a big job into tasks", modes: ["code"] },
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
-  { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "code"] },
-  { cmd: "/compress", desc: "Archive older messages to save space", modes: ["chat", "code"] },
-  { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "code"] },
-  { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "code"] },
-  { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "code"] },
+  { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
+  { cmd: "/compress", desc: "Archive older messages to save space", modes: ["chat", "research", "code"] },
+  { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "research", "code"] },
+  { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "research", "code"] },
+  { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "research", "code"] },
 ];
 
 /** Find the skill that fits while a message is being written. */
@@ -85,6 +86,7 @@ export function Composer({
   terminalMode,
   canSeeImages,
   jobProblem,
+  research,
   draft,
   unsent,
   skills,
@@ -109,6 +111,8 @@ export function Composer({
   canSeeImages: boolean | null;
   /** Why no long job can begin in this session */
   jobProblem: string | null;
+  /** Set while the next message starts a research: how it should work */
+  research?: { value: Choices; onChange: (value: Choices) => void };
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
   /** Kept by the app, because the message box is gone while another page is open */
@@ -139,7 +143,7 @@ export function Composer({
 
   const slashOpen = !slashClosed && text.startsWith("/") && !/\s/.test(text);
   const typed = text.slice(1).toLowerCase();
-  const usable = skills.filter((s) => s.mode === "any" || s.mode === mode);
+  const usable = research ? [] : skills.filter((s) => s.mode === "any" || s.mode === (mode === "code" ? "code" : "chat"));
   const slashMatches = slashOpen
     ? [
         ...SLASH_COMMANDS.filter((c) => c.modes.includes(mode) && c.cmd.startsWith(`/${typed}`)),
@@ -154,7 +158,9 @@ export function Composer({
   const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
   const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
   const problem = !longJob
-    ? null
+    ? research && files.length > 0
+      ? "A research begins with text only. Ask about your files after it."
+      : null
     : files.length > 0
       ? "A long job begins with text only. Put the files into the project and name them here."
       : jobProblem;
@@ -442,6 +448,9 @@ export function Composer({
             <span>Long job</span>
           </button>
         )}
+        {research ? (
+          <ResearchChoices {...research} />
+        ) : (
         <button
           type="button"
           className={`chip ${webEnabled ? "on" : ""}`}
@@ -452,7 +461,8 @@ export function Composer({
           <Globe size={14} />
           <span>Web</span>
         </button>
-        {skillShown && !longJob && (
+        )}
+        {skillShown && !longJob && !research && (
           <span
             className="chip skill-chip"
             title={`${skillTitle(skillShown, skills)} (/${skillShown}). ${

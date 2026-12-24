@@ -1,4 +1,4 @@
-import { type ReactNode, isValidElement, memo, useEffect, useMemo, useState } from "react";
+import { type ReactNode, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState } from "react";
 import { Check, Copy } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -76,6 +76,20 @@ function plainText(node: ReactNode): string {
   return isValidElement<{ children?: ReactNode }>(node) ? plainText(node.props.children) : "";
 }
 
+/** Lets a screen show some links as something else, such as the source numbers of a research */
+export const LinkContext = createContext<((href: string, children: ReactNode) => ReactNode) | null>(null);
+
+function Link({ href, children }: { href?: string; children?: ReactNode }) {
+  const own = useContext(LinkContext)?.(href ?? "", children);
+  return (
+    own ?? (
+      <a href={href} target="_blank" rel="noreferrer">
+        {children}
+      </a>
+    )
+  );
+}
+
 const COMPONENTS: Components = {
   pre({ children }) {
     const code = isValidElement<{ className?: string; children?: ReactNode }>(children)
@@ -84,11 +98,7 @@ const COMPONENTS: Components = {
     const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
     return <CodeBlock lang={lang} code={plainText(code.children).replace(/\n$/, "")} />;
   },
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noreferrer">
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   // Loading a picture tells its server that the chat was read, so it stays a link
   img: ({ src, alt }) => (
     <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer">

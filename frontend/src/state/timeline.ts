@@ -49,6 +49,8 @@ export interface AssistantEntry {
   cutOff?: boolean;
   /** Why the app ended the answer before the model was done, as a sentence */
   stopped?: string;
+  /** The report of a research, which its screen shows in its own way */
+  report?: boolean;
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
   createdAt?: string;
@@ -237,10 +239,12 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       });
     }
     lastModel = msg.model_id || lastModel;
-    if (!answer) {
+    const report = msg.name === "research_report";
+    if (!answer || report || answer.report) {
       answer = {
         kind: "assistant",
         id: `m_${row.id}`,
+        ...(report && { report }),
         modelId: msg.model_id ?? undefined,
         parts: [],
         notices: [],

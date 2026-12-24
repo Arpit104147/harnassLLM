@@ -29,6 +29,8 @@ import { useWindowClose } from "./features/editor/useWindowClose";
 import { docName, isDirty, useEditor } from "./state/useEditor";
 import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
+import { ResearchView } from "./features/research/ResearchView";
+import { followUps, isWorking } from "./features/research/report";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
@@ -141,7 +143,8 @@ export function App() {
     if (h.banner) noteProblem("Shown to the user", h.banner);
   }, [h.banner]);
   const user = userNames(h.settings);
-  const title = activeSession?.title || (mode === "chat" ? "New chat" : "New session");
+  const startWord = mode === "chat" ? "New chat" : mode === "research" ? "New research" : "New session";
+  const title = activeSession?.title || startWord;
   const use = contextUse(h.telemetry);
   const changedFiles = new Set(h.snapshots.map((s) => s.target_path)).size;
 
@@ -241,13 +244,20 @@ export function App() {
     [h.undoEdit, h.resend, h.send, h.resolvePermission, h.loadAttachment, jobIsOpen],
   );
 
+  const research = mode === "research" && activeSession?.research ? h.research.current : null;
+  const chat = research ? followUps(timeline, research.question) : timeline;
+  /** The next message starts a research: there is none yet, and nothing was asked */
+  const startsResearch = mode === "research" && !research && !timeline.some((e) => e.kind === "user");
+
   const actions: PaletteAction[] = [
-    { id: "new", label: mode === "chat" ? "New chat" : "New session", hint: "/clear", run: () => h.newConversation() },
-    {
-      id: "mode",
-      label: mode === "chat" ? "Go to Code" : "Go to Chat",
-      run: () => h.changeMode(mode === "chat" ? "code" : "chat"),
-    },
+    { id: "new", label: startWord, hint: "/clear", run: () => h.newConversation() },
+    ...(["chat", "research", "code"] as const)
+      .filter((other) => other !== mode)
+      .map((other) => ({
+        id: `mode-${other}`,
+        label: `Go to ${other[0].toUpperCase()}${other.slice(1)}`,
+        run: () => h.changeMode(other),
+      })),
     { id: "editor", label: "Open the editor", run: () => setPage("editor") },
     { id: "project", label: "Open a project", run: () => void openProject() },
     {
@@ -375,7 +385,7 @@ export function App() {
           sessions={h.sessions}
           activeSessionId={activeSession?.id ?? null}
           liveStatus={h.liveStatus}
-          jobProgress={h.job.progress}
+          jobProgress={{ ...h.job.progress, ...h.research.progress }}
           projects={h.projects}
           project={h.project}
           engineCard={
@@ -505,10 +515,23 @@ export function App() {
 
             <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation" onReport={report}>
               <Conversation
-                timeline={timeline}
-                live={live}
+                timeline={chat}
+                // A research shows its own progress. Loading a model keeps its bar
+                live={live?.research && live.stage !== "loading" ? null : live}
+                follows={!research || chat.length > 0}
+                lead={
+                  research && (
+                    <ResearchView
+                      research={research}
+                      running={live !== null ? Boolean(live.research) : isWorking(research)}
+                      step={live?.research ? live.label : undefined}
+                      onContinue={() => void h.research.goOn("continue")}
+                      onFinish={() => void h.research.goOn("finish")}
+                    />
+                  )
+                }
                 project={h.project}
-                canRewrite={mode === "chat"}
+                canRewrite={mode !== "code" && !(research && live)}
                 actions={conversationActions}
                 skills={h.skills}
                 empty={
@@ -533,7 +556,13 @@ export function App() {
               mode={mode}
               busy={live !== null}
               placeholder={
-                job?.status === "running" && live?.job
+                live?.research
+                  ? "The research is running. Stop it to write a message."
+                  : startsResearch
+                  ? "What should I look into?"
+                  : research
+                  ? "Ask about this research"
+                  : job?.status === "running" && live?.job
                   ? "The job is running. Pause it to write a message."
                   : mode === "code"
                   ? "Describe a task, or type / for commands and @ for files"
@@ -553,6 +582,7 @@ export function App() {
                   onLoadSettings={setToLoad}
                 />
               }
+              research={startsResearch ? { value: h.research.choices, onChange: h.research.setChoices } : undefined}
               webEnabled={h.web}
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
@@ -567,7 +597,9 @@ export function App() {
               onFindFiles={h.findFiles}
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
-              onSend={(text, opts) => (opts.job ? makeJob(text) : void h.send(text, opts))}
+              onSend={(text, opts) =>
+                opts.job ? makeJob(text) : startsResearch ? void h.research.start(text) : void h.send(text, opts)
+              }
               onStop={() => void h.stop()}
               onSlash={runCommand}
             />

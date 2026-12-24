@@ -1,0 +1,176 @@
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { Check, CircleDashed, CircleDot, CircleSlash, Play, TextQuote } from "lucide-react";
+import { LinkContext, Markdown } from "../conversation/Markdown";
+import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLine } from "./report";
+import { SourcePanel } from "./SourcePanel";
+import type { ResearchPart as Part, Research } from "../../api/client";
+
+const WEB = { auto: "Web: Automatic", always: "Web: Always", never: "Web: Never" };
+const DEPTH = { short: "Short", thorough: "Thorough" };
+
+function PartIcon({ status }: { status: Part["status"] }) {
+  if (status === "done") return <Check size={15} className="part-done" />;
+  if (status === "not_found") return <CircleSlash size={15} />;
+  if (status === "open") return <CircleDashed size={15} />;
+  return <CircleDot size={15} className="part-active" />;
+}
+
+/** The parts, the report as far as it is written, and its sources. */
+export function ResearchView({
+  research,
+  running,
+  step,
+  onContinue,
+  onFinish,
+}: {
+  research: Research;
+  /** This window or another one works on it right now */
+  running: boolean;
+  /** What the app does right now, if this window hears it */
+  step?: string;
+  onContinue: () => void;
+  onFinish: () => void;
+}) {
+  const [shown, setShown] = useState<number | null>(null);
+  const anchor = useRef<HTMLElement | null>(null);
+  const known = useMemo(() => new Set(research.sources.map((s) => s.n)), [research.sources]);
+  const source = research.sources.find((s) => s.n === shown);
+
+  const open = useCallback((n: number, at: HTMLElement) => {
+    const again = anchor.current === at;
+    anchor.current = again ? null : at;
+    setShown(again ? null : n);
+  }, []);
+  const close = (back: boolean) => {
+    if (back) anchor.current?.focus();
+    anchor.current = null;
+    setShown(null);
+  };
+  const number = useCallback(
+    (href: string, children: ReactNode) => {
+      const n = Number(href.match(/^#source-(\d+)$/)?.[1]);
+      if (!n) return null;
+      return (
+        <button
+          type="button"
+          className="cite"
+          aria-label={`Source ${n}`}
+          aria-haspopup="dialog"
+          onClick={(e) => open(n, e.currentTarget)}
+        >
+          {children}
+        </button>
+      );
+    },
+    [open],
+  );
+
+  const written = research.parts.filter((p) => p.status === "done" && p.text);
+  const missing = research.parts.filter((p) => p.status === "not_found");
+  const stopped = !running && research.status !== "done";
+  const canFinish = stopped && !research.answer && research.parts.some((p) => p.status === "done");
+
+  return (
+    <LinkContext value={number}>
+      <article className="research" aria-label="Research">
+        <header>
+          <h2 className="research-question">{research.question}</h2>
+          <p className="research-choices">
+            {WEB[research.web]} · {DEPTH[research.depth]}
+          </p>
+        </header>
+        {research.note && <p className="research-note">{research.note}</p>}
+
+        {research.parts.length > 0 && (
+          <ol className="research-parts" aria-label="Parts of the question">
+            {research.parts.map((part) => (
+              <li key={part.id} className={isSettled(part) || part.status === "open" ? "" : "active"}>
+                <PartIcon status={part.status} />
+                <span className="part-question">{part.question}</span>
+                <span className="part-label">{partLabel(part)}</span>
+              </li>
+            ))}
+          </ol>
+        )}
+
+        <p className="sr-only" role="status">
+          {stopped ? "The research is paused." : progressLine(research)}
+        </p>
+        {running && isWorking(research) && (
+          <p className="research-progress" aria-hidden="true">
+            <span className="spinner" />
+            <span>{step || progressLine(research)}</span>
+            {step && research.parts.length > 0 && <span className="muted">{progressLine(research)}</span>}
+          </p>
+        )}
+        {stopped && (
+          <div className="research-stopped">
+            <span>{research.status === "failed" ? "The research stopped with a problem." : "Paused."}</span>
+            <button type="button" className="btn primary" onClick={onContinue}>
+              <Play size={14} />
+              Continue
+            </button>
+            {canFinish && (
+              <button type="button" className="btn" onClick={onFinish}>
+                <TextQuote size={14} />
+                Finish with what is there
+              </button>
+            )}
+          </div>
+        )}
+
+        {research.answer && (
+          <section className="research-answer" aria-label="Short answer">
+            <h3>Short answer</h3>
+            <Markdown text={linkSources(research.answer, known)} />
+          </section>
+        )}
+        {!research.answer && running && written.length > 0 && (
+          <p className="research-later">The short answer comes when all parts are done.</p>
+        )}
+        {written.map((part) => (
+          <section key={part.id} aria-label={part.question}>
+            <h3>{part.question}</h3>
+            {!citesASource(part.text) && <p className="unchecked">From the model, not checked</p>}
+            <Markdown text={linkSources(part.text, known)} />
+          </section>
+        ))}
+        {missing.length > 0 && (
+          <section aria-label="Not found">
+            <h3>Not found</h3>
+            <ul>
+              {missing.map((part) => (
+                <li key={part.id}>{part.question}</li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {research.sources.length > 0 && (
+          <section className="research-sources" aria-label="Sources">
+            <h3>Sources</h3>
+            <ol>
+              {research.sources.map((s) => (
+                <li key={s.n}>
+                  <button
+                    type="button"
+                    className="cite"
+                    aria-label={`Source ${s.n}`}
+                    aria-haspopup="dialog"
+                    onClick={(e) => open(s.n, e.currentTarget)}
+                  >
+                    {s.n}
+                  </button>
+                  <a href={s.url} target="_blank" rel="noreferrer">
+                    {s.title}
+                  </a>
+                  <span className="source-site">{s.site}</span>
+                </li>
+              ))}
+            </ol>
+          </section>
+        )}
+        {source && <SourcePanel source={source} research={research} anchor={anchor} onClose={close} />}
+      </article>
+    </LinkContext>
+  );
+}

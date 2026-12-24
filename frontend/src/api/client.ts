@@ -50,6 +50,11 @@ export type SkillParts = Schema["SaveSkillRequest"];
 export type SkillTry = Schema["TrySkillsResponse"];
 export type McpServer = Complete<Schema["McpServerInfo"]>;
 /** A big piece of work, split into tasks that the app gives to the model one by one */
+export type Research = Complete<Schema["Research"]>;
+export type ResearchPart = Research["parts"][number];
+export type ResearchSource = Research["sources"][number];
+export type WebChoice = Research["web"];
+export type Depth = Research["depth"];
 export type Job = Complete<Schema["Job"]>;
 export type JobTask = Job["tasks"][number];
 /** What going back to before a task would do */
@@ -201,7 +206,8 @@ export type SseEvent =
         stage:
           | "preparing" | "prefill" | "thinking" | "responding" | "tools" | "approval"
           // In a long job, what the app does itself between the answers
-          | "task_list" | "save_point" | "tests";
+          | "task_list" | "save_point" | "tests"
+          | "research";
         label: string;
         step?: number;
         prompt_tokens?: number;
@@ -229,6 +235,7 @@ export type SseEvent =
   | { type: "worklog_appended"; data: { step_number: number; status: string } }
   | { type: "telemetry"; data: TelemetryEventData }
   | { type: "job"; data: Job }
+  | { type: "research"; data: Research }
   | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
   | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
   | {
@@ -965,6 +972,31 @@ export class HarnassClient {
     signal: AbortSignal,
   ) {
     return this.follow(`/sessions/${sessionId}/job/run`, body, onEvent, signal);
+  }
+
+  getResearch(sessionId: string) {
+    return this.req<Research | null>(`/sessions/${sessionId}/research`);
+  }
+
+  /** Split a question into parts, find out about each and write the report. */
+  startResearch(
+    sessionId: string,
+    body: Schema["NewResearchRequest"],
+    onEvent: (ev: SseEvent) => void,
+    signal: AbortSignal,
+  ) {
+    return this.follow(`/sessions/${sessionId}/research`, body, onEvent, signal);
+  }
+
+  /** Go on after a stop, or finish with the parts that are done. */
+  resumeResearch(
+    sessionId: string,
+    how: "continue" | "finish",
+    body: Schema["GoOnRequest"],
+    onEvent: (ev: SseEvent) => void,
+    signal: AbortSignal,
+  ) {
+    return this.follow(`/sessions/${sessionId}/research/${how}`, body, onEvent, signal);
   }
 
   changeJob(sessionId: string, body: Schema["ChangeJobRequest"]) {

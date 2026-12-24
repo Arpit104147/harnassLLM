@@ -11,6 +11,12 @@ const IDEAS: Record<AppMode, [string, string][]> = {
     ["Summarize a text", "Summarize this text in a few lines:\n\n"],
     ["Quiz me", "Ask me five questions, one by one, about "],
   ],
+  research: [
+    ["Compare two things", "Compare these two, with their strengths and weaknesses: "],
+    ["How something works", "How does it work, and where is it used: "],
+    ["What is new", "What is new in "],
+    ["Help me decide", "What should I think about before choosing "],
+  ],
   code: [
     ["Explain this project", "Explain how this project is organised"],
     ["Fix a bug", "Find the cause of this bug and fix it: "],
@@ -78,10 +84,18 @@ export function Welcome({
       <h2>
         {mode === "code"
           ? `What should we do in ${workspaceDisplayName(project)}?`
+          : mode === "research"
+            ? "What should I look into?"
           : name
             ? `What can I do for you, ${name}?`
             : "What can I help with?"}
       </h2>
+      {mode === "research" && (
+        <p className="welcome-text">
+          It splits your question into parts, finds out about each and shows its sources. Only search words leave
+          this computer.
+        </p>
+      )}
       <div className="ideas">
         {IDEAS[mode].map(([label, text]) => (
           <button key={label} type="button" className="idea" onClick={() => onIdea(text)}>

@@ -9,6 +9,7 @@ import {
   Folder,
   FolderPlus,
   MessageCircle,
+  Microscope,
   Moon,
   PanelLeft,
   Plus,
@@ -25,12 +26,28 @@ import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
 
 export type Screen = AppMode | "models" | "editor";
 
-const SCREENS: [Screen, string, typeof Code2][] = [
-  ["chat", "Chat", MessageCircle],
-  ["code", "Code", Code2],
-  ["models", "Models", Boxes],
-  ["editor", "Editor", FilePen],
+/** The three ways of working in one row, the other screens below them */
+const SCREENS: [Screen, string, typeof Code2][][] = [
+  [
+    ["chat", "Chat", MessageCircle],
+    ["research", "Research", Microscope],
+    ["code", "Code", Code2],
+  ],
+  [
+    ["models", "Models", Boxes],
+    ["editor", "Editor", FilePen],
+  ],
 ];
+const WORDS: Record<AppMode, { start: string; search: string; list: string; empty: string }> = {
+  chat: { start: "New chat", search: "Search chats", list: "Chats", empty: "Your chats will appear here." },
+  research: {
+    start: "New research",
+    search: "Search research",
+    list: "Researches",
+    empty: "Your research will appear here.",
+  },
+  code: { start: "New session", search: "Search sessions", list: "Projects", empty: "" },
+};
 
 export interface SidebarProps {
   mode: AppMode;
@@ -74,8 +91,10 @@ function ChatList({
   chats,
   query,
   hits,
+  empty,
   row,
 }: {
+  empty: string;
   chats: SessionInfo[];
   query: string;
   hits: ChatSearchHit[];
@@ -98,7 +117,7 @@ function ChatList({
     const day = chat.pinned ? "Pinned" : dayGroup(chat.updated_at ?? chat.created_at ?? "", now);
     groups.set(day, [...(groups.get(day) ?? []), chat]);
   }
-  if (groups.size === 0) return <p className="list-empty">Your chats will appear here.</p>;
+  if (groups.size === 0) return <p className="list-empty">{empty}</p>;
   return (
     <>
       {[...groups].map(([day, list]) => (
@@ -200,7 +219,7 @@ export function Sidebar(props: SidebarProps) {
 
   useEffect(() => setQuery(""), [mode]);
   useEffect(() => {
-    if (mode !== "chat" || trimmed.length < 2) {
+    if (mode === "code" || trimmed.length < 2) {
       setHits([]);
       return;
     }
@@ -230,7 +249,7 @@ export function Sidebar(props: SidebarProps) {
     />
   );
   const mine = sessions
-    .filter((s) => Boolean(s.chat_only) === (mode === "chat"))
+    .filter((s) => (mode === "code" ? !s.chat_only : s.chat_only && Boolean(s.research) === (mode === "research")))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
   return (
@@ -249,18 +268,22 @@ export function Sidebar(props: SidebarProps) {
           <PanelLeft size={16} />
         </button>
       </div>
-      <div className="mode-switch" role="tablist" aria-label="Mode">
-        {SCREENS.map(([value, label, Icon]) => (
-          <button
-            key={value}
-            type="button"
-            role="tab"
-            aria-selected={props.screen === value}
-            onClick={() => props.onChangeScreen(value)}
-          >
-            <Icon size={13} />
-            {label}
-          </button>
+      <div className="mode-switch mode-rows" role="tablist" aria-label="Mode">
+        {SCREENS.map((screens, row) => (
+          <div key={row} role="presentation">
+            {screens.map(([value, label, Icon]) => (
+              <button
+                key={value}
+                type="button"
+                role="tab"
+                aria-selected={props.screen === value}
+                onClick={() => props.onChangeScreen(value)}
+              >
+                <Icon size={13} />
+                {label}
+              </button>
+            ))}
+          </div>
         ))}
       </div>
       {props.screen === "models" ? (
@@ -271,14 +294,14 @@ export function Sidebar(props: SidebarProps) {
         <>
           <button type="button" className="btn new-button" onClick={() => props.onNew()}>
             <Plus size={15} />
-            {mode === "chat" ? "New chat" : "New session"}
+            {WORDS[mode].start}
           </button>
           <label className="search-box">
             <Search size={14} />
             <input
               type="search"
-              placeholder={mode === "chat" ? "Search chats" : "Search sessions"}
-              aria-label={mode === "chat" ? "Search chats" : "Search sessions"}
+              placeholder={WORDS[mode].search}
+              aria-label={WORDS[mode].search}
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -288,9 +311,9 @@ export function Sidebar(props: SidebarProps) {
               </button>
             )}
           </label>
-          <nav className="session-list" aria-label={mode === "chat" ? "Chats" : "Projects"}>
-            {mode === "chat" ? (
-              <ChatList chats={mine} query={trimmed} hits={hits} row={row} />
+          <nav className="session-list" aria-label={WORDS[mode].list}>
+            {mode !== "code" ? (
+              <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />
             ) : (
               <ProjectList
                 projects={props.projects}

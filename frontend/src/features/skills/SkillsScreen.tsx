@@ -25,7 +25,8 @@ function byGroup(skills: SkillDocument[]): [string, SkillDocument[]][] {
 
 /** Type a message and see which skill it would get. */
 function TryBox({ h, onOpen }: { h: Harness; onOpen: (name: string) => void }) {
-  const { client, mode, web, project } = h;
+  const { client, web, project } = h;
+  const mode = h.mode === "code" ? "code" : "chat";
   const [text, setText] = useState("");
   const [found, setFound] = useState<SkillTry | null>(null);
   useEffect(() => {
@@ -137,7 +138,8 @@ function ImportDialog({ onImport, onClose }: { onImport: (path: string) => Promi
 
 /** Skills: what they say, when they are used and what they cost. */
 export function SkillsScreen({ h }: { h: Harness }) {
-  const { client, skills, project, mode, activeSession, live, refreshSkills, setBanner } = h;
+  const { client, skills, project, activeSession, live, refreshSkills, setBanner } = h;
+  const mode = h.mode === "code" ? "code" : "chat";
   const [selected, setSelected] = useState<string | null>(null);
   const [draft, setDraft] = useState<SkillDraft | null>(null);
   const [importing, setImporting] = useState(false);
