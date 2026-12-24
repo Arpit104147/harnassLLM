@@ -99,3 +99,13 @@ def test_sources_as_bibtex_and_as_references():
     assert citations.references(research).splitlines()[0] == (
         "[1] Ann Müller (2024). Sleep & memory: 50% more. J_Sleep. https://doi.org/10.1/a_b"
     )
+
+
+async def test_never_the_web_means_no_service_is_asked(tmp_path):
+    web = FakeWeb({})
+    web.papers = FoundPapers(_paper(1, 20))
+    async with ResearchServer(tmp_path, ResearchModel(), web) as server:
+        await server.new_session()
+        await server.start(QUESTION, aim="compare", web="never")
+        research = await server.research()
+    assert research["parts"] == [] and "you chose never" in research["note"]

@@ -79,6 +79,8 @@ async def compare(run: ResearchRunner) -> None:
 async def _find_papers(run: ResearchRunner) -> list[Paper]:
     from harnass.engine.research_runner import _Enough
 
+    if run.research.web == "never":
+        raise _Enough("Comparing papers needs the web, and you chose never.")
     question = run.research.question
     words = checks.search_words(question)
     subject = " ".join(w for w in words.split() if w.lower().strip(",.?") not in _ASKING)
