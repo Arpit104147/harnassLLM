@@ -12,7 +12,7 @@ const attached = (id: string, name: string) => ({
 });
 const part: ResearchPart = {
   id: "p1", question: "How tall is it?", status: "done", way: "files", why: "From your files", pages: 0,
-  facts: [{ text: "It is 330 m tall.", source: 1, quote: "330 metres", confirmed_by: [] }],
+  facts: [{ text: "It is 330 m tall.", source: 1, quote: "330 metres", confirmed_by: [], column: "" }],
   dropped: 0, text: "It is 330 m tall [1].", kind: "look_up", result: "", assumed: [],
 };
 const research: Research = {
@@ -21,7 +21,7 @@ const research: Research = {
   sources: [
     { n: 1, url: "file:a#lines 1–4", title: "tower.md", site: "lines 1–4", kind: "file", authors: [], year: "", venue: "", doi: "", passages: ["330 metres tall"] },
   ],
-  files: [attached("a", "tower.md"), attached("b", "bread.md")], next: [], answer: "It is 330 m tall [1].", note: "",
+  files: [attached("a", "tower.md"), attached("b", "bread.md")], next: [], summary: "", answer: "It is 330 m tall [1].", note: "",
   worked_seconds: 1, created_at: "", updated_at: "",
 };
 
