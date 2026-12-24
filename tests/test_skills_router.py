@@ -679,7 +679,6 @@ def test_the_rules_for_letters_are_only_for_letters(text: str, skill: str) -> No
         "plot y = 2x + 3",
         "show me the temperatures as a line chart: Mon 21, Tue 24, Wed 19",
         "make a bar chart of apples 5, pears 3, plums 8",
-        "plot the monthly sales as a chart",
         "i still don't understand",
         "show this as a picture",
     ],
@@ -700,11 +699,46 @@ def test_asking_to_see_something_gets_the_picture_skill(text: str) -> None:
         "draw a cat using ascii art",
         "add an animation to the menu",
         "make a bar chart component in react",
+        "create a bar chart from sales.csv with matplotlib",
+        "draw a diagram with mermaid",
+        "draw a tree with d3",
     ],
 )
 def test_other_uses_of_show_and_draw_are_no_picture(text: str) -> None:
     assert _chosen(text, chat_only=True) != "show-it"
     assert _chosen(text) != "show-it"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "create a line chart with chart.js in index.html",
+        "make a bar chart for the sales dashboard",
+        "show a bar chart of the monthly sales on the home screen",
+        "plot the monthly sales as a chart",
+        "show the revenue as a line chart for 2023 and 2024",
+        "make a line chart of the last 12 months with the top 5 products",
+        "make a bar chart in report.md: a 4, b 5",
+        "visualize the data from sales.csv",
+        "add an architecture diagram to the readme",
+    ],
+)
+def test_a_chart_for_the_project_is_code_to_write(text: str) -> None:
+    """With the picture skill, the model draws in its answer and leaves the files as they are."""
+    assert _chosen(text) not in ("", "show-it")
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "plot the monthly sales as a chart",
+        "make a bar chart from this file",
+        "show me a bar chart of my screen time: Mon 3, Tue 4",
+        "make a line chart of python and java users: python 30, java 15",
+    ],
+)
+def test_a_chart_in_chat_is_a_picture(text: str) -> None:
+    assert _chosen(text, chat_only=True) == "show-it"
 
 
 def test_a_long_stretch_without_spaces_is_cut() -> None:

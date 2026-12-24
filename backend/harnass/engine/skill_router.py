@@ -158,12 +158,39 @@ _ASKS_FOR_PICTURE = re.compile(
     r"|\bplot\b(?=.*(?:\d|\bx\b|=|\bfunction|\bgraph|\bchart|\bsin|\bcos))|\b(?:draw|plot) (?:me )?(?:a|the) (?:graph|(?:(?:bar|line) )?chart)\b"
     rf"|\bshow (?:me )?(?:visually )?how\b(?:(?! to\b| do i\b| can i\b)|(?=.*\b{_DRAWABLE}\b))"
     r"|\b(?:as|with|in|using) an? (?:(?:bar|line) )?(?:picture|drawing|chart|graph|animation|timeline)\b"
-    r"|\b(?:make|show|create|give)(?: me)? an? (?:bar|line) chart\b(?![^\n]*\b(?:component|page|file|react|python)\b)"
+    r"|\b(?:make|show|create|give)(?: me)? an? (?:bar|line) chart\b"
     r"|\bstill (?:do ?n[o']?t|don'?t|cannot|can'?t|not) (?:understand\w*|get(?:ting)? (?:it|this|that)|clear))",
     re.DOTALL,
 )
 # The request says so clearly that no word needs to speak against it
 _ASKED_FOR_PICTURE = 2.0
+# But "a chart with d3 in main.js" has to be programmed, while the skill puts a picture into the answer
+_DRAWN_BY_CODE_RE = re.compile(
+    r"\b(?:matplotlib|seaborn|plotly|bokeh|altair|ggplot2?|gnuplot|recharts|echarts|highcharts|apexcharts|mermaid"
+    r"|graphviz|plantuml|tikz|webgl|opengl|pygame|manim|tkinter|(?:chart|d3|three|p5)\.?js|d3 (?:chart|graph|visual\w*))\b"
+    r"|\b(?:with|in|using|by|as|an?) (?:pure |plain )?(?:d3|css|svg|canvas|latex)\b"
+)
+_DATA = r"\b(?:data|sales|revenue|statistics|stats|metrics|over time|per (?:hour|day|week|month|year))\b"
+_CHART_RE = re.compile(
+    r"(?<!flow )\bcharts?\b|\bplot(?:s|ted|ting)?\b|\b(?:bar|line) ?graphs?\b"
+    rf"|\b(?:graphs?|visuali[sz]\w*)\b.*{_DATA}|{_DATA}.*\b(?:graphs?|visuali[sz]\w*)\b"
+)
+_IN_A_LANGUAGE_RE = re.compile(
+    r"\b(?:components?|widgets?|scripts?|code)\b|\b(?:in|with|using|for) (?:python|pandas|numpy|javascript|typescript"
+    r"|java|kotlin|swift(?:ui)?|dart|flutter|react|vue|svelte|angular|html|php|ruby|rust|go|c\+\+|c#|streamlit)\b"
+)
+_IN_THE_PROGRAM_RE = re.compile(
+    r"\w\.(?:csv|tsv|xlsx?|json|sql|db|py|ipynb|[jt]sx?|html?|css|vue|svelte|php|rb|go|rs|java|kt|swift|dart|md)\b"
+    r"|\b(?:in|into|on|to|for) (?:the|our|my|this|an?) (?:[\w-]+ ){0,3}(?:app|application|dashboard|(?:web)?page|(?:web)?site"
+    r"|screen|panel|sidebar|tab|view|report|readme|docs|project)\b"
+)
+# "Apples 5, pears 3", "5 apples, 3 pears", "3, 5, 8" or a formula. Years are no values
+_VALUE = _NUMBER + r"[\d.]*"
+_OWN_VALUES_RE = re.compile(
+    rf"{_VALUE}\S?\s*[,;]\s*(?:and )?[^\d,;]{{0,30}}{_VALUE}|{_VALUE}\s+[a-z]+\s*[,;]\s*{_VALUE}"
+    rf"|{_VALUE}\s+(?:and )?(?:[a-z]+\s*[:=]?\s*)?{_VALUE}"
+    r"|\by ?=|\bf\(x\)|\bx ?(?:[\^*+/]|- ?\d)|\dx\b|/ ?x\b|\b(?:sin|cos|tan|log|exp|sqrt) ?\(?x\b"
+)
 _CHAT_ASKS_FOR = {
     "show-it": _ASKS_FOR_PICTURE,
     # Without this, it would be next in line for what the gates of the other skills keep out
@@ -693,6 +720,8 @@ def rank_skills(
         asked = _CHAT_ASKS_FOR.get(skill.name) if gated else None
         if asked and skill.name != known_as and not any(asked.search(text) for text in said):
             continue
+        if skill.name == "show-it" and gated and skill.name != known_as and _is_code_to_write(message, now.chat_only):
+            continue
         usable = (
             skill.enabled
             and skill.mode in ("any", "chat" if now.chat_only else "code")
@@ -718,6 +747,21 @@ def rank_skills(
         elif match.reasons:  # words like "what is this" alone say nothing
             matches.append(match)
     return sorted((m for m in matches if m.score > none), key=lambda m: -m.score)
+
+
+def _is_code_to_write(message: _Message, chat_only: bool) -> bool:
+    """Tell whether the picture somebody asks for has to be programmed, instead of drawn in the answer.
+
+    With a project open, a chart without values in the message takes them from the program.
+    """
+    said = message.plain
+    if _DRAWN_BY_CODE_RE.search(said) or (not chat_only and (message.adds or message.edits)):
+        return True
+    if not _CHART_RE.search(said):
+        return False
+    if _IN_A_LANGUAGE_RE.search(said):
+        return True
+    return not chat_only and bool(_IN_THE_PROGRAM_RE.search(said) or not _OWN_VALUES_RE.search(said))
 
 
 def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:

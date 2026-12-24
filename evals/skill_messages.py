@@ -912,6 +912,9 @@ COVERAGE: dict[str, list[Case]] = {
             ("draw the architecture of this app", "show-it"),
             ("make a flowchart of the login in our code", "show-it|repo-explore"),
             ("add an animation to the menu", "build-feature|interface|"),
+            ("make a bar chart of apples 5, pears 3, plums 8", "show-it"),
+            ("create a bar chart from sales.csv with matplotlib", "script-and-data"),
+            ("make a bar chart for the sales dashboard", "interface|build-feature"),
         ],
         "mixed language": [
             ("bhai ye bug fix kar do", "debug-verify|wrong-result"),
