@@ -1070,3 +1070,24 @@ test("a long job is planned, changed, run, paused, taken back and finished", asy
   await press("Remove");
   await expect(details.getByText(/^For a big piece of work/)).toBeVisible();
 });
+
+test("an answer can be shown as a picture and stepped through, and formulas are drawn", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await start(page, "Chat");
+  await ask(page, "What is a search tree?");
+  await page.getByRole("button", { name: "Show it" }).click();
+
+  const picture = chat.getByRole("img", { name: /^Binary search tree/ });
+  await expect(picture).toBeVisible();
+  await expect(chat.getByText("Show it as a picture")).toBeVisible();
+  await chat.getByRole("button", { name: "Next" }).press("Enter");
+  await expect(chat.getByText("45 is smaller than 50, so go left.")).toBeVisible();
+  await chat.getByRole("button", { name: "Play" }).press("Enter");
+  await expect(chat.getByText("There is room on the right of 40, so 45 goes there.")).toBeVisible();
+  await expect(picture).toHaveAccessibleName("Binary search tree of 50, 30, 70, 20, 40, 45");
+
+  await box.fill("formula test");
+  await box.press("Enter");
+  await expect(chat.locator(".katex")).toHaveCount(2);
+  await expect(chat.getByText("It costs $5 and $10.")).toBeVisible();
+});

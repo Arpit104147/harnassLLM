@@ -161,6 +161,9 @@ from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
 from harnass.server import create_app  # noqa: E402
 
 
+_TREE = "kind: tree\nvalues: 50 30 70 20 40\ninsert: 45\n"
+
+
 def _question(messages: list[dict]) -> tuple[str, int]:
     """Return the text of the latest user message and how many pictures it has."""
     content = next((m["content"] for m in reversed(messages) if m.get("role") == "user"), "")
@@ -418,6 +421,18 @@ class _E2EMockAdapter(BaseProviderAdapter):
                 )
                 await asyncio.sleep(0.35)
             yield ProviderStreamChunk(content_delta="All read.", finish_reason="stop")
+            return
+
+        if "Show this as a picture." in user_text:
+            for token in ["A search tree keeps smaller values on the left.\n\n```picture\n", _TREE, "```\n"]:
+                yield ProviderStreamChunk(content_delta=token)
+                await asyncio.sleep(0.02)
+            yield ProviderStreamChunk(content_delta="", finish_reason="stop")
+            return
+
+        if "formula test" in user_text:
+            answer = "The area is \\(\\pi r^2\\), and:\n\n\\[ E = mc^2 \\]\n\nIt costs $5 and $10."
+            yield ProviderStreamChunk(content_delta=answer, finish_reason="stop")
             return
 
         # A normal looking answer, for the pictures of the README
