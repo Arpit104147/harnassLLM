@@ -399,6 +399,18 @@ export function useHarness() {
     [newConversation, refreshSessions],
   );
 
+  /** Give a conversation another name, or pin it. It does not have to be the open one. */
+  const labelSession = useCallback(
+    async (id: string, patch: Pick<UpdateSessionRequest, "title" | "pinned">) => {
+      try {
+        replaceSession(await now.current.client!.updateSession(id, patch));
+      } catch (err) {
+        setBanner(message(err));
+      }
+    },
+    [replaceSession],
+  );
+
   const deleteSession = useCallback(
     async (id: string) => {
       const api = now.current.client;
@@ -906,7 +918,7 @@ export function useHarness() {
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
     telemetry, snapshots, worklog, graph, archives, scratch, terminal,
-    changeMode, newConversation, openSession, deleteSession, openProject, deleteProject,
+    changeMode, newConversation, openSession, labelSession, deleteSession, openProject, deleteProject,
     send, stop, resend, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,

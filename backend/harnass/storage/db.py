@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
     last_prefix_hash TEXT NOT NULL DEFAULT '',
     last_prefix_len INTEGER NOT NULL DEFAULT 0,
+    pinned INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -171,6 +172,8 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN chat_only INTEGER NOT NULL DEFAULT 0"
             )
+        if "pinned" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -349,6 +352,7 @@ class SessionStore:
         session_id: str,
         *,
         title: str | None = None,
+        pinned: bool | None = None,
         provider: ProviderType | None = None,
         active_model_id: str | None = None,
         web_enabled: bool | None = None,
@@ -366,6 +370,7 @@ class SessionStore:
         """Update mutable session settings or KV tracking state."""
         given = {
             "title": title,
+            "pinned": pinned,
             "provider": provider,
             "active_model_id": active_model_id,
             "web_enabled": web_enabled,
@@ -383,7 +388,9 @@ class SessionStore:
         # Only what was given is written. A running answer saves its progress here, and must not
         # undo a permission that the user has just taken back
         changes = {name: value for name, value in given.items() if value is not None}
-        changes["updated_at"] = utc_now_iso()
+        # A new name or a pin says nothing new, so the conversation keeps its place in the list
+        if not changes or changes.keys() - {"title", "pinned"}:
+            changes["updated_at"] = utc_now_iso()
         conn = self._require_conn()
         await conn.execute(
             f"UPDATE sessions SET {', '.join(f'{name} = ?' for name in changes)} WHERE id = ?",
@@ -873,4 +880,5 @@ class SessionStore:
             last_prefix_len=row["last_prefix_len"],
             created_at=row["created_at"],
             updated_at=row["updated_at"],
+            pinned=bool(row["pinned"]),
         )

@@ -566,10 +566,65 @@ textarea.input-line {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
+.session-row {
+  position: relative;
+}
 .session-open {
   flex: 1;
   min-width: 0;
   padding: 5px 4px 5px 8px;
+}
+.session-name {
+  flex: 1;
+  min-width: 0;
+  margin: 2px 0 2px 2px;
+  padding: 2px 5px;
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: inherit;
+  font-size: 13.5px;
+}
+.pin {
+  margin-right: 5px;
+  color: var(--text-muted);
+}
+/* Over the end of the name, so that long names have the whole row until the pointer comes */
+.row-tools {
+  position: absolute;
+  right: 4px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 6px;
+  background: var(--bg-hover);
+  opacity: 0;
+  pointer-events: none;
+}
+.session-row:hover .row-tools,
+.row-tools:focus-within,
+.row-tools:has([aria-expanded="true"]) {
+  opacity: 1;
+  pointer-events: auto;
+}
+.row-tools .row-menu {
+  width: auto;
+}
+.row-tools .row-button {
+  width: auto;
+  height: auto;
+  padding: 4px;
+  border: 0;
+  background: none;
+  color: var(--text-muted);
+}
+.row-tools .row-button:hover,
+.row-tools .row-button[aria-expanded="true"] {
+  background: var(--border-hairline);
+  color: var(--text-primary);
+}
+.row-tools .row-action {
+  opacity: 1;
 }
 .session-title,
 .session-snippet {

@@ -54,6 +54,8 @@ export interface SidebarProps {
   onSearch: (query: string) => Promise<ChatSearchHit[]>;
   onOpen: (session: SessionInfo) => void;
   onNew: (project?: string) => void;
+  /** Another name, or a pin */
+  onLabel: (id: string, patch: { title?: string; pinned?: boolean }) => void;
   onDelete: (id: string) => Promise<void> | void;
   onOpenProject: () => void;
   onDeleteProject: (path: string) => Promise<void> | void;
@@ -67,7 +69,7 @@ export interface SidebarProps {
   onHide: () => void;
 }
 
-/** Chats by day, newest first. A search also looks inside the messages. */
+/** Pinned chats, then the others by day, newest first. A search also looks inside the messages. */
 function ChatList({
   chats,
   query,
@@ -93,7 +95,7 @@ function ChatList({
   const now = new Date();
   const groups = new Map<string, SessionInfo[]>();
   for (const chat of chats) {
-    const day = dayGroup(chat.updated_at ?? chat.created_at ?? "", now);
+    const day = chat.pinned ? "Pinned" : dayGroup(chat.updated_at ?? chat.created_at ?? "", now);
     groups.set(day, [...(groups.get(day) ?? []), chat]);
   }
   if (groups.size === 0) return <p className="list-empty">Your chats will appear here.</p>;
@@ -223,10 +225,13 @@ export function Sidebar(props: SidebarProps) {
       progress={props.jobProgress[session.id]}
       snippet={snippet}
       onSelect={() => props.onOpen(session)}
+      onLabel={(patch) => props.onLabel(session.id, patch)}
       onDelete={() => props.onDelete(session.id)}
     />
   );
-  const mine = sessions.filter((s) => Boolean(s.chat_only) === (mode === "chat"));
+  const mine = sessions
+    .filter((s) => Boolean(s.chat_only) === (mode === "chat"))
+    .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
   return (
     <aside className="sidebar" aria-label="Sidebar">

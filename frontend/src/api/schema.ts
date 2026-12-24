@@ -3921,6 +3921,11 @@ export interface components {
              * @default 0
              */
             last_prefix_len: number;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
             /** Created At */
             created_at?: string;
             /** Updated At */
@@ -4352,6 +4357,8 @@ export interface components {
         UpdateSessionRequest: {
             /** Title */
             title?: string | null;
+            /** Pinned */
+            pinned?: boolean | null;
             provider?: components["schemas"]["ProviderType"] | null;
             /** Active Model Id */
             active_model_id?: string | null;

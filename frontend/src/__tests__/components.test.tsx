@@ -687,7 +687,7 @@ describe("first screen", () => {
 
 describe("sidebar", () => {
   const session = (id: string, title: string, extra: Partial<SessionInfo> = {}) =>
-    ({ id, title, workspace_root: "/w/shop", chat_only: false, updated_at: new Date().toISOString(), ...extra }) as SessionInfo;
+    ({ id, title, workspace_root: "/w/shop", chat_only: false, pinned: false, updated_at: new Date().toISOString(), ...extra }) as SessionInfo;
   const setup = (over: Partial<Parameters<typeof Sidebar>[0]> = {}) => {
     const props = {
       mode: "code" as const,
@@ -711,6 +711,7 @@ describe("sidebar", () => {
       onSearch: vi.fn(async () => [{ session_id: "4", snippet: "…two eggs" }]),
       onOpen: vi.fn(),
       onNew: vi.fn(),
+      onLabel: vi.fn(),
       onDelete: vi.fn(),
       onOpenProject: vi.fn(),
       onDeleteProject: vi.fn(),
@@ -758,6 +759,59 @@ describe("sidebar", () => {
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "eggs" } });
     expect(await screen.findByText("…two eggs")).toBeInTheDocument();
     expect(screen.queryByText("Trip ideas")).toBeNull();
+  });
+
+  it("keeps pinned chats at the top, and pinned sessions first in their project", () => {
+    const pinned = [
+      session("1", "Fix login"),
+      session("2", "Tidy up", { pinned: true, updated_at: "2020-05-05T10:00:00Z" }),
+      session("3", "Trip ideas", { chat_only: true }),
+      session("4", "Old recipe", { chat_only: true, pinned: true, updated_at: "2020-05-05T10:00:00Z" }),
+    ];
+    const names = () => [...document.querySelectorAll(".session-title")].map((e) => e.textContent);
+    setup({ sessions: pinned });
+    expect(names()).toEqual(["Tidy up", "Fix login"]);
+    cleanup();
+    const props = setup({ sessions: pinned, mode: "chat", screen: "chat" });
+    expect(names()).toEqual(["Old recipe", "Trip ideas"]);
+    const top = within(screen.getByRole("region", { name: "Pinned" }));
+    expect(top.getByRole("button", { name: "Pinned Old recipe" })).toBeInTheDocument();
+    fireEvent.click(top.getByRole("button", { name: "More for Old recipe" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Unpin" }));
+    expect(props.onLabel).toHaveBeenLastCalledWith("4", { pinned: false });
+    fireEvent.click(screen.getByRole("button", { name: "More for Trip ideas" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Pin" }));
+    expect(props.onLabel).toHaveBeenLastCalledWith("3", { pinned: true });
+  });
+
+  it("gives a session another name with Enter or a click elsewhere, but not with Escape", () => {
+    const props = setup();
+    const rename = (name: string, end: (field: HTMLElement) => void) => {
+      fireEvent.click(screen.getByRole("button", { name: "More for Fix login" }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Rename" }));
+      const field = screen.getByRole("textbox", { name: "New name for Fix login" });
+      expect(field).toHaveFocus();
+      expect(field).toHaveValue("Fix login");
+      fireEvent.change(field, { target: { value: name } });
+      end(field);
+      expect(screen.queryByRole("textbox", { name: /^New name/ })).toBeNull();
+      expect(screen.getByRole("button", { name: "Fix login" })).toHaveFocus();
+    };
+    const outside = vi.fn();
+    window.addEventListener("keydown", (e) => e.key === "Escape" && !e.defaultPrevented && outside(), { once: true });
+    rename("Something else", (field) => fireEvent.keyDown(field, { key: "Escape" }));
+    expect(outside).not.toHaveBeenCalled(); // it would stop the answer
+    rename("   ", (field) => fireEvent.keyDown(field, { key: "Enter" }));
+    rename("Fix login", (field) => fireEvent.blur(field));
+    expect(props.onLabel).not.toHaveBeenCalled();
+    rename("  Login page ", (field) => {
+      fireEvent.keyDown(field, { key: "Enter" });
+      fireEvent.blur(field);
+    });
+    expect(props.onLabel).toHaveBeenCalledTimes(1);
+    expect(props.onLabel).toHaveBeenLastCalledWith("1", { title: "Login page" });
+    rename("Sign in", (field) => fireEvent.blur(field));
+    expect(props.onLabel).toHaveBeenLastCalledWith("1", { title: "Sign in" });
   });
 
   it("asks once more before it deletes", async () => {

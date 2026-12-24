@@ -8714,6 +8714,11 @@
             "title": "Last Prefix Len",
             "default": 0
           },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": false
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -9536,13 +9541,26 @@
           "title": {
             "anyOf": [
               {
-                "type": "string"
+                "type": "string",
+                "maxLength": 200,
+                "minLength": 1
               },
               {
                 "type": "null"
               }
             ],
             "title": "Title"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
           },
           "provider": {
             "anyOf": [

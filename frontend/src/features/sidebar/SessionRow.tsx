@@ -1,6 +1,7 @@
-import { useState } from "react";
-import { Check, Trash2, X } from "lucide-react";
+import { useRef, useState } from "react";
+import { Check, Ellipsis, Pin, Trash2, X } from "lucide-react";
 import type { SessionInfo } from "../../api/client";
+import { RowMenu } from "../../components/RowMenu";
 
 /** What a chat is doing while its answer is in progress */
 export type LiveStatus = "running" | "approval";
@@ -65,6 +66,33 @@ export function DeleteButton({
   );
 }
 
+/** The name of a conversation while it is changed. Enter and a click elsewhere keep it, Escape does not. */
+function NameField({ title, onDone }: { title: string; onDone: (name: string) => void }) {
+  const ended = useRef(false);
+  const end = (name: string) => {
+    if (ended.current) return; // the field also loses the keyboard when it goes away
+    ended.current = true;
+    onDone(name.trim() || title);
+  };
+  return (
+    <input
+      className="session-name"
+      aria-label={`New name for ${title}`}
+      autoFocus
+      maxLength={200}
+      defaultValue={title}
+      onFocus={(e) => e.target.select()}
+      onBlur={(e) => end(e.target.value)}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") end(e.currentTarget.value);
+        if (e.key !== "Escape") return;
+        e.preventDefault(); // or it would also stop the answer
+        end(title);
+      }}
+    />
+  );
+}
+
 export function SessionRow({
   session,
   active,
@@ -72,6 +100,7 @@ export function SessionRow({
   progress,
   snippet,
   onSelect,
+  onLabel,
   onDelete,
 }: {
   session: SessionInfo;
@@ -81,9 +110,24 @@ export function SessionRow({
   progress?: string;
   snippet?: string;
   onSelect: () => void;
+  onLabel: (patch: { title?: string; pinned?: boolean }) => void;
   onDelete: () => Promise<void> | void;
 }) {
+  const [renaming, setRenaming] = useState<boolean | null>(null); // null: not renamed yet
   const title = session.title || "Untitled";
+  if (renaming) {
+    return (
+      <div className="session-row active">
+        <NameField
+          title={title}
+          onDone={(name) => {
+            setRenaming(false);
+            if (name !== title) onLabel({ title: name });
+          }}
+        />
+      </div>
+    );
+  }
   return (
     <div className={`session-row ${active ? "active" : ""}`}>
       <button
@@ -91,9 +135,13 @@ export function SessionRow({
         className="session-open"
         aria-current={active ? "page" : undefined}
         title={title}
+        autoFocus={renaming === false}
         onClick={onSelect}
       >
-        <span className="session-title">{title}</span>
+        <span className="session-title">
+          {session.pinned && <Pin className="pin" size={11} role="img" aria-label="Pinned" />}
+          {title}
+        </span>
         {snippet && <span className="session-snippet">{snippet}</span>}
       </button>
       {progress && (
@@ -109,7 +157,17 @@ export function SessionRow({
           title={STATUS_LABELS[status]}
         />
       )}
-      <DeleteButton what={title} onDelete={onDelete} />
+      <span className="row-tools">
+        <RowMenu
+          label={`More for ${title}`}
+          icon={<Ellipsis size={14} />}
+          actions={[
+            { label: "Rename", run: () => setRenaming(true) },
+            { label: session.pinned ? "Unpin" : "Pin", run: () => onLabel({ pinned: !session.pinned }) },
+          ]}
+        />
+        <DeleteButton what={title} onDelete={onDelete} />
+      </span>
     </div>
   );
 }

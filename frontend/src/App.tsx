@@ -375,6 +375,7 @@ export function App() {
           onSearch={h.searchChats}
           onOpen={thenShowChat((s) => void h.openSession(s))}
           onNew={thenShowChat((project) => h.newConversation(project))}
+          onLabel={(id, patch) => void h.labelSession(id, patch)}
           onDelete={h.deleteSession}
           onOpenProject={() => void openProject()}
           onDeleteProject={h.deleteProject}

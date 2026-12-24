@@ -13,12 +13,12 @@ from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, StreamingResponse
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from harnass import __version__
 from harnass.config import (
@@ -103,7 +103,8 @@ class CreateSessionRequest(BaseModel):
 class UpdateSessionRequest(BaseModel):
     """Payload to mutate session runtime settings or switch models."""
 
-    title: str | None = None
+    title: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)] | None = None
+    pinned: bool | None = None
     provider: ProviderType | None = None
     active_model_id: str | None = None
     web_enabled: bool | None = None
@@ -1023,6 +1024,7 @@ def create_app(
             updated_session = await store.update_session_settings(
                 session_id,
                 title=body.title,
+                pinned=body.pinned,
                 provider=body.provider,
                 active_model_id=body.active_model_id,
                 web_enabled=body.web_enabled,

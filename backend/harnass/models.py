@@ -353,6 +353,7 @@ class SessionInfo(BaseModel):
     last_prompt_tokens: int = 0
     last_prefix_hash: str = ""
     last_prefix_len: int = 0
+    pinned: bool = False  # the user wants it at the top of the list
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 

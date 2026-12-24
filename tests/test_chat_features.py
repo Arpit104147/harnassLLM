@@ -1,11 +1,13 @@
 """Chat mode: no project needed, attachments, retry and edit, search, standing instructions."""
 
 import asyncio
+import itertools
 import json
 from pathlib import Path
 
 import httpx
 import pytest
+from fastapi.testclient import TestClient
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import loop as loop_module
@@ -21,6 +23,7 @@ from harnass.providers.base import (
     ProviderStreamChunk,
 )
 from harnass.server import create_app
+from harnass.storage import SessionStore
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 40
 
@@ -205,7 +208,6 @@ async def test_older_databases_gain_the_new_column(tmp_path: Path, name: str) ->
     import aiosqlite
 
     from harnass.models import ChatMessage
-    from harnass.storage import SessionStore
 
     path = tmp_path / name
     store = SessionStore(path)
@@ -226,3 +228,42 @@ async def test_older_databases_gain_the_new_column(tmp_path: Path, name: str) ->
     finally:
         await reopened.close()
         await asyncio.sleep(0)
+
+
+def test_a_chat_can_get_another_name_and_a_pin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    clock = itertools.count(10)
+    monkeypatch.setattr("harnass.storage.db.utc_now_iso", lambda: f"2026-12-24T10:00:{next(clock)}+00:00")
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "data")
+    with TestClient(create_app(config)) as client:
+        first, second = (
+            client.post("/sessions", json={"title": title, "active_model_id": "m", "chat_only": True}).json()
+            for title in ("First", "Second")
+        )
+        address = f"/sessions/{first['id']}"
+        changed = client.patch(address, json={"title": "  Trip to Goa "}).json()
+        assert (changed["title"], changed["pinned"]) == ("Trip to Goa", False)
+        changed = client.patch(address, json={"pinned": True}).json()
+        assert (changed["title"], changed["pinned"]) == ("Trip to Goa", True)
+        # Neither is news, so it keeps its place and its day
+        assert changed["updated_at"] == first["updated_at"]
+        assert [s["id"] for s in client.get("/sessions").json()] == [second["id"], first["id"]]
+        assert client.patch(address, json={"web_enabled": True}).json()["updated_at"] > first["updated_at"]
+        for name in ("", "   ", "x" * 201):
+            assert client.patch(address, json={"title": name}).status_code == 422
+    with TestClient(create_app(config)) as client:  # after a restart
+        assert client.get(address).json()["title"] == "Trip to Goa" and client.get(address).json()["pinned"]
+        assert client.patch(address, json={"pinned": False}).json()["pinned"] is False
+
+
+async def test_chats_of_an_older_version_have_no_pin(tmp_path: Path) -> None:
+    store = SessionStore(tmp_path / "sessions.db")
+    await store.initialize()
+    session = await store.create_session(tmp_path, ProviderType.LM_STUDIO, "m", title="Old one")
+    await store._require_conn().execute("ALTER TABLE sessions DROP COLUMN pinned")
+    await store._require_conn().commit()
+    await store.close()
+    store = SessionStore(tmp_path / "sessions.db")
+    await store.initialize()
+    assert [(s.title, s.pinned) for s in await store.list_sessions()] == [("Old one", False)]
+    assert (await store.update_session_settings(session.id, pinned=True)).pinned
+    await store.close()
