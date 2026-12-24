@@ -109,6 +109,7 @@ class Research(BaseModel):
     files: list[Attachment] = Field(default_factory=list)  # the user's own, looked into before the web
     next: list[str] = Field(default_factory=list)  # questions to go on with
     summary: str = ""  # of a comparison: what the papers agree on
+    gaps: list[Fact] = Field(default_factory=list)  # what the sources say is still missing
     worked_seconds: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
@@ -126,7 +127,7 @@ class Research(BaseModel):
         """Open every part that was stopped half way, so that it is done again from its start."""
         for number, part in enumerate(self.parts):
             if not part.finished:
-                self.parts[number] = Part(id=part.id, question=part.question, kind=part.kind)
+                self.parts[number] = Part(id=part.id, question=part.question, kind=part.kind, why=part.why if part.kind == "idea" else "")
         self._drop_unused_sources()
 
     def settle(self) -> None:
@@ -136,7 +137,8 @@ class Research(BaseModel):
             self.status = "paused"
 
     def _drop_unused_sources(self) -> None:
-        used = {n for part in self.parts for fact in part.facts for n in (fact.source, *fact.confirmed_by)}
+        facts = [*self.gaps, *(fact for part in self.parts for fact in part.facts)]
+        used = {n for fact in facts for n in (fact.source, *fact.confirmed_by)}
         self.sources = [s for s in self.sources if s.n in used]
 
     def renumber(self) -> None:
@@ -146,6 +148,7 @@ class Research(BaseModel):
         for part in self.parts:
             order += [int(n) for n in CITE_RE.findall(part.text)]
             order += [n for fact in part.facts for n in (fact.source, *fact.confirmed_by)]
+        order += [g.source for g in self.gaps]
         known = {s.n for s in self.sources}
         new = {old: at for at, old in enumerate((n for n in dict.fromkeys(order) if n in known), 1)}
 
@@ -158,6 +161,8 @@ class Research(BaseModel):
             for fact in part.facts:
                 fact.source = new[fact.source]
                 fact.confirmed_by = [new[n] for n in fact.confirmed_by]
+        for gap in self.gaps:
+            gap.source = new[gap.source]
         for source in self.sources:
             source.n = new[source.n]
         self.sources.sort(key=lambda s: s.n)
@@ -223,6 +228,7 @@ def report_text(research: Research) -> str:
         if part.status == "done" and part.kind != "paper" and not (blocks and single):  # papers are in the table
             mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" and not only_known else ""
             number = f"Way {ways.index(part.id) + 1}: " if part.kind == "way" else ""
+            number = "Idea: " if part.kind == "idea" else number
             blocks.append(f"## {number}{part.question}\n\n{part.text}{mark}")
     for heading, status in (("Not found", "not_found"), ("Not looked into", "open")):
         missing = [f"- {p.question}" for p in research.parts if p.status == status]

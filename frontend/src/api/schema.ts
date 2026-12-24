@@ -3884,6 +3884,8 @@ export interface components {
             files?: components["schemas"]["Attachment"][];
             /** Next */
             next?: string[];
+            /** Gaps */
+            gaps?: components["schemas"]["Fact"][];
             /**
              * Summary
              * @default
