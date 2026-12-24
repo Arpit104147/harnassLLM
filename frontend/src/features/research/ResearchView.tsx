@@ -7,7 +7,13 @@ import type { ResearchPart as Part, Research } from "../../api/client";
 
 const WEB = { auto: "Web: Automatic", always: "Web: Always", never: "Web: Never" };
 const DEPTH = { short: "Short", thorough: "Thorough" };
-const AIM = { find: "Find out", solve: "Solve a problem", discover: "Find new ideas" };
+const AIM = {
+  find: "Find out",
+  solve: "Solve a problem",
+  discover: "Find new ideas",
+  compare: "Compare papers",
+  data: "Analyse data",
+};
 
 function PartIcon({ status }: { status: Part["status"] }) {
   if (status === "done") return <Check size={15} className="part-done" />;

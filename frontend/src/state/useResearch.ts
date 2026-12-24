@@ -111,7 +111,7 @@ export function useResearch({
           id: "", session_id: session.id, question, ...chosen.current, status: "planning", problem: null,
           // The server's rules decide "auto", and say which with the first event
           aim: chosen.current.aim === "auto" ? "find" : chosen.current.aim,
-          parts: [], sources: [], answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
+          parts: [], sources: [], files: [], next: [], answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
         };
         const body = { question, ...chosen.current, engine_context_length: contextLength };
         return follow(begun, onEvent, (listen) => api.startResearch(session.id, body, listen, signal));

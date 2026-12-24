@@ -16,7 +16,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
-from harnass.engine import doc_text, research_solve
+from harnass.engine import doc_text, research_compare, research_data, research_discover, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
 from harnass.engine.dialects import ModelDialectRegistry
@@ -40,6 +40,7 @@ from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderR
 from harnass.runtime.awake import keep_awake
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
+from harnass.tools.papers import Papers, PaperSearch
 from harnass.tools.web import extract_clean_markdown
 
 REPORT = "research_report"  # the name of the message that holds the whole report
@@ -103,6 +104,7 @@ class ResearchRunner:
         adapter: BaseProviderAdapter,
         web: Web,
         cancel: asyncio.Event,
+        papers: PaperSearch | None = None,
     ) -> None:
         self.saved = saved
         self.research = saved.research
@@ -111,6 +113,7 @@ class ResearchRunner:
         self.store = store
         self.adapter = adapter
         self.web = web
+        self.papers: PaperSearch = papers or Papers()
         self.cancel = cancel
         self._events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
         self._fixed_forms = True
@@ -289,10 +292,17 @@ class ResearchRunner:
     async def _work(self) -> None:
         stopped_early = ""
         try:
-            if self.research.aim == "solve":
-                await research_solve.solve(self)
-            else:
-                await self._find()
+            match self.research.aim:
+                case "solve":
+                    await research_solve.solve(self)
+                case "discover":
+                    await research_discover.discover(self)
+                case "compare":
+                    await research_compare.compare(self)
+                case "data":
+                    await research_data.analyse(self)
+                case _:
+                    await self._find()
         except _Enough as limit:
             self.research.reset_unfinished()
             stopped_early = f"{limit} Some parts were not looked into."
@@ -656,8 +666,9 @@ class ResearchRunner:
         """Write the short answer, number the sources, and put the report into the conversation."""
         research = self.research
         done = [p for p in research.parts if p.status == "done"]
-        if research.aim == "solve":
-            research.answer = research_solve.result(research)
+        results = {"solve": research_solve, "discover": research_discover, "compare": research_compare, "data": research_data}
+        if research.aim in results and (own := results[research.aim].result(research)):
+            research.answer = own
         elif done and len(research.parts) == 1:
             research.answer = done[0].text
         elif done:

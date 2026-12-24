@@ -7984,7 +7984,9 @@
                 "enum": [
                   "find",
                   "solve",
-                  "discover"
+                  "discover",
+                  "compare",
+                  "data"
                 ]
               }
             ],
@@ -8207,7 +8209,9 @@
               "look_up",
               "way",
               "known",
-              "idea"
+              "idea",
+              "paper",
+              "analysis"
             ],
             "title": "Kind",
             "default": "look_up"
@@ -8635,7 +8639,9 @@
             "enum": [
               "find",
               "solve",
-              "discover"
+              "discover",
+              "compare",
+              "data"
             ],
             "title": "Aim",
             "default": "find"
@@ -8685,6 +8691,20 @@
             "type": "string",
             "title": "Note",
             "default": ""
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/Attachment"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "next": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Next"
           },
           "worked_seconds": {
             "type": "integer",
@@ -9675,6 +9695,38 @@
             },
             "type": "array",
             "title": "Passages"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "web",
+              "paper",
+              "file"
+            ],
+            "title": "Kind",
+            "default": "web"
+          },
+          "authors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Authors"
+          },
+          "year": {
+            "type": "string",
+            "title": "Year",
+            "default": ""
+          },
+          "venue": {
+            "type": "string",
+            "title": "Venue",
+            "default": ""
+          },
+          "doi": {
+            "type": "string",
+            "title": "Doi",
+            "default": ""
           }
         },
         "type": "object",

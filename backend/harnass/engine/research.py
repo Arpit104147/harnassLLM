@@ -24,8 +24,9 @@ WebChoice = Literal["auto", "always", "never"]
 Depth = Literal["short", "thorough"]
 PartStatus = Literal["open", "deciding", "searching", "reading", "writing", "done", "not_found"]
 
-Aim = Literal["find", "solve", "discover"]
-PartKind = Literal["look_up", "way", "known", "idea"]
+Aim = Literal["find", "solve", "discover", "compare", "data"]
+PartKind = Literal["look_up", "way", "known", "idea", "paper", "analysis"]
+SourceKind = Literal["web", "paper", "file"]
 
 CITE_RE = re.compile(r"\[(\d{1,3})\]")
 
@@ -47,6 +48,12 @@ class Source(BaseModel):
     title: str
     site: str
     passages: list[str] = Field(default_factory=list)
+    kind: SourceKind = "web"
+    # Of a paper, for its citation
+    authors: list[str] = Field(default_factory=list)
+    year: str = ""
+    venue: str = ""
+    doi: str = ""
 
 
 class Part(BaseModel):
@@ -97,6 +104,8 @@ class Research(BaseModel):
     sources: list[Source] = Field(default_factory=list)
     answer: str = ""
     note: str = ""
+    files: list[Attachment] = Field(default_factory=list)  # the user's own, looked into before the web
+    next: list[str] = Field(default_factory=list)  # questions to go on with
     worked_seconds: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)

@@ -3455,7 +3455,7 @@ export interface components {
              * Aim
              * @default auto
              */
-            aim: "auto" | ("find" | "solve" | "discover");
+            aim: "auto" | ("find" | "solve" | "discover" | "compare" | "data");
             /** Engine Context Length */
             engine_context_length?: number | null;
         };
@@ -3606,7 +3606,7 @@ export interface components {
              * @default look_up
              * @enum {string}
              */
-            kind: "look_up" | "way" | "known" | "idea";
+            kind: "look_up" | "way" | "known" | "idea" | "paper" | "analysis";
             /**
              * Result
              * @default
@@ -3831,7 +3831,7 @@ export interface components {
              * @default find
              * @enum {string}
              */
-            aim: "find" | "solve" | "discover";
+            aim: "find" | "solve" | "discover" | "compare" | "data";
             problem?: components["schemas"]["Problem"] | null;
             /**
              * Status
@@ -3853,6 +3853,10 @@ export interface components {
              * @default
              */
             note: string;
+            /** Files */
+            files?: components["schemas"]["Attachment"][];
+            /** Next */
+            next?: string[];
             /**
              * Worked Seconds
              * @default 0
@@ -4402,6 +4406,29 @@ export interface components {
             site: string;
             /** Passages */
             passages?: string[];
+            /**
+             * Kind
+             * @default web
+             * @enum {string}
+             */
+            kind: "web" | "paper" | "file";
+            /** Authors */
+            authors?: string[];
+            /**
+             * Year
+             * @default
+             */
+            year: string;
+            /**
+             * Venue
+             * @default
+             */
+            venue: string;
+            /**
+             * Doi
+             * @default
+             */
+            doi: string;
         };
         /**
          * SpeedTrial
