@@ -7,7 +7,7 @@ import { Sequence } from "./Sequence";
 import { Sort } from "./Sort";
 import { Timeline } from "./Timeline";
 import { Tree } from "./Tree";
-import { type Picture, readPicture } from "./read";
+import { isCopiedExample, type Picture, readPicture } from "./read";
 import "./pictures.css";
 
 function draw(picture: Picture) {
@@ -32,10 +32,20 @@ function draw(picture: Picture) {
 }
 
 /** The drawing of a `picture` block, or `otherwise` when it cannot be read. */
-export function PictureBlock({ code, otherwise }: { code: string; otherwise: ReactNode }) {
-  const picture = useMemo(() => readPicture(code), [code]);
+export function PictureBlock({
+  code,
+  question,
+  otherwise,
+}: {
+  code: string;
+  question?: string;
+  otherwise: ReactNode;
+}) {
+  const raw = useMemo(() => readPicture(code), [code]);
+  if (!raw) return otherwise;
+  if (isCopiedExample(raw, question)) return null;
   // Keyed by the text, so another picture starts at its first step
-  return picture ? <figure key={code} className="picture">{draw(picture)}</figure> : otherwise;
+  return <figure key={code} className="picture">{draw(raw)}</figure>;
 }
 
 export function PicturePlaceholder() {

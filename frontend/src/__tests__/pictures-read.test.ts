@@ -22,6 +22,8 @@ const SLOPPY: [string, Partial<Picture> | Record<string, unknown>][] = [
   ["kind: plot\ny: sin(x)", { kind: "function", x: [-10, 10] }],
   ["kind: chart\ntype: line\ntitle: Sales: 2025\nMon: 4\nTue: 7", { kind: "chart", type: "line", title: "Sales: 2025" }],
   ["kind: bar chart\nApples = 40%\nPears: 1,200", { type: "bar", bars: [{ label: "Apples", value: 40 }, { label: "Pears", value: 1200 }] }],
+  ["kind: line chart\nMon: 21°C\nTue 24°C", { type: "line", bars: [{ label: "Mon", value: 21 }, { label: "Tue", value: 24 }] }],
+  ["kind: stack\nvalues: empty\ndo: push A, B, C, pop", { type: "stack", values: [], actions: [{ add: true, value: "A" }, { add: true, value: "B" }, { add: true, value: "C" }, { add: false }] }],
   ["values: 1 2 3\nkind: list", { type: "list", actions: [] }],
 ];
 
@@ -45,6 +47,27 @@ describe("reading a picture", () => {
     "kind: function\ny: x\nx: 5 to -5",
     "kind: chart\nMon: many",
   ])("leaves %j as text", (text) => expect(readPicture(text)).toBeNull());
+
+  it.each([
+    ["kind: tree\nvalues: 42 17 68\ninsert: 29", "animate an inorder walk of the tree 5 2 8 1 3"],
+    ["kind: tree\nvalues: 50 30 70\ninsert: 40", "animate an inorder walk of the tree 5 2 8 1 3"],
+    ["kind: tree\nvalues: 42 17 68", "animate breadth first search from A on these edges: A-B, A-C"],
+    ["kind: flow\nStep 1 -> Condition?\nCondition? -yes-> Step 2", "draw a flow chart for logging in to a website"],
+    ["kind: flow\nStart -> Even?\nEven? -yes-> Halve", "draw a flow chart for logging in to a website"],
+    ["kind: stack\ndo: push 10, push 20, pop", "show me how a stack works: push A, B and C, then pop"],
+    ["kind: stack\nvalues: A B\ndo: push C, pop", "draw a stack where 1 and 2 go in and 2 comes out"],
+  ])("ignores a copied skill example when the question asked for something else (%#)", (block, ask) => {
+    expect(readPicture(block, ask)).toBeNull();
+  });
+
+  it.each([
+    ["kind: sort\nvalues: 8 3 6 1\nby: merge", "show me how merge sort works"],
+    ["kind: tree\nvalues: 42 17 68\ninsert: 29", "show me how a binary search tree works"],
+    ["kind: tree\nvalues: 42 17 68\ninsert: 29", "Show this as a picture."],
+    ["kind: flow\nStart -> Even?\nEven? -yes-> Halve", "make a flowchart for checking if a number is even"],
+  ])("keeps sample values when the question gave none or asked for that topic (%#)", (block, ask) => {
+    expect(readPicture(block, ask)).not.toBeNull();
+  });
 });
 
 describe("formulas in a text", () => {

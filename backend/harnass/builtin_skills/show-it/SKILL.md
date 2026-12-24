@@ -7,42 +7,59 @@ metadata:
   mode: any
 ---
 
-The app draws a ```picture block. Use one only if a kind below fits, with a sentence or two around it; else just explain. Never draw with letters.
+Write one ```picture block with the user's own numbers, names or steps (make up a tiny example only if none were given), plus a sentence or two outside it. Never copy the sample values below or draw with letters.
+
 ```picture
 kind: tree
-values: 50 30 70
-insert: 40
+values: 42 17 68
+insert: 29 | find: 17 | walk: in
 ```
-tree also takes find: 40 or walk: in|pre|post|level. Other kinds, each in its own block:
+Pick one of `insert:`, `find:`, `walk:` (`in|pre|post|level`), or omit it.
 
+```picture
 kind: sort
-values: 5 2 9
+values: 8 3 6 1
 by: bubble|insertion|selection|merge|quick
+```
 
-kind: stack (queue, list)
-values: A B
-do: push C, pop (add X, take, remove X)
+```picture
+kind: stack
+do: push X, pop
+```
+Or `kind: queue` (`do: add Z, take`) / `kind: list` (`do: add Z, remove Z`). Optional `values: X Y` for items already inside.
 
+```picture
 kind: graph
-edges: A-B 4, B-C 1
+edges: P-Q, Q-R
 directed: no
-start: A
-end: C
+start: P
 show: breadth|depth|shortest
+```
+For weights / `shortest`, use `P-Q 4, Q-R 1` and `end: R`.
 
+```picture
 kind: flow
-Start -> Even?
-Even? -yes-> Halve
+First step -> Check?
+Check? -yes-> Next step
+Check? -no-> Other step
+```
 
+```picture
 kind: timeline
-1947: India is free
+1969: Moon landing
+```
 
+```picture
 kind: function
-y: a*x^2 + 1
+y: x^2 - 1
 x: -5 to 5
-a: -3 to 3
+```
+Optional slider: `a: -3 to 3`.
 
+```picture
 kind: chart
 type: bar|line
-title: Sales
-Mon: 4
+title: Sample
+Jan: 4
+Feb: 7
+```

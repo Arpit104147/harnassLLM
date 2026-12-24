@@ -155,9 +155,10 @@ _ASKS_FOR_PICTURE = re.compile(
     r"|(?:^|[.!?,] |\b(?:you|u|and|please|pls|plz|then|to|me) )draw(?!\w| up\b| (?:a )?(?:conclusion|attention|line between))"
     r"(?<!how to draw)"
     rf"|\banimat\w*\b.*\b{_DRAWABLE}\b|\b{_DRAWABLE}\b.*\banimat\w*|\banimate how\b"
-    r"|\bplot\b(?=.*(?:\d|\bx\b|=|\bfunction|\bgraph|\bsin|\bcos))|\b(?:draw|plot) (?:me )?(?:a|the) graph\b"
+    r"|\bplot\b(?=.*(?:\d|\bx\b|=|\bfunction|\bgraph|\bchart|\bsin|\bcos))|\b(?:draw|plot) (?:me )?(?:a|the) (?:graph|(?:(?:bar|line) )?chart)\b"
     rf"|\bshow (?:me )?(?:visually )?how\b(?:(?! to\b| do i\b| can i\b)|(?=.*\b{_DRAWABLE}\b))"
-    r"|\b(?:as|with|in|using) an? (?:picture|drawing|chart|graph|animation|timeline)\b"
+    r"|\b(?:as|with|in|using) an? (?:(?:bar|line) )?(?:picture|drawing|chart|graph|animation|timeline)\b"
+    r"|\b(?:make|show|create|give)(?: me)? an? (?:bar|line) chart\b(?![^\n]*\b(?:component|page|file|react|python)\b)"
     r"|\bstill (?:do ?n[o']?t|don'?t|cannot|can'?t|not) (?:understand\w*|get(?:ting)? (?:it|this|that)|clear))",
     re.DOTALL,
 )

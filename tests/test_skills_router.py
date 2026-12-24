@@ -677,6 +677,9 @@ def test_the_rules_for_letters_are_only_for_letters(text: str, skill: str) -> No
         "can you animate how a queue works",
         "make a flowchart for making tea",
         "plot y = 2x + 3",
+        "show me the temperatures as a line chart: Mon 21, Tue 24, Wed 19",
+        "make a bar chart of apples 5, pears 3, plums 8",
+        "plot the monthly sales as a chart",
         "i still don't understand",
         "show this as a picture",
     ],
@@ -696,6 +699,7 @@ def test_asking_to_see_something_gets_the_picture_skill(text: str) -> None:
         "how to draw a horse",
         "draw a cat using ascii art",
         "add an animation to the menu",
+        "make a bar chart component in react",
     ],
 )
 def test_other_uses_of_show_and_draw_are_no_picture(text: str) -> None:

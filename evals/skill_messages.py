@@ -718,6 +718,8 @@ EVERYDAY: list[Case] = [
             ('visualise depth first search on a graph', 'show-it'),
             ("i still don't understand", 'show-it'),
             ('show me how inserting into a bst works', 'show-it'),
+            ('show me the temperatures as a line chart: Mon 21, Tue 24, Wed 19', 'show-it'),
+            ('plot the monthly sales as a chart', 'show-it'),
             ('show this as a picture', 'show-it'),
             ('show me the file', ''),
             ('draw up a rental contract', ''),

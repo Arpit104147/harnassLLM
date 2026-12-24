@@ -35,7 +35,7 @@ const BULLET_RE = /^\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?/;
 const KIND_RE = /(?:^|\n)[^\S\n]*(?:[-*•]\s+)?kind\s*[:=]\s*([a-z][a-z -]*?)[^\S\n]*(?=\n|$|[,;]|\s\w+\s*[:=])/i;
 const NUMBER_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
 
-export function readPicture(source: string): Picture | null {
+export function readPicture(source: string, question?: string): Picture | null {
   if (source.length > 4_000) return null;
   const named = KIND_RE.exec(source);
   if (!named) return null;
@@ -44,26 +44,31 @@ export function readPicture(source: string): Picture | null {
   const lines = rest
     .split("\n")
     .map((line) => line.replace(BULLET_RE, "").trim().replace(/^[,;]\s*/, ""))
-    .filter(Boolean);
+    .filter((line) => line && !line.startsWith("#"));
 
+  let picture: Picture | null = null;
   const sorting = /^(bubble|insertion|selection|merge|quick)[ -]?sort$/.exec(name);
   if (sorting || name === "sort" || name === "sorting") {
-    return readSort(fields(lines, ["values", "by"]), sorting?.[1]);
-  }
-  if (["tree", "bst", "binary tree", "binary search tree"].includes(name)) {
-    return readTree(fields(lines, ["values", "insert", "find", "search", "walk"]));
-  }
-  if (["stack", "queue", "list", "linked list", "array"].includes(name)) {
+    picture = readSort(fields(lines, ["values", "by", "method", "algorithm"]), sorting?.[1]);
+  } else if (["tree", "bst", "binary tree", "binary search tree"].includes(name)) {
+    picture = readTree(fields(lines, ["values", "insert", "find", "search", "walk", "traverse", "traversal"]));
+  } else if (["stack", "queue", "list", "linked list", "array"].includes(name)) {
     const type = name === "stack" || name === "queue" ? name : "list";
-    return readSequence(type, fields(lines, ["values", "do"]));
+    picture = readSequence(type, lines);
+  } else if (name === "graph") {
+    picture = readGraph(fields(lines, ["edges", "directed", "start", "end", "show"]));
+  } else if (["flow", "flowchart", "flow chart"].includes(name)) {
+    picture = readFlow(lines);
+  } else if (name === "timeline") {
+    picture = readTimeline(lines);
+  } else if (["function", "plot"].includes(name)) {
+    picture = readFunction(lines);
+  } else {
+    const chart = /^(bar|line)?[ -]?chart$|^(bar|line)$/.exec(name);
+    if (chart) picture = readChart(lines, chart[1] ?? chart[2]);
   }
-  if (name === "graph") return readGraph(fields(lines, ["edges", "directed", "start", "end", "show"]));
-  if (["flow", "flowchart", "flow chart"].includes(name)) return readFlow(lines);
-  if (name === "timeline") return readTimeline(lines);
-  if (["function", "plot"].includes(name)) return readFunction(lines);
-  const chart = /^(bar|line)?[ -]?chart$|^(bar|line)$/.exec(name);
-  if (chart) return readChart(lines, chart[1] ?? chart[2]);
-  return null;
+  if (!picture) return null;
+  return isCopiedExample(picture, question) ? null : picture;
 }
 
 /** The fields of a kind, also when several of them stand on one line. */
@@ -97,13 +102,14 @@ function readTree(found: Fields): Picture | null {
   const values = numbers(found.values, 31);
   if (!values) return null;
   const wanted = found.insert ?? found.find ?? found.search;
+  const walked = found.walk ?? found.traverse ?? found.traversal;
   let action: TreeAction | undefined;
   if (wanted) {
     const value = numbers(wanted, 1)?.[0];
     if (value === undefined) return null;
     action = found.insert !== undefined ? { insert: value } : { find: value };
-  } else if (found.walk) {
-    const walk = /^(in|pre|post|level)/i.exec(found.walk)?.[1].toLowerCase();
+  } else if (walked) {
+    const walk = /^(in|pre|post|level)/i.exec(walked)?.[1].toLowerCase();
     if (!walk) return null;
     action = { walk: walk as "in" };
   }
@@ -113,7 +119,7 @@ function readTree(found: Fields): Picture | null {
 function readSort(found: Fields, named: string | undefined): Picture | null {
   const values = numbers(found.values, 12);
   if (!values) return null;
-  const said = named ?? found.by;
+  const said = named ?? found.by ?? found.method ?? found.algorithm;
   const by = /bubble|insertion|selection|merge|quick/i.exec(said ?? "")?.[0].toLowerCase();
   if (said && !by) return null;
   return { kind: "sort", values, by: by as SortMethod | undefined };
@@ -121,19 +127,34 @@ function readSort(found: Fields, named: string | undefined): Picture | null {
 
 /** Values with commas may have spaces inside, without commas the spaces part them. */
 function labels(text = ""): string[] {
-  const inner = text.trim().replace(/^\[|\]$/g, "");
+  const inner = text.trim().replace(/^\[|\]$/g, "").trim();
+  if (/^(?:none|empty|-)$/i.test(inner)) return [];
   return inner.split(inner.includes(",") ? "," : /\s+/).map((p) => p.trim()).filter(Boolean);
 }
 
-function readSequence(type: SequenceKind, found: Fields): Picture | null {
+const SEQ_VERB_RE = /^(push|add|enqueue|append|insert|pop|take|dequeue|remove|delete)\b\s*[:=]?\s*(.*)$/i;
+
+function readSequence(type: SequenceKind, lines: string[]): Picture | null {
+  const directVerbs = lines.filter((l) => !/^(?:values|do|actions?)\s*[:=]/i.test(l) && SEQ_VERB_RE.test(l));
+  const nonVerbLines = lines.filter((l) => !directVerbs.includes(l));
+  const found = fields(nonVerbLines, ["values", "do", "action", "actions"]);
   const values = labels(found.values);
   const actions: SequenceAction[] = [];
-  for (const part of (found.do ?? "").split(/[,;]|\bthen\b/i).map((p) => p.trim()).filter(Boolean)) {
-    const match = /^(push|add|enqueue|append|insert|pop|take|dequeue|remove|delete)\b\s*(.*)$/i.exec(part);
-    if (!match) return null;
+  let canRepeatAdd = false;
+  const todo = [found.do ?? found.action ?? found.actions ?? "", ...directVerbs].filter(Boolean).join(", ");
+  for (const part of todo.split(/[,;]|\||\bthen\b/i).map((p) => p.trim()).filter(Boolean)) {
+    const match = SEQ_VERB_RE.exec(part);
+    if (!match) {
+      if (canRepeatAdd && part && !/\s/.test(part)) {
+        actions.push({ add: true, value: part });
+        continue;
+      }
+      return null;
+    }
     const add = /^(push|add|enqueue|append|insert)$/i.test(match[1]);
     const value = match[2].trim() || undefined;
     if ((add || type === "list") && !value) return null;
+    canRepeatAdd = add;
     actions.push({ add, value: add || type === "list" ? value : undefined });
   }
   const all = [...values, ...actions.map((a) => a.value ?? "")];
@@ -232,21 +253,132 @@ function readFunction(lines: string[]): Picture | null {
 }
 
 function readChart(lines: string[], named?: string): Picture | null {
+  if (lines.some((l) => /^(?:y|f\(x\))\s*[:=]/i.test(l))) {
+    const fn = readFunction(lines.filter((l) => !/^(?:type|title)\s*[:=]/i.test(l)));
+    if (fn) return fn;
+  }
   let type = named ?? "bar";
   let title = "";
   const bars = [];
   for (const line of lines) {
-    const match = /^(.{1,40}?)\s*[:=]\s*(.*)$/.exec(line);
+    const match =
+      /^(.{1,40}?)\s*[:=]\s*(.*)$/.exec(line) ??
+      /^(.{1,40}?)\s+(-?(?:\d+(?:\.\d+)?|\.\d+)\s*(?:[%,$₹€£]|°\s*[CFcf]?)?)$/.exec(line);
     if (!match) return null;
     const [, label, rest] = match;
     if (/^type$/i.test(label)) type = /line/i.test(rest) ? "line" : "bar";
     else if (/^title$/i.test(label)) title = rest.slice(0, 80);
     else {
-      const value = rest.replace(/[%,$₹€£\s]/g, "");
+      const value = rest.replace(/°\s*[CFcf]?\s*$/, "").replace(/[%,$₹€£\s]/g, "");
       if (!NUMBER_RE.test(value)) return null;
       bars.push({ label, value: Number(value) });
     }
   }
   if (!bars.length || bars.length > 24) return null;
   return { kind: "chart", type: type as "bar" | "line", title, bars };
+}
+
+const sameList = (a: (number | string)[], b: (number | string)[]) =>
+  a.length === b.length && a.every((v, i) => String(v).toLowerCase() === String(b[i]).toLowerCase());
+
+/** Tell whether a small model echoed an example from the `show-it` skill instead of the user's values. */
+export function isCopiedExample(picture: Picture, question?: string): boolean {
+  const ask = question?.trim() ?? "";
+  if (!ask || /^show (?:this|it) as a picture\.?$/i.test(ask)) return false;
+  const lower = ask.toLowerCase();
+  const askedNumbers = [...ask.matchAll(/-?\d+(?:\.\d+)?/g)].map((m) => Number(m[0]));
+  const hasOwnNumbers = (sample: number[]) =>
+    askedNumbers.length > 0 && !sample.every((n) => askedNumbers.includes(n));
+
+  switch (picture.kind) {
+    case "tree": {
+      const isSample42 = sameList(picture.values, [42, 17, 68]);
+      const isSample50 =
+        sameList(picture.values, [50, 30, 70]) &&
+        !!picture.action &&
+        "insert" in picture.action &&
+        picture.action.insert === 40;
+      if (!isSample42 && !isSample50) return false;
+      const sample = isSample42 ? [42, 17, 68] : [50, 30, 70];
+      const asksTree = /\b(?:trees?|bst|binary search|root|nodes?|inorder|preorder|postorder)\b/.test(lower);
+      if (!asksTree || hasOwnNumbers(sample)) return true;
+      if (/\b(?:walk|travers|inorder|preorder|postorder|level[- ]order)\b/.test(lower)) {
+        return !picture.action || !("walk" in picture.action);
+      }
+      if (/\b(?:find|search for|look up)\b/.test(lower) && askedNumbers.length > 0) {
+        return !picture.action || !("find" in picture.action);
+      }
+      return false;
+    }
+    case "sort": {
+      const sample = sameList(picture.values, [8, 3, 6, 1])
+        ? [8, 3, 6, 1]
+        : sameList(picture.values, [5, 2, 9])
+          ? [5, 2, 9]
+          : null;
+      if (!sample) return false;
+      const asksSort = /\b(?:sort\w*|bubble|insertion|selection|merge|quick)\b/.test(lower);
+      return !asksSort || hasOwnNumbers(sample);
+    }
+    case "sequence": {
+      const touched = [...picture.values, ...picture.actions.map((a) => a.value ?? "")].filter(Boolean);
+      const isSample10 = sameList(touched, ["10", "20"]) || sameList(touched, ["10", "20", "30"]);
+      const isSampleXY = sameList(touched, ["X", "Y"]) || sameList(touched, ["X", "Y", "Z"]);
+      const isSampleAB =
+        sameList(picture.values, ["A", "B"]) &&
+        picture.actions.length === 2 &&
+        picture.actions[0].add &&
+        picture.actions[0].value === "C" &&
+        !picture.actions[1].add;
+      if (isSample10) {
+        const asksSeq = /\b(?:stacks?|queues?|lists?|push|pop|enqueue|dequeue)\b/.test(lower);
+        if (!asksSeq || hasOwnNumbers([10, 20])) return true;
+        return /\b(?:push|add|enqueue)\s+(?!10\b|20\b)[a-z0-9]/i.test(ask);
+      }
+      if (isSampleXY) {
+        return !/\b(?:push|add|enqueue|values?)\b.*\bx\b.*\by\b/i.test(ask);
+      }
+      if (isSampleAB) {
+        return !/\ba\b.*\bb\b.*\bc\b/i.test(ask);
+      }
+      return false;
+    }
+    case "graph": {
+      if (!sameList(picture.graph.nodes, ["P", "Q", "R"])) return false;
+      return !/\bp\s*[-–—>]\s*q\b/i.test(ask);
+    }
+    case "flow": {
+      const joined = picture.boxes.map((b) => b.toLowerCase());
+      if (joined.includes("first step") && joined.includes("check?")) {
+        return !(lower.includes("first step") && lower.includes("check"));
+      }
+      if (joined.includes("step 1") && joined.includes("condition?")) {
+        return !(lower.includes("step 1") && lower.includes("condition"));
+      }
+      if (joined.includes("even?") && joined.includes("halve")) {
+        return !/\b(?:even|odd|halve|divis|collatz)\b/.test(lower);
+      }
+      return false;
+    }
+    case "timeline": {
+      const years = picture.events.map((e) => e.when);
+      if (sameList(years, ["1969", "1989"])) return !lower.includes("1969");
+      if (sameList(years, ["1947"]) && /india is free/i.test(picture.events[0].what)) {
+        return !/\b(?:1947|india|independ|freedom)\b/.test(lower);
+      }
+      return false;
+    }
+    case "chart": {
+      const labels = picture.bars.map((b) => b.label);
+      if (sameList(labels, ["Jan", "Feb"]) && /^sample$/i.test(picture.title)) {
+        return !(lower.includes("jan") && lower.includes("feb"));
+      }
+      if (sameList(labels, ["Mon"]) && /^sales$/i.test(picture.title) && picture.bars[0].value === 4) {
+        return !/\bsales\b.*\bmon\b|\bmon\b.*\b4\b/.test(lower);
+      }
+      return false;
+    }
+    case "function":
+      return false;
+  }
 }

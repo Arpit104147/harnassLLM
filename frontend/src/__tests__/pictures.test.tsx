@@ -49,6 +49,19 @@ describe("a picture in an answer", () => {
     expect(container.querySelector("pre")).toHaveTextContent("kind: rocket");
   });
 
+  it("skips a copied skill example and draws the real block after it", () => {
+    const two =
+      "```picture\nkind: tree\nvalues: 42 17 68\ninsert: 29\n```\n\n" +
+      "```picture\nkind: graph\nedges: A-B, A-C\nstart: A\nshow: breadth\n```";
+    const { container } = render(
+      <Markdown text={two} question="animate breadth first search from A on these edges: A-B, A-C" />,
+    );
+    const figures = screen.getAllByRole("img");
+    expect(figures).toHaveLength(1);
+    expect(figures[0]).toHaveAccessibleName(/^Graph/);
+    expect(container.querySelector("pre")).toBeNull();
+  });
+
   it("moves the curve with its slider", () => {
     const { container } = render(<Markdown text={"```picture\nkind: function\ny: a*x\na: -3 to 3\n```"} />);
     const before = container.querySelector("polyline")!.getAttribute("points");

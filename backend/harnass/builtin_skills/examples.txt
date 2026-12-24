@@ -4020,7 +4020,7 @@ a post about our new product
 write a short text about our bakery for the website, we exist since 1954
 
 [show-it]
-words: draw, diagram, flowchart, flow chart, animate, animation, visualise, visualize, plot, picture, show me how, still don't understand
+words: draw, diagram, flowchart, flow chart, animate, animation, visualise, visualize, plot, picture, show me how, still don't understand, bar chart, line chart
 show me how bubble sort works
 show me how a binary search tree inserts a value
 show me how a stack works
@@ -4034,6 +4034,8 @@ can you visualize a queue for me
 plot y = x^2
 plot the graph of sin x
 make a timeline diagram of the freedom movement
+show the monthly temperatures as a line chart
+make a bar chart of apples 5, pears 3, plums 8
 show this as a picture
 explain it with a diagram
 i still don't understand

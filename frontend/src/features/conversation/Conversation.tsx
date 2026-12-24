@@ -147,6 +147,7 @@ function Source({ source }: { source: DocumentSource }) {
 
 const Answer = memo(function Answer({
   entry,
+  question,
   live,
   onRetry,
   onContinue,
@@ -156,6 +157,7 @@ const Answer = memo(function Answer({
 }: {
   skills: SkillDocument[];
   entry: AssistantEntry;
+  question?: string;
   live?: boolean;
   onRetry?: () => void;
   onContinue?: () => void;
@@ -177,7 +179,7 @@ const Answer = memo(function Answer({
       ))}
       {toBlocks(entry.parts).map((block, idx) =>
         block.kind === "text" ? (
-          <Markdown key={idx} text={block.text} writing={live} />
+          <Markdown key={idx} text={block.text} writing={live} question={question} />
         ) : (
           <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
         ),
@@ -318,6 +320,7 @@ export function Conversation({
           return dated(
             <Answer
               entry={entry}
+              question={question?.kind === "user" ? question.text : undefined}
               skills={skills}
               onRetry={retry}
               onContinue={isLast ? actions.continueAnswer : undefined}
@@ -328,7 +331,13 @@ export function Conversation({
         })}
         {live && (
           <>
-            <Answer entry={live.answer} skills={skills} live actions={actions} />
+            <Answer
+              entry={live.answer}
+              question={lastEntry?.kind === "user" ? lastEntry.text : undefined}
+              skills={skills}
+              live
+              actions={actions}
+            />
             {live.permissionPrompt && (
               <PermissionCard
                 key={live.permissionPrompt.request_id}

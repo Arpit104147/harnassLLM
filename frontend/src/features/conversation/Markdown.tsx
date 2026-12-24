@@ -81,6 +81,7 @@ function plainText(node: ReactNode): string {
 
 /** Lets a screen show some links as something else, such as the source numbers of a research */
 export const LinkContext = createContext<((href: string, children: ReactNode) => ReactNode) | null>(null);
+const QuestionContext = createContext<string | undefined>(undefined);
 
 function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const own = useContext(LinkContext)?.(href ?? "", children);
@@ -93,18 +94,21 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   );
 }
 
+function Pre({ children }: { children?: ReactNode }) {
+  const question = useContext(QuestionContext);
+  const code = isValidElement<{ className?: string; children?: ReactNode }>(children)
+    ? children.props
+    : {};
+  const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
+  const text = plainText(code.children).replace(/\n$/, "");
+  if (lang.toLowerCase() === "picture") {
+    return <PictureBlock code={text} question={question} otherwise={<CodeBlock lang="" code={text} />} />;
+  }
+  return <CodeBlock lang={lang} code={text} />;
+}
+
 const COMPONENTS: Components = {
-  pre({ children }) {
-    const code = isValidElement<{ className?: string; children?: ReactNode }>(children)
-      ? children.props
-      : {};
-    const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
-    const text = plainText(code.children).replace(/\n$/, "");
-    if (lang.toLowerCase() === "picture") {
-      return <PictureBlock code={text} otherwise={<CodeBlock lang="" code={text} />} />;
-    }
-    return <CodeBlock lang={lang} code={text} />;
-  },
+  pre: Pre,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   // Loading a picture tells its server that the chat was read, so it stays a link
   img: ({ src, alt }) => (
@@ -140,17 +144,27 @@ const Block = memo(function Block({ text }: { text: string }) {
   );
 });
 
-export const Markdown = memo(function Markdown({ text, writing }: { text: string; writing?: boolean }) {
+export const Markdown = memo(function Markdown({
+  text,
+  writing,
+  question,
+}: {
+  text: string;
+  writing?: boolean;
+  question?: string;
+}) {
   const blocks = splitMarkdown(text);
   const last = blocks[blocks.length - 1] ?? "";
   const waiting = writing && OPEN_PICTURE_RE.test(last);
   if (waiting) blocks[blocks.length - 1] = last.replace(OPEN_PICTURE_RE, "");
   return (
-    <div className="prose">
-      {blocks.map((block, idx) => (
-        <Block key={idx} text={block} />
-      ))}
-      {waiting && <PicturePlaceholder />}
-    </div>
+    <QuestionContext.Provider value={question}>
+      <div className="prose">
+        {blocks.map((block, idx) => (
+          <Block key={idx} text={block} />
+        ))}
+        {waiting && <PicturePlaceholder />}
+      </div>
+    </QuestionContext.Provider>
   );
 });
