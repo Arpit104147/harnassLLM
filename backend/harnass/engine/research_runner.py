@@ -16,7 +16,7 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
-from harnass.engine import doc_text, research_compare, research_data, research_discover, research_solve
+from harnass.engine import doc_text, research_compare, research_data, research_discover, research_files, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
 from harnass.engine.dialects import ModelDialectRegistry
@@ -333,7 +333,7 @@ class ResearchRunner:
             title = derive_session_title(self.research.question)
             if title:
                 await self.store.update_session_settings(session_id, title=title)
-        await self._say(ChatMessage(role="user", content=self.research.question))
+        await self._say(ChatMessage(role="user", content=self.research.question, attachments=self.research.files))
 
     async def _say(self, message: ChatMessage, turn: int | None = None) -> int:
         session_id = self.research.session_id
@@ -383,6 +383,12 @@ class ResearchRunner:
     # ------------------------------------------------------------------------- one part
 
     async def _look_into(self, part: Part) -> None:
+        if self.research.files:
+            if await research_files.look(self, part):
+                return
+            if self.research.web == "never":  # only the files are to be used
+                part.why, part.status = "Not in your files", "not_found"
+                return
         self._step(part, "deciding", "deciding how to answer")
         short = await self._decide(part)
         if short and await self._confirmed(part, short):
@@ -665,6 +671,8 @@ class ResearchRunner:
         source = self.research.source_for(page.url, page.title, page.site)
         if paper := next((p for p in self.saved.papers if p.url == page.url), None):
             describe(source, paper)
+        if page.url.startswith("file:"):
+            source.kind = "file"
         held = next((f for f in part.facts if _same(f, text)), None)
         if held is not None:
             if held.source != source.n and source.n not in held.confirmed_by:
@@ -740,7 +748,7 @@ class ResearchRunner:
             return
         # The report answers the question, unless other messages were sent since
         turn = rows[-1].turn_index if len(rows) == 1 else await self.store.next_turn_index(session_id)
-        for file in files:
+        for file in [*files, *self.research.files]:
             doc = await asyncio.to_thread(doc_text.content, file)
             await self.store.index_document(session_id, file.id, turn, doc_text.passages(doc))
         report = ChatMessage(

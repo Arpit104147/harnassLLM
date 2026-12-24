@@ -8066,6 +8066,14 @@
               }
             ],
             "title": "Engine Context Length"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Files"
           }
         },
         "type": "object",
@@ -8234,7 +8242,8 @@
             "enum": [
               "",
               "knows",
-              "web"
+              "web",
+              "files"
             ],
             "title": "Way",
             "default": ""

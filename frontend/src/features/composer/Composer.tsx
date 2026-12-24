@@ -158,14 +158,14 @@ export function Composer({
   const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
   const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
   const problem = !longJob
-    ? research && files.length > 0
-      ? "A research begins with text only. Ask about your files after it."
+    ? research && files.some((f) => f.type.startsWith("image/"))
+      ? "Pictures cannot be used as sources. Attach PDF, Word or text files."
       : null
     : files.length > 0
       ? "A long job begins with text only. Put the files into the project and name them here."
       : jobProblem;
   const unreadable = files.some((f) => facts.get(f)?.problem);
-  const canSend = !busy && !problem && !unreadable && (text.trim().length > 0 || files.length > 0);
+  const canSend = !busy && !problem && !unreadable && (text.trim().length > 0 || (files.length > 0 && !research));
   const hasPicture = files.some((f) => f.type.startsWith("image/"));
 
   // Again for another model, because what fits whole depends on it

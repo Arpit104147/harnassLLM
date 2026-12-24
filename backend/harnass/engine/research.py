@@ -64,7 +64,7 @@ class Part(BaseModel):
     id: str = Field(default_factory=lambda: uuid.uuid4().hex[:8])
     question: str
     status: PartStatus = "open"
-    way: Literal["", "knows", "web"] = ""
+    way: Literal["", "knows", "web", "files"] = ""
     why: str = ""
     pages: int = 0
     facts: list[Fact] = Field(default_factory=list)
@@ -229,11 +229,23 @@ def report_text(research: Research) -> str:
         if missing:
             blocks.append(f"## {heading}\n\n" + "\n".join(missing))
     if research.sources:
-        listed = (f"{s.n}. [{s.title.translate(_NO_BRACKETS)}]({s.url}) - {s.site}" for s in research.sources)
+        listed = (_listed(s) for s in research.sources)
         blocks.append("## Sources\n\n" + "\n".join(listed))
+    if research.files:
+        said = {True: "used", False: "nothing found"}
+        used = {s.url.partition("#")[0] for s in research.sources if s.kind == "file"}
+        files = (f"- {f.name}: {said[f'file:{f.id}' in used]}" for f in research.files)
+        blocks.append("## Your files\n\n" + "\n".join(files))
     if research.note and research.note != OWN_KNOWLEDGE:  # that is said above
         blocks.append(f"*{research.note}*")
     return "\n\n".join(blocks) or "Nothing reliable was found for this question."
 
 
 _NO_BRACKETS = str.maketrans("[]", "()")
+
+
+def _listed(source: Source) -> str:
+    title = source.title.translate(_NO_BRACKETS)
+    if source.kind == "file":  # there is no page to link to
+        return f"{source.n}. {title}" + (f", {source.site}" if source.site else "")
+    return f"{source.n}. [{title}]({source.url}) - {source.site}"

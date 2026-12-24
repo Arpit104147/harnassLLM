@@ -10,6 +10,7 @@ import re
 from typing import TYPE_CHECKING
 
 from harnass.engine import research_checks as checks
+from harnass.engine import research_files
 from harnass.engine import research_texts as texts
 from harnass.engine.calculator import CalcError, calculate
 from harnass.engine.research import CITE_RE, Given, Part, Problem, Research
@@ -102,6 +103,12 @@ async def _read_problem(run: ResearchRunner) -> tuple[Problem, list[str]]:
 
 async def _look_up(run: ResearchRunner, part: Part) -> None:
     """Find a constant or formula like a part of a research. Without the web it is marked."""
+    if run.research.files:
+        if await research_files.look(run, part):
+            return
+        if run.research.web == "never":
+            part.why, part.status = "Not in your files", "not_found"
+            return
     part.way = "web" if run.research.web != "never" and not run._offline else "knows"
     if part.way == "web":
         part.why = "Not in the question"

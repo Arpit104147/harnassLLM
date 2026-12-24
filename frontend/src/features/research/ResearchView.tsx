@@ -2,6 +2,7 @@ import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { Check, CircleDashed, CircleDot, CircleSlash, Play, TextQuote } from "lucide-react";
 import { LinkContext, Markdown } from "../conversation/Markdown";
 import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLine } from "./report";
+import { OwnFiles } from "./OwnFiles";
 import { SourcePanel } from "./SourcePanel";
 import { type Cite, CitationButtons } from "./citations";
 import type { ResearchPart as Part, Research } from "../../api/client";
@@ -183,9 +184,13 @@ export function ResearchView({
                   >
                     {s.n}
                   </button>
-                  <a href={s.url} target="_blank" rel="noreferrer">
-                    {s.title}
-                  </a>
+                  {s.kind === "file" ? (
+                    <span>{s.title}</span>
+                  ) : (
+                    <a href={s.url} target="_blank" rel="noreferrer">
+                      {s.title}
+                    </a>
+                  )}
                   <span className="source-site">{s.site}</span>
                 </li>
               ))}
@@ -193,6 +198,7 @@ export function ResearchView({
             {onCite && <CitationButtons cite={onCite} />}
           </section>
         )}
+        <OwnFiles research={research} />
         {source && <SourcePanel source={source} research={research} anchor={anchor} onClose={close} />}
       </article>
     </LinkContext>

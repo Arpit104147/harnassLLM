@@ -26,12 +26,14 @@ export function partLabel(part: Part): string {
     case "searching":
       return part.way === "knows" ? "Checking it with one search" : toTheWeb;
     case "reading":
+      if (part.way === "files") return "Reading your files";
       return part.pages ? `Reading, ${count(part.pages, "page")} so far` : "Reading pages from the web";
     case "writing":
       return "Writing";
     case "not_found":
       return part.pages ? `Not found in ${count(part.pages, "page")}` : "Not found";
     case "done":
+      if (part.way === "files") return `Your files: ${count(part.facts.length, "fact")} kept`;
       if (part.way !== "web") return `Model knows it${why}`;
       if (part.pages === 0) return "Model knows it, and a search says the same";
       return [

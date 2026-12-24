@@ -61,10 +61,12 @@ export function SourcePanel({
           )}
         </blockquote>
       ))}
-      <a className="source-link" href={source.url} target="_blank" rel="noreferrer">
-        <ExternalLink size={13} />
-        Open the page
-      </a>
+      {source.kind !== "file" && (
+        <a className="source-link" href={source.url} target="_blank" rel="noreferrer">
+          <ExternalLink size={13} />
+          Open the page
+        </a>
+      )}
     </div>
   );
 }

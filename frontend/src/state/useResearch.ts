@@ -1,5 +1,6 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HarnassClient, SessionInfo, SseEvent } from "../api/client";
+import { prepareFile } from "../features/composer/prepareFile";
 import type { Choices } from "../features/research/ResearchChoices";
 import { isSettled, isWorking } from "../features/research/report";
 import type { Research } from "../api/client";
@@ -104,8 +105,13 @@ export function useResearch({
   );
 
   const start = useCallback(
-    (question: string) =>
-      runTurn(newQuestion(question), ({ api, session, contextLength, signal, onEvent }) => {
+    (question: string, attached: File[] = []) =>
+      runTurn(newQuestion(question), async ({ api, session, contextLength, signal, onEvent }) => {
+        const files: string[] = [];
+        for (const file of attached) {
+          signal.throwIfAborted();
+          files.push((await api.addAttachment(session.id, await prepareFile(file), "parts")).id);
+        }
         const at = new Date().toISOString();
         const begun: Research = {
           id: "", session_id: session.id, question, ...chosen.current, status: "planning", problem: null,
@@ -113,7 +119,7 @@ export function useResearch({
           aim: chosen.current.aim === "auto" ? "find" : chosen.current.aim,
           parts: [], sources: [], files: [], next: [], summary: "", answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
         };
-        const body = { question, ...chosen.current, engine_context_length: contextLength };
+        const body = { question, ...chosen.current, ...(files.length > 0 && { files }), engine_context_length: contextLength };
         return follow(begun, onEvent, (listen) => api.startResearch(session.id, body, listen, signal));
       }),
     [follow, runTurn],

@@ -19,6 +19,7 @@ from harnass.engine.research import Aim, Depth, Research, SavedResearch, WebChoi
 from harnass.engine.research_runner import ResearchRunner, Web
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter
+from harnass.server.routes_chats import load_attachments
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.papers import Papers
 from harnass.tools.registry import Phase2ToolBundle
@@ -36,6 +37,7 @@ class NewResearchRequest(BaseModel):
     depth: Depth = "thorough"
     aim: Literal["auto"] | Aim = "auto"
     engine_context_length: int | None = None  # every request of a research is small anyway
+    files: list[str] = Field(default_factory=list, max_length=20)  # ids of uploaded files
 
 
 class GoOnRequest(BaseModel):
@@ -135,8 +137,12 @@ def build_research_router(
         if not question:
             raise HTTPException(status_code=422, detail="Ask a question.")
         aim = checks.aim_rule(question) if body.aim == "auto" else body.aim
+        files = load_attachments(layout.session_paths(session_id).attachments_dir, body.files)
+        if any(f.kind == "image" for f in files):
+            raise HTTPException(status_code=422, detail="Pictures cannot be used as sources.")
+        files = [f.model_copy(update={"use": "parts"}) for f in files]
         research = Research(
-            session_id=session_id, question=question, web=body.web, depth=body.depth, aim=aim
+            session_id=session_id, question=question, web=body.web, depth=body.depth, aim=aim, files=files
         )
         return await _run(session_id, SavedResearch(research=research))
 

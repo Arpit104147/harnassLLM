@@ -3483,6 +3483,8 @@ export interface components {
             aim: "auto" | ("find" | "solve" | "discover" | "compare" | "data");
             /** Engine Context Length */
             engine_context_length?: number | null;
+            /** Files */
+            files?: string[];
         };
         /**
          * OfficialOverview
@@ -3603,7 +3605,7 @@ export interface components {
              * @default
              * @enum {string}
              */
-            way: "" | "knows" | "web";
+            way: "" | "knows" | "web" | "files";
             /**
              * Why
              * @default

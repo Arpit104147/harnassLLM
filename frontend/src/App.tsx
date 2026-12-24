@@ -600,7 +600,7 @@ export function App() {
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
               onSend={(text, opts) =>
-                opts.job ? makeJob(text) : startsResearch ? void h.research.start(text) : void h.send(text, opts)
+                opts.job ? makeJob(text) : startsResearch ? void h.research.start(text, opts.files) : void h.send(text, opts)
               }
               onStop={() => void h.stop()}
               onSlash={runCommand}
