@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     active_model_id TEXT NOT NULL,
     web_enabled INTEGER NOT NULL DEFAULT 0,
     chat_only INTEGER NOT NULL DEFAULT 0,
+    research INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
     reasoning_level TEXT NOT NULL DEFAULT '',
@@ -168,6 +169,8 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN preserve_thinking INTEGER NOT NULL DEFAULT 0"
             )
+        if "research" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN research INTEGER NOT NULL DEFAULT 0")
         if "chat_only" not in cols:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN chat_only INTEGER NOT NULL DEFAULT 0"
@@ -221,6 +224,7 @@ class SessionStore:
         preserve_thinking: bool = False,
         rollover_mode: RolloverMode = RolloverMode.AUTO,
         session_id: str | None = None,
+        research: bool = False,
     ) -> SessionInfo:
         """Create and persist a new session row."""
         conn = self._require_conn()
@@ -233,7 +237,8 @@ class SessionStore:
             provider=provider,
             active_model_id=active_model_id,
             web_enabled=web_enabled,
-            chat_only=chat_only,
+            chat_only=chat_only or research,
+            research=research,
             terminal_mode=terminal_mode,
             reasoning_mode=reasoning_mode,
             reasoning_level=reasoning_level,
@@ -248,8 +253,8 @@ class SessionStore:
                 id, workspace_root, title, provider, active_model_id,
                 web_enabled, chat_only, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
                 rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
-                created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                created_at, updated_at, research
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 info.id,
@@ -270,6 +275,7 @@ class SessionStore:
                 0,
                 info.created_at,
                 info.updated_at,
+                int(info.research),
             ),
         )
         await conn.commit()
@@ -855,6 +861,7 @@ class SessionStore:
                 if "chat_only" in row.keys() and row["chat_only"] is not None
                 else 0
             ),
+            research=bool(row["research"]),
             terminal_mode=TerminalMode(row["terminal_mode"]),
             reasoning_mode=ReasoningMode(row["reasoning_mode"]),
             reasoning_level=(

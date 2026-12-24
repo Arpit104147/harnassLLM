@@ -327,6 +327,7 @@ class StreamEvent(BaseModel):
         "job",
         "job_task",
         "job_check",
+        "research",
         "done",
         "aborted",
         "error",
@@ -344,6 +345,7 @@ class SessionInfo(BaseModel):
     active_model_id: str
     web_enabled: bool = False
     chat_only: bool = False
+    research: bool = False  # a chat that begins with a research, see `engine/research.py`
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     reasoning_level: str = ""
