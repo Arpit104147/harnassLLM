@@ -423,7 +423,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
             yield ProviderStreamChunk(content_delta="All read.", finish_reason="stop")
             return
 
-        if "Show this as a picture." in user_text:
+        if "Show this as a picture." in user_text or user_text.startswith("Show me how a search tree works"):
             for token in ["A search tree keeps smaller values on the left.\n\n```picture\n", _TREE, "```\n"]:
                 yield ProviderStreamChunk(content_delta=token)
                 await asyncio.sleep(0.02)

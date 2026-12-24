@@ -9,7 +9,7 @@ const FOLDER = resolve("../docs/pictures");
 /** The demo backend answers at once, so the speed under an answer would be nonsense. */
 const HIDE = ".answer-stats { visibility: hidden !important; }";
 
-async function open(page: Page, mode: "Chat" | "Code" | "Models") {
+async function open(page: Page, mode: "Chat" | "Research" | "Code" | "Models") {
   await page.goto("/");
   await page.getByRole("tab", { name: mode }).click();
 }
@@ -34,6 +34,25 @@ test("chat", async ({ page }) => {
   await ask(page, "New chat", "List or tuple in Python: when do I use which?");
   await expect(page.getByRole("table")).toBeVisible();
   await picture(page, "chat");
+});
+
+test("a picture that moves", async ({ page }) => {
+  await open(page, "Chat");
+  await ask(page, "New chat", "Show me how a search tree works");
+  await expect(page.getByRole("img", { name: /^Binary search tree/ })).toBeVisible();
+  await page.getByRole("button", { name: "Next" }).click();
+  await expect(page.getByText("45 is smaller than 50, so go left.")).toBeVisible();
+  await picture(page, "show-it");
+});
+
+test("a finished research", async ({ page }) => {
+  const question = "Tell me about balanced search trees and their use in practice";
+  await open(page, "Research");
+  await ask(page, "New research", question);
+  const research = page.getByRole("article", { name: "Research" });
+  await expect(research.getByRole("region", { name: "Short answer" })).toBeVisible({ timeout: 40_000 });
+  await research.getByRole("heading", { name: question }).scrollIntoViewIfNeeded();
+  await picture(page, "research");
 });
 
 test("code asks before it changes a file", async ({ page }) => {
