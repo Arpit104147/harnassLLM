@@ -13,6 +13,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine import citations
 from harnass.engine import research_checks as checks
 from harnass.engine.research import Aim, Depth, Research, SavedResearch, WebChoice
 from harnass.engine.research_runner import ResearchRunner, Web
@@ -109,6 +110,16 @@ def build_research_router(
         _, layout = await _place(session_id)
         saved = SavedResearch.load(layout, session_id, running=is_busy(session_id))
         return saved.research if saved else None
+
+    @router.get("/sessions/{session_id}/research/citations")
+    async def get_citations(session_id: str, format: Literal["bibtex", "text"] = "bibtex") -> dict[str, str]:
+        """Return the sources of a research, to cite them."""
+        _, layout = await _place(session_id)
+        saved = SavedResearch.load(layout, session_id, running=is_busy(session_id))
+        if saved is None:
+            raise HTTPException(status_code=404, detail="There is no research.")
+        write = citations.bibtex if format == "bibtex" else citations.references
+        return {"text": write(saved.research)}
 
     @router.post("/sessions/{session_id}/research")
     async def start_research(session_id: str, body: NewResearchRequest) -> StreamingResponse:

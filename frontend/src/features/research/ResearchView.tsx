@@ -3,6 +3,7 @@ import { Check, CircleDashed, CircleDot, CircleSlash, Play, TextQuote } from "lu
 import { LinkContext, Markdown } from "../conversation/Markdown";
 import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLine } from "./report";
 import { SourcePanel } from "./SourcePanel";
+import { type Cite, CitationButtons } from "./citations";
 import type { ResearchPart as Part, Research } from "../../api/client";
 
 const WEB = { auto: "Web: Automatic", always: "Web: Always", never: "Web: Never" };
@@ -29,6 +30,7 @@ export function ResearchView({
   step,
   onContinue,
   onFinish,
+  onCite,
 }: {
   research: Research;
   /** This window or another one works on it right now */
@@ -37,6 +39,7 @@ export function ResearchView({
   step?: string;
   onContinue: () => void;
   onFinish: () => void;
+  onCite?: Cite;
 }) {
   const [shown, setShown] = useState<number | null>(null);
   const anchor = useRef<HTMLElement | null>(null);
@@ -187,6 +190,7 @@ export function ResearchView({
                 </li>
               ))}
             </ol>
+            {onCite && <CitationButtons cite={onCite} />}
           </section>
         )}
         {source && <SourcePanel source={source} research={research} anchor={anchor} onClose={close} />}

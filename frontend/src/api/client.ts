@@ -979,6 +979,10 @@ export class HarnassClient {
     return this.req<Research | null>(`/sessions/${sessionId}/research`);
   }
 
+  getCitations(sessionId: string, format: "bibtex" | "text") {
+    return this.req<{ text: string }>(`/sessions/${sessionId}/research/citations?format=${format}`);
+  }
+
   /** Split a question into parts, find out about each and write the report. */
   startResearch(
     sessionId: string,

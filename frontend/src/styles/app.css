@@ -4231,3 +4231,12 @@ button.row-button:hover {
   clip-path: inset(50%);
   white-space: nowrap;
 }
+
+.research-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 13px;
+}

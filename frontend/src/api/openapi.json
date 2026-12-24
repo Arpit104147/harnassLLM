@@ -2281,6 +2281,64 @@
         }
       }
     },
+    "/sessions/{session_id}/research/citations": {
+      "get": {
+        "summary": "Get Citations",
+        "description": "Return the sources of a research, to cite them.",
+        "operationId": "get_citations_sessions__session_id__research_citations_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "bibtex",
+                "text"
+              ],
+              "type": "string",
+              "default": "bibtex",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "title": "Response Get Citations Sessions  Session Id  Research Citations Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/research/continue": {
       "post": {
         "summary": "Continue Research",
@@ -6127,6 +6185,11 @@
             },
             "type": "array",
             "title": "Confirmed By"
+          },
+          "column": {
+            "type": "string",
+            "title": "Column",
+            "default": ""
           }
         },
         "type": "object",
@@ -8705,6 +8768,11 @@
             },
             "type": "array",
             "title": "Next"
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
           },
           "worked_seconds": {
             "type": "integer",

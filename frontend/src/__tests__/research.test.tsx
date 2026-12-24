@@ -16,11 +16,11 @@ const aPart = (patch: Partial<Part>): Part => ({
 });
 const WEB = aPart({
   id: "p2", question: "Where is it used?", status: "done", way: "web", why: "The answers differ", pages: 3, dropped: 1,
-  facts: [{ text: "Used in databases", source: 1, quote: "used by   most databases", confirmed_by: [] }],
+  facts: [{ text: "Used in databases", source: 1, quote: "used by   most databases", confirmed_by: [], column: "" }],
   text: "Databases use it [1].",
 });
 const aResearch = (patch: Partial<Research> = {}): Research => ({
-  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null,
+  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null, summary: "",
   status: "paused", parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
   sources: [
     { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },

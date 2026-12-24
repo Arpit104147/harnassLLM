@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from harnass.engine import citations
+from harnass.engine.research import Research
+from harnass.engine.research_checks import aim_rule
 from harnass.tools.papers import Paper
 from tests.fakes.research import FakeWeb, ResearchModel, ResearchServer
 from tests.test_papers import FoundPapers
@@ -52,6 +55,8 @@ async def test_papers_become_one_table_with_checked_fields(tmp_path):
         await server.start(QUESTION, aim="compare")
         research = await server.research()
         [report] = [m for m in await server.messages() if m.get("name") == "research_report"]
+        cited = await server.http.get(f"/sessions/{server.id}/research/citations?format=text")
+    assert cited.json()["text"].startswith("[1] Sleep and memory 1 (2020).")
     assert research["status"] == "done", research["note"]
     assert [p["question"] for p in research["parts"]] == ["Sleep and memory 1", "Sleep and memory 2"]
     text = report["content"]
@@ -74,3 +79,23 @@ async def test_no_service_for_papers_is_said(tmp_path):
         await server.start(QUESTION, aim="compare")
         research = await server.research()
     assert research["note"] == "No service for papers answered, so nothing could be compared."
+
+
+def test_a_question_about_papers_is_compared():
+    for question in (QUESTION, "A literature review of naps", "What do studies say about coffee?"):
+        assert aim_rule(question) == "compare"
+    assert aim_rule("Compare Python and Rust") == "find"
+
+
+def test_sources_as_bibtex_and_as_references():
+    research = Research(session_id="s", question="q", updated_at="2026-12-24T10:00:00Z")
+    paper = research.source_for("https://doi.org/10.1/a_b", "Sleep & memory: 50% more", "doi.org")
+    paper.kind, paper.authors, paper.year, paper.venue, paper.doi = "paper", ["Ann Müller"], "2024", "J_Sleep", "10.1/a_b"
+    research.source_for("https://example.org/x", "The {best} page", "example.org")
+    text = citations.bibtex(research)
+    assert "@article{muller2024sleep,\n  title = {{Sleep \\& memory: 50\\% more}},\n  author = {Ann Müller}," in text
+    assert "journal = {J\\_Sleep}" in text and "doi = {10.1/a_b}" in text
+    assert "@misc{example2026best," in text and "\\{best\\}" in text and "note = {Read on 2026-12-24}" in text
+    assert citations.references(research).splitlines()[0] == (
+        "[1] Ann Müller (2024). Sleep & memory: 50% more. J_Sleep. https://doi.org/10.1/a_b"
+    )

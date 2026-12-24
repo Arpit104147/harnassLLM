@@ -649,9 +649,16 @@ _QUANTITY = re.compile(
 )
 
 
+_WANTS_PAPERS = re.compile(
+    r"\bcompare\b.*\b(papers|studies)\b|\bliterature review\b|\bwhat do (the )?studies say\b"
+)
+
+
 def aim_rule(question: str) -> str:
-    """Return what a question asks for: `"find"`, `"solve"` or `"discover"`. No model is asked."""
+    """Return what a question asks for: `"find"`, `"solve"`, `"discover"` or `"compare"`. No model is asked."""
     low = question.lower()
+    if _WANTS_PAPERS.search(low):
+        return "compare"
     if _WANTS_A_SOLUTION.search(low):
         return "solve"
     if _WANTS_IDEAS.search(low):

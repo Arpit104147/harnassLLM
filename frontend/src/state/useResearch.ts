@@ -111,7 +111,7 @@ export function useResearch({
           id: "", session_id: session.id, question, ...chosen.current, status: "planning", problem: null,
           // The server's rules decide "auto", and say which with the first event
           aim: chosen.current.aim === "auto" ? "find" : chosen.current.aim,
-          parts: [], sources: [], files: [], next: [], answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
+          parts: [], sources: [], files: [], next: [], summary: "", answer: "", note: "", worked_seconds: 0, created_at: at, updated_at: at,
         };
         const body = { question, ...chosen.current, engine_context_length: contextLength };
         return follow(begun, onEvent, (listen) => api.startResearch(session.id, body, listen, signal));
@@ -129,6 +129,16 @@ export function useResearch({
         await follow(begun, onEvent, (listen) => api.resumeResearch(session.id, how, body, listen, signal));
       }),
     [follow, runTurn],
+  );
+
+  /** The sources of the open research as BibTeX or as a list */
+  const cite = useCallback(
+    async (format: "bibtex" | "text") => {
+      const { client, activeSession } = now.current;
+      if (!client || !activeSession) return "";
+      return (await client.getCitations(activeSession.id, format)).text;
+    },
+    [now],
   );
 
   // Said to be at work, but its events do not come here: the server is still pausing it after
@@ -151,5 +161,5 @@ export function useResearch({
     return shown;
   }, [all]);
 
-  return { current, progress, choices, setChoices, loadNewest, start, goOn };
+  return { current, progress, choices, setChoices, loadNewest, start, goOn, cite };
 }

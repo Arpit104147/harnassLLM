@@ -741,6 +741,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/research/citations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Citations
+         * @description Return the sources of a research, to cite them.
+         */
+        get: operations["get_citations_sessions__session_id__research_citations_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/research/continue": {
         parameters: {
             query?: never;
@@ -2540,6 +2560,11 @@ export interface components {
             quote: string;
             /** Confirmed By */
             confirmed_by?: number[];
+            /**
+             * Column
+             * @default
+             */
+            column: string;
         };
         /**
          * FileEntry
@@ -3857,6 +3882,11 @@ export interface components {
             files?: components["schemas"]["Attachment"][];
             /** Next */
             next?: string[];
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
             /**
              * Worked Seconds
              * @default 0
@@ -6587,6 +6617,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_citations_sessions__session_id__research_citations_get: {
+        parameters: {
+            query?: {
+                format?: "bibtex" | "text";
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
                 };
             };
             /** @description Validation Error */

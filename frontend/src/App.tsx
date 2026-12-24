@@ -528,6 +528,7 @@ export function App() {
                       step={live?.research ? live.label : undefined}
                       onContinue={() => void h.research.goOn("continue")}
                       onFinish={() => void h.research.goOn("finish")}
+                      onCite={h.research.cite}
                     />
                   )
                 }
