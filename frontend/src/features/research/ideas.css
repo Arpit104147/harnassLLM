@@ -2,7 +2,7 @@
   list-style: none;
   padding: 0;
 }
-.ideas li {
+.ideas > li {
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 10px 14px;
