@@ -2188,6 +2188,209 @@
         }
       }
     },
+    "/sessions/{session_id}/research": {
+      "get": {
+        "summary": "Get Research",
+        "description": "Return the research of a session, if it has one.",
+        "operationId": "get_research_sessions__session_id__research_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/Research"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Get Research Sessions  Session Id  Research Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start Research",
+        "operationId": "start_research_sessions__session_id__research_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewResearchRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/research/continue": {
+      "post": {
+        "summary": "Continue Research",
+        "description": "Go on after Stop, an error or a restart of the app.",
+        "operationId": "continue_research_sessions__session_id__research_continue_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GoOnRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/research/finish": {
+      "post": {
+        "summary": "Finish Research",
+        "description": "Write the short answer from the parts that are done.",
+        "operationId": "finish_research_sessions__session_id__research_finish_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/GoOnRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/engine": {
       "get": {
         "summary": "Engine Overview",
@@ -5264,6 +5467,11 @@
             "title": "Chat Only",
             "default": false
           },
+          "research": {
+            "type": "boolean",
+            "title": "Research",
+            "default": false
+          },
           "terminal_mode": {
             "$ref": "#/components/schemas/TerminalMode",
             "default": "advanced"
@@ -5899,6 +6107,37 @@
         "title": "EnginesResponse",
         "description": "All engines, and the one used unless a model has its own."
       },
+      "Fact": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "source": {
+            "type": "integer",
+            "title": "Source"
+          },
+          "quote": {
+            "type": "string",
+            "title": "Quote"
+          },
+          "confirmed_by": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Confirmed By"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "source",
+          "quote"
+        ],
+        "title": "Fact",
+        "description": "One statement that a page makes, with the words of the page."
+      },
       "FileEntry": {
         "properties": {
           "name": {
@@ -6187,6 +6426,23 @@
         ],
         "title": "GoBackPreview",
         "description": "What going back would do right now."
+      },
+      "GoOnRequest": {
+        "properties": {
+          "engine_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Context Length"
+          }
+        },
+        "type": "object",
+        "title": "GoOnRequest"
       },
       "GraphBuildResult": {
         "properties": {
@@ -7668,6 +7924,51 @@
         ],
         "title": "NewRequest"
       },
+      "NewResearchRequest": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 4000,
+            "title": "Question"
+          },
+          "web": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "title": "Web",
+            "default": "auto"
+          },
+          "depth": {
+            "type": "string",
+            "enum": [
+              "short",
+              "thorough"
+            ],
+            "title": "Depth",
+            "default": "thorough"
+          },
+          "engine_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Engine Context Length"
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "NewResearchRequest",
+        "description": "What to find out, and how."
+      },
       "OfficialOverview": {
         "properties": {
           "hardware": {
@@ -7797,6 +8098,75 @@
         ],
         "title": "OfficialRow",
         "description": "One official build as the list shows it."
+      },
+      "Part": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "open",
+              "deciding",
+              "searching",
+              "reading",
+              "writing",
+              "done",
+              "not_found"
+            ],
+            "title": "Status",
+            "default": "open"
+          },
+          "way": {
+            "type": "string",
+            "enum": [
+              "",
+              "knows",
+              "web"
+            ],
+            "title": "Way",
+            "default": ""
+          },
+          "why": {
+            "type": "string",
+            "title": "Why",
+            "default": ""
+          },
+          "pages": {
+            "type": "integer",
+            "title": "Pages",
+            "default": 0
+          },
+          "facts": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "type": "array",
+            "title": "Facts"
+          },
+          "dropped": {
+            "type": "integer",
+            "title": "Dropped",
+            "default": 0
+          },
+          "text": {
+            "type": "string",
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "Part",
+        "description": "One part of the question, which is looked into on its own."
       },
       "Passage": {
         "properties": {
@@ -8138,6 +8508,96 @@
         "type": "object",
         "title": "ReportRequest",
         "description": "The mistakes that the interface noticed itself."
+      },
+      "Research": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "question": {
+            "type": "string",
+            "title": "Question"
+          },
+          "web": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "always",
+              "never"
+            ],
+            "title": "Web",
+            "default": "auto"
+          },
+          "depth": {
+            "type": "string",
+            "enum": [
+              "short",
+              "thorough"
+            ],
+            "title": "Depth",
+            "default": "thorough"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "planning",
+              "running",
+              "paused",
+              "done",
+              "failed"
+            ],
+            "title": "Status",
+            "default": "planning"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/Part"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/Source"
+            },
+            "type": "array",
+            "title": "Sources"
+          },
+          "answer": {
+            "type": "string",
+            "title": "Answer",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "worked_seconds": {
+            "type": "integer",
+            "title": "Worked Seconds",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "question"
+        ],
+        "title": "Research"
       },
       "RewindRequest": {
         "properties": {
@@ -8766,6 +9226,11 @@
             "title": "Chat Only",
             "default": false
           },
+          "research": {
+            "type": "boolean",
+            "title": "Research",
+            "default": false
+          },
           "terminal_mode": {
             "$ref": "#/components/schemas/TerminalMode",
             "default": "advanced"
@@ -9067,6 +9532,42 @@
         ],
         "title": "SnapshotEntry",
         "description": "Metadata describing a reversible file edit snapshot."
+      },
+      "Source": {
+        "properties": {
+          "n": {
+            "type": "integer",
+            "title": "N"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "site": {
+            "type": "string",
+            "title": "Site"
+          },
+          "passages": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Passages"
+          }
+        },
+        "type": "object",
+        "required": [
+          "n",
+          "url",
+          "title",
+          "site"
+        ],
+        "title": "Source",
+        "description": "A page that facts are from."
       },
       "SpeedTrial": {
         "properties": {

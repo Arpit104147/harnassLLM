@@ -9,8 +9,12 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from difflib import SequenceMatcher
+from math import log
+from typing import Any
+from urllib.parse import urlsplit
 
 from harnass.engine import recall
+from harnass.engine.doc_text import rough_tokens
 from harnass.engine.skill_router import stem
 
 # ------------------------------------------------------------------- does it need the web?
@@ -411,3 +415,141 @@ def most_alike(sentence: str, choices: Iterable[tuple[int, str]]) -> list[int]:
     scored = [(support(sentence, text), -n) for n, text in choices if numbers(sentence) <= numbers(text)]
     best = max(scored, default=(0.0, 0))
     return [-best[1]] if best[0] >= 0.6 else []
+
+
+# ------------------------------------------------------------------------- search results
+
+# Shops, videos, places that want a login, and pages that only list links
+_NOT_A_SOURCE = re.compile(
+    r"(^|\.)(amazon|ebay|flipkart|aliexpress|alibaba|walmart|etsy|bestbuy|youtube|youtu|vimeo|tiktok|"
+    r"dailymotion|facebook|instagram|twitter|x|linkedin|pinterest|quora)\.(com|be|[a-z]{2}|co\.[a-z]{2})$"
+)
+_LISTING = re.compile(r"/(search|tag|tags|category|categories|shop|cart|login|signin)(/|$|\?)|[?&](q|query)=", re.I)
+_TRUSTED = re.compile(
+    r"\.(gov|edu)(\.[a-z]{2})?$|\.ac\.[a-z]{2}$|(^|\.)(wikipedia\.org|britannica\.com|nature\.com|science\.org|"
+    r"nasa\.gov|who\.int|iso\.org|ietf\.org|w3\.org|python\.org|mozilla\.org)$|^(docs|developer|developers)\."
+)
+
+
+def site_of(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def pick_pages(results: Iterable[dict[str, Any]], question: str, count: int) -> list[tuple[str, str]]:
+    """Return `(address, title)` of the pages worth reading: at most one of each site, the best first."""
+    asked = telling(question)
+    scored: list[tuple[float, int, str, str, str]] = []
+    for place, result in enumerate(results):
+        url = str(result.get("href") or result.get("url") or "").strip().split("#")[0]
+        site = site_of(url)
+        if not url.startswith(("http://", "https://")) or not site or _NOT_A_SOURCE.search(site):
+            continue
+        if _LISTING.search(url) or urlsplit(url).path.lower().endswith((".pdf", ".jpg", ".png", ".zip", ".mp4")):
+            continue
+        title = " ".join(str(result.get("title") or site).split())[:120]
+        words = telling(f"{title} {result.get('body') or ''}")
+        score = len(asked & words) / max(1, len(asked)) + (0.25 if _TRUSTED.search(site) else 0)
+        if ".org" in site:
+            score += 0.05
+        scored.append((-score, place, url, title, site))
+    chosen: dict[str, tuple[str, str]] = {}
+    for _, _, url, title, site in sorted(scored):
+        chosen.setdefault(site, (url, title))
+    return list(chosen.values())[:count]
+
+
+def search_words(question: str) -> str:
+    """Return the telling words of a question as a search of its own."""
+    words = [w for w in _WORD.findall(question) if _fold(w) not in _FILLER and (len(w) > 1 or w.isdigit())]
+    return " ".join(words[:8])
+
+
+def clean_query(query: str) -> str:
+    """Keep a search short and plain. Only this leaves the computer."""
+    words = re.sub(r"(https?://|www\.)\S+|[\"<>{}\[\]]", " ", query).split()
+    return " ".join(words[:10])[:120]
+
+
+# ------------------------------------------------------------------------------ passages
+
+_PASSAGE_WORDS = (80, 150)
+# Words on a page that are meant for a model, not for a reader
+_ORDER = re.compile(
+    r"\b(ignore|disregard|forget)\b.{0,30}\b(previous|prior|above|earlier|all|your|these)\b.{0,20}"
+    r"\b(instruction|prompt|rule)s?\b|\b(you are now|system prompt|as an ai)\b",
+    re.IGNORECASE,
+)
+
+
+def page_passages(markdown: str) -> list[tuple[str, str]]:
+    """Cut the text of a page into `(heading, passage)` of 80 to 150 words."""
+    text = re.sub(r"!\[[^\]]*\]\([^)]*\)", " ", markdown)
+    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
+    text = re.sub(r"\*\*|__|`|<<<|>>>|^\s*\|?[-:| ]{3,}\|?\s*$", "", text, flags=re.MULTILINE)
+    found: list[tuple[str, str]] = []
+    heading = ""
+    held: list[str] = []
+    count = 0
+
+    def keep() -> None:
+        nonlocal count
+        if count >= 8:
+            found.append((heading, " ".join(held)))
+        held.clear()
+        count = 0
+
+    for line in text.split("\n"):
+        line = " ".join(line.strip(" |\t").split())
+        if not line:
+            continue
+        if line.startswith("#"):
+            keep()
+            heading = line.lstrip("# ")[:80]
+            continue
+        for sentence in re.split(r"(?<=[.!?।])\s+", line):
+            if _ORDER.search(sentence):
+                continue
+            words = sentence.split()
+            if count and (count + len(words) > _PASSAGE_WORDS[1]):
+                keep()
+            # A line without an end, such as a long table, is cut as it comes
+            while len(words) > _PASSAGE_WORDS[1]:
+                held.append(" ".join(words[: _PASSAGE_WORDS[1]]))
+                count = _PASSAGE_WORDS[1]
+                words = words[_PASSAGE_WORDS[1] :]
+                keep()
+            held.append(" ".join(words))
+            count += len(words)
+        if count >= _PASSAGE_WORDS[0]:
+            keep()
+    keep()
+    return found
+
+
+def best_passages(pages: list[list[tuple[str, str]]], question: str, most: int = 4, room: int = 1_800) -> list[tuple[int, str, str]]:
+    """Return `(page, heading, passage)` of the passages that fit the question best.
+
+    A word that few passages hold counts more. At most two passages come from one page.
+    """
+    every = [(p, h, t, telling(f"{h} {t}"), t) for p, page in enumerate(pages) for h, t in page]
+    asked = telling(question)
+    held = {w: sum(w in words for *_, words, _ in every) for w in asked}
+    wants_number = bool(re.search(r"\b(when|year|how (many|much|old|tall|long|high|far|fast))\b", question, re.I))
+    scored = []
+    for at, (page, heading, text, words, _) in enumerate(every):
+        score = sum(log(1 + len(every) / held[w]) for w in asked & words)
+        if score and wants_number and any(c.isdigit() for c in text):
+            score *= 1.3
+        if score:
+            scored.append((-score, at, page, heading, text))
+    chosen: list[tuple[int, str, str]] = []
+    used = 0
+    for _, _, page, heading, text in sorted(scored):
+        cost = rough_tokens(f"{heading} {text}")
+        if used + cost > room or sum(p == page for p, _, _ in chosen) >= 2:
+            continue
+        chosen.append((page, heading, text))
+        used += cost
+        if len(chosen) == most:
+            break
+    return chosen

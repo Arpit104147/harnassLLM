@@ -197,7 +197,7 @@ class WebTools:
         self._fetch_fn = fetch_fn
         self._http_client = http_client
 
-    async def _default_fetch(self, url: str) -> tuple[str, str]:
+    async def fetch_page(self, url: str) -> tuple[str, str]:
         """Read a page and its content type, following redirects to public addresses only."""
         if self._http_client is not None:
             return await self._read_page(self._http_client, url)
@@ -343,7 +343,7 @@ class WebTools:
 
             if markdown is None:
                 try:
-                    fetcher = self._fetch_fn or self._default_fetch
+                    fetcher = self._fetch_fn or self.fetch_page
                     body, ctype = await fetcher(target)
                 except httpx.HTTPError as exc:
                     return ToolExecutionResult(

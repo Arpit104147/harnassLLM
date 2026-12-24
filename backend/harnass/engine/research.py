@@ -129,11 +129,20 @@ class Research(BaseModel):
         self.sources.sort(key=lambda s: s.n)
 
 
+class Page(BaseModel):
+    """A web page that was read. Its text is kept like an attached file, for follow-up questions."""
+
+    url: str
+    title: str
+    site: str
+    file: Attachment
+
+
 class SavedResearch(BaseModel):
     """What `research.json` holds: the research, and the pages that were read for it."""
 
     research: Research
-    pages: list[Attachment] = Field(default_factory=list)  # their text, for follow-up questions
+    pages: list[Page] = Field(default_factory=list)
 
     @staticmethod
     def path(layout: WorkspaceLayout, session_id: str) -> Path:
@@ -161,3 +170,28 @@ class SavedResearch(BaseModel):
         partial = target.with_suffix(".part")
         partial.write_text(self.model_dump_json(indent=1), encoding="utf-8")
         partial.replace(target)
+
+
+_NOT_CHECKED = "*From the model's own knowledge, not checked by the app.*"
+
+
+def report_text(research: Research) -> str:
+    """Return the whole report as Markdown, as it is put into the conversation."""
+    blocks = [research.answer] if research.answer else []
+    for part in research.parts:
+        if part.status == "done":
+            mark = f"\n\n{_NOT_CHECKED}" if part.way == "knows" else ""
+            blocks.append(f"## {part.question}\n\n{part.text}{mark}")
+    for heading, status in (("Not found", "not_found"), ("Not looked into", "open")):
+        missing = [f"- {p.question}" for p in research.parts if p.status == status]
+        if missing:
+            blocks.append(f"## {heading}\n\n" + "\n".join(missing))
+    if research.sources:
+        listed = (f"{s.n}. [{s.title.translate(_NO_BRACKETS)}]({s.url}) - {s.site}" for s in research.sources)
+        blocks.append("## Sources\n\n" + "\n".join(listed))
+    if research.note:
+        blocks.append(f"*{research.note}*")
+    return "\n\n".join(blocks) or "Nothing reliable was found for this question."
+
+
+_NO_BRACKETS = str.maketrans("[]", "()")

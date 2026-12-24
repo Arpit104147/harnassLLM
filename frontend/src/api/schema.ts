@@ -720,6 +720,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/research": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Research
+         * @description Return the research of a session, if it has one.
+         */
+        get: operations["get_research_sessions__session_id__research_get"];
+        put?: never;
+        /** Start Research */
+        post: operations["start_research_sessions__session_id__research_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/research/continue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Continue Research
+         * @description Go on after Stop, an error or a restart of the app.
+         */
+        post: operations["continue_research_sessions__session_id__research_continue_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/research/finish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Finish Research
+         * @description Write the short answer from the parts that are done.
+         */
+        post: operations["finish_research_sessions__session_id__research_finish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine": {
         parameters: {
             query?: never;
@@ -2096,6 +2157,11 @@ export interface components {
              * @default false
              */
             chat_only: boolean;
+            /**
+             * Research
+             * @default false
+             */
+            research: boolean;
             /** @default advanced */
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
@@ -2462,6 +2528,20 @@ export interface components {
             best: string;
         };
         /**
+         * Fact
+         * @description One statement that a page makes, with the words of the page.
+         */
+        Fact: {
+            /** Text */
+            text: string;
+            /** Source */
+            source: number;
+            /** Quote */
+            quote: string;
+            /** Confirmed By */
+            confirmed_by?: number[];
+        };
+        /**
          * FileEntry
          * @description A file or folder in one folder of the tree.
          */
@@ -2635,6 +2715,11 @@ export interface components {
             deletes: string[];
             /** Note */
             note: string;
+        };
+        /** GoOnRequest */
+        GoOnRequest: {
+            /** Engine Context Length */
+            engine_context_length?: number | null;
         };
         /**
          * GraphBuildResult
@@ -3336,6 +3421,28 @@ export interface components {
             folder: boolean;
         };
         /**
+         * NewResearchRequest
+         * @description What to find out, and how.
+         */
+        NewResearchRequest: {
+            /** Question */
+            question: string;
+            /**
+             * Web
+             * @default auto
+             * @enum {string}
+             */
+            web: "auto" | "always" | "never";
+            /**
+             * Depth
+             * @default thorough
+             * @enum {string}
+             */
+            depth: "short" | "thorough";
+            /** Engine Context Length */
+            engine_context_length?: number | null;
+        };
+        /**
          * OfficialOverview
          * @description The official builds, and what this computer can run.
          */
@@ -3433,6 +3540,50 @@ export interface components {
              * @default false
              */
             update: boolean;
+        };
+        /**
+         * Part
+         * @description One part of the question, which is looked into on its own.
+         */
+        Part: {
+            /** Id */
+            id?: string;
+            /** Question */
+            question: string;
+            /**
+             * Status
+             * @default open
+             * @enum {string}
+             */
+            status: "open" | "deciding" | "searching" | "reading" | "writing" | "done" | "not_found";
+            /**
+             * Way
+             * @default
+             * @enum {string}
+             */
+            way: "" | "knows" | "web";
+            /**
+             * Why
+             * @default
+             */
+            why: string;
+            /**
+             * Pages
+             * @default 0
+             */
+            pages: number;
+            /** Facts */
+            facts?: components["schemas"]["Fact"][];
+            /**
+             * Dropped
+             * @default 0
+             */
+            dropped: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /**
          * Passage
@@ -3606,6 +3757,56 @@ export interface components {
              * @default []
              */
             in_window: string[];
+        };
+        /** Research */
+        Research: {
+            /** Id */
+            id?: string;
+            /** Session Id */
+            session_id: string;
+            /** Question */
+            question: string;
+            /**
+             * Web
+             * @default auto
+             * @enum {string}
+             */
+            web: "auto" | "always" | "never";
+            /**
+             * Depth
+             * @default thorough
+             * @enum {string}
+             */
+            depth: "short" | "thorough";
+            /**
+             * Status
+             * @default planning
+             * @enum {string}
+             */
+            status: "planning" | "running" | "paused" | "done" | "failed";
+            /** Parts */
+            parts?: components["schemas"]["Part"][];
+            /** Sources */
+            sources?: components["schemas"]["Source"][];
+            /**
+             * Answer
+             * @default
+             */
+            answer: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Worked Seconds
+             * @default 0
+             */
+            worked_seconds: number;
+            /** Created At */
+            created_at?: string;
+            /** Updated At */
+            updated_at?: string;
         };
         /**
          * RewindRequest
@@ -3934,6 +4135,11 @@ export interface components {
              * @default false
              */
             chat_only: boolean;
+            /**
+             * Research
+             * @default false
+             */
+            research: boolean;
             /** @default advanced */
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
@@ -4115,6 +4321,22 @@ export interface components {
             backup_file?: string | null;
             /** Created At */
             created_at?: string;
+        };
+        /**
+         * Source
+         * @description A page that facts are from.
+         */
+        Source: {
+            /** N */
+            n: number;
+            /** Url */
+            url: string;
+            /** Title */
+            title: string;
+            /** Site */
+            site: string;
+            /** Passages */
+            passages?: string[];
         };
         /**
          * SpeedTrial
@@ -6203,6 +6425,142 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WentBackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_research_sessions__session_id__research_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Research"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_research_sessions__session_id__research_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewResearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    continue_research_sessions__session_id__research_continue_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoOnRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    finish_research_sessions__session_id__research_finish_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["GoOnRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

@@ -65,6 +65,8 @@ from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
 from harnass.server.routes_job import Busy, JobWork, build_job_router
+from harnass.engine.research_runner import Web
+from harnass.server.routes_research import ResearchWork, build_research_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_read_chats import build_read_chats_router
@@ -98,6 +100,7 @@ class CreateSessionRequest(BaseModel):
     active_model_id: str
     web_enabled: bool = False
     chat_only: bool = False
+    research: bool = False  # begins with a research, and is a chat
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     reasoning_level: str = ""
@@ -422,7 +425,7 @@ class _LiveTurn:
     """A message that is being answered or a job that runs, and the events waiting to reach the client."""
 
     session_id: str
-    is_job: bool = False
+    job: str = ""  # of a job or a research: what to tell who wants to do something else
     events: asyncio.Queue[StreamEvent | None] = field(default_factory=asyncio.Queue)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] = field(init=False)
@@ -438,6 +441,7 @@ def create_app(
     auth_token: str | None = None,
     sse_keepalive_s: float = 10.0,
     allowed_hosts: frozenset[str] | None = None,
+    research_web: Web | None = None,
 ) -> FastAPI:
     """Create configured FastAPI app instance.
 
@@ -475,7 +479,7 @@ def create_app(
         pending_approvals[req_id] = (req.session_id, payload, fut)
         await turn.events.put(StreamEvent(type="permission_request", data=payload))
         try:
-            return await asyncio.wait_for(fut, timeout=None if turn.is_job else _ANSWER_TIMEOUT_S)
+            return await asyncio.wait_for(fut, timeout=None if turn.job else _ANSWER_TIMEOUT_S)
         except asyncio.TimeoutError:
             return PermissionDecision(
                 allowed=False,
@@ -523,21 +527,21 @@ def create_app(
         stopping_tasks.add(task)
         task.add_done_callback(stopping_tasks.discard)
 
-    async def _start_turn(session_id: str, begin: _Begin, *, is_job: bool = False) -> _LiveTurn:
+    async def _start_turn(session_id: str, begin: _Begin, *, job: str = "") -> _LiveTurn:
         """Start answering, first letting a turn that was just stopped finish saving."""
         while (previous := live_turns.get(session_id)) is not None:
             if not previous.cancel.is_set():
                 raise HTTPException(
                     status_code=409,
-                    detail="The job is running. Pause it first."
-                    if previous.is_job
+                    detail=previous.job
+                    if previous.job
                     else "This chat is still answering. Stop it or wait for it to finish.",
                 )
             await _finish_stopped_turn(previous)
             if live_turns.get(session_id) is previous:
                 live_turns.pop(session_id)
         # No await from the check above to here, so two requests cannot both get through
-        turn = _LiveTurn(session_id=session_id, is_job=is_job)
+        turn = _LiveTurn(session_id=session_id, job=job)
         turn.task = asyncio.create_task(_drive_turn(turn, begin))
         live_turns[session_id] = turn
         return turn
@@ -940,7 +944,7 @@ def create_app(
         if body.workspace_root:
             ws_path = Path(body.workspace_root).expanduser().resolve()
         else:  # a chat needs no project
-            ws_path = cfg.chats_dir if body.chat_only else cfg.resolve_workspace()
+            ws_path = cfg.chats_dir if body.chat_only or body.research else cfg.resolve_workspace()
         ws_layout = WorkspaceLayout(ws_path, cfg.global_config_dir)
         ws_layout.ensure_initialized()
         eff_level = (
@@ -964,6 +968,7 @@ def create_app(
             title=body.title,
             web_enabled=body.web_enabled,
             chat_only=body.chat_only,
+            research=body.research,
             terminal_mode=body.terminal_mode,
             reasoning_mode=eff_mode,
             reasoning_level=eff_level,
@@ -1493,22 +1498,33 @@ def create_app(
 
         return StreamingResponse(event_generator(), media_type="text/event-stream")
 
+    async def _start_research(session_id: str, work: ResearchWork) -> StreamingResponse:
+        """Let a research take the place of a message, so that Stop works the same way."""
+
+        async def begin(turn: _LiveTurn) -> AsyncIterator[StreamEvent]:
+            return work(turn.cancel)
+
+        return _stream(await _start_turn(session_id, begin, job="The research is running. Stop it first."))
+
     async def _start_job(session_id: str, work: JobWork) -> StreamingResponse:
         """Let a job take the place of a message, so that Stop and questions work the same way."""
 
         async def begin(turn: _LiveTurn) -> AsyncIterator[StreamEvent]:
             return work(lambda session, mode: _new_loop(turn, session, mode), turn.cancel)
 
-        return _stream(await _start_turn(session_id, begin, is_job=True))
+        return _stream(await _start_turn(session_id, begin, job="The job is running. Pause it first."))
 
     def _busy_with(session_id: str) -> Busy | None:
         turn = live_turns.get(session_id)
-        if turn is None or not turn.is_job:
+        if turn is None or not turn.job:
             return "message" if turn else None
         return "stopping" if turn.cancel.is_set() else "job"
 
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
+    app.include_router(
+        build_research_router(cfg, store, bundle, get_adapter, research_web, _start_research, lambda sid: sid in live_turns)
+    )
     app.include_router(build_engine_router(engine_manager))
     app.include_router(build_setup_router(first_setup))
     app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))

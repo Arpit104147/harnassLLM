@@ -434,6 +434,7 @@ export function useHarness() {
     const created = await s.client.createSession({
       title: "New Session",
       chat_only: s.mode === "chat",
+      research: false,
       workspace_root: s.mode === "code" && isProject(s.project) ? s.project : undefined,
       provider: s.provider,
       active_model_id: s.activeModelId || PLACEHOLDER_MODEL,

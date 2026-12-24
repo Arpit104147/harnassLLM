@@ -408,7 +408,10 @@ class PromptAssembler:
 
             payload_msg: dict[str, Any] = {
                 "role": msg.role,
-                "content": _content_with_attachments(content_text, msg.attachments),
+                # A research report holds the pages it is from. They are only searched
+                "content": _content_with_attachments(content_text, msg.attachments)
+                if msg.role == "user"
+                else content_text,
             }
             if preserve_thinking and msg.role == "assistant" and msg.thinking.strip():
                 payload_msg["reasoning_content"] = msg.thinking
