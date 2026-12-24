@@ -195,6 +195,10 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       const note = msg.skill_note ?? "";
       earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
       sources = msg.sources ?? [];
+      if (msg.name === "test_check") {
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: firstLine(msg.content ?? "") });
+        continue;
+      }
       if (msg.name === "job_task" || msg.name === "job_check") {
         failedTries = msg.name === "job_task" ? 0 : failedTries + 1;
         const line = firstLine(msg.content ?? "");

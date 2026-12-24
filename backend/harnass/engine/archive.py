@@ -17,6 +17,7 @@ from harnass.models import (
     JOB_CHECK,
     JOB_GOAL,
     JOB_TASK,
+    TEST_CHECK,
     ArchiveChunkRecord,
     ChatMessage,
     RolloverOutcome,
@@ -146,7 +147,7 @@ def format_turns_markdown(
             lines.append(role_hdr)
             # Remarks between two steps, such as "Let me look", are no answers. In a long job, the app
             # writes the tasks, and the user may have changed the list since the plan
-            of_app = msg.name in (JOB_TASK, JOB_CHECK, ACT_NOW) or (
+            of_app = msg.name in (JOB_TASK, JOB_CHECK, TEST_CHECK, ACT_NOW) or (
                 msg.role == "assistant" and items[0].message.name == JOB_GOAL
             )
             role = "step" if msg.tool_calls or of_app else msg.role

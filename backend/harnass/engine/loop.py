@@ -11,7 +11,7 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Collection
 from contextlib import aclosing
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
 from harnass.engine import doc_lookup, token_scale
@@ -42,6 +42,7 @@ from harnass.models import (
     ACT_NOW,
     JOB_CHECK,
     JOB_TASK,
+    TEST_CHECK,
     AnswerTiming,
     Attachment,
     DocumentSource,
@@ -64,6 +65,9 @@ from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 
 ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
+if TYPE_CHECKING:  # it needs the tools, which need this module
+    from harnass.engine.answer_tests import AnswerTests
+
 _T = TypeVar("_T")
 
 # Tokens per second each model last read prompts with, to estimate the next wait
@@ -77,6 +81,7 @@ _STOP_REASONS = {
 }
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
+_EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
 
 
@@ -209,6 +214,7 @@ class AgentLoop:
         self.adapter = adapter
         self.tool_handlers: dict[str, ToolHandler] = dict(tool_handlers or {})
         self.archiver = ChunkArchiver(config=config, store=store)
+        self.answer_tests: AnswerTests | None = None  # set where the tests run after an answer
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         """Register or override an async tool handler."""
@@ -585,6 +591,8 @@ class AgentLoop:
         seen_call_ids = {tc.id for m in prior_messages for tc in m.tool_calls}
 
         max_steps = self.config.max_steps_per_turn
+        checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
+        repair_asked = False
         long_from, shorten_to = chat_limits(self.config, engine_context_length)
         for loop_idx in range(1, max_steps + 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -1092,6 +1100,19 @@ class AgentLoop:
                 await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                 yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
                 continue
+            if not parsed.tool_calls and checking and checking.ready and steps_so_far.changed_files:
+                yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the tests"})
+                verdict = await checking.after()
+                if cancel_event is not None and cancel_event.is_set():
+                    yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+                    return
+                yield StreamEvent(type="test_check", data={"good": verdict.good, "for_user": verdict.for_user})
+                if not verdict.good and not repair_asked and loop_idx < max_steps:
+                    repair_asked = True
+                    content = f"{verdict.for_user}\n\n{verdict.for_model}"
+                    note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
+                    await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                    continue
             if not parsed.tool_calls:
                 yield StreamEvent(
                     type="done",
@@ -1171,6 +1192,12 @@ class AgentLoop:
                 )
                 for tc, res in zip(run_reads, read_results):
                     results_by_id[tc.id] = res
+
+            if checking and checking.command is None and any(tc.name in _EDIT_TOOLS for tc in write_batch):
+                yield StreamEvent(
+                    type="status", data={"stage": "tests", "label": "Running the tests once before the change"}
+                )
+                await checking.before()
 
             mut_failed = False
             for tc in write_batch:

@@ -238,6 +238,7 @@ export type SseEvent =
   | { type: "research"; data: Research }
   | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
   | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
+  | { type: "test_check"; data: { good: boolean; for_user: string } }
   | {
       type: "done";
       data: {

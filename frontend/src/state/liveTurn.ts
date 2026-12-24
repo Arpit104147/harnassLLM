@@ -215,6 +215,8 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
     case "job_check":
       // Tests that pass show up in the list of tasks, and need no line here
       return ev.data.good ? turn : nextAnswer(turn, { text: firstLine(ev.data.for_user), failedCheck: true });
+    case "test_check":
+      return ev.data.for_user ? nextAnswer(turn, { text: ev.data.for_user, failedCheck: !ev.data.good }) : turn;
     case "done": {
       if (!turn.job || !ev.data.message) return turn;
       const last = turn.timeline[turn.timeline.length - 1];

@@ -31,6 +31,7 @@ from harnass.config import (
     TerminalMode,
 )
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
+from harnass.engine.answer_tests import AnswerTests
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import profile_text, read_project_notes
@@ -1426,7 +1427,11 @@ def create_app(
                 chat_only=body.chat_only,
             )
 
-        return _new_loop(turn, session).run_turn(
+        loop = _new_loop(turn, session)
+        if cfg.test_after_answer and not session.chat_only:
+            runner = bundle.for_workspace(session.workspace_root).pty_runner
+            loop.answer_tests = AnswerTests(runner, session, turn.cancel)
+        return loop.run_turn(
             session=session,
             attachments=attachments,
             user_text=body.message,

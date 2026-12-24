@@ -340,3 +340,14 @@ describe("wording", () => {
     expect(dayGroup(new Date(2026, 11, 18).toISOString(), now)).toBe("This week");
   });
 });
+
+describe("tests after an answer", () => {
+  it("shows what they said, live and after a reload", () => {
+    const start = { ...newTurn(new AbortController(), [], 0) };
+    const turn = applyTurnEvent(start, { type: "test_check", data: { good: false, for_user: "1 test fails: a." } }, 1);
+    expect(turn.timeline.at(-1)).toMatchObject({ kind: "divider", text: "1 test fails: a.", failedCheck: true });
+
+    const saved = buildTimeline([row(1, { role: "user", name: "test_check", content: "1 test fails: a.\n\nFix it." })]);
+    expect(saved).toEqual([{ kind: "divider", id: "m_1", text: "1 test fails: a." }]);
+  });
+});

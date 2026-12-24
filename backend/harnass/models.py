@@ -330,6 +330,7 @@ class StreamEvent(BaseModel):
         "job_task",
         "job_check",
         "research",
+        "test_check",
         "done",
         "aborted",
         "error",
