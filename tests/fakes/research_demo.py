@@ -1,0 +1,111 @@
+"""A research that always goes the same way, for the browser tests and the pictures of the app."""
+
+import asyncio
+import json
+import re
+from typing import Any
+
+from harnass.providers.base import ProviderRequest
+from tests.fakes.research import FakeWeb, kind_of, quoting
+
+QUESTION = "How does a search tree stay balanced, and where are such trees used?"
+BALANCED = "What does it mean for a search tree to be balanced?"
+ROTATE = "How does a search tree keep its balance when items are added or removed?"
+DATABASES = "Which trees do databases and file systems use today?"
+LIBRARIES = "Which balanced trees are used in common programming libraries?"
+
+_POSTGRES = (
+    "PostgreSQL documentation: Index Types",
+    "# Index Types\n\nPostgreSQL provides several index types, and each one uses a different algorithm. "
+    "By default, the CREATE INDEX command creates B-tree indexes, which fit the most common situations. "
+    "B-trees can handle equality and range queries on data that can be sorted into some ordering.\n",
+)
+_BTRFS = (
+    "Introduction to Btrfs",
+    "# Btrfs\n\nBtrfs is a copy on write file system for Linux. Internally, Btrfs stores all of its metadata "
+    "in B-trees, which are copied on every write. This makes snapshots cheap, and it lets the file system "
+    "check what it reads from the disk.\n",
+)
+_TREEMAP = (
+    "TreeMap (Java SE 21)",
+    "# Class TreeMap\n\nTreeMap is a Red-Black tree based NavigableMap implementation. The map is sorted "
+    "according to the natural ordering of its keys, or by a comparator that is given when the map is made.\n",
+)
+_DATABASE_PAGES = {
+    "https://www.postgresql.org/docs/current/indexes-types.html": _POSTGRES,
+    "https://btrfs.readthedocs.io/en/latest/Introduction.html": _BTRFS,
+}
+_LIBRARY_PAGES = {"https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/util/TreeMap.html": _TREEMAP}
+
+_SHORT_ANSWERS = {
+    BALANCED: "All paths from the root are about equally long.",
+    ROTATE: "It rotates nodes.",
+    DATABASES: ["B-trees.", "Hash tables.", "Red-black trees."],
+    LIBRARIES: ["Red-black trees.", "AVL trees.", "Skip lists."],
+}
+_KNOWN = {
+    BALANCED: "A search tree is balanced when no path from the root to a leaf is much longer than the others. "
+    "Its height then stays small, so finding, adding and removing stay fast even with very many items.",
+    ROTATE: "After a change the tree looks at the nodes on the way back to the root. Where one side has grown "
+    "too tall, a **rotation** moves a child up and its parent down, which keeps the order of the items.",
+}
+_FACTS = (
+    (
+        "PostgreSQL creates B-tree indexes by default.",
+        "the CREATE INDEX command creates B-tree indexes",
+    ),
+    ("Btrfs stores all of its metadata in B-trees.", "Btrfs stores all of its metadata in B-trees"),
+    ("Every database uses AVL trees.", "every database uses AVL trees"),  # not on the page: it gets dropped
+    ("TreeMap is a Red-Black tree.", "TreeMap is a Red-Black tree based NavigableMap implementation"),
+)
+
+
+def _asked(prompt: str) -> str:
+    return next((q for q in _SHORT_ANSWERS if q in prompt), "")
+
+
+def research_answer(request: ProviderRequest) -> str | None:
+    """Answer one small job of a research, or nothing if the request is not one."""
+    kind = kind_of(request)
+    if kind == "chat":
+        return None
+    prompt = request.messages[-1]["content"]
+    part = _asked(prompt)
+    if kind == "split":
+        return json.dumps({"parts": [BALANCED, ROTATE, DATABASES, LIBRARIES]})
+    if kind == "answer":
+        short = _SHORT_ANSWERS.get(part, "I don't know")
+        if isinstance(short, list):
+            short = short[int(request.extra_body.get("seed", 1)) - 1]
+        return json.dumps({"answer": short})
+    if kind == "queries":
+        words = "java library balanced tree" if part == LIBRARIES else "database file system B-tree"
+        return json.dumps({"queries": [words]})
+    if kind == "facts":
+        shown = " ".join(prompt.split())
+        about = [(f, q) for f, q in _FACTS if q in shown or (part == DATABASES and q.startswith("every"))]
+        return json.dumps(quoting(*about)(request))
+    if kind == "knows":
+        return json.dumps({"text": _KNOWN.get(part, "A rotation keeps the tree low.")})
+    if kind == "write":
+        lines = re.findall(r"^- (.+?)\.? (\[\d+\])$", prompt, re.MULTILINE)
+        return json.dumps({"text": " ".join(f"{fact} {mark}." for fact, mark in lines)})
+    lines = re.findall(r"(PostgreSQL creates[^.]*?|TreeMap is[^.]*?) (\[\d+\])", prompt)
+    summed = " ".join(f"{said} {mark}." for said, mark in lines)
+    start = "A search tree stays balanced when no path from the root to a leaf is much longer than the others."
+    return json.dumps({"text": f"{start} {summed}".strip()})
+
+
+class DemoWeb(FakeWeb):
+    """Three pages. Reading one takes a moment, so that a research can be watched and stopped."""
+
+    def __init__(self) -> None:
+        super().__init__({**_DATABASE_PAGES, **_LIBRARY_PAGES})
+
+    def search(self, query: str, max_results: int) -> list[dict[str, Any]]:
+        wanted = _LIBRARY_PAGES if "librar" in query.lower() or "java" in query.lower() else _DATABASE_PAGES
+        return [{"href": url, "title": title, "body": text[:200]} for url, (title, text) in wanted.items()]
+
+    async def fetch(self, url: str) -> tuple[str, str]:
+        await asyncio.sleep(2)
+        return await super().fetch(url)

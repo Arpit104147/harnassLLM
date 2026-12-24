@@ -20,6 +20,7 @@ from tests.fakes import llama_server  # noqa: E402
 from tests.fakes.github import FakeGitHub  # noqa: E402
 from tests.fakes.hub import FakeHub  # noqa: E402
 from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
+from tests.fakes.research_demo import DemoWeb, research_answer  # noqa: E402
 
 # Keep sandbox / E2E config cleanly isolated inside /tmp
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="harnass_e2e_"))
@@ -326,6 +327,11 @@ class _E2EMockAdapter(BaseProviderAdapter):
         last_msg = request.messages[-1] if request.messages else {}
         role = str(last_msg.get("role", ""))
 
+        if (step_of_research := research_answer(request)) is not None:
+            await asyncio.sleep(0.25)
+            yield ProviderStreamChunk(content_delta=step_of_research, finish_reason="stop")
+            return
+
         asked, _ = _question(request.messages)
         worked = False
         async for chunk in _work_on_job(asked, used_tool=role == "tool"):
@@ -482,6 +488,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
             )
             return
 
+        if "which index does postgresql use" in user_text.lower():
+            yield ProviderStreamChunk(content_delta="A **B-tree**, unless you name another kind.", finish_reason="stop")
+            return
+
         if "what is the gate code" in user_text.lower():
             answer = "The gate code for members is **4719**. It changes every spring."
             yield ProviderStreamChunk(content_delta=answer, finish_reason="stop", prompt_tokens=900, completion_tokens=18)
@@ -539,6 +549,7 @@ def main() -> None:
             ProviderType.LM_STUDIO: _E2EMockAdapter(),
             ProviderType.UNSLOTH_STUDIO: _E2EMockAdapter(),
         },
+        research_web=DemoWeb(),
         auth_token="e2e-secret-token",
     )
 
