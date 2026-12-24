@@ -606,7 +606,7 @@ class ResearchRunner:
         first = []
         for part in done[:4]:
             if sentence := next(iter(checks.sentences(part.text)), ""):
-                first.append(f"{sentence} {_NOT_CHECKED}" if mixed and part.way == "knows" else sentence)
+                first.append(_unchecked(sentence) if mixed and part.way == "knows" else sentence)
         return " ".join(first)
 
     async def _put_report(self) -> None:
@@ -648,6 +648,13 @@ def _short(text: str) -> str:
 
 def _cited(sentence: str, *numbers: int) -> str:
     return f"{sentence.rstrip()} {''.join(f'[{n}]' for n in numbers)}"
+
+
+def _unchecked(sentence: str) -> str:
+    """Say in a sentence that only the model stands behind it."""
+    plain = sentence.rstrip()
+    end = plain[-1] if plain[-1:] in (".", "!", "?") else "."
+    return f"{plain.rstrip('.!?')} {_NOT_CHECKED}{end}"
 
 
 def _same(fact: Fact, other: str) -> bool:
@@ -712,5 +719,5 @@ def _summed_up(sentence: str, facts: list[Fact], known: str, question: str, mixe
         and not checks.missing_names(plain, f"{known}\n{question}")
         and checks.support(plain, f"{known}\n{question}") >= 0.6
     ):
-        return f"{plain} {_NOT_CHECKED}" if mixed else plain
+        return _unchecked(plain) if mixed else plain
     return _checked(plain, facts, question, 0.6) if facts else ""

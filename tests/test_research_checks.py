@@ -241,3 +241,11 @@ def test_passages_are_short_and_the_fitting_ones_are_picked() -> None:
     long = [[("", "tower " * 150)] * 4] * 4
     assert len(checks.best_passages(long, "tower")) == 4
     assert len(checks.best_passages(long, "tower", room=500)) == 2
+
+
+def test_a_sentence_from_the_model_says_so_before_its_full_stop() -> None:
+    from harnass.engine.research_runner import _unchecked
+
+    marked = _unchecked("Water boils at 100 degrees.")
+    assert marked == "Water boils at 100 degrees (not checked)."
+    assert checks.sentences(f"{marked} It freezes at 0 [1].") == [marked, "It freezes at 0 [1]."]
