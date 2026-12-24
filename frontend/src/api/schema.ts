@@ -1031,6 +1031,54 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/app/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Install
+         * @description Say how far getting the new version is.
+         */
+        get: operations["app_install_app_install_get"];
+        put?: never;
+        /**
+         * Install App
+         * @description Put the new version in the place of this one. The app has to start again after that.
+         */
+        post: operations["install_app_app_install_post"];
+        /**
+         * Cancel App Install
+         * @description Stop the download.
+         */
+        delete: operations["cancel_app_install_app_install_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/app/install/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download App
+         * @description Get the newest version and check it. Nothing is installed yet.
+         */
+        post: operations["download_app_app_install_download_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/engine/read-chats": {
         parameters: {
             query?: never;
@@ -1668,6 +1716,48 @@ export interface components {
             estimated: boolean;
         };
         /**
+         * AppInstall
+         * @description How far getting a new version is.
+         */
+        AppInstall: {
+            /**
+             * State
+             * @default
+             * @enum {string}
+             */
+            state: "" | "downloading" | "ready" | "installing" | "installed";
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Asks Password
+             * @default false
+             */
+            asks_password: boolean;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+        };
+        /**
          * AppUpdate
          * @description The version in use, and the newest one as far as it is known.
          */
@@ -1694,6 +1784,16 @@ export interface components {
              * @default
              */
             problem: string;
+            /**
+             * Can Install
+             * @default false
+             */
+            can_install: boolean;
+            /**
+             * Just Installed
+             * @default false
+             */
+            just_installed: boolean;
         };
         /**
          * ApprovalScope
@@ -6549,6 +6649,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_install_app_install_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInstall"];
+                };
+            };
+        };
+    };
+    install_app_app_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInstall"];
+                };
+            };
+        };
+    };
+    cancel_app_install_app_install_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInstall"];
+                };
+            };
+        };
+    };
+    download_app_app_install_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppInstall"];
                 };
             };
         };

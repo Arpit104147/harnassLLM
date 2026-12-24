@@ -53,6 +53,8 @@ from harnass.permissions.broker import (
     StoredPermissionRule,
 )
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
+from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
+from harnass.runtime.app_updates import AppUpdates
 from harnass.runtime.downloads import DownloadError, usable_folder
 from harnass.runtime.manager import EngineManager
 from harnass.server.routes_app_updates import build_app_updates_router
@@ -535,6 +537,8 @@ def create_app(
         return turn
 
     engine_manager = EngineManager(cfg)
+    app_updates = AppUpdates(cfg)
+    app_installer = AppInstaller(cfg, app_updates, appimage=own_appimage(), helper=own_helper())
 
     def get_adapter(provider: ProviderType) -> BaseProviderAdapter:
         if provider not in adapters:
@@ -553,6 +557,7 @@ def create_app(
             for turn in list(live_turns.values()):
                 _stop_turn(turn, "Server shutting down.")
             await asyncio.gather(*stopping_tasks, return_exceptions=True)
+            await app_installer.close()
             await engine_manager.close()
             await bundle.close()
             await store.close()
@@ -1492,7 +1497,7 @@ def create_app(
     app.include_router(build_chat_router(cfg, store, lambda sid: sid in live_turns))
     app.include_router(build_job_router(cfg, store, bundle, _start_job, _busy_with))
     app.include_router(build_engine_router(engine_manager))
-    app.include_router(build_app_updates_router(cfg))
+    app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))
     app.include_router(build_read_chats_router(engine_manager))
     app.include_router(build_models_search_router(engine_manager))
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))

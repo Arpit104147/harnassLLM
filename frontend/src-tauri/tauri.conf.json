@@ -44,7 +44,12 @@
     "shortDescription": "Chat and code with language models on your own computer",
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "recommends": ["pkexec | policykit-1"],
+        "files": {
+          "/usr/lib/harnassLLM/install-update": "../../installer/install-update",
+          "/usr/share/polkit-1/actions/com.arpit104147.harnassllm.policy": "../../installer/harnassllm.policy"
+        }
       }
     }
   }

@@ -1,4 +1,4 @@
-"""Whether there is a newer version of the app. It only looks: nothing is downloaded."""
+"""Whether there is a newer version of the app. This only looks, `app_installer` gets it."""
 
 from __future__ import annotations
 
@@ -6,13 +6,14 @@ import asyncio
 import re
 import time
 from contextlib import suppress
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 from pydantic import BaseModel, ValidationError
 
 from harnass import __version__
 from harnass.config import HarnessConfig
+from harnass.runtime.release_files import Asset, read_assets
 
 # No other link is shown, whatever the answer says
 _PAGES = "https://github.com/Arpit104147/harnassLLM/releases/"
@@ -28,8 +29,22 @@ class AppUpdate(BaseModel):
     current: str
     latest: str = ""
     newer: bool = False
-    url: str = ""  # the page of the newest version, only when it is newer
+    url: str = ""  # the page of the newest version, when it is newer or was just installed
     problem: str = ""  # why GitHub could not be asked
+    can_install: bool = False  # whether the app can get and install it by itself
+    just_installed: bool = False  # this is the first start after the app updated itself
+
+
+class NoAnswer(RuntimeError):
+    """GitHub did not say which version is newest, with a reason for the user."""
+
+
+class AppRelease(NamedTuple):
+    """The newest version on GitHub."""
+
+    version: str  # empty when it is not a finished version
+    url: str
+    files: dict[str, Asset]
 
 
 class _Answer(BaseModel):
@@ -39,6 +54,7 @@ class _Answer(BaseModel):
     latest: str = ""
     url: str = ""
     problem: str = ""
+    installed: str = ""  # the version that the app put in the place of itself, until its next start
 
 
 def is_newer(latest: str, current: str) -> bool:
@@ -51,16 +67,16 @@ def _numbers(version: str) -> list[int]:
     return [int(part) for part in version.split(".")]
 
 
-def _read_release(found: dict[str, Any]) -> tuple[str, str]:
-    """Return the version and page of a release, or nothing if it is not a real one."""
+def _read_release(found: dict[str, Any]) -> AppRelease:
+    """Return the version, page and files of a release, or nothing if it is not a real one."""
     version = _VERSION_RE.fullmatch(str(found.get("tag_name")))
     url = str(found.get("html_url"))
     rest = url.removeprefix(_PAGES)
     # Dots and percent signs could lead away from the releases
     safe = url.startswith(_PAGES) and re.fullmatch(r"[\w./+-]+", rest) and ".." not in rest
     if not version or not safe or found.get("draft") or found.get("prerelease"):
-        return "", ""
-    return version[1], url
+        return AppRelease("", "", {})
+    return AppRelease(version[1], url, read_assets(found.get("assets") or []))
 
 
 class AppUpdates:
@@ -71,42 +87,65 @@ class AppUpdates:
         self._current = current
         self._path = config.global_config_dir.expanduser().resolve() / _FILE
         self._lock = asyncio.Lock()
+        answer = self._read()
+        self._just_installed = answer.installed == current
+        if answer.installed:
+            answer.installed = ""
+            self._write(answer)
 
     async def get(self, client: httpx.AsyncClient, *, refresh: bool = False) -> AppUpdate:
         """`refresh` is the user asking: it works even with the daily question switched off."""
-        if not refresh and not self._config.check_app_updates:
-            return AppUpdate(current=self._current)
-        async with self._lock:  # two at once would ask twice
-            answer = self._read()
-            if refresh or not 0 <= time.time() - answer.tried < _KEEP_ANSWER_S:
-                await self._ask(client, answer)
-        newer = is_newer(answer.latest, self._current)
+        wanted = refresh or self._config.check_app_updates
+        if wanted:
+            async with self._lock:  # two at once would ask twice
+                if refresh or not 0 <= time.time() - self._read().tried < _KEEP_ANSWER_S:
+                    with suppress(NoAnswer):  # it is remembered as the problem
+                        await self.newest(client)
+        answer = self._read()
+        newer = wanted and is_newer(answer.latest, self._current)
+        just_installed = self._just_installed and answer.latest == self._current
         return AppUpdate(
             current=self._current,
             latest=answer.latest,
             newer=newer,
-            url=answer.url if newer else "",
+            url=answer.url if newer or just_installed else "",
             problem=answer.problem,
+            just_installed=just_installed,
         )
 
-    async def _ask(self, client: httpx.AsyncClient, answer: _Answer) -> None:
-        answer.tried = time.time()
+    async def newest(self, client: httpx.AsyncClient) -> AppRelease:
+        """Ask GitHub for the newest version, and remember what it said."""
+        news: dict[str, Any] = {"tried": time.time(), "problem": ""}
+        try:
+            release = await self._ask(client)
+            news |= {"latest": release.version, "url": release.url}
+            return release
+        except NoAnswer as exc:
+            news["problem"] = str(exc)
+            raise
+        finally:
+            self._write(self._read().model_copy(update=news))
+
+    async def _ask(self, client: httpx.AsyncClient) -> AppRelease:
         try:
             response = await client.get(
                 self._config.app_releases_url,
                 headers={"Accept": "application/vnd.github+json"},
                 timeout=_TIME_LIMIT_S,
             )
-            found = response.raise_for_status().json()
-            if not isinstance(found, dict):
-                raise ValueError("not a release")
-        except (httpx.HTTPError, httpx.InvalidURL):
-            answer.problem = "GitHub could not be reached."
-        except ValueError:
-            answer.problem = "GitHub sent an unexpected answer."
-        else:
-            answer.latest, answer.url = _read_release(found)
-            answer.problem = ""
+            return _read_release(response.raise_for_status().json())
+        except (httpx.HTTPError, httpx.InvalidURL) as exc:
+            raise NoAnswer("GitHub could not be reached.") from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise NoAnswer("GitHub sent an unexpected answer.") from exc
+
+    def note_installed(self, version: str) -> None:
+        """Remember that the app was just replaced, so that the new version can say so."""
+        answer = self._read()
+        answer.installed = version
+        self._write(answer)
+
+    def _write(self, answer: _Answer) -> None:
         with suppress(OSError):
             self._path.parent.mkdir(parents=True, exist_ok=True)
             self._path.write_text(answer.model_dump_json(), encoding="utf-8")

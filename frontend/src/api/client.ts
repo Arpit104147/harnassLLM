@@ -28,6 +28,7 @@ export type EngineStatus = Complete<Schema["EngineStatus"]>;
 export type EnginesResponse = Schema["EnginesResponse"];
 export type OfficialEngines = Complete<Schema["OfficialOverview"]>;
 export type AppUpdate = Schema["AppUpdate"];
+export type AppInstall = Schema["AppInstall"];
 export type ReadChats = Schema["ReadChats"];
 export type OfficialRow = Complete<Schema["OfficialRow"]>;
 export type MemoryEstimate = Schema["MemoryEstimate"];
@@ -172,6 +173,13 @@ export async function resolveBackendConnection(): Promise<BackendConnection> {
     url: envUrl || "http://127.0.0.1:8765",
     token: envTok,
   };
+}
+
+/** Closes the app and starts it again. Only the app's own window can do that */
+export async function restartApp(): Promise<void> {
+  if (!window.__TAURI_INTERNALS__) throw new Error("This is not the app's own window.");
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("restart_app");
 }
 
 export async function pickWorkspaceViaDesktopDialog(): Promise<string | null> {
@@ -412,7 +420,6 @@ export class HarnassClient {
     return this.req<EnginesResponse>("/engine/engines");
   }
 
-  /** Whether there is a newer version of the app. `again` is the user asking */
   readChats() {
     return this.req<ReadChats>("/engine/read-chats");
   }
@@ -421,8 +428,27 @@ export class HarnassClient {
     return this.req<ReadChats>("/engine/read-chats", { method: "DELETE" });
   }
 
+  /** Whether there is a newer version of the app. `again` is the user asking */
   appUpdate(again = false) {
     return this.req<AppUpdate>(`/app/update${again ? "?refresh=true" : ""}`);
+  }
+
+  /** How far getting the new version of the app is */
+  appInstall() {
+    return this.req<AppInstall>("/app/install");
+  }
+
+  downloadApp() {
+    return this.req<AppInstall>("/app/install/download", { method: "POST" });
+  }
+
+  /** Puts the downloaded version in the place of this one */
+  installApp() {
+    return this.req<AppInstall>("/app/install", { method: "POST" });
+  }
+
+  cancelAppInstall() {
+    return this.req<AppInstall>("/app/install", { method: "DELETE" });
   }
 
   /** The official llama.cpp builds. `again` asks GitHub even if it was asked today */

@@ -14,7 +14,7 @@ from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
 from harnass.runtime import read_chats
-from harnass.runtime.downloads import DownloadManager
+from harnass.runtime.downloads import DownloadError, DownloadManager
 from harnass.runtime.engines import (
     Engine,
     EngineError,
@@ -559,7 +559,7 @@ class EngineManager:
                     status.received = received
 
                 await self.official.install(client, build, progress, asked=asked)
-        except (EngineError, OSError) as exc:
+        except (EngineError, DownloadError, OSError) as exc:
             status.error = str(exc)
         finally:
             status.running = False

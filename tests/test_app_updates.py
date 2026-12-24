@@ -143,6 +143,25 @@ async def test_switched_off_it_only_asks_when_told(tmp_path: Path) -> None:
     assert len(github.asked) == 1
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("daily", [True, False])
+async def test_the_first_start_after_an_update_says_so_once(tmp_path: Path, daily: bool) -> None:
+    github = Answering(release("1.0.0"))
+    before = updates(tmp_path)
+    await ask(before, github)
+    before.note_installed("1.0.0")
+    assert not (await ask(before, github)).just_installed  # the old version still runs
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path, check_app_updates=daily)
+    after = AppUpdates(config, current="1.0.0")
+    for _ in range(2):  # the page may ask again
+        found = await ask(after, github)
+        assert (found.just_installed, found.newer, found.url) == (True, False, f"{LINK}v1.0.0")
+    assert not (await ask(AppUpdates(config, current="1.0.0"), github)).just_installed
+    # It did not work: the old version starts again, and tells about the new one as before
+    before.note_installed("1.0.0")
+    assert not (await ask(updates(tmp_path), github)).just_installed
+
+
 def test_the_route_and_the_switch(tmp_path: Path) -> None:
     github = FakeGitHub()
     github.app = release("99.0.0")
@@ -162,6 +181,8 @@ def test_the_route_and_the_switch(tmp_path: Path) -> None:
                 "newer": True,
                 "url": f"{LINK}v99.0.0",
                 "problem": "",
+                "can_install": False,  # it runs from its source code
+                "just_installed": False,
             }
         assert HarnessConfig.load_with_user_settings(global_config_dir=tmp_path).check_app_updates is False
     finally:

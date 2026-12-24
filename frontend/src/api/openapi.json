@@ -2852,6 +2852,78 @@
         }
       }
     },
+    "/app/install": {
+      "get": {
+        "summary": "App Install",
+        "description": "Say how far getting the new version is.",
+        "operationId": "app_install_app_install_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstall"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Install App",
+        "description": "Put the new version in the place of this one. The app has to start again after that.",
+        "operationId": "install_app_app_install_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstall"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Cancel App Install",
+        "description": "Stop the download.",
+        "operationId": "cancel_app_install_app_install_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstall"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/app/install/download": {
+      "post": {
+        "summary": "Download App",
+        "description": "Get the newest version and check it. Nothing is installed yet.",
+        "operationId": "download_app_app_install_download_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppInstall"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/engine/read-chats": {
       "get": {
         "summary": "Read Chats",
@@ -4486,6 +4558,55 @@
         "title": "AnswerTiming",
         "description": "How much a model read and wrote for one reply, and how long it took."
       },
+      "AppInstall": {
+        "properties": {
+          "state": {
+            "type": "string",
+            "enum": [
+              "",
+              "downloading",
+              "ready",
+              "installing",
+              "installed"
+            ],
+            "title": "State",
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "asks_password": {
+            "type": "boolean",
+            "title": "Asks Password",
+            "default": false
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "command": {
+            "type": "string",
+            "title": "Command",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "AppInstall",
+        "description": "How far getting a new version is."
+      },
       "AppUpdate": {
         "properties": {
           "current": {
@@ -4511,6 +4632,16 @@
             "type": "string",
             "title": "Problem",
             "default": ""
+          },
+          "can_install": {
+            "type": "boolean",
+            "title": "Can Install",
+            "default": false
+          },
+          "just_installed": {
+            "type": "boolean",
+            "title": "Just Installed",
+            "default": false
           }
         },
         "type": "object",

@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -57,6 +58,21 @@ impl Drop for SidecarState {
     }
 }
 
+/// What starts this app: its program, or the AppImage that holds it. This is read when the app
+/// starts, because after an update the system only knows the replaced file as deleted.
+struct OwnProgram(PathBuf);
+
+/// The AppImage that a program runs from. The variables can also come from another AppImage that
+/// started this app, for example a terminal, so the program has to lie in the folder they name.
+fn appimage_of(program: &Path, appdir: Option<OsString>, appimage: Option<OsString>) -> Option<PathBuf> {
+    program.starts_with(appdir?).then_some(PathBuf::from(appimage?))
+}
+
+fn own_appimage() -> Option<PathBuf> {
+    let program = std::env::current_exe().ok()?;
+    appimage_of(&program, std::env::var_os("APPDIR"), std::env::var_os("APPIMAGE"))
+}
+
 /// The backend that is packed into an installed app. A source folder has none.
 fn packaged_backend(package: &tauri::PackageInfo) -> Option<PathBuf> {
     let resources = tauri::utils::platform::resource_dir(package, &tauri::Env::default()).ok()?;
@@ -79,6 +95,28 @@ fn undo_appimage(
             (name, (!kept.is_empty()).then(|| kept.join(":")))
         })
         .collect()
+}
+
+/// Start a program with the variables that the user has outside of this app.
+fn with_users_variables(cmd: &mut Command) {
+    let Ok(appdir) = std::env::var("APPDIR") else {
+        return;
+    };
+    let vars = std::env::vars_os()
+        .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
+    for (name, value) in undo_appimage(vars, &appdir) {
+        match value {
+            Some(value) => cmd.env(name, value),
+            None => cmd.env_remove(name),
+        };
+    }
+}
+
+/// The folder that the user started the app from. An AppImage runs in its own folder and keeps
+/// the other one in OWD.
+fn started_from() -> Option<PathBuf> {
+    let kept = std::env::var_os("APPDIR").and_then(|_| std::env::var_os("OWD"));
+    kept.map(PathBuf::from).or_else(|| std::env::current_dir().ok())
 }
 
 fn candidate_to_runner(path: &Path) -> Option<(String, Vec<String>)> {
@@ -150,9 +188,7 @@ fn resolve_default_workspace() -> Option<String> {
             return Some(trimmed.to_string());
         }
     }
-    // An AppImage runs in its own folder and keeps the one it was started from in OWD
-    let started_from = std::env::var_os("APPDIR").and_then(|_| std::env::var_os("OWD"));
-    if let Some(cwd) = started_from.map(PathBuf::from).or_else(|| std::env::current_dir().ok()) {
+    if let Some(cwd) = started_from() {
         // When launched via `npm --prefix frontend run tauri dev`, CWD is `frontend/` or `frontend/src-tauri/`.
         if cwd.file_name().and_then(|n| n.to_str()) == Some("src-tauri") {
             if let Some(repo) = cwd.parent().and_then(|p| p.parent()) {
@@ -181,15 +217,9 @@ fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
     let token = Uuid::new_v4().to_string();
     let (bin, prefix_args) = find_backend(packaged_backend(package));
     let mut cmd = Command::new(&bin);
-    if let Ok(appdir) = std::env::var("APPDIR") {
-        let vars = std::env::vars_os()
-            .filter_map(|(name, value)| Some((name.into_string().ok()?, value.into_string().ok()?)));
-        for (name, value) in undo_appimage(vars, &appdir) {
-            match value {
-                Some(value) => cmd.env(name, value),
-                None => cmd.env_remove(name),
-            };
-        }
+    with_users_variables(&mut cmd);
+    if let Some(file) = own_appimage() {
+        cmd.env("HARNASS_APPIMAGE", file); // the file that an update replaces
     }
     // Other users of this computer can read command lines, but not this
     cmd.env("HARNASS_AUTH_TOKEN", &token);
@@ -351,17 +381,35 @@ async fn pick_workspace_folder(app: AppHandle) -> Result<Option<String>, String>
     Ok(picked.map(|fp| fp.to_string()))
 }
 
+/// Close the app and start it again, after an update put a new version in its place.
+#[tauri::command]
+async fn restart_app(app: AppHandle) -> Result<(), String> {
+    // This is not the thread of the window, so the page can still say what happens
+    app.state::<SidecarState>().shutdown();
+    let mut cmd = Command::new(&app.state::<OwnProgram>().0);
+    with_users_variables(&mut cmd);
+    if let Some(folder) = started_from().filter(|folder| folder.is_dir()) {
+        cmd.current_dir(folder);
+    }
+    cmd.args(std::env::args_os().skip(1)).spawn().map_err(|e| e.to_string())?;
+    app.exit(0);
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let context = tauri::generate_context!();
+    let program = own_appimage().or_else(|| std::env::current_exe().ok()).unwrap_or_default();
     let sidecar = spawn_sidecar(context.package_info());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .manage(sidecar)
+        .manage(OwnProgram(program))
         .invoke_handler(tauri::generate_handler![
             get_backend_connection,
             pick_workspace_folder,
+            restart_app,
         ])
         .build(context)
         .expect("error building harnassLLM Tauri application")
@@ -395,6 +443,17 @@ mod tests {
                 ("LD_LIBRARY_PATH".to_string(), None),
             ]
         );
+    }
+
+    #[test]
+    fn only_the_appimage_around_the_program_is_its_own() {
+        let program = Path::new("/tmp/.mount_a/usr/bin/harnassllm-desktop");
+        let vars = |dir: &str| (Some(dir.into()), Some("/home/me/harnassLLM.AppImage".into()));
+        let (dir, file) = vars("/tmp/.mount_a");
+        assert_eq!(appimage_of(program, dir, file), Some("/home/me/harnassLLM.AppImage".into()));
+        let (dir, file) = vars("/tmp/.mount_terminal");
+        assert_eq!(appimage_of(program, dir, file), None);
+        assert_eq!(appimage_of(program, None, None), None);
     }
 
     #[test]

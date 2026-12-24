@@ -12,6 +12,7 @@ import type { RuntimeSettingsResponse } from "../api/client";
 import { userNames } from "../utils/profile";
 import { Welcome } from "../features/conversation/Welcome";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
+import type { AppUpdates } from "../features/updates/useAppUpdate";
 import { Sidebar } from "../features/sidebar/Sidebar";
 import type { LiveTurn } from "../state/liveTurn";
 import type { TimelineEntry } from "../state/timeline";
@@ -806,7 +807,11 @@ describe("settings", () => {
       changeProvider: vi.fn(async () => {}),
       ...over,
     } as unknown as Harness;
-    render(<SettingsDialog h={h} updates={{ update: null, notice: null, dismiss: vi.fn(), read: vi.fn(async () => {}), check: vi.fn() }} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} />);
+    const updates: AppUpdates = {
+      update: null, notice: null, install: null, inTheWay: null, stuck: false, dismiss: vi.fn(),
+      read: vi.fn(async () => {}), check: vi.fn(), start: vi.fn(), cancel: vi.fn(), finish: vi.fn(),
+    };
+    render(<SettingsDialog h={h} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} />);
     return h;
   };
 

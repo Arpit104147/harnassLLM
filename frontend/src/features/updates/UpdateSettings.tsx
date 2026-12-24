@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { ReleaseLink } from "./UpdateNotice";
+import { ReleaseLink, UpdateSteps } from "./UpdateNotice";
 import type { AppUpdates } from "./useAppUpdate";
 
 /** The version in use, a button to look for a newer one, and the daily question. */
@@ -52,6 +52,7 @@ export function UpdateSettings({
               )))}
         </span>
       </div>
+      {(asked === "answered" || updates.install) && <UpdateSteps updates={updates} />}
       <div className="field-row">
         <span className="grow" id="daily-updates">
           Look for new versions once a day
@@ -67,7 +68,8 @@ export function UpdateSettings({
         />
       </div>
       <p className="hint" id="daily-updates-hint">
-        The app asks GitHub which version is newest. Nothing else is sent, only the question.
+        The app asks GitHub which version is newest. Nothing else is sent, only the question. It installs nothing by
+        itself.
       </p>
     </div>
   );

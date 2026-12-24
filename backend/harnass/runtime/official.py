@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import re
 import shutil
 import tarfile
@@ -25,6 +24,7 @@ from harnass.runtime.engines import (
     EngineRegistry,
 )
 from harnass.runtime.hardware import Hardware, detect, machine_name
+from harnass.runtime.release_files import Asset, fetch, read_assets
 
 
 Channel = Literal["stable", "nightly"]
@@ -47,15 +47,6 @@ _TITLES = {"cpu": "Processor only", "vulkan": "Vulkan", "cuda": "CUDA", "rocm": 
 
 
 # ---------------------------------------------------------------- what GitHub offers
-
-
-class Asset(BaseModel):
-    """One file to download."""
-
-    file: str
-    url: str
-    size_bytes: int
-    sha256: str
 
 
 class Build(BaseModel):
@@ -88,17 +79,7 @@ def row_of(kind: str, runs: str) -> str:
 
 def read_builds(assets: list[dict[str, Any]], machine: str) -> list[Build]:
     """Pick the builds for this kind of computer out of the files of a release."""
-    files: dict[str, Asset] = {}
-    for found in assets:
-        digest = str(found.get("digest") or "")
-        if not digest.startswith("sha256:"):
-            continue  # without it the download cannot be checked
-        files[found["name"]] = Asset(
-            file=found["name"],
-            url=found["browser_download_url"],
-            size_bytes=found["size"],
-            sha256=digest.removeprefix("sha256:"),
-        )
+    files = read_assets(assets)
     builds = []
     for name, asset in files.items():
         match = BUILD_RE.fullmatch(name.removesuffix(".tar.gz")) if name.endswith(".tar.gz") else None
@@ -273,24 +254,9 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
         unpacked: list[Path] = []
         for index, asset in enumerate(build.files):
             archive = Path(temporary) / f"{index}.tar.gz"
-            checksum = hashlib.sha256()
-            size = 0
-            try:
-                async with client.stream("GET", asset.url, follow_redirects=True) as response:
-                    response.raise_for_status()
-                    with archive.open("wb") as file:
-                        async for block in response.aiter_bytes(1024 * 256):
-                            size += len(block)
-                            if size > _MAX_DOWNLOAD_BYTES:
-                                raise EngineError("The download is larger than expected.")
-                            checksum.update(block)
-                            file.write(block)
-                            yield received + size
-            except httpx.HTTPError as exc:
-                raise EngineError("The download was interrupted. Try again.") from exc
-            if checksum.hexdigest() != asset.sha256:
-                raise EngineError("The download is damaged, so it was deleted. Try again.")
-            received += size
+            async for size in fetch(client, asset, archive, at_most=_MAX_DOWNLOAD_BYTES):
+                yield received + size
+            received += archive.stat().st_size
             unpacked.append(Path(temporary) / f"unpacked-{index}")
             await asyncio.to_thread(_unpack, archive, unpacked[-1])
             archive.unlink()

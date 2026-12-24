@@ -16,7 +16,7 @@ import { useEngineOverview, useOfficialEngines } from "./features/models/useMode
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
-import { UpdateNotice } from "./features/updates/UpdateNotice";
+import { UpdateCover, UpdateNotice } from "./features/updates/UpdateNotice";
 import { useAppUpdate } from "./features/updates/useAppUpdate";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
@@ -42,6 +42,8 @@ const EditorNav = lazy(() => import("./features/editor/EditorNav").then((m) => (
 const FindFile = lazy(() => import("./features/editor/FindFile").then((m) => ({ default: m.FindFile })));
 
 const SCREEN_KEY = "harnass_screen";
+/** What was typed but not sent when the app started itself again */
+const UNSENT_KEY = "harnass_unsent";
 const NARROW = "(max-width: 860px)";
 const isNarrow = () => window.matchMedia?.(NARROW).matches ?? false;
 
@@ -75,7 +77,9 @@ export function App() {
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
 
-  const unsent = useRef({ text: "", draftId: 0 });
+  const [typedBefore] = useState(() => window.localStorage.getItem(UNSENT_KEY) ?? "");
+  useEffect(() => window.localStorage.removeItem(UNSENT_KEY), []);
+  const unsent = useRef({ text: typedBefore, draftId: 0 });
 
   /** What is shown instead of the conversation */
   const [page, setPage] = useState<ModelsPage | "skills" | "editor" | null>(() =>
@@ -99,7 +103,19 @@ export function App() {
 
   const { mode, live, activeSession, timeline } = h;
   const editor = useEditor(h.client, h.project, inEditor);
-  const updates = useAppUpdate(h.client, h.settings?.check_app_updates ?? false);
+  const updates = useAppUpdate(h.client, h.settings?.check_app_updates ?? false, {
+    inTheWay:
+      Object.keys(h.liveStatus).length > 0
+        ? "An answer is still being written."
+        : editor.dirty > 0
+          ? "There is unsaved text in the editor."
+          : overview?.download.running || downloads.items.some((d) => d.state === "running")
+            ? "Another download is still running."
+            : overview?.tuning.running
+              ? "The app still looks for the fastest settings."
+              : null,
+    beforeRestart: () => window.localStorage.setItem(UNSENT_KEY, unsent.current.text),
+  });
   const editorScreen = useRef<EditorScreenApi | null>(null);
   // Once opened it stays, hidden, so that undo still works after a look at another mode
   const editorSeen = useRef(false);
@@ -559,6 +575,7 @@ export function App() {
         />
       )}
 
+      <UpdateCover updates={updates} />
       {dialog?.kind === "palette" && <CommandPalette actions={actions} onClose={closeDialog} />}
       {dialog?.kind === "settings" && (
         <SettingsDialog

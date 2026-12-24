@@ -1,4 +1,4 @@
-"""A small stand-in for the releases of llama.cpp on GitHub, with builds that run the stand-in engine."""
+"""A small stand-in for GitHub: releases of llama.cpp that run the stand-in engine, and of the app itself."""
 
 from __future__ import annotations
 
@@ -60,8 +60,9 @@ class FakeGitHub:
         self.cut: set[str] = set()  # files whose download breaks off
         self.delay = 0.0  # seconds between the pieces of a file
         self.app: dict[str, object] | None = None  # the newest release of the app itself
+        self.app_files: dict[str, bytes] = {}
         self._server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
-        threading.Thread(target=self._server.serve_forever, daemon=True).start()
+        threading.Thread(target=self._server.serve_forever, args=(0.05,), daemon=True).start()  # ends sooner
         self.address = f"http://127.0.0.1:{self._server.server_port}"
         self.url = f"{self.address}/releases"
 
@@ -70,20 +71,29 @@ class FakeGitHub:
         if stable:
             self.stable = (stable, build)
 
+    def publish_app(self, version: str, files: dict[str, bytes]) -> None:
+        """Make this the newest version of the app."""
+        page = f"https://github.com/Arpit104147/harnassLLM/releases/tag/v{version}"
+        self.app_files = files
+        self.app = {"tag_name": f"v{version}", "html_url": page, "assets": self._assets(files)}
+
     def close(self) -> None:
         self._server.shutdown()
         self._server.server_close()
 
-    def _release(self, build: str) -> dict[str, object]:
-        assets = [
+    def _assets(self, files: dict[str, bytes]) -> list[dict[str, object]]:
+        return [
             {
                 "name": name,
                 "size": len(data),
                 "digest": f"sha256:{hashlib.sha256(data).hexdigest()}",
                 "browser_download_url": f"{self.address}/files/{name}",
             }
-            for name, data in self.builds[build].items()
+            for name, data in files.items()
         ]
+
+    def _release(self, build: str) -> dict[str, object]:
+        assets = self._assets(self.builds[build])
         return {"tag_name": build, "published_at": "2026-12-20T10:00:00Z", "assets": assets}
 
     def _answer(self, path: str) -> bytes | None:
@@ -101,7 +111,7 @@ class FakeGitHub:
         if path.startswith("/releases/tags/") and name in self.builds:
             return json.dumps(self._release(name)).encode()
         if path.startswith("/files/"):
-            data = next((files[name] for files in self.builds.values() if name in files), None)
+            data = next((files[name] for files in (*self.builds.values(), self.app_files) if name in files), None)
             return data[::-1] if data and name in self.damaged else data
         return None
 
