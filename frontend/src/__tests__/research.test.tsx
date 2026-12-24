@@ -25,7 +25,7 @@ const aResearch = (patch: Partial<Research> = {}): Research => ({
   sources: [
     { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },
   ],
-  answer: "", note: "", worked_seconds: 3, created_at: "", updated_at: "", ...patch,
+  files: [], next: [], answer: "", note: "", worked_seconds: 3, created_at: "", updated_at: "", ...patch,
 });
 
 describe("what the research says", () => {
