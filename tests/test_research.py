@@ -1,6 +1,7 @@
 """A research: the app splits the question, looks it up, checks every fact and writes the report."""
 
 import asyncio
+import json
 import re
 import time
 from collections.abc import Awaitable, Callable
@@ -401,3 +402,21 @@ async def test_research_only_in_a_research_session(serve: Callable[..., Research
         sessions = (await server.http.get("/sessions")).json()
         [made] = [s for s in sessions if s["id"] == chat]
         assert made["research"] and made["chat_only"]
+
+
+async def test_the_measurement_with_a_scripted_model(tmp_path: Path) -> None:
+    from evals import research as measure
+
+    items = json.loads(measure.QUESTIONS.read_text(encoding="utf-8"))
+    assert [sum(i["kind"] == kind for i in items) for kind in ("knows", "web", "parts")] == [10, 10, 10]
+    item = {"id": "eiffel", "question": "Tell me about the Eiffel Tower.", "way": "web", "must": [["330"], ["1889"]]}
+    web = measure.Recorded(tmp_path / "web", FakeWeb())
+    result = await measure.run_question(item, adapter=model(), web=web, model="m", folder=tmp_path / "one")
+    assert (result.decided, result.right, result.unsourced, result.dropped) == (True, True, [], 0)
+    assert "Numbers without a source (must be 0): 0" in measure.summary([result])
+    # The second run reads what the first one has kept
+    offline = FakeWeb()
+    offline.offline = True
+    again = measure.Recorded(tmp_path / "web", offline)
+    result = await measure.run_question(item, adapter=model(), web=again, model="m", folder=tmp_path / "two")
+    assert result.right and offline.queries == [] and offline.fetched == []
