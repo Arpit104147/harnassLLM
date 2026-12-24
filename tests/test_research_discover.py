@@ -111,11 +111,3 @@ async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable
         assert "## Still open" in await _report(server)
         assert research["next"][0] == f"What speaks against this idea: {FIRST.rstrip('.')}?"
         assert research["next"][1].startswith("What is known about this open point: ")
-
-
-async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
-    async with serve(thinker(), web()) as server:
-        research = await _run(server, QUESTION)
-        assert "## Still open" in await _report(server)
-        assert research["next"][0] == f"What speaks against this idea: {FIRST.rstrip('.')}?"
-        assert research["next"][1].startswith("What is known about this open point: ")
