@@ -52,7 +52,8 @@ def test_built_in_skills_are_short_and_follow_the_open_format() -> None:
         assert 20 <= len(skill.description) <= 200
         assert skill.group != "Your own"
         assert len(skill.examples) >= 5 or name == "model-handoff"  # that one is not chosen by words
-        assert skill.tokens <= 115, f"{name} costs {skill.tokens} tokens"
+        # show-it teaches a small format, with one example for each kind of picture
+        assert skill.tokens <= (300 if name == "show-it" else 115), f"{name} costs {skill.tokens} tokens"
 
 
 def test_projects_stay_clean_and_old_copies_are_ignored(layout: WorkspaceLayout) -> None:
@@ -667,3 +668,36 @@ def test_the_rules_for_letters_are_only_for_letters(text: str, skill: str) -> No
     """A small model follows every word, so a poem got "[brackets]" and a friendly end."""
     chosen = choose_skill(text, builtin_skills(), Situation(chat_only=True))
     assert (chosen.skill.name if chosen else "") == skill
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "show me how bubble sort works",
+        "can you animate how a queue works",
+        "make a flowchart for making tea",
+        "plot y = 2x + 3",
+        "i still don't understand",
+        "show this as a picture",
+    ],
+)
+def test_asking_to_see_something_gets_the_picture_skill(text: str) -> None:
+    assert _chosen(text, chat_only=True) == "show-it"
+    assert _chosen(text) == "show-it"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "show me the file",
+        "draw up a contract",
+        "show my changes",
+        "show me how to install ubuntu",
+        "how to draw a horse",
+        "draw a cat using ascii art",
+        "add an animation to the menu",
+    ],
+)
+def test_other_uses_of_show_and_draw_are_no_picture(text: str) -> None:
+    assert _chosen(text, chat_only=True) != "show-it"
+    assert _chosen(text) != "show-it"

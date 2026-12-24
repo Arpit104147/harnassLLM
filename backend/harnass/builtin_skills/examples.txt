@@ -3415,6 +3415,7 @@ here is my cover letter. it sounds a bit stiff, can you make it warmer without m
 english is not my first language. please correct this mail so that my customer takes me seriously
 this is the introduction of my thesis, my supervisor says it is too wordy. please tighten it
 i wrote a complaint but i was angry. make it polite but clear
+rephrase: sorry, i cannot join the meeting
 
 [summarize]
 words: summarize, summarise, summary, key points, main points, tldr, tl;dr, in short, short version
@@ -4017,3 +4018,23 @@ write a slogan for my cafe
 write the introduction of my thesis
 a post about our new product
 write a short text about our bakery for the website, we exist since 1954
+
+[show-it]
+words: draw, diagram, flowchart, flow chart, animate, animation, visualise, visualize, plot, picture, show me how, still don't understand
+show me how bubble sort works
+show me how a binary search tree inserts a value
+show me how a stack works
+draw a diagram of the water cycle
+draw a flowchart for logging in
+draw the architecture of this app
+animate merge sort
+animate how dijkstra finds the shortest path
+visualise breadth first search on a graph
+can you visualize a queue for me
+plot y = x^2
+plot the graph of sin x
+make a timeline diagram of the freedom movement
+show this as a picture
+explain it with a diagram
+i still don't understand
+i still don't get it, can you show it

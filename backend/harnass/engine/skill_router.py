@@ -142,7 +142,29 @@ _CALCULATION_WORDS = (
 )
 # A year is no number to calculate with
 _NUMBER = r"(?<!\d)(?!(?:19|20)\d\d(?!\d))\d"
+# What can be drawn step by step, so that "show me how" and "animate" ask for a picture of it
+_DRAWABLE = (
+    r"(?:sort\w*|search\w*|trees?|bst|stacks?|queues?|linked lists?|graphs?|algorithms?|recursion|traversal|bfs|dfs"
+    r"|dijkstra\w*|shortest path)"
+)
+# "Show me the file", "draw up a contract" and "show my changes" are no pictures. Unlike the other signs
+# below, this one is also needed in Code, where "animate the menu" is work on the files
+_ASKS_FOR_PICTURE = re.compile(
+    r"^(?!.*\bascii\b).*?(?:"
+    r"\b(?:diagrams?|flow ?charts?|visuali[sz]\w*)\b"
+    r"|(?:^|[.!?,] |\b(?:you|u|and|please|pls|plz|then|to|me) )draw(?!\w| up\b| (?:a )?(?:conclusion|attention|line between))"
+    r"(?<!how to draw)"
+    rf"|\banimat\w*\b.*\b{_DRAWABLE}\b|\b{_DRAWABLE}\b.*\banimat\w*|\banimate how\b"
+    r"|\bplot\b(?=.*(?:\d|\bx\b|=|\bfunction|\bgraph|\bsin|\bcos))|\b(?:draw|plot) (?:me )?(?:a|the) graph\b"
+    rf"|\bshow (?:me )?(?:visually )?how\b(?:(?! to\b| do i\b| can i\b)|(?=.*\b{_DRAWABLE}\b))"
+    r"|\b(?:as|with|in|using) an? (?:picture|drawing|chart|graph|animation|timeline)\b"
+    r"|\bstill (?:do ?n[o']?t|don'?t|cannot|can'?t|not) (?:understand\w*|get(?:ting)? (?:it|this|that)|clear))",
+    re.DOTALL,
+)
+# The request says so clearly that no word needs to speak against it
+_ASKED_FOR_PICTURE = 2.0
 _CHAT_ASKS_FOR = {
+    "show-it": _ASKS_FOR_PICTURE,
     # Without this, it would be next in line for what the gates of the other skills keep out
     "web-research": re.compile(
         r"\b(?:search\w*|look\w* (?:\w+ ){0,2}up|google|online|internet|web(?:site)?|brows\w*|https?|url|link|latest"
@@ -665,7 +687,8 @@ def rank_skills(
     # What a skill has to beat: small talk, and requests for a skill that is off or does not work here
     none = max(scores[NO_SKILL][0], _ENOUGH)
     for skill in skills:
-        asked = _CHAT_ASKS_FOR.get(skill.name) if now.chat_only and skill.source == "builtin" else None
+        gated = skill.source == "builtin" and (now.chat_only or skill.name == "show-it")
+        asked = _CHAT_ASKS_FOR.get(skill.name) if gated else None
         if asked and skill.name != known_as and not any(asked.search(text) for text in said):
             continue
         usable = (
@@ -685,6 +708,9 @@ def rank_skills(
             if skill.name == known_as and not helped:
                 match.reasons.append("a message like this")
         _add_signals(match, message, now.chat_only)
+        if skill.name == "show-it" and usable and skill.source == "builtin" and _ASKS_FOR_PICTURE.search(message.plain):
+            match.score += _ASKED_FOR_PICTURE
+            match.reasons.append("a picture")
         if not usable:
             none = max(none, match.score - _NOT_HERE)
         elif match.reasons:  # words like "what is this" alone say nothing
