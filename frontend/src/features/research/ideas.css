@@ -1,8 +1,14 @@
+.prose .ideas,
 .ideas {
   list-style: none;
+  margin: 0;
   padding: 0;
 }
 .ideas > li {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  margin-left: 0;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
   padding: 10px 14px;

@@ -17,7 +17,7 @@ const part: ResearchPart = {
 };
 const research: Research = {
   id: "r", session_id: "s1", question: "How tall is it?", web: "never", depth: "short", aim: "find", problem: null,
-  status: "done", parts: [part],
+  status: "done", gaps: [], parts: [part],
   sources: [
     { n: 1, url: "file:a#lines 1–4", title: "tower.md", site: "lines 1–4", kind: "file", authors: [], year: "", venue: "", doi: "", passages: ["330 metres tall"] },
   ],

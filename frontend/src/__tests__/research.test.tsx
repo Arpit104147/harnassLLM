@@ -21,8 +21,6 @@ const WEB = aPart({
 });
 const aResearch = (patch: Partial<Research> = {}): Research => ({
   id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null, summary: "",
-  status: "paused", parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
-  id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null,
   status: "paused", gaps: [], parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
   sources: [
     { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },

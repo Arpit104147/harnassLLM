@@ -8783,6 +8783,13 @@
             "title": "Summary",
             "default": ""
           },
+          "gaps": {
+            "items": {
+              "$ref": "#/components/schemas/Fact"
+            },
+            "type": "array",
+            "title": "Gaps"
+          },
           "worked_seconds": {
             "type": "integer",
             "title": "Worked Seconds",

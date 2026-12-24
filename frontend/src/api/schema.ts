@@ -3884,13 +3884,13 @@ export interface components {
             files?: components["schemas"]["Attachment"][];
             /** Next */
             next?: string[];
-            /** Gaps */
-            gaps?: components["schemas"]["Fact"][];
             /**
              * Summary
              * @default
              */
             summary: string;
+            /** Gaps */
+            gaps?: components["schemas"]["Fact"][];
             /**
              * Worked Seconds
              * @default 0

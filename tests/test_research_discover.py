@@ -4,7 +4,6 @@ from collections.abc import Callable
 
 import pytest
 
-from harnass.engine import research_runner
 from harnass.tools.papers import Paper
 from tests.fakes.research import FakeWeb, ResearchModel, ResearchServer, quoting
 from tests.test_research import _report, _run, _stopped_at, serve  # noqa: F401
@@ -27,7 +26,7 @@ class FakePapers:
 
 @pytest.fixture(autouse=True)
 def papers(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(research_runner, "Papers", FakePapers)
+    monkeypatch.setattr(FakeWeb, "papers", FakePapers(), raising=False)
 
 
 def web() -> FakeWeb:
