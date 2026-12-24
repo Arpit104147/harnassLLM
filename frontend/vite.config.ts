@@ -16,6 +16,10 @@ const linkOfTheServer: Plugin = {
 export default defineConfig({
   plugins: [react(), linkOfTheServer],
   clearScreen: false,
+  build: {
+    // A font inside a style file is a `data:` address, which the window's policy does not allow
+    assetsInlineLimit: (file) => (/\.(woff2?|ttf)$/.test(file) ? false : undefined),
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

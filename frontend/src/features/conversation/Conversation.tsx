@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, FileText, Pencil, RefreshCw } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronRight, FileText, Pencil, RefreshCw, Shapes } from "lucide-react";
 import type { ApprovalScope, Attachment, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
@@ -25,6 +25,8 @@ export interface ConversationActions {
   resend: (entry: UserEntry, text: string) => void;
   /** Missing while a long job waits, which goes on from its list of tasks */
   continueAnswer?: () => void;
+  /** Ask for the last answer as a picture. Only in Chat */
+  showPicture?: () => void;
   resolvePermission: (scope: ApprovalScope, note?: string) => void;
   loadAttachment: (item: Attachment) => Promise<Blob>;
 }
@@ -148,6 +150,7 @@ const Answer = memo(function Answer({
   live,
   onRetry,
   onContinue,
+  onShow,
   actions,
   skills,
 }: {
@@ -156,6 +159,7 @@ const Answer = memo(function Answer({
   live?: boolean;
   onRetry?: () => void;
   onContinue?: () => void;
+  onShow?: () => void;
   actions: ConversationActions;
 }) {
   const text = answerText(entry);
@@ -173,7 +177,7 @@ const Answer = memo(function Answer({
       ))}
       {toBlocks(entry.parts).map((block, idx) =>
         block.kind === "text" ? (
-          <Markdown key={idx} text={block.text} />
+          <Markdown key={idx} text={block.text} writing={live} />
         ) : (
           <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
         ),
@@ -207,6 +211,11 @@ const Answer = memo(function Answer({
               onClick={onRetry}
             >
               <RefreshCw size={14} />
+            </button>
+          )}
+          {text && onShow && (
+            <button type="button" className="ghost-btn" title="Show this answer as a picture" onClick={onShow}>
+              <Shapes size={14} /> Show it
             </button>
           )}
           {entry.timing && entry.timing.written_tokens > 0 && <AnswerStats timing={entry.timing} />}
@@ -305,12 +314,14 @@ export function Conversation({
             isLast && editable && question?.kind === "user" && question.messageId !== undefined
               ? () => actions.resend(question, question.text)
               : undefined;
+          const canShow = isLast && editable && skills.some((s) => s.name === "show-it" && s.enabled);
           return dated(
             <Answer
               entry={entry}
               skills={skills}
               onRetry={retry}
               onContinue={isLast ? actions.continueAnswer : undefined}
+              onShow={canShow ? actions.showPicture : undefined}
               actions={actions}
             />,
           );

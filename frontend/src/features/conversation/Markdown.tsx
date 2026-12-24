@@ -2,6 +2,9 @@ import { type ReactNode, createContext, isValidElement, memo, useContext, useEff
 import { Check, Copy } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import { PictureBlock, PicturePlaceholder } from "../pictures/PictureBlock";
+import { useFormulas } from "../pictures/katex";
+import { prepareMath } from "../pictures/math";
 import { splitMarkdown } from "./splitMarkdown";
 
 type Highlighter = typeof import("highlight.js/lib/common").default;
@@ -96,7 +99,11 @@ const COMPONENTS: Components = {
       ? children.props
       : {};
     const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
-    return <CodeBlock lang={lang} code={plainText(code.children).replace(/\n$/, "")} />;
+    const text = plainText(code.children).replace(/\n$/, "");
+    if (lang.toLowerCase() === "picture") {
+      return <PictureBlock code={text} otherwise={<CodeBlock lang="" code={text} />} />;
+    }
+    return <CodeBlock lang={lang} code={text} />;
   },
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   // Loading a picture tells its server that the chat was read, so it stays a link
@@ -112,21 +119,35 @@ const COMPONENTS: Components = {
   ),
 };
 const PLUGINS = [remarkGfm];
+// A picture whose block is not closed yet
+const OPEN_PICTURE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*picture\b(?![\s\S]*\n[ \t]*\1[`~]*[ \t]*(?:\n|$))[\s\S]*/im;
 
 const Block = memo(function Block({ text }: { text: string }) {
+  const found = useMemo(() => prepareMath(text), [text]);
+  const formulas = useFormulas(found.math);
+  const shown = useMemo(() => (formulas ? prepareMath(text, formulas.fits).text : text), [text, formulas]);
   return (
-    <ReactMarkdown remarkPlugins={PLUGINS} components={COMPONENTS}>
-      {text}
+    <ReactMarkdown
+      remarkPlugins={formulas ? [...PLUGINS, ...formulas.remark] : PLUGINS}
+      rehypePlugins={formulas?.rehype}
+      components={COMPONENTS}
+    >
+      {shown}
     </ReactMarkdown>
   );
 });
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, writing }: { text: string; writing?: boolean }) {
+  const blocks = splitMarkdown(text);
+  const last = blocks[blocks.length - 1] ?? "";
+  const waiting = writing && OPEN_PICTURE_RE.test(last);
+  if (waiting) blocks[blocks.length - 1] = last.replace(OPEN_PICTURE_RE, "");
   return (
     <div className="prose">
-      {splitMarkdown(text).map((block, idx) => (
+      {blocks.map((block, idx) => (
         <Block key={idx} text={block} />
       ))}
+      {waiting && <PicturePlaceholder />}
     </div>
   );
 });

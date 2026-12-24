@@ -238,6 +238,7 @@ export function App() {
       undoEdit: (step) => void h.undoEdit(step),
       resend: (entry, text) => void h.resend(entry, text),
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
+      showPicture: () => void h.send("Show this as a picture.", { skill: "show-it" }),
       resolvePermission: (scope, note) => void h.resolvePermission(scope, note),
       loadAttachment: h.loadAttachment,
     }),

@@ -1,0 +1,252 @@
+/**
+ * Read the text of a `picture` block. Models write it loosely, so any order, commas or spaces,
+ * bullets and capital letters are fine. What cannot be read gives `null`, never an error.
+ */
+import { VARIABLES, parseFormula, type Formula } from "./formula";
+import type { Edge, Graph, Search } from "./steps/graph";
+import type { SequenceAction, SequenceKind } from "./steps/sequence";
+import type { SortMethod } from "./steps/sort";
+import type { TreeAction } from "./steps/tree";
+
+export interface Slider {
+  name: string;
+  from: number;
+  to: number;
+}
+export interface FlowEdge {
+  from: number;
+  to: number;
+  label: string;
+}
+
+export type Picture =
+  | { kind: "tree"; values: number[]; action?: TreeAction }
+  | { kind: "sort"; values: number[]; by?: SortMethod }
+  | { kind: "sequence"; type: SequenceKind; values: string[]; actions: SequenceAction[] }
+  | { kind: "graph"; graph: Graph; start: string; end?: string; show?: Search }
+  | { kind: "flow"; boxes: string[]; edges: FlowEdge[] }
+  | { kind: "timeline"; events: { when: string; what: string }[] }
+  | { kind: "function"; text: string; run: Formula; x: [number, number]; sliders: Slider[] }
+  | { kind: "chart"; type: "bar" | "line"; title: string; bars: { label: string; value: number }[] };
+
+type Fields = Record<string, string>;
+
+const BULLET_RE = /^\s*(?:[-*•]\s+|\d{1,2}[.)]\s+)?/;
+const KIND_RE = /(?:^|\n)[^\S\n]*(?:[-*•]\s+)?kind\s*[:=]\s*([a-z][a-z -]*?)[^\S\n]*(?=\n|$|[,;]|\s\w+\s*[:=])/i;
+const NUMBER_RE = /^-?(?:\d+(?:\.\d+)?|\.\d+)$/;
+
+export function readPicture(source: string): Picture | null {
+  if (source.length > 4_000) return null;
+  const named = KIND_RE.exec(source);
+  if (!named) return null;
+  const name = named[1].toLowerCase().trim();
+  const rest = source.slice(0, named.index) + "\n" + source.slice(named.index + named[0].length);
+  const lines = rest
+    .split("\n")
+    .map((line) => line.replace(BULLET_RE, "").trim().replace(/^[,;]\s*/, ""))
+    .filter(Boolean);
+
+  const sorting = /^(bubble|insertion|selection|merge|quick)[ -]?sort$/.exec(name);
+  if (sorting || name === "sort" || name === "sorting") {
+    return readSort(fields(lines, ["values", "by"]), sorting?.[1]);
+  }
+  if (["tree", "bst", "binary tree", "binary search tree"].includes(name)) {
+    return readTree(fields(lines, ["values", "insert", "find", "search", "walk"]));
+  }
+  if (["stack", "queue", "list", "linked list", "array"].includes(name)) {
+    const type = name === "stack" || name === "queue" ? name : "list";
+    return readSequence(type, fields(lines, ["values", "do"]));
+  }
+  if (name === "graph") return readGraph(fields(lines, ["edges", "directed", "start", "end", "show"]));
+  if (["flow", "flowchart", "flow chart"].includes(name)) return readFlow(lines);
+  if (name === "timeline") return readTimeline(lines);
+  if (["function", "plot"].includes(name)) return readFunction(lines);
+  const chart = /^(bar|line)?[ -]?chart$|^(bar|line)$/.exec(name);
+  if (chart) return readChart(lines, chart[1] ?? chart[2]);
+  return null;
+}
+
+/** The fields of a kind, also when several of them stand on one line. */
+function fields(lines: string[], keys: string[]): Fields {
+  const found: Fields = {};
+  const start = new RegExp(`(?:^|[\\s,;]+)(${keys.join("|")})\\s*[:=]`, "gi");
+  let last = "";
+  for (const line of lines) {
+    const marks = [...line.matchAll(start)];
+    // A line without a name goes on with the field before, such as more edges
+    const head = line.slice(0, marks[0]?.index ?? line.length).trim();
+    if (head && last) found[last] += `, ${head}`;
+    marks.forEach((mark, i) => {
+      last = mark[1].toLowerCase();
+      const value = line.slice(mark.index + mark[0].length, marks[i + 1]?.index).trim();
+      found[last] = value.replace(/[,;]$/, "");
+    });
+  }
+  return found;
+}
+
+const words = (text = "") => text.replace(/[[\](){}]/g, " ").split(/[\s,;]+/).filter(Boolean);
+
+function numbers(text: string | undefined, most: number): number[] | null {
+  const parts = words(text);
+  if (!parts.length || parts.length > most || !parts.every((p) => NUMBER_RE.test(p))) return null;
+  return parts.map(Number);
+}
+
+function readTree(found: Fields): Picture | null {
+  const values = numbers(found.values, 31);
+  if (!values) return null;
+  const wanted = found.insert ?? found.find ?? found.search;
+  let action: TreeAction | undefined;
+  if (wanted) {
+    const value = numbers(wanted, 1)?.[0];
+    if (value === undefined) return null;
+    action = found.insert !== undefined ? { insert: value } : { find: value };
+  } else if (found.walk) {
+    const walk = /^(in|pre|post|level)/i.exec(found.walk)?.[1].toLowerCase();
+    if (!walk) return null;
+    action = { walk: walk as "in" };
+  }
+  return { kind: "tree", values, action };
+}
+
+function readSort(found: Fields, named: string | undefined): Picture | null {
+  const values = numbers(found.values, 12);
+  if (!values) return null;
+  const said = named ?? found.by;
+  const by = /bubble|insertion|selection|merge|quick/i.exec(said ?? "")?.[0].toLowerCase();
+  if (said && !by) return null;
+  return { kind: "sort", values, by: by as SortMethod | undefined };
+}
+
+/** Values with commas may have spaces inside, without commas the spaces part them. */
+function labels(text = ""): string[] {
+  const inner = text.trim().replace(/^\[|\]$/g, "");
+  return inner.split(inner.includes(",") ? "," : /\s+/).map((p) => p.trim()).filter(Boolean);
+}
+
+function readSequence(type: SequenceKind, found: Fields): Picture | null {
+  const values = labels(found.values);
+  const actions: SequenceAction[] = [];
+  for (const part of (found.do ?? "").split(/[,;]|\bthen\b/i).map((p) => p.trim()).filter(Boolean)) {
+    const match = /^(push|add|enqueue|append|insert|pop|take|dequeue|remove|delete)\b\s*(.*)$/i.exec(part);
+    if (!match) return null;
+    const add = /^(push|add|enqueue|append|insert)$/i.test(match[1]);
+    const value = match[2].trim() || undefined;
+    if ((add || type === "list") && !value) return null;
+    actions.push({ add, value: add || type === "list" ? value : undefined });
+  }
+  const all = [...values, ...actions.map((a) => a.value ?? "")];
+  if (values.length + actions.length === 0 || values.length > 12 || actions.length > 12) return null;
+  if (all.some((v) => v.length > 12)) return null;
+  return { kind: "sequence", type, values, actions };
+}
+
+const EDGE_RE = /^(\w{1,6})\s*(->|→|--|-|—|\s)\s*(\w{1,6})(?:\s*[:=(]?\s*(\d+(?:\.\d+)?)\)?)?$/;
+
+function readGraph(found: Fields): Picture | null {
+  const edges: Edge[] = [];
+  let arrows = false;
+  for (const part of (found.edges ?? "").split(/[,;]/).map((p) => p.trim()).filter(Boolean)) {
+    const match = EDGE_RE.exec(part);
+    if (!match) return null;
+    const [, from, sign, to, weight] = match;
+    arrows ||= sign === "->" || sign === "→";
+    edges.push({ from, to, weight: weight === undefined ? undefined : Number(weight) });
+  }
+  const nodes = [...new Set(edges.flatMap((e) => [e.from, e.to]))];
+  if (!edges.length || nodes.length > 14 || edges.length > 40) return null;
+  const directed = found.directed ? /^(y|true)/i.test(found.directed) : arrows;
+  const node = (name = "") => nodes.find((n) => n.toLowerCase() === name.trim().toLowerCase());
+  const show = /^(breadth|bfs|depth|dfs|shortest|dijkstra)/i.exec(found.show ?? "")?.[1].toLowerCase();
+  if (found.show && !show) return null;
+  const search = show && ({ bfs: "breadth", dfs: "depth", dijkstra: "shortest" }[show] ?? show);
+  const start = found.start ? node(found.start) : nodes[0];
+  const end = found.end ? node(found.end) : undefined;
+  if (!start || (found.end && !end)) return null;
+  return { kind: "graph", graph: { nodes, edges, directed }, start, end, show: search as Search | undefined };
+}
+
+const ARROW_RE = /\s*(?:--?\s*([^->|][^->]*?)\s*--?>|-+>\s*\|([^|]*)\||-+>|=>|→)\s*/;
+
+function readFlow(lines: string[]): Picture | null {
+  const boxes: string[] = [];
+  const edges: FlowEdge[] = [];
+  const box = (text: string) => {
+    const at = boxes.findIndex((b) => b.toLowerCase() === text.toLowerCase());
+    return at >= 0 ? at : boxes.push(text) - 1;
+  };
+  for (const line of lines) {
+    // The split also gives back the two possible labels of every arrow
+    const parts = line.split(new RegExp(ARROW_RE, "g"));
+    if (parts.length < 4) return null;
+    for (let i = 0; i + 3 < parts.length; i += 3) {
+      const [from, to] = [parts[i].trim(), parts[i + 3].trim()];
+      if (!from || !to || from.length > 60 || to.length > 60) return null;
+      edges.push({ from: box(from), to: box(to), label: (parts[i + 1] ?? parts[i + 2] ?? "").trim() });
+    }
+  }
+  if (!edges.length || boxes.length > 14 || edges.length > 24) return null;
+  return { kind: "flow", boxes, edges };
+}
+
+function readTimeline(lines: string[]): Picture | null {
+  const events = [];
+  for (const line of lines) {
+    const match = /^(.{1,30}?)\s*(?::|\s[-–—]\s)\s*(.+)$/.exec(line);
+    if (!match) return null;
+    if (match[1].toLowerCase() === "title") continue;
+    events.push({ when: match[1], what: match[2] });
+  }
+  if (!events.length || events.length > 12 || events.some((e) => e.what.length > 160)) return null;
+  return { kind: "timeline", events };
+}
+
+const RANGE_RE = /^\[?\s*(-?\d+(?:\.\d+)?)\s*(?:to|\.\.+|,|;|\s)\s*(-?\d+(?:\.\d+)?)\s*\]?$/i;
+
+function range(text: string): [number, number] | null {
+  const match = RANGE_RE.exec(text.trim());
+  if (!match) return null;
+  const [from, to] = [Number(match[1]), Number(match[2])];
+  return from < to && to - from <= 1e6 ? [from, to] : null;
+}
+
+function readFunction(lines: string[]): Picture | null {
+  const found = fields(lines, ["y", "f\\(x\\)", ...VARIABLES]);
+  let text = found.y ?? found["f(x)"];
+  // "y = x^2" alone, without a colon
+  text ??= lines.map((l) => /^(?:y|f\(x\))\s*=\s*(.+)$/i.exec(l)?.[1]).find(Boolean) as string;
+  if (!text) return null;
+  text = text.replace(/^(?:y|f\(x\))\s*=\s*/i, "");
+  const formula = parseFormula(text);
+  if (!formula) return null;
+  const x = found.x ? range(found.x) : ([-10, 10] as [number, number]);
+  if (!x) return null;
+  const sliders: Slider[] = [];
+  for (const name of ["a", "b", "c"].filter((n) => formula.uses.includes(n))) {
+    const limits = found[name] ? range(found[name]) : ([-5, 5] as [number, number]);
+    if (!limits) return null;
+    sliders.push({ name, from: limits[0], to: limits[1] });
+  }
+  return { kind: "function", text, run: formula.run, x, sliders };
+}
+
+function readChart(lines: string[], named?: string): Picture | null {
+  let type = named ?? "bar";
+  let title = "";
+  const bars = [];
+  for (const line of lines) {
+    const match = /^(.{1,40}?)\s*[:=]\s*(.*)$/.exec(line);
+    if (!match) return null;
+    const [, label, rest] = match;
+    if (/^type$/i.test(label)) type = /line/i.test(rest) ? "line" : "bar";
+    else if (/^title$/i.test(label)) title = rest.slice(0, 80);
+    else {
+      const value = rest.replace(/[%,$₹€£\s]/g, "");
+      if (!NUMBER_RE.test(value)) return null;
+      bars.push({ label, value: Number(value) });
+    }
+  }
+  if (!bars.length || bars.length > 24) return null;
+  return { kind: "chart", type: type as "bar" | "line", title, bars };
+}
