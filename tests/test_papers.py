@@ -134,5 +134,5 @@ async def test_a_free_pdf_is_read_by_pages_without_its_references():
     pdf = make_pdf(["We asked 40 students about their sleep. " * 20, "Recall rose.\nReferences\nSomeone 1999"])
     reader = Papers(httpx.MockTransport(lambda r: httpx.Response(200, content=pdf)))
     found = await reader.read(Paper(title="t", url="u", full_text="https://arxiv.org/pdf/2301.00001"))
-    assert found[0][0] == "page 1" and "Recall rose." in found[-1][1]
+    assert found[0][0] == "1" and "Recall rose." in found[-1][1]
     assert "Someone" not in " ".join(text for _, text in found)
