@@ -76,6 +76,7 @@ class JobServer:
         self.root = folder / "repo"
         self.root.mkdir(exist_ok=True)
         self.model = model or ScriptedModel()
+        settings.setdefault("second_look", False)  # it would need one more step in every script
         self.config = HarnessConfig(
             workspace_root=self.root, global_config_dir=folder / ".global", auto_index_graph=False, **settings
         )

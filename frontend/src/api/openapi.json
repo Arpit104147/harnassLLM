@@ -8905,6 +8905,16 @@
             "title": "Profile In Code",
             "default": true
           },
+          "second_look": {
+            "type": "boolean",
+            "title": "Second Look",
+            "default": true
+          },
+          "test_after_answer": {
+            "type": "boolean",
+            "title": "Test After Answer",
+            "default": false
+          },
           "profile_tokens": {
             "type": "integer",
             "title": "Profile Tokens",
@@ -10612,6 +10622,28 @@
               }
             ],
             "title": "Profile In Code"
+          },
+          "second_look": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Second Look"
+          },
+          "test_after_answer": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test After Answer"
           },
           "disabled_skills": {
             "anyOf": [

@@ -83,6 +83,8 @@ USER_SETTINGS = (
     "recall_line_cap",
     "web_line_cap",
     "auto_index_graph",
+    "second_look",
+    "test_after_answer",
     "terminal_mode",
     "saved_workspaces",
 )
@@ -194,6 +196,8 @@ class HarnessConfig(BaseModel):
     profile_work: str = ""
     chat_instructions: str = ""  # how to answer, and what else the model should know
     profile_in_code: bool = True
+    second_look: bool = True  # look over finished tasks of a long job again
+    test_after_answer: bool = False  # run the project's tests after an answer that changed files
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     auth_token: str | None = Field(default=None, repr=False, exclude=True)

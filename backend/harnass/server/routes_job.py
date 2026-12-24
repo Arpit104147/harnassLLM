@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.job import Job, JobError, JobTask, SavedJob, TaskChange
+from harnass.engine import second_look
 from harnass.engine.job_runner import JobRunner, NewLoop
 from harnass.models import SessionInfo, StreamEvent
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -134,7 +135,10 @@ def build_job_router(
         session, layout = await _place(session_id)
         if session.chat_only:
             return None
-        saved = SavedJob.load(layout, session_id, running=busy_with(session_id) in ("job", "stopping"))
+        running = busy_with(session_id) in ("job", "stopping")
+        if not running:
+            second_look.clean_up(layout, session_id)
+        saved = SavedJob.load(layout, session_id, running=running)
         return saved.job if saved else None
 
     @router.post("/sessions/{session_id}/job")

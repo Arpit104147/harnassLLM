@@ -7,6 +7,7 @@ save point for each one, and the tests after it.
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, suppress
@@ -14,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from harnass.config import HarnessConfig, TerminalMode
+from harnass.engine import second_look
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.checks import CheckResult, Verdict, judge, run_check
 from harnass.engine.dialects import ModelDialectRegistry
@@ -83,6 +85,7 @@ class JobRunner:
         self.job = saved.job
         self.layout = layout
         self.store = store
+        self.config = config
         self.terminal = terminal
         self.new_loop = new_loop
         self.cancel = cancel
@@ -104,6 +107,7 @@ class JobRunner:
 
     def run(self) -> AsyncIterator[StreamEvent]:
         """Do the tasks that are left, one after the other."""
+        second_look.clean_up(self.layout, self.job.session_id)
         self.saved.undo, self.job.can_undo = None, False
         self.job.status, self.job.note = "running", ""
         return self._keep_in_order(self._do_tasks())
@@ -165,20 +169,24 @@ class JobRunner:
 
     async def _write_list(self, plan: str) -> str:
         """Let the model turn its plan into the list. An empty answer means that it did not work."""
+        prompt = LIST_PROMPT.format(goal=self.job.goal, plan=plan or "(none)")
+        return await self._ask_plain(prompt, LIST_SHAPE, _LIST_TOKENS)
+
+    async def _ask_plain(self, prompt: str, shape: dict, tokens: int) -> str:
+        """One request with nothing but `prompt`, without tools. Empty means that it did not work."""
         session = await self._session()
         dialect = ModelDialectRegistry.detect(session.active_model_id)
-        prompt = LIST_PROMPT.format(goal=self.job.goal, plan=plan or "(none)")
         room = (self.engine_context_length or 1_000_000) - len(prompt) // 3 - 256
         quick = ModelDialectRegistry.build_reasoning_extra_body(
             session.active_model_id, session.reasoning_mode, reasoning_level="off"
         )
-        for shape in ({"response_format": LIST_SHAPE}, {}):  # not every server knows the first
+        for asked in ({"response_format": shape}, {}):  # not every server knows the first
             request = ProviderRequest(
                 model_id=session.active_model_id,
                 messages=[{"role": "user", "content": prompt}],
-                max_tokens=max(512, min(_LIST_TOKENS, room)),
+                max_tokens=max(512, min(tokens, room)),
                 dialect=dialect,
-                extra_body={**quick, **shape},
+                extra_body={**quick, **asked},
             )
             written: list[str] = []
             stream = self.new_loop(session, None).adapter.stream_chat(request, self.cancel)
@@ -293,6 +301,10 @@ class JobRunner:
                 if after is not None and after.ran:
                     saved.before = _to_compare(after)  # later tasks must not break this one
                 yield self._changed()
+                if after is not None and after.ran and after.ok:
+                    async with aclosing(self._look_again(task, changes)) as events:
+                        async for event in events:
+                            yield event
                 await self._put_away(f"{task.title}: {task.result}")
                 return
             error = after.first_error.strip().rsplit("\n", 1)[-1] if after is not None else ""
@@ -314,6 +326,96 @@ class JobRunner:
         task.status, task.ended_at = "failed", utc_now_iso()
         job.settle()
         job.note = f"Task {number} did not work out after {MAX_TRIES} tries. {task.check}"
+
+    # ------------------------------------------------------------------------- the second look
+
+    async def _look_again(self, task: JobTask, changes: TaskChanges) -> AsyncIterator[StreamEvent]:
+        """After a task whose tests pass: look for mistakes, and repair one that a test proves."""
+        if not self.config.second_look or os.environ.get(second_look.OFF_ENV):
+            return
+        root = self.layout.workspace_root
+        runner = second_look.find_runner(self.job.check_command, root)
+        diff = second_look.diff_of(changes.changed()) if runner else ""
+        sample = await asyncio.to_thread(second_look.find_sample, root, runner) if diff else None
+        if runner is None or sample is None:
+            return
+        yield self._doing("tests", "Looking over the task again")
+        about = one_line(f"{task.title}\n{task.details}", 1_200)
+        answer = await self._ask_plain(second_look.prompt_for(about, diff, root, sample), second_look.SHAPE, 1_500)
+        for mistake in second_look.read_mistakes(answer):
+            if self.cancel.is_set():
+                return
+            placed = second_look.place(root, runner, sample, mistake)
+            if placed is None or not await self._may_write(placed[0], mistake.test):
+                continue
+            result = await self._run_extra(placed, mistake.test)
+            if second_look.proves(result, runner):
+                async with aclosing(self._repair(task, changes, mistake, placed, result)) as events:
+                    async for event in events:
+                        yield event
+                return  # one round for a task
+
+    async def _may_write(self, name: str, text: str) -> bool:
+        """The test is code of the model that runs, so it is asked for like any other edit."""
+        session = await self._session()
+        root = self.layout.workspace_root
+        diff = "".join(f"+{line}\n" for line in text.splitlines())
+        asked = await self.terminal.permissions.authorize_edit(
+            session.id, root, root / name, f"+++ {name} (a test that is removed again)\n{diff}", session.terminal_mode
+        )
+        return asked.allowed
+
+    async def _run_extra(self, placed: tuple[str, str], text: str) -> CheckResult:
+        """Run the one test of a second look. The file is in the project only for this."""
+        name, command = placed
+        try:
+            second_look.write_test(self.layout, self.job.session_id, name, text)
+            return await run_check(
+                self.terminal, await self._session(), command, timeout_s=120, cancel_event=self.cancel
+            )
+        except OSError:
+            return CheckResult(command=command, ran=False, ok=False)
+        finally:
+            second_look.remove_test(self.layout, self.job.session_id)
+
+    async def _repair(
+        self,
+        task: JobTask,
+        changes: TaskChanges,
+        mistake: second_look.Mistake,
+        placed: tuple[str, str],
+        result: CheckResult,
+    ) -> AsyncIterator[StreamEvent]:
+        """One more try for a proven mistake. The finished work stays if the try goes wrong."""
+        where = f"{mistake.file}, line {mistake.line}: {one_line(mistake.what, 120)}"
+        said = f"A second look found a mistake in {where}"
+        yield StreamEvent(type="job_check", data={"good": False, "for_user": said, "attempt": task.tries})
+        error = result.first_error.strip().rsplit("\n", 1)[-1]
+        text = f"{said}\nThis small test fails ({error}):\n```\n{mistake.test.strip()}\n```"
+        closing = f"Change the code so that this test passes, then say in one sentence what you did. Task: {task.title}."
+        changes.data["look"] = changes.state()
+        changes.save()
+        repaired = False
+        try:
+            async for event in self._ask(text, name=JOB_CHECK, about=task.title, closing=closing):
+                yield event
+            if self.cancel.is_set() or self._answer.error:
+                return
+            yield self._doing("tests", "Running the tests")
+            after = await self._run_tests()
+            if self.cancel.is_set() or not self._judge(after).good or not (after.ran and after.ok):
+                return
+            if (await self._run_extra(placed, mistake.test)).ok:
+                repaired = True
+                self.saved.before = _to_compare(after)
+        finally:
+            state = changes.data.pop("look", None)
+            if not repaired and state is not None:
+                changes.bring_back(state)
+            changes.save()
+            end = "and it is repaired." if repaired else "which is not repaired."
+            task.check = f"All tests pass. A second look found a mistake in {where}, {end}"
+        yield self._changed()
 
     def _judge(self, after: CheckResult | None) -> Verdict:
         """Say whether a try was good, and if not, what the model has to know."""

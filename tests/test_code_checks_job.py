@@ -1,13 +1,16 @@
 """The checks of a long job: the note about a broken file, the clean start and the second look."""
 
 import asyncio
+import json
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
 
 import pytest
 
-from harnass.engine import job_runner
+from harnass.engine import job_runner, second_look
+from harnass.engine.task_changes import TaskChanges
+from harnass.storage import WorkspaceLayout
 from tests.fakes.jobs import PYTEST, QUICK, SILENT, JobServer, call, edit, events, only
 
 CALC = "def add(a, b):\n    return a + b\n"
@@ -134,3 +137,140 @@ async def test_pause_in_the_clean_start(server: JobServer) -> None:
     await server.pause()
     events(await running)
     assert (await server.job())["status"] == "paused"
+
+
+# --------------------------------------------------------------------------- the second look
+
+SUB_WRONG = MUL + "\ndef sub(a, b):\n    return b - a\n"
+SUB = MUL + "\ndef sub(a, b):\n    return a - b\n"
+INVENTED = {
+    "file": "calc.py", "line": 5, "what": "mul is wrong",
+    "test": "from calc import mul\n\ndef test_x():\n    assert mul(2, 3) == 6\n",
+}  # fmt: skip
+REAL = {
+    "file": "calc.py", "line": 8, "what": "sub subtracts the wrong way round",
+    "test": "from calc import sub\n\ndef test_y():\n    assert sub(3, 1) == 2\n",
+}  # fmt: skip
+CANNOT_LOAD = {**REAL, "test": "from calc import nothing\n\ndef test_z():\n    assert False\n"}
+
+
+def said(*mistakes: dict) -> str:
+    return json.dumps({"mistakes": list(mistakes)})
+
+
+def _leftovers(server: JobServer) -> list[str]:
+    return [str(p) for p in server.root.rglob("*harness_second_look*")]
+
+
+@pytest.fixture
+async def looking(tmp_path: Path) -> AsyncIterator[JobServer]:
+    async with JobServer(tmp_path, second_look=True) as running:
+        running.write("calc.py", CALC)
+        running.write("test_calc.py", TESTS)
+        await running.plan("Add mul and sub", ("Add mul and sub", "In calc.py."), check=PYTEST)
+        yield running
+
+
+WORK = (edit("calc.py", SUB_WRONG), edit("test_mul.py", TEST_MUL), "Added both.")
+
+
+async def test_only_a_proven_mistake_is_repaired(looking: JobServer) -> None:
+    stream = await looking.run(*WORK, said(INVENTED, REAL), edit("calc.py", SUB), "Turned it round.")
+    job = await looking.job()
+    assert job["status"] == "done"
+    assert looking.files()["calc.py"] == SUB
+    assert job["tasks"][0]["check"].endswith("calc.py, line 8: sub subtracts the wrong way round, and it is repaired.")
+    asked = looking.model.requests[-3].messages
+    assert len(asked) == 1 and "return b - a" in asked[0]["content"] and "def test_add" in asked[0]["content"]
+    told = looking.model.requests[-2].messages[-1]["content"]
+    assert "sub(3, 1) == 2" in told and "mul(2, 3)" not in told
+    assert only("job_check", stream)[-1]["for_user"].startswith("A second look found a mistake")
+    assert _leftovers(looking) == []
+
+
+async def test_nothing_is_said_when_nothing_is_proven(looking: JobServer) -> None:
+    stream = await looking.run(*WORK, said(INVENTED, CANNOT_LOAD))
+    job = await looking.job()
+    assert (job["status"], job["tasks"][0]["check"]) == ("done", "All tests pass.")
+    assert [c["good"] for c in only("job_check", stream)] == [True]
+    assert looking.files()["calc.py"] == SUB_WRONG and _leftovers(looking) == []
+
+
+async def test_a_repair_that_breaks_something_is_taken_back(looking: JobServer) -> None:
+    await looking.run(*WORK, said(REAL), edit("calc.py", "def sub(a, b):\n    return a - b\n"), "Done.")
+    job = await looking.job()
+    assert job["status"] == "done" and job["tasks"][0]["check"].endswith("which is not repaired.")
+    assert looking.files()["calc.py"] == SUB_WRONG
+
+
+async def test_pause_while_it_looks_and_while_it_repairs(looking: JobServer) -> None:
+    running = await looking.run_until_silent(*WORK, SILENT)
+    await looking.pause()
+    await running
+    assert (await looking.job())["status"] == "done" and _leftovers(looking) == []
+
+
+async def test_pause_in_the_middle_of_the_repair_keeps_the_finished_work(looking: JobServer) -> None:
+    running = await looking.run_until_silent(*WORK, said(REAL), edit("calc.py", "return 9", "return b - a"), SILENT)
+    assert "return 9" in looking.files()["calc.py"]
+    await looking.pause()
+    await running
+    assert looking.files()["calc.py"] == SUB_WRONG and _leftovers(looking) == []
+    assert (await looking.job())["status"] == "done"
+
+
+async def test_a_test_left_by_a_crash_is_removed_and_a_half_repair_undone(looking: JobServer) -> None:
+    await looking.run(*WORK, said())
+    layout = WorkspaceLayout(looking.root, looking.config.global_config_dir)
+    changes = TaskChanges(layout, looking.id)
+    changes.data["look"] = changes.state()
+    changes.save()
+    looking.write("calc.py", CALC)
+    changes.after("calc.py")
+    second_look.write_test(layout, looking.id, "test_harness_second_look_1.py", "def test(): pass\n")
+    await looking.job()
+    assert _leftovers(looking) == [] and looking.files()["calc.py"] == SUB_WRONG
+
+
+async def test_in_a_session_that_asks_the_test_runs_only_after_a_yes(looking: JobServer) -> None:
+    await looking.http.patch(f"/sessions/{looking.id}", json={"terminal_mode": "advanced"})
+    looking.model.script = [edit("calc.py", SUB_WRONG), "Added both.", said(REAL)]
+    running = asyncio.create_task(looking.post("/run"))
+    answered = []
+    async with asyncio.timeout(30):
+        while len(answered) < 2:
+            for question in (await looking.http.get(f"/sessions/{looking.id}/permissions")).json():
+                answered.append(question)
+                body = {"scope": "once" if len(answered) == 1 else "deny"}
+                reply = await looking.http.post(f"/sessions/{looking.id}/permissions/{question['request_id']}", json=body)
+                assert reply.status_code == 200, reply.text
+            await asyncio.sleep(0.05)
+    await running
+    assert "harness_second_look" in answered[1]["diff_preview"]
+    assert _leftovers(looking) == [] and (await looking.job())["status"] == "done"
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("python -m pytest -q -p no:asyncio tests -k add", ("pytest", "", "python -m pytest -q -p no:asyncio")),
+        ("cd api && uv run pytest tests/unit", ("pytest", "api", "uv run pytest")),
+        ("python3 -m unittest discover -s tests", ("unittest", "", "python3 -m unittest")),
+        ("go test ./...", ("go", "", "go test")),
+        ("cargo test", None),
+        ("make check", None),
+    ],
+)
+def test_which_tools_can_run_one_test(tmp_path: Path, command: str, expected: tuple | None) -> None:
+    found = second_look.find_runner(command, tmp_path)
+    assert (tuple(found) if found else None) == expected
+
+
+def test_a_long_diff_is_cut_to_the_largest_parts() -> None:
+    before = "".join(f"a{i} = {i}\n" for i in range(2_000)).encode()
+    lines = before.decode().splitlines(keepends=True)
+    lines[10] = "small = 1\n"
+    lines[500:700] = [f"big{i} = 1\n" for i in range(200)]
+    lines[900:1000] = [f"mid{i} = 1\n" for i in range(100)]
+    diff = second_look.diff_of([("a.py", before, "".join(lines).encode())])
+    assert len(diff.splitlines()) <= 301 and "-a500 = 500" in diff and "small = 1" not in diff

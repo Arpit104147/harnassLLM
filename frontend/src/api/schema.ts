@@ -3975,6 +3975,16 @@ export interface components {
              */
             profile_in_code: boolean;
             /**
+             * Second Look
+             * @default true
+             */
+            second_look: boolean;
+            /**
+             * Test After Answer
+             * @default false
+             */
+            test_after_answer: boolean;
+            /**
              * Profile Tokens
              * @default 0
              */
@@ -4736,6 +4746,10 @@ export interface components {
             chat_instructions?: string | null;
             /** Profile In Code */
             profile_in_code?: boolean | null;
+            /** Second Look */
+            second_look?: boolean | null;
+            /** Test After Answer */
+            test_after_answer?: boolean | null;
             /** Disabled Skills */
             disabled_skills?: string[] | null;
             /** Ignored Notes */

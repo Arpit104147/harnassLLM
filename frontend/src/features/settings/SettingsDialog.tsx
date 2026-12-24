@@ -63,6 +63,8 @@ function editable(s: RuntimeSettingsResponse) {
     profile_work: s.profile_work ?? "",
     chat_instructions: s.chat_instructions ?? "",
     profile_in_code: s.profile_in_code ?? true,
+    second_look: s.second_look ?? true,
+    test_after_answer: s.test_after_answer ?? false,
     default_provider: s.default_provider,
     lmstudio_url: s.lmstudio_url,
     unsloth_url: s.unsloth_url,
@@ -225,6 +227,26 @@ export function SettingsDialog({
         >
           {number("max_steps_per_turn", 10, 500)}
         </Field>
+        {(
+          [
+            ["second_look", "Look over finished tasks again (long jobs)"],
+            ["test_after_answer", "Run the project's tests after an answer that changed files"],
+          ] as const
+        ).map(([key, label]) => (
+          <div className="field-row" key={key}>
+            <span className="grow" id={key}>
+              {label}
+            </span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={draft[key]}
+              aria-labelledby={key}
+              className={`switch ${draft[key] ? "on" : ""}`}
+              onClick={() => set({ [key]: !draft[key] })}
+            />
+          </div>
+        ))}
         <UpdateSettings
           updates={updates}
           daily={draft.check_app_updates}

@@ -308,6 +308,8 @@ class RuntimeSettingsResponse(BaseModel):
     profile_work: str = ""
     chat_instructions: str = ""
     profile_in_code: bool = True
+    second_look: bool = True
+    test_after_answer: bool = False
     profile_tokens: int = 0  # what the profile adds to every new chat
     ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
@@ -341,6 +343,8 @@ class UpdateSettingsRequest(BaseModel):
     profile_work: str | None = Field(default=None, max_length=200)
     chat_instructions: str | None = Field(default=None, max_length=2_000)
     profile_in_code: bool | None = None
+    second_look: bool | None = None
+    test_after_answer: bool | None = None
     disabled_skills: list[str] | None = None
     ignored_notes: list[str] | None = None
     custom_url: str | None = None
