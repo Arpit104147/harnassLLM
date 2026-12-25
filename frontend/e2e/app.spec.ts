@@ -277,7 +277,7 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await ask(page, "hello from the second project");
   await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
   const second = page.getByRole("region", { name: "Project workspace_two" });
-  await expect(second.getByRole("button", { name: "hello from the second project", exact: true })).toBeVisible();
+  await expect(second.getByRole("button", { name: "From the second project", exact: true })).toBeVisible();
 
   await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
   await page.getByRole("button", { name: "Settings" }).click();
@@ -865,7 +865,7 @@ test("each answer stays in its own chat, survives Stop, and never freezes the ap
   await expect(page.getByRole("button", { name: "Stop" })).toBeVisible();
   await row("csharp please").click();
   await expect(page.getByRole("img", { name: "Answering" })).toHaveCount(0);
-  await expect(page.locator(".session-row.active")).toContainText("csharp please");
+  await expect(page.locator(".session-row.active")).toContainText("Csharp please");
   await expect(chat.getByText(/chunk\d/)).toHaveCount(0);
   await row("slow stream background").click();
   await expect(chat.getByText(/chunk29/)).toBeVisible();

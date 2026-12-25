@@ -185,7 +185,7 @@ export function Welcome({
           </button>
         ))}
       </div>
-      {mode === "code" && notes && !showDashboard && (
+      {mode === "code" && notes && (
         <p className="welcome-note">
           The model starts with this project's{" "}
           <button type="button" onClick={onShowNotes}>

@@ -30,7 +30,7 @@ test("a research can be watched, stopped, continued, checked and asked about", a
   await expect(research.getByRole("heading", { name: QUESTION })).toBeVisible();
   const parts = research.getByRole("list", { name: "Parts of the question" }).getByRole("listitem");
   await expect(parts).toHaveCount(4);
-  await expect(page.getByRole("heading", { level: 1 })).toContainText("Tell me about balanced");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("Balanced search trees");
   await expect(parts.first()).toContainText("Model knows it, and a search says the same");
   await expect(parts.nth(2)).toContainText(/This can change|Reading/);
 

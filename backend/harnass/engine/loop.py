@@ -184,7 +184,7 @@ _TITLE_GREETING_RE = re.compile(
     re.IGNORECASE,
 )
 _TITLE_LEAD_IN_RE = re.compile(
-    r"^(?:(?:can|could|would|will)\s+you(?:\s+please)?|please|help\s+me(?:\s+to)?|i\s+(?:want|need)\s+(?:you\s+)?to|tell\s+me)\s+",
+    r"^(?:(?:can|could|would|will)\s+you(?:\s+please)?|please|help\s+me(?:\s+to)?|i\s+(?:want|need)\s+(?:you\s+)?to|tell\s+me(?:\s+about)?)\s+",
     re.IGNORECASE,
 )
 
