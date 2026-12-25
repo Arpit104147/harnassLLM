@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronRight, FileText, Pencil, RefreshCw, Shapes } from "lucide-react";
-import type { ApprovalScope, Attachment, DocumentSource, SkillDocument } from "../../api/client";
+import { AlertTriangle, ArrowDown, ChevronDown, ChevronRight, FileText, GitBranch, Pencil, RefreshCw, Shapes, X } from "lucide-react";
+import type { ApprovalScope, Attachment, ChatCommandResponse, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
   type AssistantEntry,
@@ -13,24 +13,35 @@ import { dayLines } from "../../utils/days";
 import { AttachmentList } from "../composer/AttachmentList";
 import { QuestionContext } from "../pictures/PictureBlock";
 import { SHOW_IT, leavesOutItsPicture } from "../pictures/copied";
+import { worthShowing } from "../pictures/worthShowing";
 import { placeName, sourceLine } from "../composer/fileFacts";
 import { AnswerStats } from "./AnswerStats";
-import { CopyButton, Markdown } from "./Markdown";
+import { CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
 import { SkillName } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
 import { WorkBlock, type WorkPart } from "./WorkBlock";
 
+const PASTE_COLLAPSE_LINES = 10;
+const PASTE_COLLAPSE_CHARS = 700;
+
 export interface ConversationActions {
   undoEdit: (stepId: number) => void;
-  /** Send an earlier message again, changed or as it was */
-  resend: (entry: UserEntry, text: string) => void;
+  /** Send an earlier message again, changed or as it was (optionally forcing skill, e.g. "none") */
+  resend: (entry: UserEntry, text: string, skill?: string) => void;
   /** Missing while a long job waits, which goes on from its list of tasks */
   continueAnswer?: () => void;
   /** Ask for the last answer as a picture. Only in Chat */
   showPicture?: () => void;
+  /** Branch the chat from a non-archived message */
+  fork?: (messageId: number) => void;
+  /** Jump to the parent chat of a branch */
+  openParent?: (sessionId: string) => void;
   resolvePermission: (scope: ApprovalScope, note?: string) => void;
   loadAttachment: (item: Attachment) => Promise<Blob>;
+  /** Run a suggested command directly from a Chat message */
+  runCommand?: (command: string, confirmed?: boolean) => Promise<ChatCommandResponse>;
+  sendCommandOutput?: (command: string, output: string) => void;
 }
 
 type Block = { kind: "text"; text: string } | { kind: "work"; parts: WorkPart[] };
@@ -49,13 +60,24 @@ function toBlocks(parts: TurnPart[]): Block[] {
 function UserMessage({
   entry,
   canEdit,
+  canFork,
   actions,
 }: {
   entry: UserEntry;
   canEdit: boolean;
+  canFork: boolean;
   actions: ConversationActions;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
+  const [expanded, setExpanded] = useState(false);
+  const lines = entry.text.split("\n");
+  const isLong = lines.length > PASTE_COLLAPSE_LINES || entry.text.length > PASTE_COLLAPSE_CHARS;
+  const shownText =
+    isLong && !expanded
+      ? lines.length > PASTE_COLLAPSE_LINES
+        ? lines.slice(0, PASTE_COLLAPSE_LINES).join("\n")
+        : entry.text.slice(0, PASTE_COLLAPSE_CHARS)
+      : entry.text;
   if (draft !== null) {
     const send = () => {
       if (!draft.trim()) return;
@@ -99,9 +121,20 @@ function UserMessage({
   }
   return (
     <div className="user-message">
-      <div className="user-bubble">
+      <div className={`user-bubble ${isLong && !expanded ? "collapsed" : ""}`}>
         <AttachmentList items={entry.attachments} load={actions.loadAttachment} />
-        {entry.text}
+        {shownText}
+        {isLong && !expanded && "…"}
+        {isLong && (
+          <button
+            type="button"
+            className="paste-toggle"
+            aria-expanded={expanded}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? "Collapse" : `Show all ${lines.length} lines`}
+          </button>
+        )}
       </div>
       <div className="message-actions">
         {canEdit && (
@@ -113,6 +146,17 @@ function UserMessage({
             onClick={() => setDraft(entry.text)}
           >
             <Pencil size={14} />
+          </button>
+        )}
+        {canFork && entry.messageId !== undefined && actions.fork && (
+          <button
+            type="button"
+            className="ghost-btn"
+            aria-label="Branch from here"
+            title="Branch into a new chat from this message"
+            onClick={() => actions.fork?.(entry.messageId!)}
+          >
+            <GitBranch size={14} />
           </button>
         )}
         <CopyButton text={entry.text} label="Copy message" />
@@ -160,8 +204,10 @@ const Answer = memo(function Answer({
   question,
   live,
   onRetry,
+  onDismissSkill,
   onContinue,
   onShow,
+  canFork,
   actions,
   skills,
 }: {
@@ -170,16 +216,31 @@ const Answer = memo(function Answer({
   question?: string;
   live?: boolean;
   onRetry?: () => void;
+  onDismissSkill?: () => void;
   onContinue?: () => void;
   onShow?: () => void;
+  canFork?: boolean;
   actions: ConversationActions;
 }) {
   const text = answerText(entry);
   return (
     <div className="answer">
       {entry.skill && (
-        <div className="notice">
-          Skill: <SkillName name={entry.skill} skills={skills} />
+        <div className="skill-pill">
+          <span>
+            Skill: <SkillName name={entry.skill} skills={skills} />
+          </span>
+          {onDismissSkill && (
+            <button
+              type="button"
+              className="skill-pill-dismiss"
+              aria-label="Try again without this skill"
+              title="Try again without this skill"
+              onClick={onDismissSkill}
+            >
+              <X size={12} />
+            </button>
+          )}
         </div>
       )}
       {entry.notices.map((note, idx) => (
@@ -188,13 +249,21 @@ const Answer = memo(function Answer({
         </div>
       ))}
       <QuestionContext.Provider value={question}>
-        {toBlocks(entry.parts).map((block, idx) =>
-          block.kind === "text" ? (
-            <Markdown key={idx} text={block.text} writing={live} />
-          ) : (
-            <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
-          ),
-        )}
+        <CommandRunnerContext.Provider
+          value={
+            !live && actions.runCommand
+              ? { run: actions.runCommand, sendOutput: actions.sendCommandOutput }
+              : null
+          }
+        >
+          {toBlocks(entry.parts).map((block, idx) =>
+            block.kind === "text" ? (
+              <Markdown key={idx} text={block.text} writing={live} />
+            ) : (
+              <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
+            ),
+          )}
+        </CommandRunnerContext.Provider>
       </QuestionContext.Provider>
       {!live && leavesOutItsPicture(text, question) && (
         <div className="cut-off-row">
@@ -226,6 +295,17 @@ const Answer = memo(function Answer({
       {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
           {text && <CopyButton text={text} label="Copy answer" />}
+          {canFork && entry.messageId !== undefined && actions.fork && (
+            <button
+              type="button"
+              className="ghost-btn"
+              aria-label="Branch from here"
+              title="Branch into a new chat from this answer"
+              onClick={() => actions.fork?.(entry.messageId!)}
+            >
+              <GitBranch size={14} />
+            </button>
+          )}
           {onRetry && (
             <button
               type="button"
@@ -258,11 +338,14 @@ export function Conversation({
   actions,
   empty,
   lead,
+  parentSession,
   follows = true,
   skills = [],
 }: {
   /** Shown above the messages, such as the report of a research */
   lead?: React.ReactNode;
+  /** Parent chat metadata if this chat is a branch */
+  parentSession?: { id: string; title: string } | null;
   /** Whether the view moves along with what is added */
   follows?: boolean;
   skills?: SkillDocument[];
@@ -277,101 +360,158 @@ export function Conversation({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const atBottom = useRef(true);
   const lastTop = useRef(0);
+  const [scrolledUp, setScrolledUp] = useState(false);
+  const [hasNewOutput, setHasNewOutput] = useState(false);
   const lastEntry = timeline[timeline.length - 1];
   const lastId = lastEntry?.id;
   const days = dayLines(timeline);
 
   // Follow the answer unless the reader scrolled up; a new question always scrolls down
   useEffect(() => {
-    if (lastEntry?.kind === "user") atBottom.current = true;
+    if (lastEntry?.kind === "user") {
+      atBottom.current = true;
+      setScrolledUp(false);
+      setHasNewOutput(false);
+    }
   }, [lastId]);
   useEffect(() => {
     const el = scrollRef.current;
-    if (!el || !follows || !atBottom.current) return;
+    if (!el || !follows) return;
+    if (!atBottom.current) {
+      if (scrolledUp) setHasNewOutput(true);
+      return;
+    }
     el.scrollTop = el.scrollHeight;
     lastTop.current = el.scrollTop;
   }, [timeline, live]);
 
+  const jumpToBottom = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    atBottom.current = true;
+    setScrolledUp(false);
+    setHasNewOutput(false);
+    el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+    lastTop.current = el.scrollHeight;
+  };
+
   return (
-    <div
-      ref={scrollRef}
-      className="chat-scroll"
-      onScroll={(e) => {
-        const el = e.currentTarget;
-        const near = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
-        // Much may have been added since the last scrolling, so only going up ends the following
-        atBottom.current = near || (atBottom.current && el.scrollTop >= lastTop.current);
-        lastTop.current = el.scrollTop;
-      }}
-    >
-      <div className="chat-column">
-        {lead}
-        {timeline.length === 0 && !live && !lead && empty}
-        {timeline.map((entry, idx) => {
-          const day = days.get(entry.id);
-          const dated = (message: React.ReactNode) => (
-            <Fragment key={entry.id}>
-              {day && <div className="divider">{day}</div>}
-              {message}
-            </Fragment>
-          );
-          if (entry.kind === "divider") {
-            return (
-              <div key={entry.id} className="divider">
-                {entry.text}
-              </div>
+    <div className="chat-scroll-wrap">
+      <div
+        ref={scrollRef}
+        className="chat-scroll"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          const dist = el.scrollHeight - el.scrollTop - el.clientHeight;
+          const near = dist < 60;
+          // Much may have been added since the last scrolling, so only going up ends the following
+          atBottom.current = near || (atBottom.current && el.scrollTop >= lastTop.current);
+          lastTop.current = el.scrollTop;
+          const up = dist > 120;
+          setScrolledUp(up);
+          if (!up) setHasNewOutput(false);
+        }}
+      >
+        <div className="chat-column">
+          {parentSession && (
+            <div className="divider branch-divider">
+              <span>Branched from </span>
+              {actions.openParent ? (
+                <button
+                  type="button"
+                  className="branch-link"
+                  onClick={() => actions.openParent?.(parentSession.id)}
+                >
+                  {parentSession.title}
+                </button>
+              ) : (
+                <span>{parentSession.title}</span>
+              )}
+            </div>
+          )}
+          {lead}
+          {timeline.length === 0 && !live && !lead && empty}
+          {timeline.map((entry, idx) => {
+            const day = days.get(entry.id);
+            const dated = (message: React.ReactNode) => (
+              <Fragment key={entry.id}>
+                {day && <div className="divider">{day}</div>}
+                {message}
+              </Fragment>
             );
-          }
-          const editable = canRewrite && !live && !entry.archived;
-          if (entry.kind === "user") {
+            if (entry.kind === "divider") {
+              return (
+                <div key={entry.id} className="divider">
+                  {entry.text}
+                </div>
+              );
+            }
+            const editable = canRewrite && !live && !entry.archived;
+            const forkable = !live && !entry.archived && Boolean(actions.fork);
+            if (entry.kind === "user") {
+              return dated(
+                <UserMessage
+                  entry={entry}
+                  canEdit={editable && entry.messageId !== undefined}
+                  canFork={forkable && entry.messageId !== undefined}
+                  actions={actions}
+                />,
+              );
+            }
+            const isLast = idx === timeline.length - 1 && !live;
+            const question = timeline[idx - 1];
+            const canRetry = isLast && editable && question?.kind === "user" && question.messageId !== undefined;
+            const retry = canRetry ? () => actions.resend(question, question.text) : undefined;
+            const dismissSkill =
+              canRetry && entry.skill ? () => actions.resend(question, question.text, "none") : undefined;
+            const asked = askedFor(timeline, idx);
+            const canShow =
+              isLast &&
+              editable &&
+              skills.some((s) => s.name === "show-it" && s.enabled) &&
+              worthShowing(answerText(entry), asked);
             return dated(
-              <UserMessage
+              <Answer
                 entry={entry}
-                canEdit={editable && entry.messageId !== undefined}
+                question={asked}
+                skills={skills}
+                onRetry={retry}
+                onDismissSkill={dismissSkill}
+                onContinue={isLast ? actions.continueAnswer : undefined}
+                onShow={canShow ? actions.showPicture : undefined}
+                canFork={forkable && entry.messageId !== undefined}
                 actions={actions}
               />,
             );
-          }
-          const isLast = idx === timeline.length - 1 && !live;
-          const question = timeline[idx - 1];
-          const retry =
-            isLast && editable && question?.kind === "user" && question.messageId !== undefined
-              ? () => actions.resend(question, question.text)
-              : undefined;
-          const canShow = isLast && editable && skills.some((s) => s.name === "show-it" && s.enabled);
-          return dated(
-            <Answer
-              entry={entry}
-              question={askedFor(timeline, idx)}
-              skills={skills}
-              onRetry={retry}
-              onContinue={isLast ? actions.continueAnswer : undefined}
-              onShow={canShow ? actions.showPicture : undefined}
-              actions={actions}
-            />,
-          );
-        })}
-        {live && (
-          <>
-            <Answer
-              entry={live.answer}
-              question={askedFor(timeline, timeline.length)}
-              skills={skills}
-              live
-              actions={actions}
-            />
-            {live.permissionPrompt && (
-              <PermissionCard
-                key={live.permissionPrompt.request_id}
-                prompt={live.permissionPrompt}
-                project={project}
-                onResolve={actions.resolvePermission}
+          })}
+          {live && (
+            <>
+              <Answer
+                entry={live.answer}
+                question={askedFor(timeline, timeline.length)}
+                skills={skills}
+                live
+                actions={actions}
               />
-            )}
-            <TurnStatus turn={live} />
-          </>
-        )}
+              {live.permissionPrompt && (
+                <PermissionCard
+                  key={live.permissionPrompt.request_id}
+                  prompt={live.permissionPrompt}
+                  project={project}
+                  onResolve={actions.resolvePermission}
+                />
+              )}
+              <TurnStatus turn={live} />
+            </>
+          )}
+        </div>
       </div>
+      {scrolledUp && (
+        <button type="button" className="jump-bottom-btn" onClick={jumpToBottom}>
+          <ArrowDown size={14} />
+          <span>{hasNewOutput ? "New output" : "Jump to bottom"}</span>
+        </button>
+      )}
     </div>
   );
 }

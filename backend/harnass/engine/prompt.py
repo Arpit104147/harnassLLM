@@ -143,6 +143,11 @@ CHAT_SYSTEM_PROMPT = (
     "Be brief and direct; say if unsure."
 )
 
+CHAT_SHELL_NOTE = (
+    "Shell commands are ON in the user's home folder: call `run` directly for system checks "
+    "or requested package installs (installs ask user approval)."
+)
+
 
 def estimate_tokens(text: str) -> int:
     """Fast local subword token approximation (~3.7 chars/token) with zero HTTP latency."""
@@ -332,6 +337,7 @@ class PromptAssembler:
         same = {
             "workspace_root": layout.workspace_root,
             "web_enabled": session.web_enabled,
+            "shell_enabled": session.shell_enabled,
             "chat_only": session.chat_only,
             "preserve_thinking": session.preserve_thinking,
             "profile": profile,
@@ -354,6 +360,7 @@ class PromptAssembler:
         workspace_root: Path,
         active_messages: list[ChatMessage],
         web_enabled: bool = False,
+        shell_enabled: bool = False,
         chat_only: bool = False,
         has_map: bool = False,
         extra_tools: Sequence[ExtraTool] = (),
@@ -375,8 +382,11 @@ class PromptAssembler:
             chat_only=chat_only,
             has_map=has_map,
             extra=[t.definition for t in extra_tools],
+            shell_enabled=shell_enabled,
         )
         parts = [system_prompt, profile]
+        if chat_only and shell_enabled:
+            parts.append(CHAT_SHELL_NOTE)
         if not chat_only:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)

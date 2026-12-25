@@ -268,7 +268,22 @@ export function Sidebar(props: SidebarProps) {
           <PanelLeft size={16} />
         </button>
       </div>
-      <div className="mode-switch mode-rows" role="tablist" aria-label="Mode">
+      <div
+        className="mode-switch mode-rows"
+        role="tablist"
+        aria-label="Mode"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          const flat = SCREENS.flat();
+          const idx = flat.findIndex(([v]) => v === props.screen);
+          if (idx < 0) return;
+          e.preventDefault();
+          const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + flat.length) % flat.length;
+          props.onChangeScreen(flat[nextIdx][0]);
+          const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          tabs[nextIdx]?.focus();
+        }}
+      >
         {SCREENS.map((screens, row) => (
           <div key={row} role="presentation">
             {screens.map(([value, label, Icon]) => (

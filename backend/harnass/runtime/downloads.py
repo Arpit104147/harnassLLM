@@ -230,7 +230,8 @@ class DownloadManager:
         await self._stop(item)
         del self._items[item.id]
         if item.state != "done":
-            await _in_thread(self._delete_files, item)
+            wanted = self._wanted_paths(exclude=item)
+            await _in_thread(self._delete_files, item, frozenset(), wanted)
         self._save()
 
     async def close(self) -> None:
@@ -280,7 +281,11 @@ class DownloadManager:
             size=sum(f.size for f in files),
         )
         if instead_of:
-            self._delete_files(instead_of, keep={f.sha256 for f in files})
+            self._delete_files(
+                instead_of,
+                keep={f.sha256 for f in files},
+                wanted=self._wanted_paths(exclude=instead_of),
+            )
         for file in files:
             file.done = _is_here(folder / file.name, file)
         if all(f.done for f in files):
@@ -419,7 +424,11 @@ class DownloadManager:
                     raise httpx.RemoteProtocolError("The server sent another part of the file.")
             total = place[2] if place else response.headers.get("content-length", file.size)
             promised = [r.headers.get("x-linked-etag", "").strip('"') for r in response.history]
-            if int(total) != file.size or any(p and p != file.sha256 for p in promised):
+            try:
+                total_int = int(total)
+            except (TypeError, ValueError) as exc:
+                raise _FileChanged("The server reported an invalid file size. Try again.") from exc
+            if total_int != file.size or any(p and p != file.sha256 for p in promised):
                 raise _FileChanged("The file was changed on Hugging Face. Try again to get the new one.")
 
             item.note = ""
@@ -447,13 +456,25 @@ class DownloadManager:
         while now - meter[0][0] > _METER_S:
             meter.popleft()
 
-    def _delete_files(self, item: Download, keep: frozenset[str] | set[str] = frozenset()) -> None:
+    def _wanted_paths(self, *, exclude: Download) -> set[Path]:
+        return {
+            Path(d.folder) / f.name
+            for d in list(self._items.values())
+            if d is not exclude
+            for f in d.files
+        }
+
+    def _delete_files(
+        self,
+        item: Download,
+        keep: frozenset[str] | set[str] = frozenset(),
+        wanted: set[Path] | None = None,
+    ) -> None:
         """Delete what an unfinished download wrote, and nothing else."""
         folder = Path(item.folder)
-        others = [d for d in self._items.values() if d is not item]
-        wanted = {Path(d.folder) / f.name for d in others for f in d.files}
+        in_use = self._wanted_paths(exclude=item) if wanted is None else wanted
         for file in item.files:
-            if folder / file.name in wanted or file.sha256 in keep:
+            if folder / file.name in in_use or file.sha256 in keep:
                 continue
             _part_path(item, file).unlink(missing_ok=True)
             if file.done and file.ours:

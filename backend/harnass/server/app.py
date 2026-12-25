@@ -54,6 +54,7 @@ from harnass.permissions.broker import (
     PermissionPromptRequest,
     StoredPermissionRule,
 )
+from harnass.permissions.policy import TerminalPolicyEngine
 from harnass.providers import BaseProviderAdapter, ProviderError, create_provider_adapter
 from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
 from harnass.runtime.app_updates import AppUpdates
@@ -100,6 +101,7 @@ class CreateSessionRequest(BaseModel):
     provider: ProviderType = ProviderType.LM_STUDIO
     active_model_id: str
     web_enabled: bool = False
+    shell_enabled: bool = False
     chat_only: bool = False
     research: bool = False  # begins with a research, and is a chat
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
@@ -117,6 +119,7 @@ class UpdateSessionRequest(BaseModel):
     provider: ProviderType | None = None
     active_model_id: str | None = None
     web_enabled: bool | None = None
+    shell_enabled: bool | None = None
     chat_only: bool | None = None
     terminal_mode: TerminalMode | None = None
     reasoning_mode: ReasoningMode | None = None
@@ -268,6 +271,26 @@ class TerminalExecResponse(BaseModel):
     error: str | None = None
     exit_code: int | None = None
     scratch_path: str | None = None
+
+
+class ChatCommandRequest(BaseModel):
+    """Run a suggested shell command directly from a chat message."""
+
+    command: str
+    confirmed: bool = False
+    timeout_s: int = 120
+
+
+class ChatCommandResponse(BaseModel):
+    """Confirmation prompt or execution outcome for an inline chat command."""
+
+    needs_confirmation: bool = False
+    risk: str = "safe"
+    reason: str = ""
+    ok: bool = False
+    output: str = ""
+    error: str | None = None
+    exit_code: int | None = None
 
 
 class RuntimeSettingsResponse(BaseModel):
@@ -972,6 +995,7 @@ def create_app(
             active_model_id=body.active_model_id,
             title=body.title,
             web_enabled=body.web_enabled,
+            shell_enabled=body.shell_enabled,
             chat_only=body.chat_only,
             research=body.research,
             terminal_mode=body.terminal_mode,
@@ -992,7 +1016,17 @@ def create_app(
         workspace_root: str | None = Query(default=None),
     ) -> list[SessionInfo]:
         ws_filter = _resolve_ws(workspace_root) if workspace_root else None
-        return await store.list_sessions(workspace_root=ws_filter)
+        sessions = await store.list_sessions(workspace_root=ws_filter)
+        out: list[SessionInfo] = []
+        for s in sessions:
+            s_dir = WorkspaceLayout(Path(s.workspace_root), cfg.global_config_dir).sessions_dir / s.id
+            kind: Literal["", "job", "research"] = ""
+            if s.research and (s_dir / "research.json").is_file():
+                kind = "research"
+            elif not s.chat_only and (s_dir / "job.json").is_file():
+                kind = "job"
+            out.append(s.model_copy(update={"active_kind": kind}) if kind else s)
+        return out
 
     @app.delete("/sessions/{session_id}", response_model=DeleteSessionResponse)
     async def delete_session(session_id: str) -> DeleteSessionResponse:
@@ -1048,6 +1082,7 @@ def create_app(
                 provider=body.provider,
                 active_model_id=body.active_model_id,
                 web_enabled=body.web_enabled,
+                shell_enabled=body.shell_enabled,
                 chat_only=body.chat_only,
                 terminal_mode=body.terminal_mode,
                 reasoning_mode=next_mode,
@@ -1352,6 +1387,58 @@ def create_app(
             error=res.error,
             exit_code=res.exit_code,
             scratch_path=res.scratch_path,
+        )
+
+    @app.post(
+        "/sessions/{session_id}/command",
+        response_model=ChatCommandResponse,
+    )
+    async def run_chat_command(
+        session_id: str, body: ChatCommandRequest
+    ) -> ChatCommandResponse:
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_root = Path(session.workspace_root).resolve()
+        cwd = Path.home().resolve() if session.chat_only else ws_root
+        pol = TerminalPolicyEngine.evaluate(
+            body.command,
+            cwd,
+            ws_root,
+            session.terminal_mode,
+            allow_elevated=session.chat_only,
+            relax_cwd=session.chat_only,
+        )
+        if not pol.allowed:
+            return ChatCommandResponse(
+                ok=False,
+                risk=pol.risk,
+                reason=pol.reason,
+                error=pol.reason,
+            )
+        if pol.requires_approval and not body.confirmed:
+            return ChatCommandResponse(
+                needs_confirmation=True,
+                risk=pol.risk,
+                reason=pol.reason,
+            )
+        tools = bundle.for_workspace(session.workspace_root)
+        res = await tools.pty_runner.exec_cmd(
+            session,
+            ToolCall(
+                id=f"inline_{uuid.uuid4().hex[:8]}",
+                name="exec_cmd",
+                arguments={"command": body.command, "timeout_s": body.timeout_s},
+            ),
+            typed_by_user=True,
+        )
+        return ChatCommandResponse(
+            ok=res.ok,
+            risk=pol.risk,
+            reason=pol.reason,
+            output=res.output,
+            error=res.error,
+            exit_code=res.exit_code,
         )
 
     @app.post("/sessions/{session_id}/graph/refresh", response_model=GraphBuildResult)

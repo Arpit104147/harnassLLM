@@ -15,6 +15,8 @@ const facts = (more: Partial<FileFacts> = {}): FileFacts => ({
   use: "parts",
   fits_whole: true,
   why_not: "",
+  ocr: "",
+  ocr_pages: 0,
   ...more,
 });
 

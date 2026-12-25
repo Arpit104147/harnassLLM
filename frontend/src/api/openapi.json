@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.4.4"
+    "version": "0.4.5"
   },
   "paths": {
     "/health": {
@@ -1421,6 +1421,55 @@
         }
       }
     },
+    "/sessions/{session_id}/command": {
+      "post": {
+        "summary": "Run Chat Command",
+        "operationId": "run_chat_command_sessions__session_id__command_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChatCommandRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatCommandResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/graph/refresh": {
       "post": {
         "summary": "Refresh Session Graph",
@@ -1712,6 +1761,56 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/RewindResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/fork": {
+      "post": {
+        "summary": "Fork Session",
+        "description": "Create a new chat branched from an existing non-archived message.",
+        "operationId": "fork_session_sessions__session_id__fork_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ForkRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
                 }
               }
             }
@@ -5229,6 +5328,84 @@
         "title": "ChangeServerRequest",
         "description": "A command line or an address, and the values it gets. An empty value keeps the saved one."
       },
+      "ChatCommandRequest": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "confirmed": {
+            "type": "boolean",
+            "title": "Confirmed",
+            "default": false
+          },
+          "timeout_s": {
+            "type": "integer",
+            "title": "Timeout S",
+            "default": 120
+          }
+        },
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "title": "ChatCommandRequest",
+        "description": "Run a suggested shell command directly from a chat message."
+      },
+      "ChatCommandResponse": {
+        "properties": {
+          "needs_confirmation": {
+            "type": "boolean",
+            "title": "Needs Confirmation",
+            "default": false
+          },
+          "risk": {
+            "type": "string",
+            "title": "Risk",
+            "default": "safe"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": false
+          },
+          "output": {
+            "type": "string",
+            "title": "Output",
+            "default": ""
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          }
+        },
+        "type": "object",
+        "title": "ChatCommandResponse",
+        "description": "Confirmation prompt or execution outcome for an inline chat command."
+      },
       "ChatMessage": {
         "properties": {
           "role": {
@@ -5335,6 +5512,11 @@
             },
             "type": "array",
             "title": "Sources"
+          },
+          "routed_skill": {
+            "type": "string",
+            "title": "Routed Skill",
+            "default": ""
           },
           "created_at": {
             "type": "string",
@@ -5518,6 +5700,11 @@
           "web_enabled": {
             "type": "boolean",
             "title": "Web Enabled",
+            "default": false
+          },
+          "shell_enabled": {
+            "type": "boolean",
+            "title": "Shell Enabled",
             "default": false
           },
           "chat_only": {
@@ -6115,6 +6302,11 @@
             "title": "Engine",
             "default": ""
           },
+          "engine_kind": {
+            "type": "string",
+            "title": "Engine Kind",
+            "default": ""
+          },
           "error": {
             "type": "string",
             "title": "Error",
@@ -6276,6 +6468,20 @@
             "type": "string",
             "title": "Why Not",
             "default": ""
+          },
+          "ocr": {
+            "type": "string",
+            "enum": [
+              "",
+              "tesseract"
+            ],
+            "title": "Ocr",
+            "default": ""
+          },
+          "ocr_pages": {
+            "type": "integer",
+            "title": "Ocr Pages",
+            "default": 0
           }
         },
         "type": "object",
@@ -6367,6 +6573,25 @@
           "entries"
         ],
         "title": "FolderResponse"
+      },
+      "ForkRequest": {
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "title": "Message Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id"
+        ],
+        "title": "ForkRequest",
+        "description": "Branch a chat from this message onwards (inclusive)."
       },
       "FoundModel": {
         "properties": {
@@ -9440,6 +9665,11 @@
             "title": "Web Enabled",
             "default": false
           },
+          "shell_enabled": {
+            "type": "boolean",
+            "title": "Shell Enabled",
+            "default": false
+          },
           "chat_only": {
             "type": "boolean",
             "title": "Chat Only",
@@ -9496,6 +9726,32 @@
             "type": "boolean",
             "title": "Pinned",
             "default": false
+          },
+          "parent_session_id": {
+            "type": "string",
+            "title": "Parent Session Id",
+            "default": ""
+          },
+          "forked_from_message_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Forked From Message Id"
+          },
+          "active_kind": {
+            "type": "string",
+            "enum": [
+              "",
+              "job",
+              "research"
+            ],
+            "title": "Active Kind",
+            "default": ""
           },
           "created_at": {
             "type": "string",
@@ -10494,6 +10750,17 @@
               }
             ],
             "title": "Web Enabled"
+          },
+          "shell_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shell Enabled"
           },
           "chat_only": {
             "anyOf": [

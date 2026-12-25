@@ -197,7 +197,18 @@ def attach_phase2_tools(
     async def _extra(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         layout = bundle.for_workspace(sess.workspace_root).layout
-        tool = next(t for t in SessionStart.of(layout, sess.id).extra_tools if t.name == tc.name)
+        tool = next(
+            (t for t in SessionStart.of(layout, sess.id).extra_tools if t.name == tc.name),
+            None,
+        )
+        if tool is None:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Unknown extra tool `{tc.name}`.",
+            )
         return await bundle.mcp.run(sess, tc, tool, layout)
 
     loop.register_tool("read", _fs_read)

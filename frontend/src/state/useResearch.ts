@@ -7,8 +7,6 @@ import type { Research } from "../api/client";
 import { newQuestion } from "./timeline";
 import type { RunTurn } from "./useTurns";
 
-/** Each session is asked one by one, so an old one only shows how far it came once it is opened */
-const ASKED_AT_START = 30;
 const CHOICES_KEY = "harnass_research";
 
 function savedChoices(): Choices {
@@ -71,10 +69,12 @@ export function useResearch({
   useEffect(() => {
     if (sessionId) void load(sessionId);
   }, [sessionId, load]);
-  /** Find the researches that wait since the last time, for the numbers in the sidebar. */
+  /** Load only sessions the server marked as having a research record, avoiding 30 startup requests. */
   const loadNewest = useCallback(
     async (sessions: SessionInfo[]) => {
-      for (const { id } of sessions.filter((s) => s.research).slice(0, ASKED_AT_START)) await load(id);
+      for (const s of sessions) {
+        if (s.active_kind === "research") await load(s.id);
+      }
     },
     [load],
   );

@@ -133,10 +133,19 @@ class _Parser:
         text, start = self.text, self.pos
         following = text[start + 1 : start + 2]
         if text[start] == "`":
-            end = text.find("`", start + 1)
-            if end == -1:
+            cur = start + 1
+            buf: list[str] = []
+            while cur < len(text) and text[cur] != "`":
+                if text[cur] == "\\" and text[cur + 1 : cur + 2] in ("`", "\\", "$"):
+                    buf.append(text[cur + 1])
+                    cur += 2
+                else:
+                    buf.append(text[cur])
+                    cur += 1
+            if cur >= len(text):
                 raise ValueError("No closing backtick")
-            self.command.nested.append(parse_shell(text[start + 1 : end]))
+            end = cur
+            self.command.nested.append(parse_shell("".join(buf)))
         elif following == "(":
             self._substitution(start + 1)
             return
@@ -145,9 +154,10 @@ class _Parser:
             if end == len(text):
                 raise ValueError("No closing brace")
         elif following == "'" and not in_quotes:
-            end = text.find("'", start + 2)
-            if end == -1:
-                raise ValueError("No closing quotation")
+            decoded, end = _read_ansi_c_quote(text, start + 2)
+            self._add(decoded, quoted=True)
+            self.pos = end + 1
+            return
         elif following.isalnum() or (following and following in "_?!@*#$-"):
             end = start + 1
             while text[end + 1 : end + 2].isalnum() or text[end + 1 : end + 2] == "_":
@@ -168,11 +178,31 @@ class _Parser:
         """List the commands that bash runs inside `${x:-$(...)}` or a text block. Returns its end."""
         inner = _Parser(text, start)
         inner.command = command
-        while inner.pos < len(text) and text[inner.pos] != until:
-            if text[inner.pos] in "$`":
+        quote_char = ""
+        while inner.pos < len(text):
+            ch = text[inner.pos]
+            if quote_char:
+                if ch == "\\" and quote_char == '"':
+                    inner.pos += 2
+                    continue
+                if ch == quote_char:
+                    quote_char = ""
+                    inner.pos += 1
+                    continue
+                if quote_char == '"' and ch in "$`":
+                    inner._expansion(in_quotes=True)
+                    continue
+                inner.pos += 1
+                continue
+            if until and ch == until:
+                break
+            if until and ch in ("'", '"'):
+                quote_char = ch
+                inner.pos += 1
+            elif ch in "$`":
                 inner._expansion(in_quotes=in_quotes)
             else:
-                inner.pos += 2 if text[inner.pos] == "\\" else 1
+                inner.pos += 2 if ch == "\\" else 1
         return min(inner.pos, len(text))
 
     def _substitution(self, paren: int) -> None:
@@ -240,6 +270,65 @@ class _Parser:
             if not delimiter.quoted:
                 self._find_code(command, command.heredocs[-1], 0)
         self.heredocs.clear()
+
+
+_ANSI_ESCAPES = {
+    "a": "\a",
+    "b": "\b",
+    "e": "\x1b",
+    "E": "\x1b",
+    "f": "\f",
+    "n": "\n",
+    "r": "\r",
+    "t": "\t",
+    "v": "\v",
+    "\\": "\\",
+    "'": "'",
+    '"': '"',
+    "?": "?",
+}
+
+
+def _read_ansi_c_quote(text: str, pos: int) -> tuple[str, int]:
+    """Decode bash `$'...'` starting after `$'`, returning `(decoded_text, closing_quote_index)`."""
+    out: list[str] = []
+    while pos < len(text):
+        ch = text[pos]
+        if ch == "'":
+            return "".join(out), pos
+        if ch != "\\":
+            out.append(ch)
+            pos += 1
+            continue
+        pos += 1
+        if pos >= len(text):
+            raise ValueError("No closing quotation")
+        esc = text[pos]
+        if esc in _ANSI_ESCAPES:
+            out.append(_ANSI_ESCAPES[esc])
+            pos += 1
+        elif esc == "x":
+            hex_digits = text[pos + 1 : pos + 3]
+            taken = 0
+            while taken < len(hex_digits) and hex_digits[taken] in "0123456789abcdefABCDEF":
+                taken += 1
+            if taken:
+                out.append(chr(int(hex_digits[:taken], 16)))
+                pos += 1 + taken
+            else:
+                out.append("\\x")
+                pos += 1
+        elif esc in "01234567":
+            oct_digits = text[pos : pos + 3]
+            taken = 0
+            while taken < len(oct_digits) and oct_digits[taken] in "01234567":
+                taken += 1
+            out.append(chr(int(oct_digits[:taken], 8) & 0xFF))
+            pos += taken
+        else:
+            out.append("\\" + esc)
+            pos += 1
+    raise ValueError("No closing quotation")
 
 
 def parse_shell(command: str) -> list[ShellCommand]:

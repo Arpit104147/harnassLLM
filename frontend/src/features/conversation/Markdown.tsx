@@ -1,7 +1,8 @@
-import { type ReactNode, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState } from "react";
-import { Check, Copy } from "lucide-react";
+import { Children, type ReactNode, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState } from "react";
+import { Check, Copy, MessageSquarePlus, Play } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
+import type { ChatCommandResponse } from "../../api/client";
 import { PictureBlock, PicturePlaceholder } from "../pictures/PictureBlock";
 import { useFormulas } from "../pictures/katex";
 import { prepareMath } from "../pictures/math";
@@ -18,10 +19,12 @@ function useHighlighter(): Highlighter | null {
   useEffect(() => {
     if (ready) return;
     let mounted = true;
-    void import("highlight.js/lib/common").then((mod) => {
-      highlighter = mod.default;
-      if (mounted) setReady(() => mod.default);
-    });
+    void import("highlight.js/lib/common")
+      .then((mod) => {
+        highlighter = mod.default;
+        if (mounted) setReady(() => mod.default);
+      })
+      .catch(() => {});
     return () => {
       mounted = false;
     };
@@ -38,10 +41,13 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
       aria-label={label}
       title={label}
       onClick={() => {
-        void navigator.clipboard?.writeText(text).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1400);
-        });
+        void navigator.clipboard
+          ?.writeText(text)
+          .then(() => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1400);
+          })
+          .catch(() => {});
       }}
     >
       {copied ? <Check size={14} /> : <Copy size={14} />}
@@ -49,8 +55,123 @@ export function CopyButton({ text, label = "Copy" }: { text: string; label?: str
   );
 }
 
+export interface CommandRunner {
+  run: (command: string, confirmed?: boolean) => Promise<ChatCommandResponse>;
+  sendOutput?: (command: string, output: string) => void;
+}
+
+/**Provided in Chat mode so suggested shell commands can be run in one click. */
+export const CommandRunnerContext = createContext<CommandRunner | null>(null);
+
+const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh", "console", "terminal"]);
+const SHELL_HEAD_RE =
+  /^(?:sudo|pkexec|apt|apt-get|snap|flatpak|free|df|du|uname|lscpu|lsblk|lspci|lsusb|glxinfo|vulkaninfo|inxi|hostnamectl|uptime|nproc|ps|ls|cat|head|tail|wc|grep|rg|find|ip|ss|ping|curl|wget|systemctl|journalctl|dmesg|git|python3?|pip|uv|npm|node|cargo|docker)(?:\s+|$)/;
+
+export function extractRunnableCommand(lang: string, code: string): string | null {
+  const trimmed = code.trim();
+  if (!trimmed || trimmed.length > 600) return null;
+  const lines = trimmed
+    .split("\n")
+    .map((ln) => ln.trim())
+    .filter((ln) => ln && !ln.startsWith("#"));
+  if (lines.length === 0) return null;
+  const cleaned = lines.map((ln) => ln.replace(/^\$\s+/, "")).join("\n");
+  if (SHELL_LANGS.has(lang.toLowerCase())) return cleaned;
+  if (!lang && lines.length === 1 && SHELL_HEAD_RE.test(cleaned)) return cleaned;
+  return null;
+}
+
+function useCommandExecution(command: string | null) {
+  const runner = useContext(CommandRunnerContext);
+  const [running, setRunning] = useState(false);
+  const [confirmPrompt, setConfirmPrompt] = useState<{ risk: string; reason: string } | null>(null);
+  const [result, setResult] = useState<ChatCommandResponse | null>(null);
+
+  const execute = async (confirmed = false) => {
+    if (!runner || !command || running) return;
+    setRunning(true);
+    setConfirmPrompt(null);
+    try {
+      const res = await runner.run(command, confirmed);
+      if (res.needs_confirmation) {
+        setConfirmPrompt({ risk: res.risk ?? "mutating", reason: res.reason ?? "" });
+      } else {
+        setResult(res);
+      }
+    } catch (err) {
+      setResult({
+        needs_confirmation: false,
+        risk: "safe",
+        reason: "",
+        ok: false,
+        output: "",
+        error: err instanceof Error ? err.message : String(err),
+      });
+    } finally {
+      setRunning(false);
+    }
+  };
+
+  return { runner, running, confirmPrompt, setConfirmPrompt, result, setResult, execute };
+}
+
+function CommandFeedback({
+  command,
+  state,
+}: {
+  command: string;
+  state: ReturnType<typeof useCommandExecution>;
+}) {
+  const { runner, running, confirmPrompt, setConfirmPrompt, result, setResult, execute } = state;
+  if (!confirmPrompt && !result) return null;
+  const outText = [result?.output, result?.error].filter(Boolean).join("\n").trim();
+  return (
+    <div className="cmd-run-panel">
+      {confirmPrompt && (
+        <div className="cmd-confirm-bar" role="region" aria-label="Confirm command">
+          <span>
+            {confirmPrompt.risk === "elevated"
+              ? "Run this package command? Ubuntu will ask for your system password."
+              : "Run this command in your home folder?"}
+          </span>
+          <div className="cmd-confirm-actions">
+            <button type="button" className="btn small primary" disabled={running} onClick={() => void execute(true)}>
+              Run
+            </button>
+            <button type="button" className="btn small plain" onClick={() => setConfirmPrompt(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+      {result && (
+        <div className={`cmd-output-box ${result.ok ? "ok" : "err"}`}>
+          <pre>{outText || "(no output)"}</pre>
+          <div className="cmd-output-actions">
+            {runner?.sendOutput && outText && (
+              <button
+                type="button"
+                className="btn small"
+                onClick={() => runner.sendOutput?.(command, outText)}
+              >
+                <MessageSquarePlus size={13} />
+                <span>Send output to chat</span>
+              </button>
+            )}
+            <button type="button" className="btn small plain" onClick={() => setResult(null)}>
+              Hide
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const hljs = useHighlighter();
+  const runnable = useMemo(() => extractRunnableCommand(lang, code), [lang, code]);
+  const exec = useCommandExecution(runnable);
   const colored = useMemo(() => {
     const known = hljs && lang && hljs.getLanguage(lang) && code.length < MAX_HIGHLIGHTED_CHARS;
     // The highlighter escapes the code itself, so its result is safe to insert
@@ -60,7 +181,22 @@ const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: 
     <div className="code-block">
       <div className="code-block-head">
         <span>{lang || "text"}</span>
-        <CopyButton text={code} label="Copy code" />
+        <div className="code-block-actions">
+          {exec.runner && runnable && (
+            <button
+              type="button"
+              className="ghost-btn run-cmd-btn"
+              aria-label={`Run ${runnable}`}
+              title="Run this command"
+              disabled={exec.running}
+              onClick={() => void exec.execute(false)}
+            >
+              <Play size={13} />
+              <span>{exec.running ? "Running…" : "Run"}</span>
+            </button>
+          )}
+          <CopyButton text={code} label="Copy code" />
+        </div>
       </div>
       <pre>
         {colored === null ? (
@@ -69,9 +205,36 @@ const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: 
           <code dangerouslySetInnerHTML={{ __html: colored }} />
         )}
       </pre>
+      {runnable && <CommandFeedback command={runnable} state={exec} />}
     </div>
   );
 });
+
+function InlineCommandParagraph({ code }: { code: string }) {
+  const exec = useCommandExecution(code);
+  return (
+    <div className="inline-cmd-wrap">
+      <div className="inline-cmd-row">
+        <code>{code}</code>
+        <CopyButton text={code} label="Copy command" />
+        {exec.runner && (
+          <button
+            type="button"
+            className="ghost-btn run-cmd-btn"
+            aria-label={`Run ${code}`}
+            title="Run this command"
+            disabled={exec.running}
+            onClick={() => void exec.execute(false)}
+          >
+            <Play size={13} />
+            <span>{exec.running ? "Running…" : "Run"}</span>
+          </button>
+        )}
+      </div>
+      <CommandFeedback command={code} state={exec} />
+    </div>
+  );
+}
 
 function plainText(node: ReactNode): string {
   if (typeof node === "string") return node;
@@ -93,7 +256,23 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
   );
 }
 
+function Paragraph({ children }: { children?: ReactNode }) {
+  const runner = useContext(CommandRunnerContext);
+  if (runner) {
+    const items = Children.toArray(children).filter(
+      (c) => !(typeof c === "string" && !c.trim()),
+    );
+    if (items.length === 1 && isValidElement<{ children?: ReactNode }>(items[0]) && items[0].type === "code") {
+      const text = plainText(items[0].props.children);
+      const cmd = extractRunnableCommand("", text);
+      if (cmd) return <InlineCommandParagraph code={cmd} />;
+    }
+  }
+  return <p>{children}</p>;
+}
+
 const COMPONENTS: Components = {
+  p: ({ children }) => <Paragraph>{children}</Paragraph>,
   pre({ children }) {
     const code = isValidElement<{ className?: string; children?: ReactNode }>(children)
       ? children.props

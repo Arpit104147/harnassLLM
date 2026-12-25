@@ -10,6 +10,7 @@ set -eu
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C DEBIAN_FRONTEND=noninteractive
 
 case $1 in /*) ;; *) exit 2 ;; esac
+[ -f "$1" ] && [ ! -L "$1" ] || exit 2
 case $2 in '' | *[!0-9.]*) exit 2 ;; esac
 name=harnassLLM_$2_amd64.deb
 page=https://github.com/Arpit104147/harnassLLM/releases/download/v$2
@@ -20,7 +21,11 @@ cd "$folder"
 cp -- "$1" "$name"
 
 /usr/lib/apt/apt-helper download-file "$page/SHA256SUMS.txt" sums || exit 10
-grep -F "  $name" sums | sha256sum --check --strict || exit 11
+while IFS= read -r line; do
+  case $line in
+    [0-9a-fA-F]*\ \ "$name") printf '%s\n' "$line" ;;
+  esac
+done < sums | grep . | sha256sum --check --strict || exit 11
 
 # Waits for another program that is installing something. Never removes a program
 apt-get install -y --no-remove -o DPkg::Lock::Timeout=120 "./$name"

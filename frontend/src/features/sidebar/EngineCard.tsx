@@ -27,13 +27,19 @@ function builtIn(h: Harness, overview: EngineOverview, run: (work: Promise<unkno
         text: status.progress ? `Loading ${Math.round(status.progress * 100)}%` : "Loading",
         action: { ...unload, label: "Cancel" },
       };
-    case "ready":
+    case "ready": {
+      const bits = [
+        "Loaded",
+        status.context_length ? `${formatContext(status.context_length)} context` : "",
+        status.engine_kind || "",
+      ].filter(Boolean);
       return {
         dot: "running",
         title,
-        text: status.context_length ? `Loaded · ${formatContext(status.context_length)} context` : "Loaded",
+        text: bits.join(" · "),
         action: unload,
       };
+    }
     case "sleeping":
       return { dot: "off", title, text: "Asleep until the next message", action: unload };
     case "failed":
@@ -156,14 +162,26 @@ export function EngineCard({
           </div>
         )}
       </div>
-      {system && system.memory_total > 0 && (
-        <div className="system-use" title="Memory and processor of the whole computer">
-          <span>
-            RAM {(system.memory_used / 1e9).toFixed(1)} of {(system.memory_total / 1e9).toFixed(0)} GB
-          </span>
-          <span>CPU {Math.round(system.cpu_percent)}%</span>
-        </div>
-      )}
+      {system && system.memory_total > 0 && (() => {
+        const ratio = Math.min(1, Math.max(0, system.memory_used / system.memory_total));
+        const pct = ratio * 100;
+        const level = pct >= 95 ? "critical" : pct >= 85 ? "high" : "normal";
+        const modelGb = system.engine_memory ? (system.engine_memory / 1e9).toFixed(1) : "";
+        return (
+          <div className="system-use" title="Memory and processor of the whole computer">
+            <div className="system-use-row">
+              <span>
+                RAM {(system.memory_used / 1e9).toFixed(1)}/{(system.memory_total / 1e9).toFixed(0)} GB
+                {modelGb ? ` (model ${modelGb} GB)` : ""}
+              </span>
+              <span>CPU {Math.round(system.cpu_percent)}%</span>
+            </div>
+            <div className={`ram-bar ${level}`} role="presentation">
+              <div className="ram-bar-fill" style={{ width: `${pct.toFixed(1)}%` }} />
+            </div>
+          </div>
+        );
+      })()}
     </>
   );
 }

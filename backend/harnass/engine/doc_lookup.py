@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from pathlib import Path
 
 from harnass.engine import recall
 from harnass.engine.doc_text import (
@@ -144,6 +145,15 @@ def _mark(item: Attachment, unit: str, place: str) -> str:
     return f"{item.name}{named[unit] if place else ''}:"
 
 
+def _headings_of(item: Attachment) -> list[str]:
+    try:
+        if not Path(item.path).is_file() and not Path(f"{item.path}.doc.json").is_file():
+            return []
+        return list(content(item).get("headings") or [])
+    except (OSError, ValueError, KeyError):
+        return []
+
+
 async def look_up(
     store: SessionStore,
     session_id: str,
@@ -222,7 +232,7 @@ async def look_up(
         numbers = sorted(n for d, n in chosen if d == doc_id)
         if not numbers:
             continue
-        if how == "beginning" and (headings := content(item)["headings"] if Path(item.path).is_file() else []):
+        if how == "beginning" and (headings := _headings_of(item)):
             blocks.append(f"Headings of {item.name}: {'; '.join(headings)[:HEADING_CHARS]}")
         taken = [held[doc_id][n] for n in numbers]
         blocks += [f"{_mark(item, units[doc_id], place)}\n{text}" for place, text in taken]

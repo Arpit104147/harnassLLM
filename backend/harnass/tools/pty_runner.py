@@ -8,6 +8,7 @@ import os
 import pty
 import re
 import shlex
+import shutil
 import signal
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
@@ -16,7 +17,8 @@ from pathlib import Path
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
-from harnass.permissions.policy import uses_only_system_programs
+from harnass.permissions.policy import is_elevated_package_command, uses_only_system_programs
+from harnass.permissions.shell_parse import parse_shell
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
 
@@ -121,9 +123,12 @@ def _spawn_argv(command: str, mode: TerminalMode) -> tuple[list[str], str | None
     """Return executable argv for `mode`, enforcing zero-shell execution in BASIC mode."""
     if mode == TerminalMode.BASIC:
         try:
-            argv = shlex.split(command)
+            parsed = parse_shell(command)
         except ValueError as exc:
             return [], f"Malformed command syntax: {exc}"
+        if len(parsed) != 1 or parsed[0].nested or parsed[0].redirects or parsed[0].joined_by:
+            return [], "Basic mode allows only a single plain command."
+        argv = parsed[0].argv
         if not argv:
             return [], "Empty command."
         return argv, None
@@ -134,13 +139,14 @@ def _spawn_argv(command: str, mode: TerminalMode) -> tuple[list[str], str | None
 
 async def _terminate_process_group(pid: int) -> None:
     """Terminate an entire child session/process group safely (SIGTERM then SIGKILL)."""
+    pgid: int | None = None
     with suppress(ProcessLookupError, PermissionError):
         pgid = os.getpgid(pid)
         os.killpg(pgid, signal.SIGTERM)
     await asyncio.sleep(0.25)
-    with suppress(ProcessLookupError, PermissionError):
-        pgid = os.getpgid(pid)
-        os.killpg(pgid, signal.SIGKILL)
+    if pgid is not None:
+        with suppress(ProcessLookupError, PermissionError):
+            os.killpg(pgid, signal.SIGKILL)
 
 
 def _drain_fd_nonblocking(fd: int, chunks: list[bytes]) -> bool:
@@ -266,12 +272,13 @@ class PtyTerminalRunner:
             )
 
         ws_root = Path(session.workspace_root).resolve()
+        default_cwd = Path.home().resolve() if session.chat_only else ws_root
         raw_cwd = tc.arguments.get("cwd")
         if raw_cwd is not None and str(raw_cwd).strip():
             cand = Path(str(raw_cwd)).expanduser()
-            cwd = cand.resolve() if cand.is_absolute() else (ws_root / cand).resolve()
+            cwd = cand.resolve() if cand.is_absolute() else (default_cwd / cand).resolve()
         else:
-            cwd = ws_root
+            cwd = default_cwd
 
         perm = await self.permissions.authorize_command(
             session.id,
@@ -280,6 +287,8 @@ class PtyTerminalRunner:
             command,
             session.terminal_mode,
             typed_by_user=typed_by_user,
+            allow_elevated=session.chat_only,
+            relax_cwd=session.chat_only,
         )
         if not perm.allowed:
             note = f" (User note: {perm.user_note})" if perm.user_note else ""
@@ -302,7 +311,24 @@ class PtyTerminalRunner:
                 is_mutating=True,
             )
 
-        argv, argv_err = _spawn_argv(command, session.terminal_mode)
+        elevated_argv = is_elevated_package_command(command) if session.chat_only else None
+        if elevated_argv is not None:
+            if shutil.which("pkexec") is None:
+                return ToolExecutionResult(
+                    tool_call_id=tc.id,
+                    tool_name=tc.name,
+                    ok=False,
+                    output="",
+                    error=(
+                        "This computer has no graphical password window (`pkexec`). "
+                        f"Run this in a terminal instead: `{command}`"
+                    ),
+                    is_mutating=True,
+                )
+            argv, argv_err = elevated_argv, None
+            timeout_s = max(timeout_s, 300)
+        else:
+            argv, argv_err = _spawn_argv(command, session.terminal_mode)
         if argv_err is not None:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
@@ -392,6 +418,10 @@ class PtyTerminalRunner:
                 for task in stop_tasks:
                     task.cancel()
                 await asyncio.gather(*stop_tasks, return_exceptions=True)
+                if not wait_proc_task.done():
+                    await _terminate_process_group(proc.pid)
+                    wait_proc_task.cancel()
+                    await asyncio.gather(wait_proc_task, return_exceptions=True)
 
             if wait_proc_task.done() and not wait_proc_task.cancelled():
                 exit_code = wait_proc_task.result()

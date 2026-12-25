@@ -51,7 +51,8 @@ class CpuMeter:
         now = time.monotonic()
         busy = self._busy_seconds(pid)
         before = self._last.get(pid)
-        self._last = {k: v for k, v in self._last.items() if k is None}  # forget ended programs
+        if pid is not None:
+            self._last = {k: v for k, v in self._last.items() if k in (None, pid)}  # forget ended programs
         self._last[pid] = (now, busy)
         if before is None or now - before[0] < 0.05:
             return 0.0

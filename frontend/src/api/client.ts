@@ -70,6 +70,7 @@ export type GraphViewResponse = Schema["GraphViewResponse"];
 export type ScratchListResponse = Schema["ScratchListResponse"];
 export type TextSliceResponse = Schema["TextSliceResponse"];
 export type TerminalExecResponse = Schema["TerminalExecResponse"];
+export type ChatCommandResponse = Schema["ChatCommandResponse"];
 export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
 export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
 export type UpdateSessionRequest = Schema["UpdateSessionRequest"];
@@ -394,6 +395,14 @@ export class HarnassClient {
     await this.req(`/sessions/${sessionId}/rewind`, {
       method: "POST",
       body: JSON.stringify({ message_id: messageId }),
+    });
+  }
+
+  /** Branch a chat from a non-archived message into a new session. */
+  async forkSession(sessionId: string, messageId: number, title = ""): Promise<SessionInfo> {
+    return this.send<SessionInfo>("POST", `/sessions/${sessionId}/fork`, {
+      message_id: messageId,
+      title,
     });
   }
 
@@ -915,6 +924,13 @@ export class HarnassClient {
         body: JSON.stringify({ command, cwd: cwd ?? null, timeout_s: 30 }),
       },
     );
+  }
+
+  runChatCommand(sessionId: string, command: string, confirmed = false) {
+    return this.req<ChatCommandResponse>(`/sessions/${sessionId}/command`, {
+      method: "POST",
+      body: JSON.stringify({ command, confirmed, timeout_s: 120 }),
+    });
   }
 
   getSettings() {

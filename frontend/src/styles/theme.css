@@ -70,6 +70,84 @@
   --shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.25);
 }
 
+/* High-contrast themes (WCAG 2.2 level AAA, >= 7:1 across surfaces) */
+[data-theme="light"][data-contrast="high"] {
+  --bg-canvas: #ffffff;
+  --bg-surface: #f5f5f5;
+  --bg-elevated: #ffffff;
+  --bg-hover: #eaeaea;
+  --border-hairline: #767676;
+  --border-strong: #1a1a1a;
+  --text-primary: #000000;
+  --text-secondary: #1f1f1f;
+  --text-muted: #2e2e2e;
+  --accent: #7c2d12;
+  --accent-fill: #7c2d12;
+  --accent-text: #7c2d12;
+  --accent-hover: #5c1f0a;
+  --accent-subtle: rgba(124, 45, 18, 0.12);
+  --ok: #0f4c24;
+  --ok-subtle: rgba(15, 76, 36, 0.12);
+  --warn: #5e3100;
+  --warn-subtle: rgba(94, 49, 0, 0.12);
+  --err: #7a1212;
+  --err-subtle: rgba(122, 18, 18, 0.12);
+  --code-bg: #f5f5f5;
+  --code-keyword: #6b0f36;
+  --code-string: #0f4c24;
+  --code-value: #5e3100;
+  --code-name: #0f365c;
+  --diff-add-bg: rgba(15, 76, 36, 0.12);
+  --diff-add-fg: #0b3b1b;
+  --diff-del-bg: rgba(122, 18, 18, 0.12);
+  --diff-del-fg: #6b0d0d;
+}
+
+[data-theme="dark"][data-contrast="high"] {
+  --bg-canvas: #000000;
+  --bg-surface: #0d0d0d;
+  --bg-elevated: #141414;
+  --bg-hover: #1f1f1f;
+  --border-hairline: #767676;
+  --border-strong: #d4d4d4;
+  --text-primary: #ffffff;
+  --text-secondary: #e5e5e5;
+  --text-muted: #d4d4d4;
+  --accent: #ffbfa3;
+  --accent-fill: #9a3412;
+  --accent-text: #ffbfa3;
+  --accent-hover: #7c2d12;
+  --accent-subtle: rgba(255, 191, 163, 0.18);
+  --ok: #8cf0aa;
+  --ok-subtle: rgba(140, 240, 170, 0.16);
+  --warn: #ffd27a;
+  --warn-subtle: rgba(255, 210, 122, 0.16);
+  --err: #ffb3ad;
+  --err-subtle: rgba(255, 179, 173, 0.16);
+  --code-bg: #0d0d0d;
+  --code-keyword: #ffadd0;
+  --code-string: #9ef5b7;
+  --code-value: #ffd480;
+  --code-name: #a8d8ff;
+  --diff-add-bg: rgba(140, 240, 170, 0.16);
+  --diff-add-fg: #9ef5b7;
+  --diff-del-bg: rgba(255, 179, 173, 0.16);
+  --diff-del-fg: #ffb3ad;
+}
+
+:root[data-size="small"] {
+  --base-font-size: 13.5px;
+}
+
+:root,
+:root[data-size="default"] {
+  --base-font-size: 14.5px;
+}
+
+:root[data-size="large"] {
+  --base-font-size: 16px;
+}
+
 * {
   box-sizing: border-box;
   scrollbar-width: thin;
@@ -99,7 +177,7 @@ body,
   background: var(--bg-canvas);
   color: var(--text-primary);
   font-family: "Inter", "Ubuntu", system-ui, -apple-system, sans-serif;
-  font-size: 14.5px;
+  font-size: var(--base-font-size, 14.5px);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
 }

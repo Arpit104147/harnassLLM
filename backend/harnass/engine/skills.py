@@ -16,6 +16,8 @@ import yaml
 from pydantic import BaseModel, Field
 
 from harnass.engine.prompt import estimate_tokens
+from harnass.permissions.policy import is_sensitive_path, is_within_workspace
+from harnass.scrubber import SecretScrubber
 from harnass.storage import WorkspaceLayout
 
 
@@ -250,10 +252,18 @@ class SkillRegistry:
         loaded = {name: skill.model_copy() for name, skill in builtin_skills().items()}
         for folder, source, read_only in cls._places(layout):
             for path in _files_in(folder, single_files=not read_only) if folder.is_dir() else ():
+                if source == "workspace":
+                    if is_sensitive_path(path) or is_sensitive_path(path.resolve()):
+                        continue
+                    # Committed repo folders (.claude/.agents) may not link outside the project
+                    if read_only and not is_within_workspace(path, layout.workspace_root):
+                        continue
                 try:
                     raw = path.read_text(encoding="utf-8")
                 except (OSError, UnicodeDecodeError):
                     continue
+                if source == "workspace":
+                    raw = SecretScrubber.scrub(raw)
                 if hashlib.sha256(raw.encode()).hexdigest()[:16] in _OLD_COPIES:
                     continue
                 name = path.parent.name if path.name == "SKILL.md" else path.stem

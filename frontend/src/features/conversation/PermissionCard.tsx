@@ -23,12 +23,13 @@ export function PermissionCard({
   const target = shortPath(prompt.target, project);
   const diff = prompt.diff_preview ? readDiff(prompt.diff_preview) : null;
   const sensitive = prompt.risk_level === "sensitive";
+  const elevated = prompt.risk_level === "elevated";
   const [server, tool] = prompt.target.split("/", 2);
   const given = Object.entries(prompt.arguments ?? {});
   const [Icon, title] = {
     fs_edit: [FilePen, `Edit ${target}?`] as const,
     fs_read: [sensitive ? FileLock2 : FileText, `Read ${target}?`] as const,
-    cmd_exec: [SquareTerminal, "Run this command?"] as const,
+    cmd_exec: [SquareTerminal, elevated ? "Install or change system packages?" : "Run this command?"] as const,
     network: [Globe, "Use the web?"] as const,
     mcp_tool: [Blocks, `Use ${tool} from ${server}?`] as const,
   }[prompt.action];
@@ -63,12 +64,14 @@ export function PermissionCard({
       {prompt.action === "mcp_tool" && (
         <p className="hint permission-note">This tool belongs to another program. The app cannot check what it does.</p>
       )}
-      {(sensitive || prompt.risk_level === "outside_workspace") && (
+      {(sensitive || elevated || prompt.risk_level === "outside_workspace") && (
         <p className="permission-warning">
-          {reason ??
-            (sensitive
-              ? "This file can hold passwords or keys."
-              : "This is outside the project folder.")}
+          {elevated
+            ? "Ubuntu will ask for your system password in its own window."
+            : reason ??
+              (sensitive
+                ? "This file can hold passwords or keys."
+                : "This is outside the project folder.")}
         </p>
       )}
       {prompt.diff_preview && <DiffView diff={prompt.diff_preview} />}
@@ -97,19 +100,23 @@ export function PermissionCard({
       ) : (
         <div className="permission-actions">
           <button type="button" className="btn primary" onClick={() => onResolve("once")}>
-            Allow once
+            {elevated ? "Approve once" : "Allow once"}
           </button>
-          <button type="button" className="btn" onClick={() => onResolve("session")}>
-            Allow in this session
-          </button>
-          <button
-            type="button"
-            className="btn"
-            title={prompt.action === "mcp_tool" ? "Only this tool. Settings, Permissions takes it back" : undefined}
-            onClick={() => onResolve("always")}
-          >
-            Always allow
-          </button>
+          {!elevated && (
+            <>
+              <button type="button" className="btn" onClick={() => onResolve("session")}>
+                Allow in this session
+              </button>
+              <button
+                type="button"
+                className="btn"
+                title={prompt.action === "mcp_tool" ? "Only this tool. Settings, Permissions takes it back" : undefined}
+                onClick={() => onResolve("always")}
+              >
+                Always allow
+              </button>
+            </>
+          )}
           <span className="grow" />
           <button type="button" className="btn plain" onClick={() => setExplaining(true)}>
             Deny…

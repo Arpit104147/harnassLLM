@@ -3,6 +3,7 @@ import {
   type ApprovalScope,
   type ArchivesResponse,
   type Attachment,
+  type ChatCommandResponse,
   type GraphViewResponse,
   HarnassClient,
   type LoadedModelInfo,
@@ -41,6 +42,7 @@ interface Drafts {
   effort: string;
   keepThinking: boolean;
   web: boolean;
+  shell: boolean;
   terminalMode: TerminalMode;
 }
 
@@ -94,6 +96,7 @@ export function useHarness() {
     effort: "",
     keepThinking: false,
     web: false,
+    shell: false,
     terminalMode: "advanced",
   });
 
@@ -164,6 +167,7 @@ export function useHarness() {
         keepThinking: patch.preserve_thinking ?? d.keepThinking,
         // What a conversation may use stays with it and is not carried into the next one
         web: (session ? undefined : patch.web_enabled) ?? d.web,
+        shell: (session ? undefined : patch.shell_enabled) ?? d.shell,
         terminalMode: (session ? undefined : patch.terminal_mode) ?? d.terminalMode,
       }));
       if (!api || !session) return;
@@ -271,6 +275,7 @@ export function useHarness() {
       setDrafts((d) => ({
         ...d,
         web: false,
+        shell: false,
         terminalMode: now.current.settings?.terminal_mode ?? "advanced",
       }));
       if (inProject) {
@@ -386,6 +391,12 @@ export function useHarness() {
       const api = now.current.client;
       if (!api) return;
       try {
+        for (const s of now.current.sessions) {
+          if (sameWorkspace(s.workspace_root, path)) {
+            liveTurns.current.get(s.id)?.controller.abort();
+            dropTurn(s.id);
+          }
+        }
         const known = await api.removeWorkspace(path, true);
         const left = known.workspaces.map(normalizeWorkspacePath);
         setProjects(left);
@@ -397,7 +408,7 @@ export function useHarness() {
         setBanner(message(err));
       }
     },
-    [newConversation, refreshSessions],
+    [dropTurn, newConversation, refreshSessions],
   );
 
   /** Give a conversation another name, or pin it. It does not have to be the open one. */
@@ -417,6 +428,8 @@ export function useHarness() {
       const api = now.current.client;
       if (!api) return;
       try {
+        liveTurns.current.get(id)?.controller.abort();
+        dropTurn(id);
         await api.deleteSession(id);
         await refreshSessions();
         if (viewedId.current === id) newConversation();
@@ -424,7 +437,7 @@ export function useHarness() {
         setBanner(message(err));
       }
     },
-    [newConversation, refreshSessions],
+    [dropTurn, newConversation, refreshSessions],
   );
 
   // ------------------------------------------------------------------ asking and answering
@@ -440,6 +453,7 @@ export function useHarness() {
       provider: s.provider,
       active_model_id: s.activeModelId || PLACEHOLDER_MODEL,
       web_enabled: s.drafts.web,
+      shell_enabled: s.drafts.shell,
       terminal_mode: s.drafts.terminalMode,
       reasoning_level: s.drafts.effort,
       reasoning_mode: thinkingMode(s.drafts.effort),
@@ -660,7 +674,7 @@ export function useHarness() {
 
   /** Send an earlier message again. It and everything after it is replaced. */
   const resend = useCallback(
-    async (entry: UserEntry, text: string) => {
+    async (entry: UserEntry, text: string, skill?: string) => {
       const { client: api, activeSession: session } = now.current;
       if (!api || !session || entry.messageId === undefined) return;
       if (liveTurns.current.has(session.id)) return;
@@ -672,9 +686,25 @@ export function useHarness() {
       }
       const at = timelineRef.current.findIndex((e) => e.id === entry.id);
       setTimeline(timelineRef.current.slice(0, Math.max(0, at)));
-      await send(text, { attachments: entry.attachments });
+      await send(text, { attachments: entry.attachments, ...(skill && { skill }) });
     },
     [send, setTimeline],
+  );
+
+  /** Branch the active session from a message into a new chat and open it. */
+  const forkSession = useCallback(
+    async (messageId: number) => {
+      const { client: api, activeSession: session } = now.current;
+      if (!api || !session) return;
+      try {
+        const branched = await api.forkSession(session.id, messageId);
+        await refreshSessions();
+        await openSession(branched);
+      } catch (err) {
+        setBanner(message(err));
+      }
+    },
+    [openSession, refreshSessions],
   );
 
   const resolvePermission = useCallback(async (scope: ApprovalScope, note?: string) => {
@@ -773,6 +803,16 @@ export function useHarness() {
     [ensureSession, ifViewed],
   );
 
+  const runChatCommand = useCallback(
+    async (command: string, confirmed = false): Promise<ChatCommandResponse> => {
+      const session = await ensureSession();
+      const api = now.current.client;
+      if (!api) throw new Error("The backend is not connected yet.");
+      return api.runChatCommand(session.id, command, confirmed);
+    },
+    [ensureSession],
+  );
+
   // ------------------------------------------------------------------ settings
 
   const saveSettings = useCallback(
@@ -819,7 +859,7 @@ export function useHarness() {
       {
         sessionId: session?.id,
         chatOnly: where !== "code",
-        web: next.web,
+        web: session?.web_enabled ?? next.web,
         workspaceRoot: isProject(path) ? path : undefined,
       },
       signal,
@@ -945,14 +985,15 @@ export function useHarness() {
     provider, models, modelsError, modelsChecked, activeModelId, model, effort, loadingModelId,
     sessions, activeSession, timeline, live, liveStatus, job, research,
     web: activeSession?.web_enabled ?? drafts.web,
+    shell: activeSession?.shell_enabled ?? drafts.shell,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
     telemetry, snapshots, worklog, graph, archives, scratch, terminal,
-    changeMode, newConversation, openSession, labelSession, deleteSession, openProject, deleteProject,
+    changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
     send, stop, resend, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,
-    refreshInspector, runInTerminal, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,
+    refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,
     searchChats, findFiles, loadAttachment,
   };
 }

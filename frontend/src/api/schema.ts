@@ -470,6 +470,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/command": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Run Chat Command */
+        post: operations["run_chat_command_sessions__session_id__command_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/graph/refresh": {
         parameters: {
             query?: never;
@@ -578,6 +595,26 @@ export interface paths {
          * @description Go back to a user message, so it can be sent again or changed.
          */
         post: operations["rewind_sessions__session_id__rewind_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/fork": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fork Session
+         * @description Create a new chat branched from an existing non-archived message.
+         */
+        post: operations["fork_session_sessions__session_id__fork_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2049,6 +2086,59 @@ export interface components {
             };
         };
         /**
+         * ChatCommandRequest
+         * @description Run a suggested shell command directly from a chat message.
+         */
+        ChatCommandRequest: {
+            /** Command */
+            command: string;
+            /**
+             * Confirmed
+             * @default false
+             */
+            confirmed: boolean;
+            /**
+             * Timeout S
+             * @default 120
+             */
+            timeout_s: number;
+        };
+        /**
+         * ChatCommandResponse
+         * @description Confirmation prompt or execution outcome for an inline chat command.
+         */
+        ChatCommandResponse: {
+            /**
+             * Needs Confirmation
+             * @default false
+             */
+            needs_confirmation: boolean;
+            /**
+             * Risk
+             * @default safe
+             */
+            risk: string;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Ok
+             * @default false
+             */
+            ok: boolean;
+            /**
+             * Output
+             * @default
+             */
+            output: string;
+            /** Error */
+            error?: string | null;
+            /** Exit Code */
+            exit_code?: number | null;
+        };
+        /**
          * ChatMessage
          * @description Single message stored in session history.
          */
@@ -2093,6 +2183,11 @@ export interface components {
             diff: string;
             /** Sources */
             sources?: components["schemas"]["DocumentSource"][];
+            /**
+             * Routed Skill
+             * @default
+             */
+            routed_skill: string;
             /** Created At */
             created_at?: string;
         };
@@ -2172,6 +2267,11 @@ export interface components {
              * @default false
              */
             web_enabled: boolean;
+            /**
+             * Shell Enabled
+             * @default false
+             */
+            shell_enabled: boolean;
             /**
              * Chat Only
              * @default false
@@ -2523,6 +2623,11 @@ export interface components {
              */
             engine: string;
             /**
+             * Engine Kind
+             * @default
+             */
+            engine_kind: string;
+            /**
              * Error
              * @default
              */
@@ -2625,6 +2730,17 @@ export interface components {
              * @default
              */
             why_not: string;
+            /**
+             * Ocr
+             * @default
+             * @enum {string}
+             */
+            ocr: "" | "tesseract";
+            /**
+             * Ocr Pages
+             * @default 0
+             */
+            ocr_pages: number;
         };
         /**
          * FileResponseModel
@@ -2675,6 +2791,19 @@ export interface components {
              * @default 0
              */
             more: number;
+        };
+        /**
+         * ForkRequest
+         * @description Branch a chat from this message onwards (inclusive).
+         */
+        ForkRequest: {
+            /** Message Id */
+            message_id: number;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
         };
         /**
          * FoundModel
@@ -4234,6 +4363,11 @@ export interface components {
              */
             web_enabled: boolean;
             /**
+             * Shell Enabled
+             * @default false
+             */
+            shell_enabled: boolean;
+            /**
              * Chat Only
              * @default false
              */
@@ -4284,6 +4418,19 @@ export interface components {
              * @default false
              */
             pinned: boolean;
+            /**
+             * Parent Session Id
+             * @default
+             */
+            parent_session_id: string;
+            /** Forked From Message Id */
+            forked_from_message_id?: number | null;
+            /**
+             * Active Kind
+             * @default
+             * @enum {string}
+             */
+            active_kind: "" | "job" | "research";
             /** Created At */
             created_at?: string;
             /** Updated At */
@@ -4800,6 +4947,8 @@ export interface components {
             active_model_id?: string | null;
             /** Web Enabled */
             web_enabled?: boolean | null;
+            /** Shell Enabled */
+            shell_enabled?: boolean | null;
             /** Chat Only */
             chat_only?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
@@ -6046,6 +6195,41 @@ export interface operations {
             };
         };
     };
+    run_chat_command_sessions__session_id__command_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChatCommandRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatCommandResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     refresh_session_graph_sessions__session_id__graph_refresh_post: {
         parameters: {
             query?: never;
@@ -6232,6 +6416,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RewindResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fork_session_sessions__session_id__fork_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
                 };
             };
             /** @description Validation Error */

@@ -14,6 +14,10 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-22.04 # the oldest system that the app has to run on
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
@@ -44,6 +48,13 @@ jobs:
         run: npx tauri build --config src-tauri/tauri.release.conf.json -- --locked
         working-directory: frontend
       - run: mv frontend/src-tauri/target/release/bundle/*/*.{deb,AppImage} . && ls -l *.deb *.AppImage
+      - name: Attest build provenance
+        if: github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            *.deb
+            *.AppImage
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: packages

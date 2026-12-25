@@ -318,13 +318,15 @@ class AgentLoop:
         web_enabled: bool,
         *,
         chat_only: bool = False,
+        shell_enabled: bool = False,
         extra: Collection[str] = (),
     ) -> ToolExecutionResult:
         """Dispatch a single tool call with Chat-only/Web gating and error safety.
 
         `extra` are the names of the session's tools from MCP servers.
         """
-        if chat_only and tc.name != "web" and tc.name not in extra:
+        canon = tool_name(tc.name)
+        if chat_only and canon != "web" and tc.name not in extra and not (shell_enabled and canon == "run"):
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
@@ -400,7 +402,13 @@ class AgentLoop:
         )
         if cancel_event is not None and cancel_event.is_set():
             return stopped
-        work = self._execute_tool(tc, session.web_enabled, chat_only=session.chat_only, extra=extra)
+        work = self._execute_tool(
+            tc,
+            session.web_enabled,
+            chat_only=session.chat_only,
+            shell_enabled=session.shell_enabled,
+            extra=extra,
+        )
         if cancel_event is None or tc.name in MUTATING_TOOLS:
             return await work
 
@@ -543,6 +551,7 @@ class AgentLoop:
             ),
             forced_skill,
         )
+        emitted_skill = ""
         if routed is not None:
             already_active = not forced_skill and any(
                 m.role == "user" and routed.injected_block in (m.skill_note or "")
@@ -550,6 +559,7 @@ class AgentLoop:
             )
             if not already_active:
                 persisted_skill_note = routed.injected_block
+                emitted_skill = routed.skill.name
                 yield StreamEvent(
                     type="skill_routed",
                     data={
@@ -1040,7 +1050,9 @@ class AgentLoop:
                 model_id=session.active_model_id,
                 name="cut_off" if cut_off and not parsed.tool_calls else None,
                 timing=timing,
+                routed_skill=emitted_skill,
             )
+            emitted_skill = ""
             await self._persist_message(paths.transcript_path, session.id, assistant_msg, turn_idx)
 
             # Compute exact end-of-step cached prefix hash including the assistant message

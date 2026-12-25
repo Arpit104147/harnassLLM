@@ -20,7 +20,7 @@ The pictures show invented demo data. Most of the models in them do not exist.
 
 Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them, switch web search on, edit a question, try an answer again, give a chat another name or pin it to the top, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
 
-A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. It cannot read scanned pages (pictures of text), files locked with a password, old `.doc` files, or pictures inside a document, and tables arrive as plain lines.
+A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. Scanned PDF pages are read offline with local `tesseract` OCR when installed (`sudo apt install tesseract-ocr poppler-utils`). Files locked with a password, old `.doc` files, and pictures inside a document cannot be read, and tables arrive as plain lines.
 
 **Pictures that move.** Ask "Show me how a search tree works", or press **Show it** under an answer, and the app draws it: search trees, sorting, stacks, queues and lists, ways through a graph, flow charts, timelines, functions with a slider, and bar and line charts. You go through the steps with the arrows or press Play. The model only names the numbers. The steps are worked out by the app, so they are right even if the model is small. Math formulas are shown as formulas.
 
@@ -154,7 +154,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.4.4_amd64.deb
+sudo apt install ./harnassLLM_0.4.5_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.

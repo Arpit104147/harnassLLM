@@ -29,6 +29,14 @@ Fixes go into the newest version on the `main` branch.
 - **Model files** are only read. Their chat templates run in a sandbox.
 - **Updates** are only installed when you press the button, and only if the file is exactly the one published in this repository. For the `.deb`, your system asks for your password every time, and the small program that then runs as root ([`installer/install-update`](installer/install-update)) checks the file once more against the checksums on GitHub.
 
+## Verifying release provenance
+
+Official `.deb` and `.AppImage` builds created on `main` include GitHub Sigstore build provenance attestations. With the GitHub CLI installed, you can verify a downloaded installer before installing it:
+
+```bash
+gh attestation verify harnassLLM_0.4.5_amd64.deb --owner Arpit104147
+```
+
 ## What to keep in mind
 
 - **Full access** runs commands without asking. Use it only for projects and models you trust.

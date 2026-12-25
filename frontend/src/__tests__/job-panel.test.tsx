@@ -474,13 +474,17 @@ describe("a job at work", () => {
 
   it("knows after a restart which sessions wait with a job", async () => {
     const waits = aJob({ status: "paused", tasks: [begun, second({}), THREE[2]] });
-    const sessions = ["s2", "s3", "s4"].map((id) => ({ id, chat_only: id === "s3" }));
+    const sessions = ["s2", "s3", "s4"].map((id) => ({
+      id,
+      chat_only: id === "s3",
+      active_kind: id === "s4" ? "job" : "",
+    }));
     const { client } = await setup(null, { sessions });
     client.getJob.mockClear();
     client.getJob.mockImplementation((async (id: string) => (id === "s4" ? { ...waits, session_id: id } : null)) as never);
     fireEvent.click(button("restart"));
     await waitFor(() => expect(screen.getByLabelText("others")).toHaveTextContent('{"s4":"1 of 3"}'));
-    expect(client.getJob.mock.calls).toEqual([["s2"], ["s4"]]);
+    expect(client.getJob.mock.calls).toEqual([["s4"]]);
   });
 
   it("sums up a finished job in one line", async () => {

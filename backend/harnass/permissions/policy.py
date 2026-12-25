@@ -50,10 +50,12 @@ _SENSITIVE_PATH_ENDINGS = (
     (".docker", "config.json"),
     (".config", "gcloud"),
     (".config", "gh"),
-    # This app's own keys, extra tools and saved permissions
+    # This app's own keys, chats, extra tools and saved permissions
     ("local-harness", "settings.json"),
     ("local-harness", "mcp.json"),
     ("local-harness", "permissions.db"),
+    ("local-harness", "sessions.db"),
+    ("local-harness", "read_chats"),
 )
 _SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
 _ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
@@ -73,7 +75,7 @@ def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
         inside = _full_path(path).relative_to(_full_path(workspace_root))
     except (OSError, ValueError):
         return False
-    return any(part in (".git", ".harness") for part in inside.parts)
+    return any(part in (".git", ".harness", ".venv", "venv", "node_modules") for part in inside.parts)
 
 
 def is_within_workspace(path: Path, workspace_root: Path) -> bool:
@@ -135,15 +137,24 @@ def _extract_path_candidates(tok: str) -> list[str]:
             candidates.append(val)
     if len(tok) > 2 and tok.startswith("-") and not tok.startswith("--"):
         tail = tok[2:]
-        if tail.startswith(("/", "~")) or ".." in Path(tail).parts:
+        if (
+            tail.startswith(("/", "~"))
+            or ".." in Path(tail).parts
+            or is_sensitive_path(Path(tail))
+            or bool(_DOTENV_TOKEN_RE.search(tail))
+        ):
             candidates.append(tail)
+    if ":" in tok and not tok.startswith(("http://", "https://", ":(exclude)")):
+        after_colon = tok.split(":", 1)[1]
+        if after_colon:
+            candidates.append(after_colon)
     return candidates
 
 
 def _token_looks_sensitive(tok: str) -> bool:
     """Check if a command argument token (or embedded `flag=path`) references a sensitive path."""
-    if tok.startswith(("--exclude", "--ignore", "!", ":!", ":(exclude)")):
-        return False  # names what to leave out
+    if tok.startswith(("--exclude=", "--ignore=", "!", ":!", ":(exclude)")):
+        return False  # names a file pattern to leave out (not --exclude-dir)
     for cand in _extract_path_candidates(tok):
         lower = cand.lower()
         if any(
@@ -247,16 +258,25 @@ def _has_short_flag(options: list[str], letters: str) -> bool:
     return any(not o.startswith("--") and set(o[1:]) & set(letters) for o in options)
 
 
+_SHELL_VALUE_OPTIONS = frozenset({"-o", "+o", "--rcfile", "--init-file"})
+
+
 def _code_word(head: str, args: list[ShellWord]) -> ShellWord | None:
     """The argument an interpreter runs as code: a `-c` script, or else the script file."""
     inline = {"-c"} if head in _SHELLS else _INLINE_CODE_OPTIONS
-    for idx, word in enumerate(args):
+    idx = 0
+    while idx < len(args):
+        word = args[idx]
         text = word.text
-        clustered = head in _SHELLS and re.fullmatch(r"-[a-z]*c", text)
+        if head in _SHELLS and text in _SHELL_VALUE_OPTIONS:
+            idx += 2
+            continue
+        clustered = head in _SHELLS and bool(re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", text))
         if (text in inline or clustered) and text != "-m":
             return args[idx + 1] if idx + 1 < len(args) else None
-        if not text.startswith("-"):
+        if not text.startswith(("-", "+")):
             return word
+        idx += 1
     return None
 
 
@@ -269,9 +289,14 @@ def _shell_scripts(command: ShellCommand, words: list[ShellWord]) -> Iterator[st
         yield " ".join(w.text for w in args)
     elif head in _SHELLS:
         code = _code_word(head, args)
-        if code is not None and any(re.fullmatch(r"-[a-z]*c", w.text) for w in args):
+        if code is not None and any(
+            w.text == "-c" or re.fullmatch(r"-[a-zA-Z]*c[a-zA-Z]*", w.text) for w in args
+        ):
             yield code.text
         yield from command.heredocs
+        for operator, target in command.redirects:
+            if operator.endswith("<<<"):
+                yield target
 
 
 # ----------------------------------------------------------------- never allowed, in any mode
@@ -432,10 +457,11 @@ def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str) -
 # ---------------------------------------------------------- runs by itself, without asking
 
 _READERS = frozenset(
-    "ls pwd head tail wc rg grep cat stat file which echo find sort uniq cut tr".split()
+    "ls pwd head tail wc rg grep cat stat file which echo find sort uniq cut tr "
+    "free df uname lscpu uptime nproc lsblk lspci lsusb glxinfo vulkaninfo inxi".split()
 )
 _READ_ONLY_GIT = frozenset({"status", "diff", "log", "show"})
-_SYSTEM_PROGRAMS = _READERS | {"cd", "sed", "git", "cargo", "node", "npx", "tsc"}
+_SYSTEM_PROGRAMS = _READERS | {"cd", "sed", "git", "cargo", "node", "npx", "tsc", "hostnamectl"}
 # `sed -n 10,40p file` shows lines. Any other script could write files or start programs
 _SED_SHOWS_LINES_RE = re.compile(r"\d+(?:,(?:\d+|\$))?p")
 # Options that make a reading command write files or start other programs
@@ -445,6 +471,7 @@ _ACTIVE_OPTIONS: dict[str, tuple[str, ...]] = {
     "file": ("-C", "--compile"),
     "git": ("--ou", "--ext-diff"),  # git accepts shortened options such as --outpu=x
     "sort": ("--o", "--co", "--fi"),  # --output, --compress-program, --files0-from
+    "inxi": ("-U", "--update"),
 }
 # Tests, and a check of the syntax that runs nothing
 _HARMLESS_MODULES = (["pytest"], ["unittest"], ["py_compile"])
@@ -470,7 +497,8 @@ def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: 
     """Name a protected file that a recursive grep or rg would read, if there is one."""
     options, operands = [], []
     includes: list[str] = []
-    excludes: list[str] = []
+    file_excludes: list[str] = []
+    dir_excludes: list[str] = []
     pattern_given = False
     idx = 0
     while idx < len(args):
@@ -480,8 +508,16 @@ def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: 
             if not value:
                 idx += 1
                 value = args[idx] if idx < len(args) else ""
-            negated = name.startswith("--exclude") or value.startswith("!")
-            (excludes if negated else includes).append(value.lstrip("!").rstrip("/"))
+            cleaned = value.lstrip("!").rstrip("/")
+            if name == "--exclude-dir":
+                dir_excludes.append(cleaned)
+            elif name == "--exclude":
+                file_excludes.append(cleaned)
+            elif value.startswith("!"):
+                dir_excludes.append(cleaned)
+                file_excludes.append(cleaned)
+            else:
+                includes.append(cleaned)
         elif name in ("-e", "-f", "--regexp", "--file"):
             pattern_given = True
             idx += 0 if value else 1
@@ -500,9 +536,19 @@ def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: 
             return None
         follows = _has_short_flag(options, "R") or any(o.startswith("--d") for o in options)
     else:
-        follows = _has_short_flag(options, "L") or any(o.startswith("--fol") for o in options)
-        hidden = "--hidden" in options or any(o.startswith("-") and "uu" in o for o in options)
-        hidden = hidden or "-." in options
+        u_count = sum(
+            o[1:].count("u") for o in options if o.startswith("-") and not o.startswith("--")
+        ) + sum(1 for o in options if o == "--unrestricted")
+        follows = (
+            _has_short_flag(options, "L")
+            or any(o.startswith("--fol") for o in options)
+            or u_count >= 3
+        )
+        hidden = (
+            "--hidden" in options
+            or u_count >= 2
+            or any(not o.startswith("--") and "." in o[1:] for o in options)
+        )
 
     def _matches(name: str, patterns: list[str]) -> bool:
         return any(fnmatch.fnmatch(name, p) for p in patterns)
@@ -511,7 +557,7 @@ def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: 
     for root in operands[0 if pattern_given else 1 :] or ["."]:
         for folder, dirs, files in os.walk(cwd / root):
             dirs[:] = [
-                d for d in dirs if not _matches(d, excludes) and (hidden or not d.startswith("."))
+                d for d in dirs if not _matches(d, dir_excludes) and (hidden or not d.startswith("."))
             ]
             seen += len(files) + len(dirs)
             if seen > _MAX_SEARCH_ENTRIES:
@@ -522,7 +568,7 @@ def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: 
             for name in files:
                 if not hidden and name.startswith("."):
                     continue
-                if _matches(name, excludes) or (includes and not _matches(name, includes)):
+                if _matches(name, file_excludes) or (includes and not _matches(name, includes)):
                     continue
                 if is_sensitive_path(Path(folder) / name):
                     return f"`{os.path.relpath(os.path.join(folder, name), cwd)}`"
@@ -539,6 +585,8 @@ def _check_auto_run(
     argv = command.argv
     if not argv:
         return _Problem("Empty command.")
+    if command.words[0].expands or command.words[0].globs:
+        return _Problem("Dynamic program name requires user approval.")
     program, args = argv[0], argv[1:]
     head = Path(program).name
 
@@ -616,11 +664,23 @@ def _check_auto_run(
         head == "pytest"
         or (head in ("python", "python3") and args[:1] == ["-m"] and args[1:2] in _HARMLESS_MODULES)
         or (head == "uv" and args[:2] == ["run", "pytest"])
-        or (head == "cargo" and args[:1] in (["check"], ["test"]))
-        or (head == "ruff" and args[:1] == ["check"] and "--fix" not in args)
+        or (
+            head == "cargo"
+            and args[:1] in (["check"], ["test"])
+            and not any(a == "--config" or a.startswith("--config=") for a in args)
+        )
+        or (
+            head == "ruff"
+            and args[:1] == ["check"]
+            and not any(
+                a in ("--fix", "--fix-only", "-o") or a.startswith(("--fix", "--output-file"))
+                for a in args
+            )
+        )
         or (head == "node" and args[:1] == ["--check"])
         or (head == "tsc" and "--noEmit" in args)
         or (head == "npx" and args[:2] == ["tsc", "--noEmit"])
+        or (head == "hostnamectl" and args in ([], ["status"]))
     ):
         return None
     return _Problem(f"`{head}` is outside Basic allowlist.")
@@ -717,9 +777,14 @@ def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -
             if runs_script and _INLINE_SCRIPT_BLOCKED_RE.search(tok):
                 return "Privileged/sensitive command inside inline script is blocked."
             if head in _CHANGES_FILES and any(
-                cand.startswith(("/", "~"))
+                (cand.startswith(("/", "~")) or ".." in Path(cand).parts)
                 and cand != "/dev/null"
-                and not is_within_workspace(Path(cand), workspace_root)
+                and not is_within_workspace(
+                    Path(os.path.expanduser(cand))
+                    if cand.startswith(("/", "~"))
+                    else (workspace_root / cand),
+                    workspace_root,
+                )
                 for cand in _extract_path_candidates(tok)
             ):
                 return f"Mutating outside-workspace path `{tok}` is blocked."
@@ -783,13 +848,100 @@ def uses_only_system_programs(command: str) -> bool:
 # ----------------------------------------------------------------------------- the four modes
 
 
+_SAFE_PKG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9.+_:=-]{0,127}$")
+_APT_SUBCMDS = frozenset({"update", "upgrade", "install", "remove", "autoremove"})
+_APT_FLAGS = frozenset(
+    {"-y", "--yes", "--assume-yes", "-q", "-qq", "--quiet", "--no-install-recommends", "-f", "--fix-broken"}
+)
+_SNAP_SUBCMDS = frozenset({"install", "remove", "refresh"})
+_SNAP_FLAGS = frozenset({"--classic", "--beta", "--edge", "--stable", "--purge"})
+_FLATPAK_SUBCMDS = frozenset({"install", "uninstall", "update"})
+_FLATPAK_FLAGS = frozenset({"-y", "--assumeyes", "--noninteractive", "--system"})
+
+
+def is_elevated_package_command(command: str) -> list[str] | None:
+    """If `command` is a single safe `sudo`/`pkexec` package action, return its direct `pkexec` argv."""
+    try:
+        commands = parse_shell(command.strip())
+    except ValueError:
+        return None
+    if len(commands) != 1:
+        return None
+    cmd = commands[0]
+    if cmd.nested or cmd.redirects or cmd.joined_by or any(w.expands or w.globs for w in cmd.words):
+        return None
+    tokens = [w.text for w in cmd.words]
+    if len(tokens) < 2 or Path(tokens[0]).name not in ("sudo", "pkexec"):
+        return None
+    rest = tokens[1:]
+    while rest and (rest[0] == "env" or rest[0] == "DEBIAN_FRONTEND=noninteractive"):
+        rest = rest[1:]
+    if len(rest) < 2:
+        return None
+    mgr = Path(rest[0]).name
+    subcmd = rest[1]
+    tail = rest[2:]
+
+    if mgr in ("apt", "apt-get") and subcmd in _APT_SUBCMDS:
+        flags: list[str] = []
+        pkgs: list[str] = []
+        for arg in tail:
+            if arg.startswith("-"):
+                if arg not in _APT_FLAGS:
+                    return None
+                if arg not in ("-y", "--yes", "--assume-yes"):
+                    flags.append(arg)
+            else:
+                if not _SAFE_PKG_RE.fullmatch(arg):
+                    return None
+                pkgs.append(arg)
+        if subcmd in ("install", "remove") and not pkgs:
+            return None
+        if subcmd == "update" and pkgs:
+            return None
+        return ["pkexec", "env", "DEBIAN_FRONTEND=noninteractive", "apt-get", subcmd, "-y", *flags, *pkgs]
+
+    if mgr == "snap" and subcmd in _SNAP_SUBCMDS:
+        flags, pkgs = [], []
+        for arg in tail:
+            if arg.startswith("-"):
+                if arg not in _SNAP_FLAGS:
+                    return None
+                flags.append(arg)
+            else:
+                if not _SAFE_PKG_RE.fullmatch(arg):
+                    return None
+                pkgs.append(arg)
+        if subcmd in ("install", "remove") and not pkgs:
+            return None
+        return ["pkexec", "snap", subcmd, *flags, *pkgs]
+
+    if mgr == "flatpak" and subcmd in _FLATPAK_SUBCMDS:
+        flags, pkgs = [], []
+        for arg in tail:
+            if arg.startswith("-"):
+                if arg not in _FLATPAK_FLAGS:
+                    return None
+                if arg not in ("-y", "--assumeyes"):
+                    flags.append(arg)
+            else:
+                if not _SAFE_PKG_RE.fullmatch(arg):
+                    return None
+                pkgs.append(arg)
+        if subcmd in ("install", "uninstall") and not pkgs:
+            return None
+        return ["pkexec", "flatpak", subcmd, "-y", *flags, *pkgs]
+
+    return None
+
+
 @dataclass(frozen=True)
 class CommandDecision:
     """Result of evaluating a shell command against TerminalMode policy."""
 
     allowed: bool
     requires_approval: bool
-    risk: Literal["safe", "mutating", "sensitive", "harmful"]
+    risk: Literal["safe", "mutating", "sensitive", "elevated", "harmful"]
     reason: str
 
 
@@ -806,6 +958,9 @@ class TerminalPolicyEngine:
         cwd: Path,
         workspace_root: Path,
         mode: TerminalMode,
+        *,
+        allow_elevated: bool = False,
+        relax_cwd: bool = False,
     ) -> CommandDecision:
         """Classify a shell command under the active TerminalMode."""
         cmd = command.strip()
@@ -817,13 +972,24 @@ class TerminalPolicyEngine:
             # Bash runs the lines before a broken one, so this is refused in every mode
             return _refuse(f"Unparseable command syntax: {exc}")
 
+        effective_root = cwd if relax_cwd else workspace_root
+
         # 1. Never allowed, not even in Bypass mode
-        workspace = os.path.normpath(os.path.expanduser(workspace_root))
+        workspace = os.path.normpath(os.path.expanduser(effective_root))
         here = os.path.normpath(os.path.expanduser(cwd))
         if _FORK_BOMB_RE.search(cmd):
             return _refuse("Blocked fork bomb pattern.", "harmful")
         if harm := _find_harm(commands, here, workspace):
             return _refuse(harm, "harmful")
+
+        # 1b. Explicit GUI-authenticated package installs when enabled in Chat Terminal mode
+        if allow_elevated and mode != TerminalMode.BASIC and is_elevated_package_command(cmd) is not None:
+            return CommandDecision(
+                allowed=True,
+                requires_approval=True,
+                risk="elevated",
+                reason="Installing or changing system packages requires your approval and Ubuntu password.",
+            )
 
         # 2. BYPASS mode allows everything else
         if mode == TerminalMode.BYPASS:
@@ -835,9 +1001,9 @@ class TerminalPolicyEngine:
             )
 
         # Basic and Advanced both enforce workspace-scoped CWD
-        if not is_within_workspace(cwd, workspace_root):
+        if not is_within_workspace(cwd, effective_root):
             return _refuse(
-                f"[{mode.value}] Working directory `{cwd}` is outside workspace `{workspace_root}`."
+                f"[{mode.value}] Working directory `{cwd}` is outside workspace `{effective_root}`."
             )
         single = commands[0] if len(commands) == 1 and not commands[0].nested else None
 
@@ -847,7 +1013,7 @@ class TerminalPolicyEngine:
                 return _refuse(
                     "[Basic mode] Shell chaining, pipes, redirections, and subshells are blocked."
                 )
-            problem = _check_auto_run(single, cwd, workspace_root, in_shell=False)
+            problem = _check_auto_run(single, cwd, effective_root, in_shell=False)
             if problem is not None:
                 return _refuse(f"[Basic mode] {problem.reason}")
             return CommandDecision(
@@ -858,9 +1024,9 @@ class TerminalPolicyEngine:
             )
 
         # 4. ADVANCED and ACCEPT_EDITS: refuse privileged commands, ask unless it is harmless
-        if reason := _advanced_block_reason(commands, workspace_root):
+        if reason := _advanced_block_reason(commands, effective_root):
             return _refuse(f"[Advanced mode] {reason}")
-        problem = _check_in_shell(commands, cwd, workspace_root)
+        problem = _check_in_shell(commands, cwd, effective_root)
         if problem is None:
             return CommandDecision(
                 allowed=True,

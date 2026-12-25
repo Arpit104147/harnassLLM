@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
 from enum import StrEnum
+import os
 from pathlib import Path
 from urllib.parse import quote
 
@@ -111,6 +113,8 @@ class PermissionManager:
         """Open SQLite permissions store and create schema."""
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = await aiosqlite.connect(self.db_path)
+        with suppress(OSError):
+            os.chmod(self.db_path, 0o600)
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(_PERM_SCHEMA)
         await self._conn.commit()
@@ -220,9 +224,10 @@ class PermissionManager:
                 reason=f"Permission denied (no interactive approval handler): {req.summary}",
             )
         decision = await self.approval_callback(req)
-        if decision.allowed and decision.scope in (
-            ApprovalScope.SESSION,
-            ApprovalScope.ALWAYS,
+        if (
+            decision.allowed
+            and req.risk_level != "elevated"
+            and decision.scope in (ApprovalScope.SESSION, ApprovalScope.ALWAYS)
         ):
             await self.grant_rule(
                 req.session_id,
@@ -349,12 +354,21 @@ class PermissionManager:
         terminal_mode: TerminalMode,
         *,
         typed_by_user: bool = False,
+        allow_elevated: bool = False,
+        relax_cwd: bool = False,
     ) -> PermissionDecision:
         """Authorize a command under the rules of the chosen mode.
 
         A command the user typed needs no second confirmation, but the mode's blocks still apply.
         """
-        pol = TerminalPolicyEngine.evaluate(command, cwd, workspace_root, terminal_mode)
+        pol = TerminalPolicyEngine.evaluate(
+            command,
+            cwd,
+            workspace_root,
+            terminal_mode,
+            allow_elevated=allow_elevated,
+            relax_cwd=relax_cwd,
+        )
         if not pol.allowed:
             return PermissionDecision(
                 allowed=False,
@@ -364,8 +378,27 @@ class PermissionManager:
         if typed_by_user or not pol.requires_approval:
             return PermissionDecision(allowed=True, reason=pol.reason)
 
+        stripped = command.strip()
+        if pol.risk == "elevated":
+            return await self._request_approval(
+                PermissionPromptRequest(
+                    session_id=session_id,
+                    action=ActionKind.CMD_EXEC,
+                    target=stripped,
+                    summary=f"Run privileged package command: {stripped} ({pol.reason})",
+                    risk_level="elevated",
+                ),
+                workspace_root,
+                stripped,
+            )
+        # Prevent a literal trailing `*` in a shell command from becoming a prefix wildcard rule
+        safe_cmd = f"{stripped[:-1]}%2A" if stripped.endswith("*") else stripped
+        resolved_cwd = cwd.expanduser().resolve()
+        resolved_ws = workspace_root.expanduser().resolve()
+        rule_target = safe_cmd if resolved_cwd == resolved_ws else f"cwd={resolved_cwd}::{safe_cmd}"
+
         if await self._is_granted(
-            session_id, workspace_root, ActionKind.CMD_EXEC, command.strip()
+            session_id, workspace_root, ActionKind.CMD_EXEC, rule_target
         ):
             return PermissionDecision(allowed=True, reason="Matched saved command rule.")
 
@@ -373,13 +406,13 @@ class PermissionManager:
             PermissionPromptRequest(
                 session_id=session_id,
                 action=ActionKind.CMD_EXEC,
-                target=command.strip(),
-                summary=f"Run in `{cwd}` ({terminal_mode.value}): {command.strip()}"
+                target=stripped,
+                summary=f"Run in `{cwd}` ({terminal_mode.value}): {stripped}"
                 + (f" ({pol.reason})" if pol.risk == "sensitive" else ""),
                 risk_level=pol.risk,
             ),
             workspace_root,
-            command.strip(),
+            rule_target,
         )
 
     async def authorize_network(

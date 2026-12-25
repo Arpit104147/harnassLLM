@@ -48,6 +48,12 @@ export interface LiveTurn {
   reads?: "the task" | "the results";
   /** What the app does while the stage is "app" */
   label?: string;
+  /** KV cache status reported at prefill ("Warm", "Re-prefilled", "Cold") */
+  kvStatus?: string;
+  /** When the first thinking or answer token arrived for live tok/s estimation */
+  firstTokenAt?: number;
+  /** Total thinking + content characters received in the current step */
+  writtenChars?: number;
 }
 
 export function newTurn(controller: AbortController, timeline: TimelineEntry[], now: number): LiveTurn {
@@ -124,6 +130,9 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         step: ev.data.step ?? turn.step,
         progress: undefined,
         expectedSeconds: ev.data.expected_seconds ?? undefined,
+        kvStatus: ev.data.kv_status ?? turn.kvStatus,
+        firstTokenAt: undefined,
+        writtenChars: 0,
       };
     }
     case "model_loading":
@@ -136,6 +145,8 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
     case "thinking_delta":
       return {
         ...enter(turn, "thinking", now),
+        firstTokenAt: turn.firstTokenAt ?? now,
+        writtenChars: (turn.writtenChars ?? 0) + ev.data.delta.length,
         answer: { ...answer, parts: appendText(answer.parts, "thinking", ev.data.delta) },
       };
     case "content_delta": {
@@ -146,12 +157,15 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       );
       return {
         ...enter(turn, "writing", now),
+        firstTokenAt: turn.firstTokenAt ?? now,
+        writtenChars: (turn.writtenChars ?? 0) + ev.data.delta.length,
         answer: { ...answer, parts: appendText(parts, "text", ev.data.delta) },
       };
     }
     case "content_recalled":
       return {
         ...enter(turn, "thinking", now),
+        writtenChars: Math.max(0, (turn.writtenChars ?? 0) - ev.data.text.length),
         answer: { ...answer, parts: removeTrailingText(answer.parts, ev.data.text) },
       };
     case "tool_call":

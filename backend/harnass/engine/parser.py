@@ -456,13 +456,25 @@ def _normalize_tool_dict(
     )
 
 
+def _is_json_value(val: Any) -> bool:
+    if val is None or isinstance(val, (bool, int, float, str)):
+        return True
+    if isinstance(val, (list, tuple)):
+        return all(_is_json_value(x) for x in val)
+    if isinstance(val, dict):
+        return all(isinstance(k, str) and _is_json_value(v) for k, v in val.items())
+    return False
+
+
 def _call_from_code(line: ast.stmt) -> ToolCall | None:
     """Read `edit("cart.py", "old text", "new text")`, if it is nothing but the call of a tool."""
     call = line.value if isinstance(line, ast.Expr) else None
     if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
         return None
     name = tool_name(call.func.id)
-    order = PARAMETERS.get(name, ())
+    if name not in PARAMETERS:
+        return None
+    order = PARAMETERS[name]
     if name == "edit" and len(call.args) + len(call.keywords) == 2:
         order = ("path", "new")
     given = [*zip(order, call.args), *((kw.arg, kw.value) for kw in call.keywords)]
@@ -471,6 +483,8 @@ def _call_from_code(line: ast.stmt) -> ToolCall | None:
     try:
         arguments = {str(key): ast.literal_eval(value) for key, value in given}
     except ValueError:  # a variable, so it belongs to a program
+        return None
+    if not _is_json_value(arguments):
         return None
     return ToolCall(id="", name=name, arguments=arguments, repaired=True, repair_reason="call_written_as_code")
 

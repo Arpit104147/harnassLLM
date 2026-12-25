@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 import CSS from "../styles/theme.css?raw";
 
-function colours(theme: "light" | "dark"): Record<string, string> {
-  const start = CSS.indexOf(`[data-theme="${theme}"]`);
+function colours(selector: string): Record<string, string> {
+  const start = CSS.indexOf(selector);
   const block = CSS.slice(start, CSS.indexOf("}", start));
   return Object.fromEntries([...block.matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})/g)].map((m) => [m[1], m[2]]));
 }
@@ -22,7 +22,7 @@ function contrast(a: string, b: string): number {
 
 /** 4.5 to 1 is what the accessibility guidelines ask for (WCAG 2.2, level AA). */
 describe.each(["light", "dark"] as const)("text in the %s theme", (theme) => {
-  const t = colours(theme);
+  const t = colours(`[data-theme="${theme}"]`);
   const surfaces = ["bg-canvas", "bg-surface", "bg-elevated", "bg-hover"];
 
   it.each(["text-primary", "text-secondary", "text-muted", "accent-text", "ok", "warn", "err"])(
@@ -38,6 +38,28 @@ describe.each(["light", "dark"] as const)("text in the %s theme", (theme) => {
     expect(contrast("#ffffff", t["accent-fill"])).toBeGreaterThanOrEqual(4.5);
     for (const name of ["code-keyword", "code-string", "code-value", "code-name", "diff-add-fg", "diff-del-fg"]) {
       expect(contrast(t[name], t["code-bg"]), name).toBeGreaterThanOrEqual(4.5);
+    }
+  });
+});
+
+/** 7 to 1 is WCAG 2.2 level AAA for high-contrast mode. */
+describe.each(["light", "dark"] as const)("text in the high-contrast %s theme", (theme) => {
+  const t = colours(`[data-theme="${theme}"][data-contrast="high"]`);
+  const surfaces = ["bg-canvas", "bg-surface", "bg-elevated", "bg-hover"];
+
+  it.each(["text-primary", "text-secondary", "text-muted", "accent-text", "ok", "warn", "err"])(
+    "%s meets WCAG AAA contrast on every background",
+    (name) => {
+      for (const surface of surfaces) {
+        expect(contrast(t[name], t[surface]), `${name} on ${surface}`).toBeGreaterThanOrEqual(7.0);
+      }
+    },
+  );
+
+  it("buttons, code and changes meet WCAG AAA contrast", () => {
+    expect(contrast("#ffffff", t["accent-fill"])).toBeGreaterThanOrEqual(7.0);
+    for (const name of ["code-keyword", "code-string", "code-value", "code-name", "diff-add-fg", "diff-del-fg"]) {
+      expect(contrast(t[name], t["code-bg"]), name).toBeGreaterThanOrEqual(7.0);
     }
   });
 });

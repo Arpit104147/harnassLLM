@@ -73,7 +73,7 @@ function planFor(settings: ModelSettings): ModelSettingsResponse {
 }
 
 const idle: EngineOverview = {
-  status: { state: "empty", model_id: "", model_name: "", progress: null, context_length: null, engine: "", error: "", ignored: [] },
+  status: { state: "empty", model_id: "", model_name: "", progress: null, context_length: null, engine: "", engine_kind: "", error: "", ignored: [] },
   system: { memory_total: 32e9, memory_used: 8e9, cpu_percent: 5, engine_memory: 0, engine_cpu_percent: 0 },
   download: { running: false, version: "", received: 0, size: 0, error: "", build: "", finished: 0 },
   tuning: { running: false, model_id: "", current: 0, trials: [], best: null, error: "" },

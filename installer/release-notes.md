@@ -2,6 +2,17 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.5 — Chat Commands, Offline PDF OCR, Branching, UX Polish & Provenance.**
+
+- **Opt-in Chat commands (`Commands` toggle)** next to `Web`, plus one-click inline **Run** buttons on suggested shell commands in Chat. Safe read-only system checks run right away; mutating and package-install commands ask first and use your system's native `pkexec` password prompt (`Approve once` only).
+- **Offline scanned PDF OCR** using local `tesseract` (no cloud or vision fallback for PDFs).
+- **Chat branching**: fork any non-archived message into a new chat with a clickable link back to the parent conversation.
+- **Chat & engine polish**: dismissible routed skill pill, smart `Show it` hiding, collapsible long user pastes, floating Jump to bottom / New output button, live streaming `tok/s` and KV Warm/Cold indicator, engine backend badge and RAM usage bar.
+- **Keyboard & visual polish**: arrow-key navigation in Composer `/` & `@` menus and tablists, Unified/Split diff toggle, Small/Default/Large text sizes, High-Contrast WCAG AAA themes, faster startup (no 60-request polling waterfall), shared editor syntax worker, and cross-paragraph Markdown reference links/footnotes.
+- **Build provenance attestations** (GitHub Sigstore) for official release packages built from `main`.
+
+Earlier highlights:
+
 **Research.** A new tab beside Chat. Ask a question that needs more than one look, and the app splits it into parts, decides for each whether the model knows it or the web is needed, reads the pages and writes a report. Every fact from the web has a quote that the app checks, and a click on its number shows where it is from. What only the model says is marked. It can also:
 
 - **solve a problem** in two ways, where the app does the arithmetic

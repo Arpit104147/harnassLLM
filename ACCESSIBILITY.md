@@ -4,7 +4,8 @@ Everyone should be able to use harnassLLM. The goal is level AA of the [Web Cont
 
 ## What works today
 
-- **Contrast:** all text colours have a contrast of at least 4.5 to 1 in the light and the dark theme. An automatic test checks this.
+- **Contrast:** all text colours have a contrast of at least 4.5 to 1 in the light and the dark theme, and at least 7 to 1 in the high-contrast light and dark themes (WCAG AAA). Automatic tests check all four.
+- **Text size:** Small, Default and Large reading sizes can be chosen under **Settings**, **General**.
 - **Keyboard:** menus, dialogs, tabs and buttons can be reached and used without a mouse. `Ctrl+K` opens a list of everything the app can do, and `Esc` closes windows or stops an answer.
 - **Focus** is visible. Dialogs keep it inside and give it back when they close.
 - **Names:** buttons that only show a picture have a name for screen readers. Progress and confirmations are marked as status messages.
@@ -20,7 +21,6 @@ The app runs on Linux, as a desktop window or in a browser. The automatic tests 
 - Nobody who uses a screen reader every day has tested the app yet.
 - The terminal panel is hard to read with a screen reader. The same output also appears in the chat when the model runs a command.
 - The project map is a picture. The list below it holds the same information as text.
-- There is no high-contrast theme.
 - The interface is only in English.
 
 ## Tell us about a barrier

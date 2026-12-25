@@ -38,8 +38,10 @@ export function newQuestion(text: string, attachments: Attachment[] = []): UserE
 export interface AssistantEntry {
   kind: "assistant";
   id: string;
+  /** SQLite id of the latest assistant row in this turn; needed to fork from it */
+  messageId?: number;
   modelId?: string;
-  /** The skill that was added to the question, known while this window watched */
+  /** The skill that was added to the question (live or persisted) */
   skill?: string;
   /** The passages of attached files that the app gave the model with the question */
   sources?: DocumentSource[];
@@ -248,8 +250,10 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       answer = {
         kind: "assistant",
         id: `m_${row.id}`,
+        messageId: row.id,
         ...(report && { report }),
         modelId: msg.model_id ?? undefined,
+        skill: msg.routed_skill || undefined,
         parts: [],
         notices: [],
         createdAt: msg.created_at,
@@ -266,6 +270,9 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         answer.parts = setToolResult(lookUp, { tool_call_id: id, tool_name: "recall", ok: true, output: earlier });
         earlier = "";
       }
+    } else {
+      answer.messageId = row.id;
+      if (!answer.skill && msg.routed_skill) answer.skill = msg.routed_skill;
     }
 
     let text = msg.content ?? "";

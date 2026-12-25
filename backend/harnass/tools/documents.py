@@ -9,8 +9,12 @@ from __future__ import annotations
 import asyncio
 import io
 import json
+import os
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -21,16 +25,20 @@ NAME = "read-document"
 
 MAX_BYTES = 50 * 1024 * 1024
 MAX_PAGES = 2_000
+MAX_OCR_PAGES = 50
 _MAX_UNPACKED = 200 * 1024 * 1024
 _MAX_XML = 40 * 1024 * 1024
 _MAX_CHARS = 8_000_000
-_MAX_MEMORY = 1024 * 1024 * 1024
+_MAX_MEMORY = 1536 * 1024 * 1024
 TIME_LIMIT = 60.0
+OCR_TIME_LIMIT = 300.0
+_OCR_CPU_SECONDS = 300
 
 LOCKED = "This file is locked with a password. Save a copy without the password and attach that."
 # The newer kind of protection needs a package that the app does not have
 PROTECTED = "This file is protected in a way the app cannot open. Print it to a new PDF and attach that."
-SCANNED = "This file holds no text, only pictures of pages (a scan), so it cannot be read here."
+SCANNED = "This PDF is a scan. Install Tesseract to read it offline: sudo apt install tesseract-ocr poppler-utils"
+TOO_MANY_OCR_PAGES = f"This scanned PDF has more than {MAX_OCR_PAGES} pages to read with OCR. Split it into smaller parts."
 BROKEN = "This file is damaged and cannot be read."
 TOO_SLOW = "This file takes too long to read."
 TOO_LARGE = "This file is too large to read."
@@ -85,8 +93,9 @@ async def read(path: Path, kind: str) -> dict[str, Any]:
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
     )
+    limit = OCR_TIME_LIMIT if kind == "pdf" and TIME_LIMIT >= 60.0 else TIME_LIMIT
     try:
-        out, _ = await asyncio.wait_for(process.communicate(), TIME_LIMIT)
+        out, _ = await asyncio.wait_for(process.communicate(), limit)
     except asyncio.TimeoutError:
         raise DocumentProblem(TOO_SLOW) from None
     finally:
@@ -111,7 +120,7 @@ def main(arguments: list[str]) -> int:
     import resource
 
     kind, path = arguments
-    seconds = int(TIME_LIMIT) + 5
+    seconds = (max(int(TIME_LIMIT), _OCR_CPU_SECONDS) if kind == "pdf" else int(TIME_LIMIT)) + 5
     resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
     resource.setrlimit(resource.RLIMIT_AS, (_MAX_MEMORY, _MAX_MEMORY))
     try:
@@ -154,31 +163,152 @@ def _read_pdf(raw: bytes) -> dict[str, Any]:
     if len(reader.pages) > MAX_PAGES:
         raise DocumentProblem(TOO_MANY_PAGES)
     blocks: list[list[str]] = []
+    scanned_pages: list[int] = []
     total = 0
     for number, page in enumerate(reader.pages, 1):
         text = _clean(page.extract_text() or "")
+        if len(text.split()) < 3 and _page_has_pictures(page):
+            scanned_pages.append(number)
         total += len(text)
         if total > _MAX_CHARS:
             raise DocumentProblem(TOO_LARGE)
         blocks.append([str(number), text])
+
+    ocr_backend = ""
+    ocr_pages = 0
+    if scanned_pages:
+        tesseract = shutil.which("tesseract")
+        if tesseract:
+            if len(scanned_pages) > MAX_OCR_PAGES:
+                raise DocumentProblem(TOO_MANY_OCR_PAGES)
+            ocr_texts = _ocr_pdf_pages(raw, reader, scanned_pages, tesseract)
+            for number, ocr_text in ocr_texts.items():
+                if not ocr_text:
+                    continue
+                prev = blocks[number - 1][1]
+                combined = _clean(f"{prev}\n{ocr_text}" if prev else ocr_text)
+                total += max(0, len(combined) - len(prev))
+                if total > _MAX_CHARS:
+                    raise DocumentProblem(TOO_LARGE)
+                blocks[number - 1][1] = combined
+                ocr_pages += 1
+            if ocr_pages:
+                ocr_backend = "tesseract"
+
     # A scan may carry a page number or a stamp as text
-    if sum(len(text.split()) for _, text in blocks) < 3 * len(blocks):
-        raise DocumentProblem(SCANNED if _has_pictures(reader) else NO_WORDS)
-    return {
+    if sum(len(text.split()) for _, text in blocks) < 3 * len(blocks) and ocr_pages == 0:
+        raise DocumentProblem(SCANNED if scanned_pages or _has_pictures(reader) else NO_WORDS)
+    result: dict[str, Any] = {
         "unit": "page",
         "pages": len(blocks),
         "headings": _outline(reader) or _first_lines(blocks),
         "blocks": blocks,
     }
+    if ocr_backend:
+        result["ocr"] = ocr_backend
+        result["ocr_pages"] = ocr_pages
+    return result
+
+
+def _page_has_pictures(page: Any) -> bool:
+    try:
+        resources = page.get("/Resources")
+        found = resources.get_object().get("/XObject") if resources else None
+        return bool(
+            found and any(x.get_object().get("/Subtype") == "/Image" for x in found.get_object().values())
+        )
+    except Exception:
+        return False
 
 
 def _has_pictures(reader: Any) -> bool:
-    for page in reader.pages[:5]:
-        resources = page.get("/Resources")
-        found = resources.get_object().get("/XObject") if resources else None
-        if found and any(x.get_object().get("/Subtype") == "/Image" for x in found.get_object().values()):
-            return True
-    return False
+    return any(_page_has_pictures(page) for page in reader.pages[:5])
+
+
+def _ocr_image_file(image_path: Path, tesseract: str) -> str:
+    env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+    try:
+        completed = subprocess.run(
+            [tesseract, str(image_path), "stdout", "--psm", "3", "-l", "eng"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            env=env,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    if completed.returncode != 0:
+        return ""
+    return _clean(completed.stdout.decode("utf-8", "replace"))
+
+
+def _ocr_pdf_pages(raw: bytes, reader: Any, page_numbers: list[int], tesseract: str) -> dict[int, str]:
+    """Run local Tesseract OCR on the given 1-indexed PDF pages (no cloud or vision fallback)."""
+    pdftoppm = shutil.which("pdftoppm")
+    out: dict[int, str] = {}
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp_dir = Path(tmp)
+        pdf_path = tmp_dir / "input.pdf"
+        if pdftoppm:
+            pdf_path.write_bytes(raw)
+        for number in page_numbers:
+            if pdftoppm:
+                prefix = tmp_dir / f"p{number}"
+                try:
+                    rendered = subprocess.run(
+                        [
+                            pdftoppm,
+                            "-r",
+                            "200",
+                            "-gray",
+                            "-png",
+                            "-f",
+                            str(number),
+                            "-l",
+                            str(number),
+                            "-singlefile",
+                            str(pdf_path),
+                            str(prefix),
+                        ],
+                        stdin=subprocess.DEVNULL,
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=60,
+                        check=False,
+                    )
+                except (OSError, subprocess.TimeoutExpired):
+                    rendered = None
+                png_path = Path(f"{prefix}.png")
+                if rendered is not None and rendered.returncode == 0 and png_path.is_file():
+                    text = _ocr_image_file(png_path, tesseract)
+                    png_path.unlink(missing_ok=True)
+                    if text:
+                        out[number] = text
+                    continue
+            # Fallback when pdftoppm is absent or rendering failed: extract embedded images via pypdf
+            page = reader.pages[number - 1]
+            parts: list[str] = []
+            try:
+                images = list(getattr(page, "images", ()))
+            except Exception:
+                images = []
+            for idx, img in enumerate(images):
+                suffix = Path(getattr(img, "name", "") or "img.png").suffix or ".png"
+                img_path = tmp_dir / f"p{number}_{idx}{suffix}"
+                try:
+                    img_path.write_bytes(img.data)
+                    piece = _ocr_image_file(img_path, tesseract)
+                    if piece:
+                        parts.append(piece)
+                except Exception:
+                    continue
+                finally:
+                    img_path.unlink(missing_ok=True)
+            if parts:
+                out[number] = "\n\n".join(parts)
+    return out
 
 
 def _outline(reader: Any) -> list[str]:
@@ -222,9 +352,14 @@ def _xml(packed: zipfile.ZipFile, name: str) -> ElementTree.Element:
         data = part.read(_MAX_XML + 1)
     if len(data) > _MAX_XML:
         raise DocumentProblem(TOO_LARGE)
-    # Office files never have these, and they can blow up a small file
-    if b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+    # Office files never have these, and they can blow up a small file (also handle UTF-16 BOM/null bytes)
+    flat = data.replace(b"\x00", b"")
+    if b"<!DOCTYPE" in flat or b"<!ENTITY" in flat:
         raise DocumentProblem(BROKEN)
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        decoded = data.decode("utf-16", "ignore")
+        if "<!DOCTYPE" in decoded or "<!ENTITY" in decoded:
+            raise DocumentProblem(BROKEN)
     return ElementTree.fromstring(data)
 
 

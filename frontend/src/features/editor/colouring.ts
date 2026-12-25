@@ -8,6 +8,77 @@ const MAX_COLOURED_CHARS = 400_000;
 const MAX_LINES_AT_ONCE = 40;
 
 type Highlighter = typeof import("highlight.js/lib/common").default;
+type WorkerReply = { requestId: number; id: number; lines: string[] };
+
+/** Single ref-counted worker shared by all open editor tabs. */
+class SharedHighlightWorker {
+  private worker: Worker | null = null;
+  private refs = 0;
+  private nextRequest = 1;
+  private pending = new Map<number, { onResult: (id: number, lines: string[]) => void; onError: () => void; timer: number }>();
+
+  acquire(): boolean {
+    if (typeof Worker === "undefined") return false;
+    if (!this.worker) {
+      try {
+        this.worker = new Worker(new URL("./highlight.worker.ts", import.meta.url), { type: "module" });
+        this.worker.onmessage = (e: MessageEvent<WorkerReply>) => {
+          const entry = this.pending.get(e.data.requestId);
+          if (!entry) return;
+          this.pending.delete(e.data.requestId);
+          window.clearTimeout(entry.timer);
+          entry.onResult(e.data.id, e.data.lines);
+        };
+        this.worker.onerror = () => this.resetAll();
+      } catch {
+        this.worker = null;
+        return false;
+      }
+    }
+    this.refs += 1;
+    return true;
+  }
+
+  release() {
+    this.refs = Math.max(0, this.refs - 1);
+    if (this.refs === 0 && this.worker) {
+      this.worker.terminate();
+      this.worker = null;
+      for (const entry of this.pending.values()) window.clearTimeout(entry.timer);
+      this.pending.clear();
+    }
+  }
+
+  send(id: number, code: string, language: string, onResult: (id: number, lines: string[]) => void, onError: () => void): number | null {
+    if (!this.worker) return null;
+    const requestId = this.nextRequest++;
+    const timer = window.setTimeout(() => {
+      if (!this.pending.has(requestId)) return;
+      this.resetAll();
+    }, 5_000);
+    this.pending.set(requestId, { onResult, onError, timer });
+    this.worker.postMessage({ requestId, id, code, language });
+    return requestId;
+  }
+
+  cancel(requestId: number) {
+    const entry = this.pending.get(requestId);
+    if (!entry) return;
+    window.clearTimeout(entry.timer);
+    this.pending.delete(requestId);
+  }
+
+  private resetAll() {
+    const failed = [...this.pending.values()];
+    this.pending.clear();
+    for (const entry of failed) window.clearTimeout(entry.timer);
+    this.worker?.terminate();
+    this.worker = null;
+    for (const entry of failed) entry.onError();
+  }
+}
+
+const sharedWorker = new SharedHighlightWorker();
 
 /** The layer of coloured lines below the text field. Only lines that changed are touched. */
 export class Colouring {
@@ -16,42 +87,35 @@ export class Colouring {
   private widths: number[] = [];
   private language = "";
   private version = 0;
-  private sent = 0;
-  private worker: Worker | null = null;
+  private sentRequest: number | null = null;
+  private usesWorker = false;
   private highlighter: Highlighter | null = null;
   private timer = 0;
   private closed = false;
 
   constructor(private readonly layer: HTMLElement) {
     layer.textContent = "";
-    void import("highlight.js/lib/common").then((mod) => {
-      if (this.closed) return;
-      this.highlighter = mod.default;
-      this.later(0);
-    });
-    if (typeof Worker === "undefined") return;
-    try {
-      this.worker = new Worker(new URL("./highlight.worker.ts", import.meta.url), { type: "module" });
-      this.worker.onmessage = (e: MessageEvent<{ id: number; lines: string[] }>) => {
-        this.sent = 0;
-        if (e.data.id === this.version) this.apply(e.data.lines);
-        else this.later(0);
-      };
-      this.worker.onerror = () => {
-        this.worker?.terminate();
-        this.worker = null;
+    void import("highlight.js/lib/common")
+      .then((mod) => {
+        if (this.closed) return;
+        this.highlighter = mod.default;
         this.later(0);
-      };
-    } catch {
-      this.worker = null;
-    }
+      })
+      .catch(() => {});
+    this.usesWorker = sharedWorker.acquire();
   }
 
   close() {
     this.closed = true;
     window.clearTimeout(this.timer);
-    this.worker?.terminate();
-    this.worker = null;
+    if (this.sentRequest !== null) {
+      sharedWorker.cancel(this.sentRequest);
+      this.sentRequest = null;
+    }
+    if (this.usesWorker) {
+      sharedWorker.release();
+      this.usesWorker = false;
+    }
   }
 
   private get coloured(): boolean {
@@ -125,21 +189,35 @@ export class Colouring {
     if (this.closed || !this.coloured) return;
     const code = this.lines.join("\n");
     if (code.length > MAX_COLOURED_CHARS) return;
-    if (this.worker) {
-      // One at a time: the answer to an old text asks again
-      if (this.sent) return;
-      this.sent = this.version;
-      this.worker.postMessage({ id: this.version, code, language: this.language });
-      const asked = this.version;
-      window.setTimeout(() => {
-        if (this.closed || this.sent !== asked) return;
-        // Neither an answer nor an error: do it here from now on
-        this.worker?.terminate();
-        this.worker = null;
-        this.sent = 0;
-        this.later(0);
-      }, 5_000);
-    } else if (this.highlighter?.getLanguage(this.language)) {
+    if (this.usesWorker) {
+      if (this.sentRequest !== null) return;
+      const requestId = sharedWorker.send(
+        this.version,
+        code,
+        this.language,
+        (id, lines) => {
+          this.sentRequest = null;
+          if (this.closed) return;
+          if (id === this.version) this.apply(lines);
+          else this.later(0);
+        },
+        () => {
+          this.sentRequest = null;
+          if (this.usesWorker) {
+            sharedWorker.release();
+            this.usesWorker = false;
+          }
+          if (!this.closed) this.later(0);
+        },
+      );
+      if (requestId !== null) {
+        this.sentRequest = requestId;
+        return;
+      }
+      sharedWorker.release();
+      this.usesWorker = false;
+    }
+    if (this.highlighter?.getLanguage(this.language)) {
       const html = this.highlighter.highlight(code, { language: this.language, ignoreIllegals: true }).value;
       this.apply(splitLines(html));
     }

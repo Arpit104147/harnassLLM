@@ -214,6 +214,8 @@ class ChatMessage(BaseModel):
     diff: str = ""
     # On a user's message: which passages of attached files the app added to it
     sources: list[DocumentSource] = Field(default_factory=list)
+    # On an assistant message: the skill automatically routed for this turn
+    routed_skill: str = ""
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -347,6 +349,7 @@ class SessionInfo(BaseModel):
     provider: ProviderType
     active_model_id: str
     web_enabled: bool = False
+    shell_enabled: bool = False
     chat_only: bool = False
     research: bool = False  # a chat that begins with a research, see `engine/research.py`
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
@@ -359,6 +362,9 @@ class SessionInfo(BaseModel):
     last_prefix_hash: str = ""
     last_prefix_len: int = 0
     pinned: bool = False  # the user wants it at the top of the list
+    parent_session_id: str = ""
+    forked_from_message_id: int | None = None
+    active_kind: Literal["", "job", "research"] = ""
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 

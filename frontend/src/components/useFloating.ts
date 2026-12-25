@@ -13,6 +13,7 @@ export function useFloating(
   floating: RefObject<HTMLElement | null>,
   open: boolean,
   onAway: () => void,
+  anchorKey?: string | number | null,
 ): CSSProperties {
   const [style, setStyle] = useState<CSSProperties>({ opacity: 0 });
   useLayoutEffect(() => {
@@ -42,6 +43,6 @@ export function useFloating(
       window.removeEventListener("resize", onAway);
       setStyle({ opacity: 0 });
     };
-  }, [open]);
+  }, [open, anchorKey]);
   return style;
 }

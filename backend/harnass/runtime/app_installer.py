@@ -8,6 +8,7 @@ import re
 import shlex
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 from typing import Literal
 
@@ -138,7 +139,7 @@ class AppInstaller:
                 raise DownloadError("The new version has no file for this computer yet.")
             status.version, status.size = release.version, asset.size_bytes
             shutil.rmtree(self._folder, ignore_errors=True)
-            self._folder.mkdir(parents=True)
+            self._folder.mkdir(parents=True, exist_ok=True)
             if free_bytes(self._folder) < asset.size_bytes + _SPARE_BYTES:
                 raise DownloadError("There is not enough free disk space. It needs about 1 GB.")
             self._file = self._folder / f"harnassLLM_{release.version}{ending}"
@@ -195,7 +196,9 @@ class AppInstaller:
 
 def _replace(old: Path, new: Path) -> None:
     """Replace a file in one step, so there is always a whole one. The running app keeps the old one open."""
-    draft = old.with_name(f".{old.name}.new")
+    fd, draft_str = tempfile.mkstemp(dir=old.parent, prefix=f".{old.name}.", suffix=".new")
+    os.close(fd)
+    draft = Path(draft_str)
     try:
         shutil.copyfile(new, draft)
         shutil.copymode(old, draft)

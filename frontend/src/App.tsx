@@ -195,6 +195,8 @@ export function App() {
         return void h.archive("compress");
       case "/web":
         return void h.updateSession({ web_enabled: !h.web });
+      case "/commands":
+        return void h.updateSession({ shell_enabled: !h.shell });
       case "/graph":
         setPanel("map");
         return void h.refreshInspector("map", true);
@@ -237,13 +239,24 @@ export function App() {
   const conversationActions: ConversationActions = useMemo(
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
-      resend: (entry, text) => void h.resend(entry, text),
+      resend: (entry, text, skill) => void h.resend(entry, text, skill),
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
       showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
+      fork: (messageId) => void h.forkSession(messageId),
+      openParent: (parentId) => {
+        const parent = h.sessions.find((s) => s.id === parentId);
+        if (parent) void h.openSession(parent);
+      },
       resolvePermission: (scope, note) => void h.resolvePermission(scope, note),
       loadAttachment: h.loadAttachment,
+      runCommand: mode === "chat" ? h.runChatCommand : undefined,
+      sendCommandOutput:
+        mode === "chat"
+          ? (command, output) =>
+              void h.send(`Output of \`${command}\`:\n\`\`\`text\n${output.slice(0, 8000)}\n\`\`\``)
+          : undefined,
     }),
-    [h.undoEdit, h.resend, h.send, h.resolvePermission, h.loadAttachment, jobIsOpen],
+    [h.undoEdit, h.resend, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
   );
 
   const research = mode === "research" && activeSession?.research ? h.research.current : null;
@@ -276,6 +289,16 @@ export function App() {
       hint: "/web",
       run: () => runCommand("/web", ""),
     },
+    ...(mode === "chat"
+      ? [
+          {
+            id: "commands",
+            label: `Turn terminal commands ${h.shell ? "off" : "on"}`,
+            hint: "/commands",
+            run: () => runCommand("/commands", ""),
+          },
+        ]
+      : []),
     { id: "compress", label: "Archive older messages", hint: "/compress", run: () => runCommand("/compress", "") },
     ...(mode === "code"
       ? [
@@ -526,6 +549,16 @@ export function App() {
             <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation" onReport={report}>
               <Conversation
                 timeline={chat}
+                parentSession={
+                  activeSession?.parent_session_id
+                    ? {
+                        id: activeSession.parent_session_id,
+                        title:
+                          h.sessions.find((s) => s.id === activeSession.parent_session_id)?.title ??
+                          "parent chat",
+                      }
+                    : null
+                }
                 // A research shows its own progress. Loading a model keeps its bar
                 live={live?.research && live.stage !== "loading" ? null : live}
                 follows={!research || chat.length > 0}
@@ -599,6 +632,7 @@ export function App() {
               }
               research={startsResearch ? { value: h.research.choices, onChange: h.research.setChoices } : undefined}
               webEnabled={h.web}
+              shellEnabled={h.shell}
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
               onInspectFile={inspectFile}
@@ -611,6 +645,7 @@ export function App() {
               onFindSkill={h.findSkill}
               onFindFiles={h.findFiles}
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
+              onToggleShell={() => void h.updateSession({ shell_enabled: !h.shell })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
               onSend={(text, opts) =>
                 opts.job ? makeJob(text) : startsResearch ? void h.research.start(text, opts.files) : void h.send(text, opts)

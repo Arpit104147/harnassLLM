@@ -110,6 +110,9 @@ class Runner(NamedTuple):
 def find_runner(command: str, root: Path) -> Runner | None:
     """The tool in the test command that can run a single file, if there is one."""
     for part in _test_runs(command):
+        part = part.strip()
+        while part.startswith("(") and part.endswith(")"):
+            part = part[1:-1].strip()
         moved = re.match(r"cd ([\w./-]+) && (.*)$", part)
         folder, rest = (moved[1], moved[2]) if moved else ("", part)
         if found := re.match(r"(\S+ -m unittest)\b", rest):

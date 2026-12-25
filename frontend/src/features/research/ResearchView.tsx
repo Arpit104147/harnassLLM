@@ -219,7 +219,7 @@ export function ResearchView({
           </section>
         )}
         <OwnFiles research={research} />
-        {source && <SourcePanel source={source} research={research} anchor={anchor} onClose={close} />}
+        {source && <SourcePanel key={source.n} source={source} research={research} anchor={anchor} onClose={close} />}
       </article>
     </LinkContext>
   );

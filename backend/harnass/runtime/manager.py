@@ -19,6 +19,7 @@ from harnass.runtime.engines import (
     Engine,
     EngineError,
     EngineRegistry,
+    KIND_NAMES,
     graphics_memory,
 )
 from harnass.runtime.hub import HubClient, Room
@@ -61,6 +62,7 @@ class EngineStatus(BaseModel):
     progress: float | None = None
     context_length: int | None = None
     engine: str = ""
+    engine_kind: str = ""
     error: str = ""
     # Settings this engine version does not know, so they had no effect
     ignored: list[str] = []
@@ -280,6 +282,8 @@ class EngineManager:
             self.uses_engram = any(
                 a.flag == "--lookup-cache-dynamic" and not a.by_hand for a in plan.arguments
             )
+            raw_kind = KIND_NAMES.get(engine.kind, "")
+            engine_kind = "CPU" if settings.gpu_layers == 0 or engine.kind == "cpu" else raw_kind
             self._set(
                 EngineStatus(
                     state="loading",
@@ -287,6 +291,7 @@ class EngineManager:
                     model_name=model.name,
                     context_length=plan.context_length,
                     engine=engine.name,
+                    engine_kind=engine_kind,
                     ignored=plan.unknown,
                 )
             )
@@ -310,7 +315,7 @@ class EngineManager:
                 await self._notice_sleep(process)
                 # A sleeping engine has written its chats, the deleted ones too
                 if self._status.state == "sleeping" and read_chats.waits_to_be_emptied(self.data_dir):
-                    read_chats.empty(self.data_dir)
+                    read_chats.empty_if_noted(self.data_dir)
             problem = await process.failure()
         except EngineError as exc:
             problem = str(exc)

@@ -15,6 +15,8 @@ export function FileCard({
   pages,
   tokens,
   problem,
+  ocr,
+  ocrPages,
   choice,
   children,
 }: {
@@ -22,6 +24,8 @@ export function FileCard({
   pages: number;
   tokens: number;
   problem: string;
+  ocr?: "" | "tesseract";
+  ocrPages?: number;
   /** Left out where there is nothing to choose */
   choice?: { value: FileUse; fitsWhole: boolean; whyNot: string; onChange: (use: FileUse) => void };
   /** The button that removes the file */
@@ -32,6 +36,18 @@ export function FileCard({
       <span className="file-card-name">
         <FileText size={14} />
         <span title={name}>{name}</span>
+        {ocr === "tesseract" && (
+          <span
+            className="file-ocr-badge"
+            title={
+              ocrPages
+                ? `Read ${ocrPages} scanned page${ocrPages === 1 ? "" : "s"} offline with Tesseract OCR`
+                : "Read offline with Tesseract OCR"
+            }
+          >
+            OCR
+          </span>
+        )}
         {children}
       </span>
       {problem ? (

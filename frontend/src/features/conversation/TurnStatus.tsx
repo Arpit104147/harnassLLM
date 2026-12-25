@@ -19,12 +19,25 @@ function runningLabel(turn: LiveTurn): string {
 }
 
 /** A bar with what it stands for. Without a share, it moves to show that work goes on. */
-function Progress({ label, share, note }: { label: string; share: number | null; note: string }) {
+function Progress({ label, share, note, kvStatus }: { label: string; share: number | null; note: string; kvStatus?: string }) {
   const percent = share === null ? null : Math.round(share * 100);
+  const kvBadge = kvStatus === "Warm" || kvStatus === "Cold" || kvStatus === "Re-prefilled" ? kvStatus : "";
   return (
     <div className="turn-status" role="status" aria-label="Model processing status">
       <div className="turn-status-line">
         <span className="turn-status-label">{label}</span>
+        {kvBadge && (
+          <span
+            className={`kv-badge ${kvBadge === "Warm" ? "warm" : "cold"}`}
+            title={
+              kvBadge === "Warm"
+                ? "Reusing earlier conversation from KV cache"
+                : "Reading prompt into KV cache"
+            }
+          >
+            KV {kvBadge === "Re-prefilled" ? "Cold" : kvBadge}
+          </span>
+        )}
         <span className="grow" />
         <span className="muted">
           {[percent !== null && `${percent}%`, note].filter(Boolean).join(" · ")}
@@ -73,6 +86,7 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
       <Progress
         label={`Reading ${turn.step > 1 ? "the results" : (turn.reads ?? "your message")}`}
         share={fraction}
+        kvStatus={turn.kvStatus}
         note={left !== null && left >= 1 ? `about ${formatSeconds(left)} left` : fraction === null ? waiting : ""}
       />
     );
@@ -82,12 +96,22 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
     turn.stage === "app"
       ? turn.label
       : turn.stage === "thinking" ? "Thinking" : turn.stage === "writing" ? "Writing" : runningLabel(turn);
+  const streaming = (turn.stage === "thinking" || turn.stage === "writing") && turn.firstTokenAt !== undefined;
+  const genSeconds = streaming ? (now - turn.firstTokenAt!) / 1000 : 0;
+  const estTokens = (turn.writtenChars ?? 0) / 4;
+  const liveSpeed = streaming && genSeconds >= 0.4 && estTokens >= 1 ? estTokens / genSeconds : null;
+  const meta = [
+    liveSpeed !== null ? `~${liveSpeed.toFixed(1)} tok/s` : "",
+    formatSeconds(turn.stage === "app" ? waited : total),
+  ]
+    .filter(Boolean)
+    .join(" · ");
   return (
     <div className="turn-status" role="status" aria-label="Model processing status">
       <div className="turn-status-line">
         <span className="spinner" aria-hidden="true" />
         <span className="turn-status-label">{label}</span>
-        <span className="muted">{formatSeconds(turn.stage === "app" ? waited : total)}</span>
+        <span className="muted">{meta}</span>
       </div>
     </div>
   );

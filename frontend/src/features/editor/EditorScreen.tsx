@@ -106,8 +106,10 @@ export function EditorScreen({
     <div className="editor">
       <div className="editor-bar">
         <div className="editor-tabs" role="tablist" aria-label="Open files">
-          {docs.map((doc) => (
-            <div key={doc.path} className={`editor-tab ${doc === active ? "active" : ""}`}>
+          {docs.map((doc) => {
+            const docKey = `${doc.project}::${doc.path}`;
+            return (
+            <div key={docKey} className={`editor-tab ${doc === active ? "active" : ""}`}>
               <button
                 type="button"
                 role="tab"
@@ -123,7 +125,8 @@ export function EditorScreen({
                 <X size={13} />
               </button>
             </div>
-          ))}
+            );
+          })}
         </div>
         {active?.kind === "text" && (
           <button
@@ -178,7 +181,7 @@ export function EditorScreen({
 
       {bar && active?.kind === "text" && (
         <SearchBar
-          key={`${active.path} ${bar.kind === "line"}`}
+          key={`${active.project}::${active.path} ${bar.kind === "line"}`}
           kind={bar.kind}
           initial={bar.initial}
           field={front}
@@ -192,7 +195,7 @@ export function EditorScreen({
         .filter((doc) => doc.kind === "text")
         .map((doc) => (
           <CodeField
-            key={doc.path}
+            key={`${doc.project}::${doc.path}`}
             text={doc.text}
             language={languageOf(doc.path)}
             label={`Text of ${doc.path}`}
@@ -229,7 +232,7 @@ export function EditorScreen({
         </div>
       )}
 
-      {active?.kind === "text" && <StatusLine key={active.path} doc={active} apiRef={status} />}
+      {active?.kind === "text" && <StatusLine key={`${active.project}::${active.path}`} doc={active} apiRef={status} />}
 
       {closing && (
         <CloseQuestion

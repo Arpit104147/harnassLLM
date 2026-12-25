@@ -374,7 +374,21 @@ export function DetailsPanel({
 
   return (
     <aside className="details" aria-label="Details">
-      <div className="details-head" role="tablist" aria-label="Details">
+      <div
+        className="details-head"
+        role="tablist"
+        aria-label="Details"
+        onKeyDown={(e) => {
+          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+          const idx = tabs.findIndex(([id]) => id === shown);
+          if (idx < 0) return;
+          e.preventDefault();
+          const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
+          onSelectTab(tabs[nextIdx][0]);
+          const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
+          buttons[nextIdx]?.focus();
+        }}
+      >
         {tabs.map(([id, label]) => (
           <button
             key={id}

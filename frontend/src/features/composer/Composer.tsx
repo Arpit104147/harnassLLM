@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Plus, Square, X } from "lucide-react";
+import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Plus, Square, SquareTerminal, X } from "lucide-react";
 import type { FileFacts, SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
@@ -40,6 +40,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
+  { cmd: "/commands", desc: "Turn terminal commands on or off", modes: ["chat"] },
   { cmd: "/compress", desc: "Archive older messages to save space", modes: ["chat", "research", "code"] },
   { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "research", "code"] },
   { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "research", "code"] },
@@ -83,6 +84,7 @@ export function Composer({
   placeholder,
   modelMenu,
   webEnabled,
+  shellEnabled,
   terminalMode,
   canSeeImages,
   jobProblem,
@@ -93,6 +95,7 @@ export function Composer({
   onFindSkill,
   onFindFiles,
   onToggleWeb,
+  onToggleShell,
   onChangeTerminalMode,
   onSend,
   onStop,
@@ -106,6 +109,7 @@ export function Composer({
   placeholder: string;
   modelMenu: ReactNode;
   webEnabled: boolean;
+  shellEnabled?: boolean;
   terminalMode: TerminalMode;
   /** null when the engine does not say */
   canSeeImages: boolean | null;
@@ -121,6 +125,7 @@ export function Composer({
   onFindSkill: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>;
   onFindFiles: (query: string) => Promise<string[]>;
   onToggleWeb: () => void;
+  onToggleShell?: () => void;
   onChangeTerminalMode: (mode: TerminalMode) => void;
   onSend: (text: string, opts: SendOptions) => void;
   onStop: () => void;
@@ -133,6 +138,7 @@ export function Composer({
   const [slashClosed, setSlashClosed] = useState(false);
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
+  const [activeIdx, setActiveIdx] = useState(0);
   const [dragging, setDragging] = useState(false);
   /** What the user decided about the skill: a name, "none", or null for the one that fits */
   const [skillChoice, setSkillChoice] = useState<string | null>(null);
@@ -140,6 +146,7 @@ export function Composer({
   const fits = useFittingSkill(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
+  const findSeqRef = useRef(0);
 
   const slashOpen = !slashClosed && text.startsWith("/") && !/\s/.test(text);
   const typed = text.slice(1).toLowerCase();
@@ -155,6 +162,15 @@ export function Composer({
           .map((s) => ({ cmd: `/${s.name}`, desc: s.description ?? "", skill: s.name })),
       ]
     : [];
+  const menuKind = at && found.length > 0 ? "at" : slashMatches.length > 0 ? "slash" : null;
+  const menuLength = menuKind === "at" ? found.length : menuKind === "slash" ? slashMatches.length : 0;
+  const safeIdx = menuLength > 0 ? Math.min(activeIdx, menuLength - 1) : 0;
+  const activeOptionId =
+    menuKind === "slash"
+      ? `composer-slash-opt-${safeIdx}`
+      : menuKind === "at"
+        ? `composer-at-opt-${safeIdx}`
+        : undefined;
   const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
   const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
   const problem = !longJob
@@ -188,8 +204,10 @@ export function Composer({
   useEffect(() => {
     if (!draft || draft.id === unsent.current.draftId) return;
     unsent.current.draftId = draft.id;
+    findSeqRef.current += 1;
     setText(draft.text);
     setAt(null);
+    setFound([]);
     areaRef.current?.focus();
   }, [draft, unsent]);
   useEffect(() => {
@@ -206,17 +224,24 @@ export function Composer({
   const change = (value: string) => {
     setText(value);
     setSlashClosed(false);
+    setActiveIdx(0);
     if (!value && skillChoice === "none") setSkillChoice(null);
     const match = mode === "code" ? value.match(/(?:^|\s)@(\S*)$/) : null;
     if (!match) {
+      findSeqRef.current += 1;
       setAt(null);
       setFound([]);
       return;
     }
+    const seq = ++findSeqRef.current;
     setAt([value.length - match[1].length - 1, value.length]);
     void onFindFiles(match[1])
-      .then((list) => setFound(list.slice(0, 8)))
-      .catch(() => setFound([]));
+      .then((list) => {
+        if (findSeqRef.current === seq) setFound(list.slice(0, 8));
+      })
+      .catch(() => {
+        if (findSeqRef.current === seq) setFound([]);
+      });
   };
 
   const insertFile = (path: string) => {
@@ -269,6 +294,7 @@ export function Composer({
     else if (known || (longJob && !named)) onSend(known ? rest : value, { job: true });
     else if (named) onSend(rest, { ...sent, skill: named.name });
     else onSend(value, { ...sent, ...(skillChoice && { skill: skillChoice }) });
+    findSeqRef.current += 1;
     setText("");
     setSkillChoice(null);
     setWantsJob(false);
@@ -276,6 +302,7 @@ export function Composer({
     setFacts(new Map());
     setUses(new Map());
     setAt(null);
+    setFound([]);
   };
 
   const addFiles = (list: FileList | null | undefined) => {
@@ -301,8 +328,17 @@ export function Composer({
     >
       {slashMatches.length > 0 && (
         <div className="menu composer-menu" role="listbox" aria-label="Commands">
-          {slashMatches.map((c) => (
-            <button key={"skill" in c ? `skill ${c.cmd}` : c.cmd} type="button" className="menu-item" onClick={() => pickCommand(c)}>
+          {slashMatches.map((c, idx) => (
+            <button
+              key={"skill" in c ? `skill ${c.cmd}` : c.cmd}
+              id={`composer-slash-opt-${idx}`}
+              type="button"
+              role="option"
+              aria-selected={idx === safeIdx}
+              className={`menu-item ${idx === safeIdx ? "active" : ""}`}
+              onMouseEnter={() => setActiveIdx(idx)}
+              onClick={() => pickCommand(c)}
+            >
               <span className="menu-label">
                 {"skill" in c ? <SkillName name={c.skill} skills={skills} /> : c.cmd}
               </span>
@@ -313,8 +349,17 @@ export function Composer({
       )}
       {at && found.length > 0 && (
         <div className="menu composer-menu" role="listbox" aria-label="Files in this project">
-          {found.map((path) => (
-            <button key={path} type="button" className="menu-item" onClick={() => insertFile(path)}>
+          {found.map((path, idx) => (
+            <button
+              key={path}
+              id={`composer-at-opt-${idx}`}
+              type="button"
+              role="option"
+              aria-selected={idx === safeIdx}
+              className={`menu-item ${idx === safeIdx ? "active" : ""}`}
+              onMouseEnter={() => setActiveIdx(idx)}
+              onClick={() => insertFile(path)}
+            >
               <span className="menu-label">@{path}</span>
             </button>
           ))}
@@ -336,10 +381,12 @@ export function Composer({
             );
             const key = `${file.name}_${idx}`;
             if (!known || (!known.tokens && !known.problem)) {
+              const inspectingPdf = !known && file.name.toLowerCase().endsWith(".pdf");
               return (
                 <span key={key} className="file-chip">
                   {file.type.startsWith("image/") ? <ImageIcon size={14} /> : <FileText size={14} />}
                   {file.name}
+                  {inspectingPdf && <span className="muted"> · Reading scanned pages…</span>}
                   {remove}
                 </span>
               );
@@ -353,6 +400,8 @@ export function Composer({
                 pages={known.pages ?? 0}
                 tokens={known.tokens ?? 0}
                 problem={known.problem ?? ""}
+                ocr={known.ocr}
+                ocrPages={known.ocr_pages}
                 choice={
                   choose
                     ? {
@@ -380,6 +429,7 @@ export function Composer({
         rows={1}
         placeholder={longJob ? "Describe the whole job. The app splits it into tasks." : placeholder}
         aria-label="Message"
+        aria-activedescendant={activeOptionId}
         value={text}
         onChange={(e) => change(e.target.value)}
         onPaste={(e) => {
@@ -389,22 +439,29 @@ export function Composer({
           }
         }}
         onKeyDown={(e) => {
-          if (e.key === "Escape") {
+          if (menuKind && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
+            e.preventDefault();
+            const delta = e.key === "ArrowDown" ? 1 : -1;
+            setActiveIdx((i) => (Math.min(i, menuLength - 1) + delta + menuLength) % menuLength);
+          } else if (e.key === "Escape") {
             if (at || slashMatches.length > 0) {
               e.preventDefault();
               e.stopPropagation();
+              findSeqRef.current += 1;
               setAt(null);
+              setFound([]);
               setSlashClosed(true);
+              setActiveIdx(0);
             }
-          } else if (e.key === "Tab" && !e.shiftKey && (found.length > 0 || slashMatches.length > 0)) {
+          } else if (e.key === "Tab" && !e.shiftKey && ((at && found.length > 0) || slashMatches.length > 0)) {
             e.preventDefault();
-            if (at && found.length > 0) insertFile(found[0]);
-            else pickCommand(slashMatches[0]);
+            if (at && found.length > 0) insertFile(found[safeIdx]);
+            else if (slashMatches[safeIdx]) pickCommand(slashMatches[safeIdx]);
           } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
             e.preventDefault();
             // "/fast" is the start of a name and no message
             if (slashMatches.length > 0 && !slashMatches.some((c) => c.cmd === text.toLowerCase())) {
-              pickCommand(slashMatches[0]);
+              pickCommand(slashMatches[safeIdx]);
             } else send();
           }
         }}
@@ -451,16 +508,34 @@ export function Composer({
         {research ? (
           <ResearchChoices {...research} />
         ) : (
-        <button
-          type="button"
-          className={`chip ${webEnabled ? "on" : ""}`}
-          aria-pressed={webEnabled}
-          title={webEnabled ? "Web search is on" : "Web search is off"}
-          onClick={onToggleWeb}
-        >
-          <Globe size={14} />
-          <span>Web</span>
-        </button>
+        <>
+          <button
+            type="button"
+            className={`chip ${webEnabled ? "on" : ""}`}
+            aria-pressed={webEnabled}
+            title={webEnabled ? "Web search is on" : "Web search is off"}
+            onClick={onToggleWeb}
+          >
+            <Globe size={14} />
+            <span>Web</span>
+          </button>
+          {mode === "chat" && onToggleShell && (
+            <button
+              type="button"
+              className={`chip ${shellEnabled ? "on" : ""}`}
+              aria-pressed={Boolean(shellEnabled)}
+              title={
+                shellEnabled
+                  ? "Terminal commands are on (safe checks run; installs ask approval)"
+                  : "Terminal commands are off"
+              }
+              onClick={onToggleShell}
+            >
+              <SquareTerminal size={14} />
+              <span>Commands</span>
+            </button>
+          )}
+        </>
         )}
         {skillShown && !longJob && !research && (
           <span

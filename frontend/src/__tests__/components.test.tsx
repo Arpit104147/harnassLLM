@@ -230,7 +230,7 @@ describe("message box", () => {
   it("lets you choose a skill with a slash", async () => {
     const { props, box, type, enter } = setup();
     type("/edit");
-    fireEvent.click(screen.getByRole("button", { name: /^Safe edit/ }));
+    fireEvent.click(screen.getByRole("option", { name: /^Safe edit/ }));
     expect(box).toHaveValue("");
     expect(screen.getByText("/safe-edit")).toBeInTheDocument();
     type("the tests too"); // another one would fit, but the choice stays
@@ -249,7 +249,7 @@ describe("message box", () => {
   it("puts a project file into the message", async () => {
     const { box, type } = setup();
     type("look at @app");
-    fireEvent.click(await screen.findByRole("button", { name: "@src/app.py" }));
+    fireEvent.click(await screen.findByRole("option", { name: "@src/app.py" }));
     expect(box).toHaveValue("look at @src/app.py ");
   });
 

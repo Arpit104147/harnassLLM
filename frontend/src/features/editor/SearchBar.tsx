@@ -73,7 +73,10 @@ export function SearchBar({
     searched.current = key;
   }, [query, matchCase, changes, kind]);
 
-  useEffect(() => () => field.current?.mark([], -1), []);
+  useEffect(() => {
+    const api = field.current;
+    return () => api?.mark([], -1);
+  }, [field]);
 
   const go = (step: number) => {
     if (!hits.length) return;

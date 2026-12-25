@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 import json
 import re
 import uuid
@@ -37,6 +40,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     provider TEXT NOT NULL,
     active_model_id TEXT NOT NULL,
     web_enabled INTEGER NOT NULL DEFAULT 0,
+    shell_enabled INTEGER NOT NULL DEFAULT 0,
     chat_only INTEGER NOT NULL DEFAULT 0,
     research INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
@@ -49,6 +53,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     last_prefix_hash TEXT NOT NULL DEFAULT '',
     last_prefix_len INTEGER NOT NULL DEFAULT 0,
     pinned INTEGER NOT NULL DEFAULT 0,
+    parent_session_id TEXT NOT NULL DEFAULT '',
+    forked_from_message_id INTEGER,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -69,6 +75,8 @@ CREATE TABLE IF NOT EXISTS messages (
     attachments_json TEXT NOT NULL DEFAULT '[]',
     timing_json TEXT,
     diff TEXT NOT NULL DEFAULT '',
+    sources_json TEXT NOT NULL DEFAULT '[]',
+    routed_skill TEXT NOT NULL DEFAULT '',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -143,6 +151,19 @@ class SessionStore:
     def __init__(self, db_path: Path) -> None:
         self.db_path = db_path
         self._conn: aiosqlite.Connection | None = None
+        self._lock = asyncio.Lock()
+
+    @asynccontextmanager
+    async def _tx(self) -> AsyncIterator[aiosqlite.Connection]:
+        """Serialize multi-statement SQLite writes and roll back cleanly on failure."""
+        conn = self._require_conn()
+        async with self._lock:
+            try:
+                yield conn
+                await conn.commit()
+            except BaseException:
+                await conn.rollback()
+                raise
 
     async def initialize(self) -> None:
         """Open SQLite connection and initialize schema."""
@@ -177,6 +198,18 @@ class SessionStore:
             )
         if "pinned" not in cols:
             await self._conn.execute("ALTER TABLE sessions ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+        if "shell_enabled" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN shell_enabled INTEGER NOT NULL DEFAULT 0"
+            )
+        if "parent_session_id" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT NOT NULL DEFAULT ''"
+            )
+        if "forked_from_message_id" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN forked_from_message_id INTEGER"
+            )
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -197,6 +230,8 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN diff TEXT NOT NULL DEFAULT ''")
         if "sources_json" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'")
+        if "routed_skill" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN routed_skill TEXT NOT NULL DEFAULT ''")
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -217,6 +252,7 @@ class SessionStore:
         active_model_id: str,
         title: str = "New Session",
         web_enabled: bool = False,
+        shell_enabled: bool = False,
         chat_only: bool = False,
         terminal_mode: TerminalMode = TerminalMode.ADVANCED,
         reasoning_mode: ReasoningMode = ReasoningMode.FAST,
@@ -237,6 +273,7 @@ class SessionStore:
             provider=provider,
             active_model_id=active_model_id,
             web_enabled=web_enabled,
+            shell_enabled=shell_enabled,
             chat_only=chat_only or research,
             research=research,
             terminal_mode=terminal_mode,
@@ -247,38 +284,39 @@ class SessionStore:
             created_at=now,
             updated_at=now,
         )
-        await conn.execute(
-            """
-            INSERT INTO sessions (
-                id, workspace_root, title, provider, active_model_id,
-                web_enabled, chat_only, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
-                rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
-                created_at, updated_at, research
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                info.id,
-                info.workspace_root,
-                info.title,
-                info.provider.value,
-                info.active_model_id,
-                int(info.web_enabled),
-                int(info.chat_only),
-                info.terminal_mode.value,
-                info.reasoning_mode.value,
-                info.reasoning_level,
-                int(info.preserve_thinking),
-                info.rollover_mode.value,
-                "",
-                0,
-                "",
-                0,
-                info.created_at,
-                info.updated_at,
-                int(info.research),
-            ),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                """
+                INSERT INTO sessions (
+                    id, workspace_root, title, provider, active_model_id,
+                    web_enabled, shell_enabled, chat_only, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
+                    rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
+                    created_at, updated_at, research
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    info.id,
+                    info.workspace_root,
+                    info.title,
+                    info.provider.value,
+                    info.active_model_id,
+                    int(info.web_enabled),
+                    int(info.shell_enabled),
+                    int(info.chat_only),
+                    info.terminal_mode.value,
+                    info.reasoning_mode.value,
+                    info.reasoning_level,
+                    int(info.preserve_thinking),
+                    info.rollover_mode.value,
+                    "",
+                    0,
+                    "",
+                    0,
+                    info.created_at,
+                    info.updated_at,
+                    int(info.research),
+                ),
+            )
         return info
 
     async def get_session(self, session_id: str) -> SessionInfo | None:
@@ -321,14 +359,13 @@ class SessionStore:
         existing = await self.get_session(session_id)
         if existing is None:
             return None
-        conn = self._require_conn()
-        # Virtual FTS5 tables do not participate in ON DELETE CASCADE.
-        await conn.execute(
-            "DELETE FROM turns_fts WHERE session_id = ?", (session_id,)
-        )
-        await conn.execute("DELETE FROM doc_fts WHERE session_id = ?", (session_id,))
-        await conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
-        await conn.commit()
+        async with self._tx() as conn:
+            # Virtual FTS5 tables do not participate in ON DELETE CASCADE.
+            await conn.execute(
+                "DELETE FROM turns_fts WHERE session_id = ?", (session_id,)
+            )
+            await conn.execute("DELETE FROM doc_fts WHERE session_id = ?", (session_id,))
+            await conn.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
         return existing
 
     async def delete_sessions_for_workspace(
@@ -338,19 +375,18 @@ class SessionStore:
         sessions = await self.list_sessions(workspace_root=workspace_root)
         if not sessions:
             return []
-        conn = self._require_conn()
         placeholders = ",".join("?" for _ in sessions)
         session_ids = [s.id for s in sessions]
-        await conn.execute(
-            f"DELETE FROM turns_fts WHERE session_id IN ({placeholders})",
-            tuple(session_ids),
-        )
-        await conn.execute(f"DELETE FROM doc_fts WHERE session_id IN ({placeholders})", tuple(session_ids))
-        await conn.execute(
-            "DELETE FROM sessions WHERE workspace_root = ?",
-            (str(workspace_root.resolve()),),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                f"DELETE FROM turns_fts WHERE session_id IN ({placeholders})",
+                tuple(session_ids),
+            )
+            await conn.execute(f"DELETE FROM doc_fts WHERE session_id IN ({placeholders})", tuple(session_ids))
+            await conn.execute(
+                "DELETE FROM sessions WHERE workspace_root = ?",
+                (str(workspace_root.resolve()),),
+            )
         return sessions
 
     async def update_session_settings(
@@ -362,6 +398,7 @@ class SessionStore:
         provider: ProviderType | None = None,
         active_model_id: str | None = None,
         web_enabled: bool | None = None,
+        shell_enabled: bool | None = None,
         chat_only: bool | None = None,
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
@@ -380,6 +417,7 @@ class SessionStore:
             "provider": provider,
             "active_model_id": active_model_id,
             "web_enabled": web_enabled,
+            "shell_enabled": shell_enabled,
             "chat_only": chat_only,
             "terminal_mode": terminal_mode,
             "reasoning_mode": reasoning_mode,
@@ -397,12 +435,11 @@ class SessionStore:
         # A new name or a pin says nothing new, so the conversation keeps its place in the list
         if not changes or changes.keys() - {"title", "pinned"}:
             changes["updated_at"] = utc_now_iso()
-        conn = self._require_conn()
-        await conn.execute(
-            f"UPDATE sessions SET {', '.join(f'{name} = ?' for name in changes)} WHERE id = ?",
-            (*changes.values(), session_id),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                f"UPDATE sessions SET {', '.join(f'{name} = ?' for name in changes)} WHERE id = ?",
+                (*changes.values(), session_id),
+            )
         updated = await self.get_session(session_id)
         if updated is None:
             raise KeyError(f"Unknown session: {session_id}")
@@ -412,42 +449,42 @@ class SessionStore:
         self, session_id: str, message: ChatMessage, turn_index: int
     ) -> int:
         """Persist a chat message inside the active session window and return its ID."""
-        conn = self._require_conn()
         tool_calls_json = json.dumps(
             [tc.model_dump() for tc in message.tool_calls], ensure_ascii=False
         )
-        cursor = await conn.execute(
-            """
-            INSERT INTO messages (
-                session_id, turn_index, role, content, thinking, thinking_tokens,
-                tool_calls_json, tool_call_id, tool_name, model_id,
-                skill_note, attachments_json, timing_json, diff, is_archived, created_at, sources_json
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?)
-            """,
-            (
-                session_id,
-                turn_index,
-                message.role,
-                message.content,
-                message.thinking,
-                message.thinking_tokens,
-                tool_calls_json,
-                message.tool_call_id,
-                message.name,
-                message.model_id,
-                message.skill_note,
-                json.dumps([a.model_dump() for a in message.attachments], ensure_ascii=False),
-                message.timing.model_dump_json() if message.timing else None,
-                message.diff,
-                message.created_at,
-                json.dumps([s.model_dump() for s in message.sources], ensure_ascii=False),
-            ),
-        )
-        await conn.execute(
-            "UPDATE sessions SET updated_at = ? WHERE id = ?",
-            (utc_now_iso(), session_id),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            cursor = await conn.execute(
+                """
+                INSERT INTO messages (
+                    session_id, turn_index, role, content, thinking, thinking_tokens,
+                    tool_calls_json, tool_call_id, tool_name, model_id,
+                    skill_note, attachments_json, timing_json, diff, is_archived, created_at, sources_json, routed_skill
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    turn_index,
+                    message.role,
+                    message.content,
+                    message.thinking,
+                    message.thinking_tokens,
+                    tool_calls_json,
+                    message.tool_call_id,
+                    message.name,
+                    message.model_id,
+                    message.skill_note,
+                    json.dumps([a.model_dump() for a in message.attachments], ensure_ascii=False),
+                    message.timing.model_dump_json() if message.timing else None,
+                    message.diff,
+                    message.created_at,
+                    json.dumps([s.model_dump() for s in message.sources], ensure_ascii=False),
+                    message.routed_skill,
+                ),
+            )
+            await conn.execute(
+                "UPDATE sessions SET updated_at = ? WHERE id = ?",
+                (utc_now_iso(), session_id),
+            )
         return int(cursor.lastrowid or 0)
 
     @staticmethod
@@ -473,6 +510,11 @@ class SessionStore:
             ),
             diff=row["diff"],
             sources=[DocumentSource.model_validate(s) for s in json.loads(row["sources_json"])],
+            routed_skill=(
+                row["routed_skill"]
+                if "routed_skill" in row.keys() and row["routed_skill"]
+                else ""
+            ),
             created_at=row["created_at"],
         )
         return StoredMessage(
@@ -522,23 +564,167 @@ class SessionStore:
 
         Raises KeyError unless it is a user message that is still part of the live context.
         """
-        conn = self._require_conn()
-        async with conn.execute(
-            "SELECT turn_index FROM messages WHERE id = ? AND session_id = ? AND role = 'user' AND is_archived = 0",
-            (message_id, session_id),
-        ) as cur:
-            row = await cur.fetchone()
-            if row is None:
-                raise KeyError(message_id)
-        await conn.execute(
-            "DELETE FROM doc_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
-            (session_id, row["turn_index"]),
-        )
-        cur = await conn.execute(
-            "DELETE FROM messages WHERE session_id = ? AND id >= ?", (session_id, message_id)
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT turn_index FROM messages WHERE id = ? AND session_id = ? AND role = 'user' AND is_archived = 0",
+                (message_id, session_id),
+            ) as cur:
+                row = await cur.fetchone()
+                if row is None:
+                    raise KeyError(message_id)
+            await conn.execute(
+                "DELETE FROM doc_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
+                (session_id, row["turn_index"]),
+            )
+            cur = await conn.execute(
+                "DELETE FROM messages WHERE session_id = ? AND id >= ?", (session_id, message_id)
+            )
         return cur.rowcount
+
+    async def fork_session(
+        self,
+        session_id: str,
+        up_to_message_id: int,
+        *,
+        title: str = "",
+        new_session_id: str | None = None,
+        new_attachments_dir: Path | None = None,
+    ) -> tuple[SessionInfo, list[StoredMessage], list[str]]:
+        """Branch a session from a non-archived message, copying history and doc_fts rows.
+
+        Returns `(new_session, copied_messages, referenced_attachment_ids)`.
+        """
+        now = utc_now_iso()
+        new_id = new_session_id or f"s_{uuid.uuid4().hex[:10]}"
+        copied_rows: list[StoredMessage] = []
+        attachment_ids: list[str] = []
+        seen_attachments: set[str] = set()
+        async with self._tx() as conn:
+            async with conn.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)) as cur:
+                parent = await cur.fetchone()
+            if parent is None:
+                raise KeyError(f"Unknown session: {session_id}")
+            async with conn.execute(
+                "SELECT id, turn_index FROM messages WHERE id = ? AND session_id = ? AND is_archived = 0",
+                (up_to_message_id, session_id),
+            ) as cur:
+                anchor = await cur.fetchone()
+            if anchor is None:
+                raise KeyError(up_to_message_id)
+            async with conn.execute(
+                "SELECT * FROM messages WHERE session_id = ? AND is_archived = 0 AND id <= ? ORDER BY id ASC",
+                (session_id, up_to_message_id),
+            ) as cur:
+                rows = await cur.fetchall()
+            branch_title = title.strip()[:120] or f"{parent['title']} (branch)"[:120]
+            chat_only = 1 if (parent["chat_only"] or parent["research"]) else 0
+            await conn.execute(
+                """
+                INSERT INTO sessions (
+                    id, workspace_root, title, provider, active_model_id,
+                    web_enabled, shell_enabled, chat_only, terminal_mode, reasoning_mode,
+                    reasoning_level, preserve_thinking, rollover_mode, active_handoff_note,
+                    last_prompt_tokens, last_prefix_hash, last_prefix_len,
+                    parent_session_id, forked_from_message_id, created_at, updated_at, research
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0, ?, ?, ?, ?, 0)
+                """,
+                (
+                    new_id,
+                    parent["workspace_root"],
+                    branch_title,
+                    parent["provider"],
+                    parent["active_model_id"],
+                    int(parent["web_enabled"]),
+                    int(parent["shell_enabled"] if "shell_enabled" in parent.keys() and parent["shell_enabled"] is not None else 0),
+                    chat_only,
+                    parent["terminal_mode"],
+                    parent["reasoning_mode"],
+                    parent["reasoning_level"] if "reasoning_level" in parent.keys() and parent["reasoning_level"] is not None else "",
+                    int(parent["preserve_thinking"] if "preserve_thinking" in parent.keys() and parent["preserve_thinking"] is not None else 0),
+                    parent["rollover_mode"] if "rollover_mode" in parent.keys() and parent["rollover_mode"] else "auto",
+                    session_id,
+                    int(up_to_message_id),
+                    now,
+                    now,
+                ),
+            )
+            max_turn = 0
+            for row in rows:
+                turn_index = int(row["turn_index"])
+                if turn_index > max_turn:
+                    max_turn = turn_index
+                raw_atts = json.loads(row["attachments_json"] or "[]")
+                for att in raw_atts:
+                    att_id = str(att.get("id") or "")
+                    if att_id and att_id not in seen_attachments:
+                        seen_attachments.add(att_id)
+                        attachment_ids.append(att_id)
+                    if new_attachments_dir is not None and att_id:
+                        att["path"] = str(new_attachments_dir / att_id)
+                atts_json = json.dumps(raw_atts, ensure_ascii=False)
+                routed_skill = row["routed_skill"] if "routed_skill" in row.keys() and row["routed_skill"] else ""
+                cur = await conn.execute(
+                    """
+                    INSERT INTO messages (
+                        session_id, turn_index, role, content, thinking, thinking_tokens,
+                        tool_calls_json, tool_call_id, tool_name, model_id,
+                        skill_note, attachments_json, timing_json, diff, is_archived,
+                        created_at, sources_json, routed_skill
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    """,
+                    (
+                        new_id,
+                        turn_index,
+                        row["role"],
+                        row["content"],
+                        row["thinking"],
+                        row["thinking_tokens"],
+                        row["tool_calls_json"],
+                        row["tool_call_id"],
+                        row["tool_name"],
+                        row["model_id"],
+                        row["skill_note"],
+                        atts_json,
+                        row["timing_json"],
+                        row["diff"],
+                        row["created_at"],
+                        row["sources_json"],
+                        routed_skill,
+                    ),
+                )
+                msg = ChatMessage(
+                    role=row["role"],
+                    content=row["content"],
+                    thinking=row["thinking"],
+                    thinking_tokens=int(row["thinking_tokens"]) if row["thinking_tokens"] is not None else None,
+                    tool_calls=[ToolCall.model_validate(tc) for tc in json.loads(row["tool_calls_json"] or "[]")],
+                    tool_call_id=row["tool_call_id"],
+                    name=row["tool_name"],
+                    model_id=row["model_id"],
+                    skill_note=row["skill_note"] or "",
+                    attachments=[Attachment.model_validate(a) for a in raw_atts],
+                    timing=AnswerTiming.model_validate_json(row["timing_json"]) if row["timing_json"] else None,
+                    diff=row["diff"],
+                    sources=[DocumentSource.model_validate(s) for s in json.loads(row["sources_json"] or "[]")],
+                    routed_skill=routed_skill,
+                    created_at=row["created_at"],
+                )
+                copied_rows.append(
+                    StoredMessage(id=int(cur.lastrowid or 0), session_id=new_id, turn_index=turn_index, message=msg, is_archived=False)
+                )
+            async with conn.execute(
+                "SELECT doc_id, turn_index, passage, place, content FROM doc_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) <= ?",
+                (session_id, max_turn),
+            ) as cur:
+                doc_rows = await cur.fetchall()
+            if doc_rows:
+                await conn.executemany(
+                    "INSERT INTO doc_fts (session_id, doc_id, turn_index, passage, place, content) VALUES (?, ?, ?, ?, ?, ?)",
+                    [(new_id, r["doc_id"], r["turn_index"], r["passage"], r["place"], r["content"]) for r in doc_rows],
+                )
+            async with conn.execute("SELECT * FROM sessions WHERE id = ?", (new_id,)) as cur:
+                created_row = await cur.fetchone()
+        return self._row_to_session(created_row), copied_rows, attachment_ids
 
     async def search_messages(self, query: str, limit: int = 40) -> list[tuple[str, str]]:
         """Find chats whose messages contain `query`: `(session_id, message)`, newest first."""
@@ -560,13 +746,12 @@ class SessionStore:
         """Mark archived message row IDs so they leave the hot LLM prompt."""
         if not message_ids:
             return
-        conn = self._require_conn()
         placeholders = ",".join("?" for _ in message_ids)
-        await conn.execute(
-            f"UPDATE messages SET is_archived = 1 WHERE session_id = ? AND id IN ({placeholders})",
-            (session_id, *message_ids),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                f"UPDATE messages SET is_archived = 1 WHERE session_id = ? AND id IN ({placeholders})",
+                (session_id, *message_ids),
+            )
 
     async def next_archive_sequence(
         self, session_id: str, kind: str = "rollover"
@@ -584,29 +769,28 @@ class SessionStore:
         self, chunk: ArchiveChunkRecord
     ) -> ArchiveChunkRecord:
         """Persist archive/checkpoint manifest metadata in SQLite."""
-        conn = self._require_conn()
         meta_json = json.dumps(chunk.metadata, ensure_ascii=False)
-        cur = await conn.execute(
-            """
-            INSERT OR REPLACE INTO archive_chunks (
-                session_id, chunk_name, kind, turn_start, turn_end,
-                file_path, line_count, summary, metadata_json, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                chunk.session_id,
-                chunk.chunk_name,
-                chunk.kind,
-                chunk.turn_start,
-                chunk.turn_end,
-                chunk.file_path,
-                chunk.line_count,
-                chunk.summary,
-                meta_json,
-                chunk.created_at,
-            ),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            cur = await conn.execute(
+                """
+                INSERT OR REPLACE INTO archive_chunks (
+                    session_id, chunk_name, kind, turn_start, turn_end,
+                    file_path, line_count, summary, metadata_json, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    chunk.session_id,
+                    chunk.chunk_name,
+                    chunk.kind,
+                    chunk.turn_start,
+                    chunk.turn_end,
+                    chunk.file_path,
+                    chunk.line_count,
+                    chunk.summary,
+                    meta_json,
+                    chunk.created_at,
+                ),
+            )
         return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
 
     async def list_archive_chunks(
@@ -646,36 +830,34 @@ class SessionStore:
         entries: list[tuple[int, int, str, str]],
     ) -> None:
         """Index archived chunk lines `(line_no, turn_index, role, text)` into FTS5."""
-        conn = self._require_conn()
-        await conn.execute(
-            "DELETE FROM turns_fts WHERE session_id = ? AND chunk_name = ?",
-            (session_id, chunk_name),
-        )
         rows = [
             (session_id, chunk_name, file_path, int(ln), int(turn_idx), role, text)
             for ln, turn_idx, role, text in entries
             if text.strip()
         ]
-        if rows:
-            await conn.executemany(
-                """
-                INSERT INTO turns_fts (
-                    session_id, chunk_name, file_path, line_no,
-                    turn_index, role, content
-                ) VALUES (?, ?, ?, ?, ?, ?, ?)
-                """,
-                rows,
+        async with self._tx() as conn:
+            await conn.execute(
+                "DELETE FROM turns_fts WHERE session_id = ? AND chunk_name = ?",
+                (session_id, chunk_name),
             )
-        await conn.commit()
+            if rows:
+                await conn.executemany(
+                    """
+                    INSERT INTO turns_fts (
+                        session_id, chunk_name, file_path, line_no,
+                        turn_index, role, content
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    rows,
+                )
 
     async def forget_archive_lines(self, session_id: str, from_turn: int) -> None:
         """Let the search no longer find what was put away from a message on. The files stay."""
-        conn = self._require_conn()
-        await conn.execute(
-            "DELETE FROM turns_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
-            (session_id, from_turn),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                "DELETE FROM turns_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
+                (session_id, from_turn),
+            )
 
     async def search_archive_fts(
         self,
@@ -734,13 +916,12 @@ class SessionStore:
         self, session_id: str, doc_id: str, turn_index: int, passages: list[tuple[str, str]]
     ) -> None:
         """Keep the passages `(place, text)` of an attached file for the search."""
-        conn = self._require_conn()
-        await conn.execute("DELETE FROM doc_fts WHERE session_id = ? AND doc_id = ?", (session_id, doc_id))
-        await conn.executemany(
-            "INSERT INTO doc_fts (session_id, doc_id, turn_index, passage, place, content) VALUES (?, ?, ?, ?, ?, ?)",
-            [(session_id, doc_id, turn_index, n, place, text) for n, (place, text) in enumerate(passages)],
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute("DELETE FROM doc_fts WHERE session_id = ? AND doc_id = ?", (session_id, doc_id))
+            await conn.executemany(
+                "INSERT INTO doc_fts (session_id, doc_id, turn_index, passage, place, content) VALUES (?, ?, ?, ?, ?, ?)",
+                [(session_id, doc_id, turn_index, n, place, text) for n, (place, text) in enumerate(passages)],
+            )
 
     async def document_passages(self, session_id: str, doc_id: str) -> list[tuple[str, str]]:
         """Return the passages of an attached file in their order."""
@@ -762,12 +943,11 @@ class SessionStore:
 
     async def set_note(self, message_id: int, note: str, sources: list[DocumentSource]) -> None:
         """Change what the app adds to a user's message for the model."""
-        conn = self._require_conn()
-        await conn.execute(
-            "UPDATE messages SET skill_note = ?, sources_json = ? WHERE id = ?",
-            (note, json.dumps([s.model_dump() for s in sources], ensure_ascii=False), message_id),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                "UPDATE messages SET skill_note = ?, sources_json = ? WHERE id = ?",
+                (note, json.dumps([s.model_dump() for s in sources], ensure_ascii=False), message_id),
+            )
 
     async def next_turn_index(self, session_id: str) -> int:
         """Compute next integer turn index for a session."""
@@ -791,30 +971,29 @@ class SessionStore:
 
     async def append_step(self, session_id: str, step: StepRecord) -> None:
         """Record an executed step in SQLite alongside WORKLOG.md."""
-        conn = self._require_conn()
-        await conn.execute(
-            """
-            INSERT INTO steps (
-                session_id, step_number, model_id, intent, action,
-                target, status, mistake_diagnosis, error_snippet,
-                scratch_log_path, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            (
-                session_id,
-                step.step_number,
-                step.model_id,
-                step.intent,
-                step.action,
-                step.target,
-                step.status,
-                step.mistake_diagnosis,
-                step.error_snippet,
-                step.scratch_log_path,
-                step.timestamp,
-            ),
-        )
-        await conn.commit()
+        async with self._tx() as conn:
+            await conn.execute(
+                """
+                INSERT INTO steps (
+                    session_id, step_number, model_id, intent, action,
+                    target, status, mistake_diagnosis, error_snippet,
+                    scratch_log_path, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    step.step_number,
+                    step.model_id,
+                    step.intent,
+                    step.action,
+                    step.target,
+                    step.status,
+                    step.mistake_diagnosis,
+                    step.error_snippet,
+                    step.scratch_log_path,
+                    step.timestamp,
+                ),
+            )
 
     async def get_recent_steps(
         self, session_id: str, limit: int = 8
@@ -856,6 +1035,11 @@ class SessionStore:
             provider=ProviderType(row["provider"]),
             active_model_id=row["active_model_id"],
             web_enabled=bool(row["web_enabled"]),
+            shell_enabled=bool(
+                row["shell_enabled"]
+                if "shell_enabled" in row.keys() and row["shell_enabled"] is not None
+                else 0
+            ),
             chat_only=bool(
                 row["chat_only"]
                 if "chat_only" in row.keys() and row["chat_only"] is not None
@@ -888,4 +1072,14 @@ class SessionStore:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             pinned=bool(row["pinned"]),
+            parent_session_id=(
+                row["parent_session_id"]
+                if "parent_session_id" in row.keys() and row["parent_session_id"]
+                else ""
+            ),
+            forked_from_message_id=(
+                int(row["forked_from_message_id"])
+                if "forked_from_message_id" in row.keys() and row["forked_from_message_id"] is not None
+                else None
+            ),
         )

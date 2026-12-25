@@ -23,6 +23,8 @@ def _tool(name: str, description: str, *required: str, **parameters: str) -> dic
     }
 
 
+_RUN_TOOL = _tool("run", "Run a shell command", "command", command="string")
+
 _CODE_TOOLS = (
     _tool(
         "read", "Read a file, or only lines start to end", "path",
@@ -37,7 +39,7 @@ _CODE_TOOLS = (
         "search", "Find a regex in files, or files by name like *.py", "pattern",
         pattern="string", path="string",
     ),
-    _tool("run", "Run a shell command", "command", command="string"),
+    _RUN_TOOL,
 )  # fmt: skip
 _MAP_TOOL = _tool("map", "Who uses a name and what it uses, or a -> b. Empty: overview", query="string")
 _WEB_TOOL = _tool("web", "Search the web, or open a URL", "target", target="string", start="integer")
@@ -87,7 +89,9 @@ def build_tool_schemas(
     chat_only: bool = False,
     has_map: bool = False,
     extra: Sequence[dict[str, Any]] = (),
+    shell_enabled: bool = False,
 ) -> list[dict[str, Any]]:
-    """Return the tools a model is told about. The web comes last, because it can be switched at any time."""
+    """Return the tools a model is told about. Toggleable tools come last."""
     tools = [] if chat_only else [*_CODE_TOOLS, *([_MAP_TOOL] if has_map else [])]
-    return [*tools, *extra, *([_WEB_TOOL] if web_enabled else [])]
+    chat_run = [_RUN_TOOL] if chat_only and shell_enabled else []
+    return [*tools, *extra, *chat_run, *([_WEB_TOOL] if web_enabled else [])]

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import tempfile
 import uuid
 from collections import OrderedDict
@@ -18,8 +19,8 @@ from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
 from harnass.engine import doc_lookup, doc_text
-from harnass.models import Attachment
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.models import Attachment, SessionInfo
+from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import documents
 
 
@@ -50,6 +51,8 @@ class FileFacts(BaseModel):
     use: Literal["", "whole", "parts"] = ""  # what the app would do
     fits_whole: bool = True
     why_not: str = ""
+    ocr: Literal["", "tesseract"] = ""
+    ocr_pages: int = 0
 
 
 class RewindRequest(BaseModel):
@@ -62,6 +65,13 @@ class RewindResponse(BaseModel):
     """How many messages were removed."""
 
     removed: int
+
+
+class ForkRequest(BaseModel):
+    """Branch a chat from this message onwards (inclusive)."""
+
+    message_id: int
+    title: str = ""
 
 
 class ChatSearchHit(BaseModel):
@@ -187,6 +197,8 @@ def build_chat_router(
             use=decided.use or "whole",
             fits_whole=fits,
             why_not="" if fits else f"Too long: this model takes about {limit:,} tokens at once.",
+            ocr="tesseract" if doc.get("ocr") == "tesseract" else "",
+            ocr_pages=int(doc.get("ocr_pages") or 0),
         )
 
     @router.post("/sessions/{session_id}/attachments", response_model=Attachment)
@@ -241,6 +253,49 @@ def build_chat_router(
                 detail="That message can no longer be changed; it is already in the archive.",
             ) from None
         return RewindResponse(removed=removed)
+
+    @router.post("/sessions/{session_id}/fork", response_model=SessionInfo)
+    async def fork_session(session_id: str, body: ForkRequest) -> SessionInfo:
+        """Create a new chat branched from an existing non-archived message."""
+        parent = await store.get_session(session_id)
+        if parent is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        new_id = f"s_{uuid.uuid4().hex[:10]}"
+        layout = WorkspaceLayout(Path(parent.workspace_root), cfg.global_config_dir)
+        old_paths = layout.session_paths(session_id)
+        new_paths = layout.session_paths(new_id)
+        try:
+            created, copied, attachment_ids = await store.fork_session(
+                session_id,
+                body.message_id,
+                title=body.title,
+                new_session_id=new_id,
+                new_attachments_dir=new_paths.attachments_dir,
+            )
+        except KeyError:
+            raise HTTPException(
+                status_code=404,
+                detail="That message can no longer be branched from; it is missing or archived.",
+            ) from None
+        if attachment_ids:
+            new_paths.attachments_dir.mkdir(parents=True, exist_ok=True)
+            for att_id in attachment_ids:
+                if not _ATTACHMENT_ID_RE.fullmatch(att_id):
+                    continue
+                for suffix in ("", ".json", ".doc.json"):
+                    src = old_paths.attachments_dir / f"{att_id}{suffix}"
+                    dst = new_paths.attachments_dir / f"{att_id}{suffix}"
+                    if not src.is_file():
+                        continue
+                    if suffix == ".json":
+                        meta = Attachment.model_validate_json(src.read_text(encoding="utf-8"))
+                        meta = meta.model_copy(update={"path": str(new_paths.attachments_dir / att_id)})
+                        dst.write_text(json.dumps(meta.model_dump(), ensure_ascii=False), encoding="utf-8")
+                    else:
+                        shutil.copy2(src, dst)
+        for item in copied:
+            TranscriptLogger.append_message(new_paths.transcript_path, item.turn_index, item.message)
+        return created
 
     @router.get("/search", response_model=list[ChatSearchHit])
     async def search_chats(q: str = Query(min_length=2, max_length=200)) -> list[ChatSearchHit]:
