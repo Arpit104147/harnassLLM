@@ -202,7 +202,7 @@ test("accepted edits need no question, and the project's own notes are shown", a
 
   await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
   await expect(permissions).toHaveText("Ask before edits");
-  await page.getByRole("button", { name: "AGENTS.md" }).click();
+  await page.getByRole("button", { name: "AGENTS.md", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await expect(settings.getByText("Prices are in cents.")).toBeVisible();
   await settings.getByRole("switch", { name: "Let the model read AGENTS.md" }).click();
