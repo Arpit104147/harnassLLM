@@ -129,11 +129,8 @@ function CommandFeedback({
   const outText = [result?.output, result?.error].filter(Boolean).join("\n").trim();
   const lines = outText ? outText.split("\n") : [];
   const isLong = lines.length > LONG_OUTPUT_LINES || outText.length > LONG_OUTPUT_CHARS;
-  const [expanded, setExpanded] = useState(!isLong);
-
-  useEffect(() => {
-    setExpanded(!isLong);
-  }, [outText, isLong]);
+  const [toggled, setToggled] = useState<{ text: string; open: boolean } | null>(null);
+  const expanded = toggled?.text === outText ? toggled.open : !isLong;
 
   if (!confirmPrompt && !result) return null;
   const shownText = !isLong || expanded ? outText : lines.slice(0, 4).join("\n");
@@ -171,7 +168,7 @@ function CommandFeedback({
                 type="button"
                 className="ghost-btn cmd-expand-btn"
                 aria-expanded={expanded}
-                onClick={() => setExpanded((open) => !open)}
+                onClick={() => setToggled({ text: outText, open: !expanded })}
               >
                 {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
                 <span>{expanded ? "Collapse" : `Show all ${lines.length} lines`}</span>
