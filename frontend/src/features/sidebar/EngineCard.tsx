@@ -168,11 +168,14 @@ export function EngineCard({
         const level = pct >= 95 ? "critical" : pct >= 85 ? "high" : "normal";
         const modelGb = system.engine_memory ? (system.engine_memory / 1e9).toFixed(1) : "";
         return (
-          <div className="system-use" title="Memory and processor of the whole computer">
+          <div
+            className="system-use"
+            title="Total system RAM used. Process RSS (proc) omits memory-mapped model files and Vulkan/GPU memory."
+          >
             <div className="system-use-row">
               <span>
                 RAM {(system.memory_used / 1e9).toFixed(1)}/{(system.memory_total / 1e9).toFixed(0)} GB
-                {modelGb ? ` (model ${modelGb} GB)` : ""}
+                {modelGb ? ` (proc ${modelGb} GB)` : ""}
               </span>
               <span>CPU {Math.round(system.cpu_percent)}%</span>
             </div>

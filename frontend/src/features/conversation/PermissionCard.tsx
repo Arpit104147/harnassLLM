@@ -24,6 +24,21 @@ export function PermissionCard({
   const diff = prompt.diff_preview ? readDiff(prompt.diff_preview) : null;
   const sensitive = prompt.risk_level === "sensitive";
   const elevated = prompt.risk_level === "elevated";
+  const onceOnly = elevated || (sensitive && prompt.action === "fs_edit");
+  const sessionLabel = {
+    fs_edit: "Allow this file in session",
+    fs_read: "Allow this file in session",
+    cmd_exec: "Allow this command in session",
+    mcp_tool: "Allow this tool in session",
+    network: "Allow in this session",
+  }[prompt.action];
+  const alwaysHint = {
+    fs_edit: "Only this file. Settings, Permissions takes it back",
+    fs_read: "Only this file. Settings, Permissions takes it back",
+    cmd_exec: "Only this exact command. Settings, Permissions takes it back",
+    mcp_tool: "Only this tool. Settings, Permissions takes it back",
+    network: undefined,
+  }[prompt.action];
   const [server, tool] = prompt.target.split("/", 2);
   const given = Object.entries(prompt.arguments ?? {});
   const [Icon, title] = {
@@ -100,17 +115,17 @@ export function PermissionCard({
       ) : (
         <div className="permission-actions">
           <button type="button" className="btn primary" onClick={() => onResolve("once")}>
-            {elevated ? "Approve once" : "Allow once"}
+            {onceOnly ? "Approve once" : "Allow once"}
           </button>
-          {!elevated && (
+          {!onceOnly && (
             <>
               <button type="button" className="btn" onClick={() => onResolve("session")}>
-                Allow in this session
+                {sessionLabel}
               </button>
               <button
                 type="button"
                 className="btn"
-                title={prompt.action === "mcp_tool" ? "Only this tool. Settings, Permissions takes it back" : undefined}
+                title={alwaysHint}
                 onClick={() => onResolve("always")}
               >
                 Always allow

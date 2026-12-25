@@ -36,7 +36,7 @@ This directory contains the headless [Harbor](https://github.com/harbor-framewor
    ```bash
    export OPENAI_BASE_URL="http://127.0.0.1:8000/v1"
    export OPENAI_API_KEY="sk-..."
-   export HARNASS_REF="v0.4.7"
+   export HARNASS_REF="v0.4.8"
    ```
 3. Run 5 tasks headlessly:
    ```bash

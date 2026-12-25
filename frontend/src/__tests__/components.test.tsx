@@ -395,12 +395,30 @@ describe("approvals", () => {
     render(<PermissionCard prompt={prompt} project="/p" onResolve={onResolve} />);
     expect(screen.getByText("Edit src/app.py?")).toBeInTheDocument();
     expect(screen.getByText("+1")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Allow in this session" }));
+    fireEvent.click(screen.getByRole("button", { name: "Allow this file in session" }));
     expect(onResolve).toHaveBeenLastCalledWith("session");
     fireEvent.click(screen.getByRole("button", { name: "Deny…" }));
     fireEvent.change(screen.getByPlaceholderText(/instead/), { target: { value: "use v3" } });
     fireEvent.click(screen.getByRole("button", { name: "Deny" }));
     expect(onResolve).toHaveBeenLastCalledWith("deny", "use v3");
+  });
+
+  it("hides session and always buttons for sensitive file edits", () => {
+    render(
+      <PermissionCard
+        prompt={{
+          ...prompt,
+          action: "fs_edit",
+          target: "/p/.env",
+          risk_level: "sensitive",
+        }}
+        project="/p"
+        onResolve={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /in session/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Always allow" })).toBeNull();
   });
 
   it("shows a command in full and says why it asks", () => {

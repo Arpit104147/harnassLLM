@@ -1,4 +1,5 @@
 import { type RefObject, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import type { TelemetryEventData } from "../../api/client";
 import { useFloating } from "../../components/useFloating";
 import { contextUse } from "../../utils/models";
@@ -59,7 +60,7 @@ export function ContextPopover({
     : [];
   const freeTokens = b ? Math.max(0, b.free_tokens) : Math.max(0, use.limit - use.used);
 
-  return (
+  return createPortal(
     <div
       ref={ref}
       className="context-popover floating"
@@ -122,6 +123,7 @@ export function ContextPopover({
           View full details
         </button>
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }

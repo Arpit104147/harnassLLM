@@ -149,6 +149,13 @@ describe("v0.4.6 ChatTitle click-to-rename", () => {
     fireEvent.keyDown(input2, { key: "Enter" });
     expect(onRename).toHaveBeenCalledWith("Updated title");
   });
+
+  it("renders short titles inside .topbar-title-text", () => {
+    render(<ChatTitle title="Gemma" editable onRename={vi.fn()} />);
+    const text = document.querySelector(".topbar-title-text");
+    expect(text).not.toBeNull();
+    expect(text?.textContent).toBe("Gemma");
+  });
 });
 
 describe("v0.4.6 collapsible and copyable inline command output", () => {
@@ -220,7 +227,9 @@ describe("v0.4.6 ContextPopover", () => {
         }}
       />,
     );
-    expect(screen.getByRole("dialog", { name: "Context breakdown" })).toBeInTheDocument();
+    const dialog = screen.getByRole("dialog", { name: "Context breakdown" });
+    expect(dialog).toBeInTheDocument();
+    expect(dialog.parentElement).toBe(document.body);
     expect(screen.getByText("System prompt")).toBeInTheDocument();
     expect(screen.getByText("Attached files")).toBeInTheDocument();
     expect(screen.getByText("KV cache: Warm")).toBeInTheDocument();

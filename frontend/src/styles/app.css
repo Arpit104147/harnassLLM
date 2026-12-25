@@ -779,6 +779,8 @@ textarea.input-line {
 /* ---------------------------------------------------------------- top bar */
 
 .topbar {
+  position: relative;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -787,11 +789,12 @@ textarea.input-line {
   border-bottom: 1px solid var(--border-hairline);
 }
 .topbar h1 {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
   margin: 0;
   min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  max-width: 100%;
   font-size: 14.5px;
   font-weight: 600;
 }
@@ -1351,6 +1354,7 @@ textarea.input-line {
 
 .composer {
   position: relative;
+  z-index: 15;
   container-type: inline-size;
   width: calc(100% - 40px);
   max-width: var(--reading-max-width, 740px);
@@ -4672,9 +4676,10 @@ button.dash-card:hover {
   align-items: center;
   gap: 6px;
   max-width: 100%;
-  padding: 2px 6px;
-  margin-left: -6px;
+  min-width: 0;
+  padding: 3px 6px;
   border-radius: 6px;
+  overflow: hidden;
   font: inherit;
   color: inherit;
   text-align: left;
@@ -4683,6 +4688,7 @@ button.dash-card:hover {
   background: var(--bg-hover);
 }
 .topbar-title-text {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -4754,7 +4760,7 @@ button.dash-card:hover {
 /* Context breakdown popover */
 .context-popover {
   position: fixed;
-  z-index: 40;
+  z-index: 60;
   width: min(320px, calc(100vw - 16px));
   padding: 12px 14px;
   border: 1px solid var(--border-strong);

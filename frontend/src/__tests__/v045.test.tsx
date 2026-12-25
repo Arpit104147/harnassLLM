@@ -218,7 +218,7 @@ describe("TurnStatus and EngineCard telemetry", () => {
     );
     expect(screen.getByText(/Vulkan/)).toBeInTheDocument();
     expect(container.querySelector(".ram-bar.critical")).not.toBeNull();
-    expect(screen.getByText(/model 4\.0 GB/)).toBeInTheDocument();
+    expect(screen.getByText(/proc 4\.0 GB/)).toBeInTheDocument();
   });
 });
 

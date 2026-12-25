@@ -2,6 +2,18 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.8 — Popover Layering, Header Title & Permission Fixes.**
+
+- **Context breakdown popover layering fix**: portaled `ContextPopover` to `document.body` (`z-index: 60`) and added `z-index` layering on `.topbar` and `.composer` so chat bubbles no longer paint over open popovers or menus when visual effects are enabled.
+- **Top-bar title truncation fix**: fixed `.topbar h1` / `.topbar-title-btn` layout so short titles (like `"Gemma"`) display in full instead of truncating early.
+- **Honest EngineCard memory label**: clarified `(model X.X GB)` as `(proc X.X GB)` with a tooltip explaining `/proc` RSS vs memory-mapped model files and Vulkan/GPU memory.
+- **Permission approval fixes**:
+  - Sensitive file edits are now enforced `Approve once` only end-to-end (no dead session/always buttons).
+  - Clear per-target labels (`Allow this file in session`, `Allow this command in session`, `Allow this tool in session`) and tooltips on `Always allow`.
+  - Session grants now persist per session in SQLite across app restarts.
+
+Earlier highlights:
+
 **v0.4.7 — Headless Benchmark Mode & Harbor Adapter.**
 
 - **Non-interactive one-shot CLI (`harnassllm run`)**: runs coding tasks headlessly inside Docker containers with `--full-access`, `--prompt` / `--prompt-file`, `--trajectory-out`, `--quiet`, and clean exit codes (`0` completed, `1` error, `2` aborted).

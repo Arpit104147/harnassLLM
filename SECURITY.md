@@ -34,7 +34,7 @@ Fixes go into the newest version on the `main` branch.
 Official `.deb` and `.AppImage` builds created on `main` include GitHub Sigstore build provenance attestations. With the GitHub CLI installed, you can verify a downloaded installer before installing it:
 
 ```bash
-gh attestation verify harnassLLM_0.4.7_amd64.deb --owner Arpit104147
+gh attestation verify harnassLLM_0.4.8_amd64.deb --owner Arpit104147
 ```
 
 ## What to keep in mind

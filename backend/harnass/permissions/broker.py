@@ -87,6 +87,13 @@ CREATE TABLE IF NOT EXISTS permission_rules (
     created_at TEXT NOT NULL,
     UNIQUE(workspace_root, action, pattern)
 );
+CREATE TABLE IF NOT EXISTS session_grants (
+    session_id TEXT NOT NULL,
+    action TEXT NOT NULL,
+    pattern TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (session_id, action, pattern)
+);
 """
 
 
@@ -118,6 +125,12 @@ class PermissionManager:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.executescript(_PERM_SCHEMA)
         await self._conn.commit()
+        async with self._conn.execute("SELECT session_id, action, pattern FROM session_grants") as cur:
+            for row in await cur.fetchall():
+                with suppress(ValueError):
+                    self._session_grants.setdefault(row["session_id"], set()).add(
+                        (ActionKind(row["action"]), row["pattern"])
+                    )
 
     async def close(self) -> None:
         """Close SQLite permissions store."""
@@ -166,6 +179,15 @@ class PermissionManager:
         """Record a session or persistent `always` permission rule."""
         if scope == ApprovalScope.SESSION:
             self._session_grants.setdefault(session_id, set()).add((action, pattern))
+            conn = self._require_conn()
+            await conn.execute(
+                """
+                INSERT OR IGNORE INTO session_grants (session_id, action, pattern, created_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (session_id, action.value, pattern, utc_now_iso()),
+            )
+            await conn.commit()
             return
         if scope == ApprovalScope.ALWAYS:
             conn = self._require_conn()
@@ -210,6 +232,12 @@ class PermissionManager:
                 await self.revoke_rule(rule_id)
         for grants in self._session_grants.values():
             grants -= {g for g in grants if g[0] == ActionKind.MCP_TOOL and g[1].startswith(f"{server}/")}
+        conn = self._require_conn()
+        await conn.execute(
+            "DELETE FROM session_grants WHERE action = ? AND pattern LIKE ?",
+            (ActionKind.MCP_TOOL.value, f"{server}/%"),
+        )
+        await conn.commit()
 
     async def _request_approval(
         self,
@@ -224,9 +252,12 @@ class PermissionManager:
                 reason=f"Permission denied (no interactive approval handler): {req.summary}",
             )
         decision = await self.approval_callback(req)
+        once_only = req.risk_level == "elevated" or (
+            req.risk_level == "sensitive" and req.action == ActionKind.FS_EDIT
+        )
         if (
             decision.allowed
-            and req.risk_level != "elevated"
+            and not once_only
             and decision.scope in (ApprovalScope.SESSION, ApprovalScope.ALWAYS)
         ):
             await self.grant_rule(

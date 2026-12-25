@@ -228,3 +228,46 @@ async def test_permission_manager_sqlite_persistence_and_scopes(tmp_path: Path) 
         assert await mgr2.list_rules() == []
     finally:
         await mgr2.close()
+
+
+async def test_session_grants_persist_across_restarts_and_sensitive_edits_are_once_only(
+    tmp_path: Path,
+) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    app_file = ws / "app.py"
+    app_file.write_text("x = 1\n", encoding="utf-8")
+    env_file = ws / ".env"
+    env_file.write_text("SECRET=1\n", encoding="utf-8")
+    db_path = tmp_path / "permissions.db"
+    asked: list[str] = []
+
+    async def approve_session(req) -> PermissionDecision:
+        asked.append(req.target)
+        return PermissionDecision(allowed=True, scope=ApprovalScope.SESSION)
+
+    mgr = PermissionManager(db_path, approval_callback=approve_session)
+    await mgr.initialize()
+    try:
+        # Normal file edit granted for session s1
+        res = await mgr.authorize_edit("s1", ws, app_file, "@@ -1 +1 @@")
+        assert res.allowed is True
+        # Sensitive file edit MUST NOT persist even if callback returns SESSION
+        env_res = await mgr.authorize_edit("s1", ws, env_file, "@@ -1 +1 @@")
+        assert env_res.allowed is True
+    finally:
+        await mgr.close()
+
+    # Reopen -> s1 still remembers app.py, s2 does not, and .env asks again even for s1
+    reopened = PermissionManager(db_path, approval_callback=approve_session)
+    await reopened.initialize()
+    try:
+        asked.clear()
+        assert (await reopened.authorize_edit("s1", ws, app_file, "@@ -1 +1 @@")).allowed is True
+        assert asked == []
+        assert (await reopened.authorize_edit("s1", ws, env_file, "@@ -1 +1 @@")).allowed is True
+        assert asked == [str(env_file.resolve())]
+        assert (await reopened.authorize_edit("s2", ws, app_file, "@@ -1 +1 @@")).allowed is True
+        assert asked == [str(env_file.resolve()), str(app_file.resolve())]
+    finally:
+        await reopened.close()
