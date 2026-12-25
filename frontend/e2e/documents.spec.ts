@@ -18,7 +18,7 @@ test("a long PDF: its size, the choice, the answer with its pages, also after a 
   await page.getByRole("button", { name: "New chat" }).first().click();
   const picker = page.getByLabel("Add files");
   await picker.setInputFiles({ name: "scan.pdf", mimeType: "application/pdf", buffer: pdf("make_pdf(['x'], scanned=True)") });
-  await expect(page.getByRole("alert")).toContainText("only pictures of pages");
+  await expect(page.getByRole("alert")).toContainText("Install Tesseract to read it offline");
   await page.getByRole("button", { name: "Remove scan.pdf" }).click();
 
   await picker.setInputFiles({ name: "handbook.pdf", mimeType: "application/pdf", buffer: pdf("make_pdf(handbook())") });

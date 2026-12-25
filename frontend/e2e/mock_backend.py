@@ -523,6 +523,15 @@ class _E2EMockAdapter(BaseProviderAdapter):
             yield ProviderStreamChunk(content_delta=answer, finish_reason="stop", prompt_tokens=900, completion_tokens=18)
             return
 
+        if "what is a search tree" in user_text.lower():
+            answer = (
+                "A binary search tree stores keys so every node's left subtree holds smaller values "
+                "and its right subtree holds larger values. Searching, inserting, and deleting follow "
+                "comparisons down from the root to the right spot."
+            )
+            yield ProviderStreamChunk(content_delta=answer, finish_reason="stop", prompt_tokens=120, completion_tokens=42)
+            return
+
         # Default normal chat response with thinking + markdown + telemetry
         yield ProviderStreamChunk(thinking_delta="Checking workspace structure first.")
         await asyncio.sleep(0.03)

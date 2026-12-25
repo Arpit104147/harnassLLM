@@ -131,7 +131,7 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await page.getByRole("button", { name: "Explain this project" }).click();
   await expect(box).toHaveValue("Explain how this project is organised");
   await box.fill("@app");
-  await page.getByRole("button", { name: "@src/app.py" }).click();
+  await page.getByRole("option", { name: "@src/app.py" }).click();
   await expect(box).toHaveValue("@src/app.py ");
 
   await box.fill("edit app");
