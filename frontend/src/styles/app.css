@@ -780,7 +780,7 @@ textarea.input-line {
 
 .topbar {
   position: relative;
-  z-index: 20;
+  z-index: 10;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -1354,7 +1354,7 @@ textarea.input-line {
 
 .composer {
   position: relative;
-  z-index: 15;
+  z-index: 8;
   container-type: inline-size;
   width: calc(100% - 40px);
   max-width: var(--reading-max-width, 740px);
