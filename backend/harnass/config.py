@@ -37,6 +37,15 @@ class ReasoningMode(StrEnum):
     THINK = "think"
 
 
+BENCHMARK_MAX_STEPS = 150
+BENCHMARK_SOFT_TOKEN_CAP = 40_000
+_TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
+
+
+def _env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in _TRUTHY_ENV
+
+
 class RolloverMode(StrEnum):
     """Controls 10k-token automatic archival rollover behavior."""
 
@@ -189,6 +198,7 @@ class HarnessConfig(BaseModel):
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     max_steps_per_turn: int = 60  # only a safety limit: a message that goes in circles ends sooner
     doom_loop_threshold: int = 2
+    benchmark_mode: bool = False  # headless eval override (never persisted to settings.json)
     saved_workspaces: list[str] = Field(default_factory=list)
     # The user's profile. The longer text keeps its old name, so that saved instructions stay
     profile_name: str = ""
@@ -242,10 +252,60 @@ class HarnessConfig(BaseModel):
         if workspace_root is not None:
             data["workspace_root"] = workspace_root
         data["global_config_dir"] = cfg_dir
+        if "benchmark_mode" not in overrides and _env_truthy("HARNASS_BENCHMARK_MODE"):
+            data["benchmark_mode"] = True
         for k, v in overrides.items():
             if v is not None:
                 data[k] = v
-        return cls(**data)
+        cfg = cls(**data)
+        if cfg.benchmark_mode:
+            if overrides.get("max_steps_per_turn") is None:
+                cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
+            if overrides.get("soft_token_cap") is None:
+                cfg.soft_token_cap = BENCHMARK_SOFT_TOKEN_CAP
+        return cfg
+
+    def with_benchmark_overrides(
+        self,
+        *,
+        benchmark_mode: bool | None = None,
+        max_steps: int | None = None,
+        soft_token_cap: int | None = None,
+    ) -> HarnessConfig:
+        """Return a copy with benchmark-mode overrides applied without touching persisted settings."""
+        active = self.benchmark_mode if benchmark_mode is None else benchmark_mode
+        updates: dict[str, Any] = {"benchmark_mode": active}
+        if max_steps is not None:
+            updates["max_steps_per_turn"] = max_steps
+        elif active:
+            updates["max_steps_per_turn"] = BENCHMARK_MAX_STEPS
+        if soft_token_cap is not None:
+            updates["soft_token_cap"] = soft_token_cap
+        elif active:
+            updates["soft_token_cap"] = BENCHMARK_SOFT_TOKEN_CAP
+        return self.model_copy(update=updates)
+
+    def with_openai_env(
+        self,
+        *,
+        base_url: str = "",
+        api_key: str = "",
+        provider: str | None = None,
+    ) -> tuple[HarnessConfig, ProviderType]:
+        """Resolve OpenAI-compatible endpoint from CLI flags > env vars > settings.json."""
+        eff_url = (base_url or os.environ.get("OPENAI_BASE_URL", "")).strip()
+        eff_key = (api_key or os.environ.get("OPENAI_API_KEY", "")).strip()
+        updates: dict[str, Any] = {}
+        if eff_url:
+            updates["custom_url"] = eff_url
+        if eff_key:
+            updates["custom_api_key"] = eff_key
+        chosen_provider = (
+            ProviderType(provider)
+            if provider
+            else (ProviderType.OPENAI_COMPAT if eff_url else self.default_provider)
+        )
+        return (self.model_copy(update=updates) if updates else self), chosen_provider
 
     def save_user_settings(self) -> Path:
         """Persist editable runtime preferences safely with owner-only permissions."""

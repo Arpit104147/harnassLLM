@@ -2,6 +2,15 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.7 — Headless Benchmark Mode & Harbor Adapter.**
+
+- **Non-interactive one-shot CLI (`harnassllm run`)**: runs coding tasks headlessly inside Docker containers with `--full-access`, `--prompt` / `--prompt-file`, `--trajectory-out`, `--quiet`, and clean exit codes (`0` completed, `1` error, `2` aborted).
+- **OpenAI-compatible env vars**: `OPENAI_BASE_URL`, `OPENAI_API_KEY`, and `OPENAI_MODEL` now configure headless CLI runs automatically (CLI flags > env vars > `settings.json`).
+- **Opt-in `--benchmark-mode` / `HARNASS_BENCHMARK_MODE=1`** (normal desktop defaults untouched): raises max steps (`60` → `150`), raises compaction threshold (`10,000` → `40,000` tokens), and converts repeated large-overwrite refusals into a one-time soft warning per file so intentional rewrites succeed on retry.
+- **Harbor (`harborframework`) adapter**: added `benchmarks/harbor_agent.py`, `benchmarks/install_harnass.sh.j2`, and `benchmarks/README.md` with ATIF JSONL trajectory export for Terminal-Bench 2.1 and DeepSWE v1.1.
+
+Earlier highlights:
+
 **v0.4.6 — Visual Effects Toggle, Auto-Title & UI Polish.**
 
 - **One-click Visual effects toggle** (sidebar footer, **Settings → General**, and `Ctrl+K`) enabling or completely disabling frosted blur/glassmorphism, gentle animations, and lightweight **Welcome dashboard cards** (blur is always suppressed in High-Contrast AAA mode, and animations stop under reduced motion).

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Headless installer for harnassLLM inside minimal Ubuntu/Debian Docker containers.
+# Requires zero X11, GTK, Tauri, or desktop libraries.
+
+REPO_URL="${HARNASS_REPO_URL:-https://github.com/Arpit104147/harnassLLM.git}"
+REF="${HARNASS_REF:-main}"
+INSTALL_DIR="${HARNASS_INSTALL_DIR:-/opt/harnassllm}"
+
+if ! command -v uv >/dev/null 2>&1; then
+  apt-get update -qq
+  DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends curl ca-certificates git
+  curl -LsSf https://astral.sh/uv/install.sh | sh
+  export PATH="$HOME/.local/bin:$PATH"
+fi
+
+if [ -d "$INSTALL_DIR/.git" ]; then
+  git -C "$INSTALL_DIR" fetch --depth 1 origin "$REF"
+  git -C "$INSTALL_DIR" checkout FETCH_HEAD
+else
+  git clone --depth 1 --branch "$REF" "$REPO_URL" "$INSTALL_DIR"
+fi
+
+uv venv --python 3.13 "$INSTALL_DIR/.venv" || uv venv "$INSTALL_DIR/.venv"
+uv pip install --python "$INSTALL_DIR/.venv/bin/python" --no-cache "$INSTALL_DIR"
+ln -sf "$INSTALL_DIR/.venv/bin/harnassllm" /usr/local/bin/harnassllm
+harnassllm --help >/dev/null
+echo "Installed harnassllm headlessly at /usr/local/bin/harnassllm"

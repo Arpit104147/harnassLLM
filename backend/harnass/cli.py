@@ -104,6 +104,80 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_chat.add_argument("-m", "--message", default="", help="Send this one message, print the answer and stop")
 
+    p_run = sub.add_parser(
+        "run",
+        help="Run a single non-interactive coding task headlessly and exit with a status code",
+    )
+    p_run.add_argument("--workspace", default=".", help="Project folder. Default: this folder")
+    prompt_group = p_run.add_mutually_exclusive_group(required=True)
+    prompt_group.add_argument("--prompt", help="Task prompt text (or '-' to read from stdin)")
+    prompt_group.add_argument("--prompt-file", help="Path to a UTF-8 file containing the task prompt (e.g. instruction.md)")
+    p_run.add_argument(
+        "--provider",
+        choices=[p.value for p in ProviderType],
+        help="Inference backend (auto-selects openai_compat when OPENAI_BASE_URL or --base-url is set)",
+    )
+    p_run.add_argument(
+        "--base-url",
+        default="",
+        help="OpenAI-compatible base URL (overrides OPENAI_BASE_URL)",
+    )
+    p_run.add_argument(
+        "--api-key",
+        default="",
+        help="API key for the OpenAI-compatible server (overrides OPENAI_API_KEY)",
+    )
+    p_run.add_argument(
+        "--model",
+        default="",
+        help="Model ID (overrides OPENAI_MODEL; auto-selects first model from /v1/models if omitted)",
+    )
+    p_run.add_argument(
+        "--full-access",
+        action="store_true",
+        help="Grant full non-interactive file-edit and shell permissions (TerminalMode.BYPASS)",
+    )
+    p_run.add_argument(
+        "--terminal-mode",
+        choices=[m.value for m in TerminalMode],
+        default=TerminalMode.ACCEPT_EDITS.value,
+        help="Permission mode when --full-access is not set. Default: accept_edits",
+    )
+    p_run.add_argument("--web", action="store_true", help="Enable web search tool")
+    p_run.add_argument("--think", action="store_true", help="Enable thinking/reasoning mode")
+    p_run.add_argument(
+        "--no-graph",
+        action="store_true",
+        help="Skip AST code-map indexing at startup for faster container runs",
+    )
+    p_run.add_argument(
+        "--benchmark-mode",
+        action="store_true",
+        help="Enable evaluation overrides (150 max steps, 40k compaction threshold, one-time overwrite warning)",
+    )
+    p_run.add_argument(
+        "--max-steps",
+        type=int,
+        default=None,
+        help="Explicitly override max steps per task (takes precedence over --benchmark-mode)",
+    )
+    p_run.add_argument(
+        "--soft-token-cap",
+        type=int,
+        default=None,
+        help="Explicitly override long-chat compaction threshold in tokens",
+    )
+    p_run.add_argument(
+        "--trajectory-out",
+        default="",
+        help="Write structured execution trajectory JSON (messages, tool calls, tokens, status) to this path",
+    )
+    p_run.add_argument(
+        "--quiet",
+        action="store_true",
+        help="Write only the final assistant answer to stdout (progress goes to stderr)",
+    )
+
     p_serve = sub.add_parser("serve", help="Start the server that the app window talks to")
     p_serve.add_argument("--host", default="127.0.0.1", help="Address to listen on. Default: this computer only")
     p_serve.add_argument("--port", type=int, default=8765, help="Default: 8765")
@@ -696,6 +770,255 @@ async def _cmd_eval(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     return 0 if suite_rep.pass_rate == 1.0 else 1
 
 
+async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
+    """Execute one completely non-interactive task and exit cleanly."""
+    if args.prompt_file:
+        prompt_path = Path(args.prompt_file)
+        if not prompt_path.is_file():
+            print(f"harnassllm: prompt file not found: {prompt_path}", file=sys.stderr)
+            return 1
+        prompt_text = prompt_path.read_text(encoding="utf-8")
+    elif args.prompt == "-":
+        prompt_text = sys.stdin.read()
+    else:
+        prompt_text = str(args.prompt or "")
+
+    if not prompt_text.strip():
+        print("harnassllm: prompt is empty", file=sys.stderr)
+        return 1
+
+    eff_cfg = cfg.with_benchmark_overrides(
+        benchmark_mode=True if args.benchmark_mode else None,
+        max_steps=args.max_steps,
+        soft_token_cap=args.soft_token_cap,
+    )
+    if args.no_graph:
+        eff_cfg = eff_cfg.model_copy(update={"auto_index_graph": False})
+    eff_cfg, provider = eff_cfg.with_openai_env(
+        base_url=args.base_url,
+        api_key=args.api_key,
+        provider=args.provider,
+    )
+
+    ws = eff_cfg.resolve_workspace()
+    ws.mkdir(parents=True, exist_ok=True)
+    layout = WorkspaceLayout(ws, eff_cfg.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+
+    async def _deny_prompt(req: PermissionPromptRequest) -> PermissionDecision:
+        return PermissionDecision(
+            allowed=False,
+            scope=ApprovalScope.DENY,
+            reason=f"Non-interactive run denied {req.action.value} without --full-access.",
+        )
+
+    adapter = create_provider_adapter(provider, eff_cfg)
+    bundle = build_phase2_bundle(
+        eff_cfg,
+        layout,
+        store=store,
+        approval_callback=_deny_prompt,
+        auto_allow_workspace_edits=bool(args.full_access),
+    )
+    await bundle.initialize()
+
+    out_stream = sys.stderr if args.quiet else sys.stdout
+    trajectory: dict[str, object] = {
+        "model": "",
+        "provider": provider.value,
+        "workspace": str(ws),
+        "benchmark_mode": eff_cfg.benchmark_mode,
+        "max_steps_per_turn": eff_cfg.max_steps_per_turn,
+        "soft_token_cap": eff_cfg.soft_token_cap,
+        "prompt": prompt_text,
+        "status": "error",
+        "stopped_by": None,
+        "exit_code": 1,
+        "final_response": "",
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "thinking_tokens": 0,
+        "steps": 0,
+        "events": [],
+    }
+    events_log: list[dict[str, object]] = trajectory["events"]  # type: ignore[assignment]
+    final_parts: list[str] = []
+    exit_code = 1
+    fatal_error = ""
+    aborted = False
+    stopped_by: str | None = None
+    done_seen = False
+
+    def _write_trajectory() -> None:
+        if not args.trajectory_out:
+            return
+        dest = Path(args.trajectory_out)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        trajectory["exit_code"] = exit_code
+        trajectory["stopped_by"] = stopped_by
+        trajectory["final_response"] = "".join(final_parts)
+        dest.write_text(json.dumps(trajectory, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    try:
+        model_id = (args.model or os.environ.get("OPENAI_MODEL", "")).strip()
+        loaded_ctx: int | None = None
+        if not model_id:
+            models = await adapter.list_models()
+            loaded = next((m for m in models if m.is_loaded), None) or (
+                models[0] if models else None
+            )
+            if loaded is None:
+                print(_NO_MODEL, file=sys.stderr)
+                trajectory["error"] = _NO_MODEL
+                return 1
+            model_id = loaded.model_id
+            loaded_ctx = loaded.context_length
+        else:
+            # Best-effort lookup for context window length without failing if /v1/models is restricted
+            try:
+                models = await adapter.list_models()
+                match = next((m for m in models if m.model_id == model_id), None)
+                if match is not None:
+                    loaded_ctx = match.context_length
+            except ProviderError:
+                pass
+
+        trajectory["model"] = model_id
+        term_mode = TerminalMode.BYPASS if args.full_access else TerminalMode(args.terminal_mode)
+        session = await store.create_session(
+            workspace_root=ws,
+            provider=provider,
+            active_model_id=model_id,
+            web_enabled=bool(args.web),
+            chat_only=False,
+            terminal_mode=term_mode,
+            reasoning_mode=ReasoningMode.THINK if args.think else ReasoningMode.FAST,
+        )
+        if eff_cfg.auto_index_graph:
+            await bundle.graph_manager.ensure_graph(ws)
+
+        loop = AgentLoop(config=eff_cfg, layout=layout, store=store, adapter=adapter)
+        cancel_ev = asyncio.Event()
+        running = asyncio.get_running_loop()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                running.add_signal_handler(sig, cancel_ev.set)
+            except (NotImplementedError, RuntimeError):
+                pass
+        attach_phase2_tools(loop, lambda: session, bundle, store, cancel_event=cancel_ev)
+
+        try:
+            async for ev in loop.run_turn(
+                session=session,
+                user_text=prompt_text,
+                cancel_event=cancel_ev,
+                engine_context_length=loaded_ctx,
+            ):
+                if ev.type == "content_delta":
+                    delta = str(ev.data.get("delta", ""))
+                    final_parts.append(delta)
+                    if not args.quiet:
+                        print(delta, end="", flush=True)
+                elif ev.type == "content_recalled":
+                    final_parts.clear()
+                elif ev.type == "tool_call":
+                    trajectory["steps"] = int(trajectory["steps"]) + 1  # type: ignore[arg-type]
+                    events_log.append(
+                        {
+                            "type": "tool_call",
+                            "id": ev.data.get("id", ""),
+                            "name": ev.data.get("name", ""),
+                            "arguments": ev.data.get("arguments", {}),
+                        }
+                    )
+                    print(f"\n[tool] {ev.data.get('name')}", file=out_stream, flush=True)
+                elif ev.type == "tool_result":
+                    ok = bool(ev.data.get("ok"))
+                    events_log.append(
+                        {
+                            "type": "tool_result",
+                            "tool_call_id": ev.data.get("tool_call_id", ""),
+                            "tool_name": ev.data.get("tool_name", ""),
+                            "ok": ok,
+                            "output": str(ev.data.get("output", ""))[:4000],
+                            "error": str(ev.data.get("error", ""))[:1000],
+                        }
+                    )
+                    print(
+                        f"[tool_result:{'ok' if ok else 'ERR'}] {ev.data.get('tool_name')}",
+                        file=out_stream,
+                        flush=True,
+                    )
+                elif ev.type == "telemetry":
+                    trajectory["prompt_tokens"] = max(
+                        int(trajectory["prompt_tokens"]),  # type: ignore[arg-type]
+                        int(ev.data.get("prompt_tokens", 0) or 0),
+                    )
+                    trajectory["completion_tokens"] = int(trajectory["completion_tokens"]) + int(  # type: ignore[arg-type]
+                        ev.data.get("completion_tokens", 0) or 0
+                    )
+                    trajectory["thinking_tokens"] = int(trajectory["thinking_tokens"]) + int(  # type: ignore[arg-type]
+                        ev.data.get("thinking_tokens", 0) or 0
+                    )
+                elif ev.type == "done":
+                    done_seen = True
+                    stopped_by = ev.data.get("stopped_by")
+                    if stopped_by:
+                        print(f"\n[harnassllm run] {ev.data.get('message', stopped_by)}", file=sys.stderr)
+                elif ev.type == "aborted":
+                    aborted = True
+                    print("\n[harnassllm run] Aborted.", file=sys.stderr)
+                elif ev.type == "error":
+                    fatal_error = str(ev.data.get("message", "Unknown error"))
+                    print(f"\n[ERROR] {fatal_error}", file=sys.stderr)
+        finally:
+            for sig in (signal.SIGINT, signal.SIGTERM):
+                try:
+                    running.remove_signal_handler(sig)
+                except (NotImplementedError, RuntimeError):
+                    pass
+
+        if args.quiet and final_parts:
+            print("".join(final_parts), flush=True)
+        elif final_parts and not "".join(final_parts).endswith("\n"):
+            print(flush=True)
+
+        if fatal_error:
+            trajectory["status"] = "error"
+            trajectory["error"] = fatal_error
+            exit_code = 1
+        elif aborted:
+            trajectory["status"] = "aborted"
+            exit_code = 2
+        elif done_seen:
+            trajectory["status"] = "completed" if not stopped_by else f"stopped:{stopped_by}"
+            exit_code = 0
+        else:
+            trajectory["status"] = "error"
+            exit_code = 1
+
+        print(
+            f"[harnassllm run] status={trajectory['status']} steps={trajectory['steps']} "
+            f"prompt_tokens={trajectory['prompt_tokens']} completion_tokens={trajectory['completion_tokens']}",
+            file=sys.stderr,
+        )
+        return exit_code
+    except ProviderError as exc:
+        trajectory["status"] = "error"
+        trajectory["error"] = str(exc)
+        print(f"harnassllm: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        _write_trajectory()
+        await bundle.close()
+        await store.close()
+        close_fn = getattr(adapter, "close", None)
+        if callable(close_fn):
+            await close_fn()
+
+
 def main() -> None:
     """CLI entrypoint."""
     parser = _build_parser()
@@ -735,17 +1058,21 @@ def _run_command(
         )
         return
     if args.command == "models":
-        raise SystemExit(asyncio.run(_cmd_models(ProviderType(args.provider or cfg.default_provider), cfg)))
+        eff_cfg, provider = cfg.with_openai_env(provider=args.provider)
+        raise SystemExit(asyncio.run(_cmd_models(provider, eff_cfg)))
     if args.command == "preflight":
-        raise SystemExit(
-            asyncio.run(
-                _cmd_preflight(ProviderType(args.provider or cfg.default_provider), args.model, cfg)
-            )
-        )
+        eff_cfg, provider = cfg.with_openai_env(provider=args.provider)
+        raise SystemExit(asyncio.run(_cmd_preflight(provider, args.model, eff_cfg)))
     if args.command == "chat":
-        raise SystemExit(asyncio.run(_cmd_chat(args, cfg)))
+        eff_cfg, provider = cfg.with_openai_env(provider=args.provider)
+        args.provider = provider.value
+        raise SystemExit(asyncio.run(_cmd_chat(args, eff_cfg)))
+    if args.command == "run":
+        raise SystemExit(asyncio.run(_cmd_run(args, cfg)))
     if args.command == "eval":
-        raise SystemExit(asyncio.run(_cmd_eval(args, cfg)))
+        eff_cfg, provider = cfg.with_openai_env(provider=args.provider)
+        args.provider = provider.value
+        raise SystemExit(asyncio.run(_cmd_eval(args, eff_cfg)))
 
 
 if __name__ == "__main__":

@@ -174,6 +174,17 @@ def _with_real_lines(path: Path, text: str, old: str, new: str) -> tuple[str, st
     return old, new
 
 
+def _large_overwrite_ratio(old_text: str, new_text: str) -> float:
+    """Estimate fraction of existing lines replaced or removed in a whole-file rewrite."""
+    before, after = split_lines(old_text), split_lines(new_text)
+    if not before:
+        return 0.0
+    if not after:
+        return 1.0
+    similarity = difflib.SequenceMatcher(None, before, after).ratio()
+    return max(0.0, 1.0 - similarity)
+
+
 def _would_be_lost(path: Path, old_text: str, new_text: str) -> str:
     """Say what a new text for a whole file leaves out, or nothing if it looks complete.
 
@@ -412,6 +423,8 @@ class FileSystemTools:
         self._read_state: dict[str, dict[Path, ReadRecord]] = {}
         # session_id -> next step counter for local edit snapshots when called standalone
         self._local_edit_seq: dict[str, int] = {}
+        # session_id -> files warned once about a large overwrite in benchmark mode
+        self._confirmed_overwrites: dict[str, set[Path]] = {}
 
     @staticmethod
     def _resolve_path(raw_path: str, workspace_root: Path) -> Path:
@@ -755,7 +768,27 @@ class FileSystemTools:
                 new_text = "".join(raw_lines)
             elif content is not None and not edits:
                 new_text = _as_text(content)
-                if lost := _would_be_lost(abs_path, old_text, new_text):
+                lost = _would_be_lost(abs_path, old_text, new_text)
+                if self.config.benchmark_mode:
+                    old_lines = split_lines(old_text)
+                    ratio = _large_overwrite_ratio(old_text, new_text) if len(old_lines) >= 5 else 0.0
+                    is_large = bool(lost) or ratio > 0.70
+                    confirmed = self._confirmed_overwrites.get(session.id, set())
+                    if is_large and abs_path not in confirmed:
+                        self._confirmed_overwrites.setdefault(session.id, set()).add(abs_path)
+                        if ratio > 0.70:
+                            detail = f"{round(ratio * 100)}% of lines changed"
+                            warn = (
+                                f"Warning: This edit replaces >70% of `{shown_path}` ({detail}). "
+                                "Ensure this full replacement is intentional; retry the edit if confirmed."
+                            )
+                        else:
+                            warn = (
+                                f"Warning: This edit replaces or removes most of `{shown_path}` ({lost}). "
+                                "Ensure this full replacement is intentional; retry the edit if confirmed."
+                            )
+                        return _failure(tc, warn, is_mutating=True)
+                elif lost:
                     problem = (
                         f"If old is empty, new becomes the whole file, and {lost} would be gone. "
                         "To change or delete only a part, give that part as old, copied exactly as it is now."
@@ -818,6 +851,8 @@ class FileSystemTools:
         snap = self.snapshots.save_before_write(session.id, snap_step, abs_path)
         abs_path.parent.mkdir(parents=True, exist_ok=True)
         abs_path.write_bytes(new_bytes)
+        if session.id in self._confirmed_overwrites:
+            self._confirmed_overwrites[session.id].discard(abs_path)
 
         new_lines = split_lines(new_text)
         self._record_file_state(session.id, abs_path, new_text, set(range(1, len(new_lines) + 1)))
