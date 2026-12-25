@@ -22,6 +22,7 @@ from harnass.models import (
     IMAGE_TOKENS,
     Attachment,
     ChatMessage,
+    ContextBreakdown,
     SessionInfo,
     StepRecord,
     ToolCall,
@@ -288,6 +289,7 @@ class AssembledPrompt:
     full_payload_hash: str
     full_message_count: int
     estimated_tokens: int
+    breakdown: ContextBreakdown | None = None
 
     def tokens_from(self, index: int) -> int:
         """Estimate the tokens from message `index` on, which a cached prefix does not cover."""
@@ -384,6 +386,20 @@ class PromptAssembler:
             extra=[t.definition for t in extra_tools],
             shell_enabled=shell_enabled,
         )
+        sys_base_parts = [system_prompt, profile]
+        if chat_only and shell_enabled:
+            sys_base_parts.append(CHAT_SHELL_NOTE)
+        if not chat_only:
+            sys_base_parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
+        if extra_tools:
+            sys_base_parts.append(EXTRA_TOOLS_NOTE)
+
+        note_parts: list[str] = []
+        if not chat_only:
+            note_parts.append(project_notes)
+            note_parts.extend(cls.format_project_sections(project_rules, project_brief))
+        note_parts.extend([archive_manifest, handoff_block])
+
         parts = [system_prompt, profile]
         if chat_only and shell_enabled:
             parts.append(CHAT_SHELL_NOTE)
@@ -408,20 +424,28 @@ class PromptAssembler:
                     last_user_idx = i
                     break
 
+        skills_toks = 0
+        files_toks = 0
         for idx, msg in enumerate(active_messages):
             content_text = msg.content
             note = msg.skill_note.strip()
             if not note and idx == last_user_idx and injected_skill_note.strip():
                 note = injected_skill_note.strip()
             if note and msg.role == "user":
+                skills_toks += estimate_tokens(note)
                 content_text = with_note(msg.content, note)
+
+            if msg.role == "user" and msg.attachments:
+                with_att = _content_with_attachments(content_text, msg.attachments)
+                files_toks += max(0, _content_tokens(with_att) - estimate_tokens(content_text))
+                content_payload: str | list[dict[str, Any]] = with_att
+            else:
+                content_payload = content_text
 
             payload_msg: dict[str, Any] = {
                 "role": msg.role,
                 # A research report holds the pages it is from. They are only searched
-                "content": _content_with_attachments(content_text, msg.attachments)
-                if msg.role == "user"
-                else content_text,
+                "content": content_payload,
             }
             if preserve_thinking and msg.role == "assistant" and msg.thinking.strip():
                 payload_msg["reasoning_content"] = msg.thinking
@@ -487,6 +511,20 @@ class PromptAssembler:
                 )
                 _LAST_PROMPT_HASH_CACHE[resolved_lp] = full_hash
 
+        tools_toks = estimate_tokens(json.dumps(tools, separators=(",", ":"))) if tools else 0
+        system_toks = estimate_tokens("\n\n".join(p.strip() for p in sys_base_parts if p.strip()))
+        notes_toks = estimate_tokens("\n\n".join(p.strip() for p in note_parts if p.strip()))
+        history_toks = max(0, est_tokens - system_toks - tools_toks - notes_toks - skills_toks - files_toks)
+        breakdown = ContextBreakdown(
+            system_tokens=system_toks,
+            tools_tokens=tools_toks,
+            notes_tokens=notes_toks,
+            skills_tokens=skills_toks,
+            files_tokens=files_toks,
+            history_tokens=history_toks,
+            free_tokens=0,
+        )
+
         return AssembledPrompt(
             messages=outbound,
             tools=tools,
@@ -495,4 +533,30 @@ class PromptAssembler:
             full_payload_hash=full_hash,
             full_message_count=len(outbound),
             estimated_tokens=est_tokens,
+            breakdown=breakdown,
         )
+
+
+def scale_context_breakdown(
+    breakdown: ContextBreakdown | None,
+    prompt_tokens: int,
+    limit: int,
+) -> ContextBreakdown | None:
+    """Scale estimated slices proportionally to exact engine prompt_tokens and compute free headroom."""
+    if breakdown is None:
+        return None
+    keys = ("system_tokens", "tools_tokens", "notes_tokens", "skills_tokens", "files_tokens", "history_tokens")
+    raw_total = sum(getattr(breakdown, k) for k in keys)
+    target = max(0, prompt_tokens)
+    if raw_total <= 0 or target <= 0:
+        return ContextBreakdown(free_tokens=max(0, limit - target))
+    if raw_total == target:
+        return breakdown.model_copy(update={"free_tokens": max(0, limit - target)})
+    scale = target / raw_total
+    scaled = {k: int(round(getattr(breakdown, k) * scale)) for k in keys}
+    # Put rounding remainder into history (or the largest non-zero bucket) so totals match exactly.
+    diff = target - sum(scaled.values())
+    if diff != 0:
+        target_key = "history_tokens" if scaled["history_tokens"] > 0 else max(keys, key=lambda k: scaled[k])
+        scaled[target_key] = max(0, scaled[target_key] + diff)
+    return ContextBreakdown(**scaled, free_tokens=max(0, limit - target))

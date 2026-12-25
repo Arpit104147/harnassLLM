@@ -5,7 +5,8 @@ Everyone should be able to use harnassLLM. The goal is level AA of the [Web Cont
 ## What works today
 
 - **Contrast:** all text colours have a contrast of at least 4.5 to 1 in the light and the dark theme, and at least 7 to 1 in the high-contrast light and dark themes (WCAG AAA). Automatic tests check all four.
-- **Text size:** Small, Default and Large reading sizes can be chosen under **Settings**, **General**.
+- **Text size & reading width:** Small, Default and Large reading sizes, plus Standard and Wide reading widths, can be chosen under **Settings**, **General**.
+- **Visual effects toggle:** One click in the sidebar footer, **Settings → General**, or the command palette disables blur/glassmorphism, animations, and Welcome dashboard cards. High-contrast mode automatically turns off blur and translucency to preserve AAA contrast.
 - **Keyboard:** menus, dialogs, tabs and buttons can be reached and used without a mouse. `Ctrl+K` opens a list of everything the app can do, and `Esc` closes windows or stops an answer.
 - **Focus** is visible. Dialogs keep it inside and give it back when they close.
 - **Names:** buttons that only show a picture have a name for screen readers. Progress and confirmations are marked as status messages.

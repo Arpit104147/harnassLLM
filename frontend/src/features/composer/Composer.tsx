@@ -90,6 +90,7 @@ export function Composer({
   jobProblem,
   research,
   draft,
+  incomingFiles,
   unsent,
   skills,
   onFindSkill,
@@ -119,6 +120,8 @@ export function Composer({
   research?: { value: Choices; onChange: (value: Choices) => void };
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
+  /** Files dropped on the full chat window outside the composer */
+  incomingFiles?: { id: number; files: File[] } | null;
   /** Kept by the app, because the message box is gone while another page is open */
   unsent: RefObject<Unsent>;
   skills: SkillDocument[];
@@ -305,11 +308,17 @@ export function Composer({
     setFound([]);
   };
 
-  const addFiles = (list: FileList | null | undefined) => {
+  const addFiles = (list: FileList | File[] | null | undefined) => {
     // Copied at once: the list of the picker is emptied before React gets to it
     const added = [...(list ?? [])];
     if (added.length) setFiles((prev) => [...prev, ...added].slice(0, 20));
   };
+
+  useEffect(() => {
+    if (!incomingFiles?.files.length) return;
+    addFiles(incomingFiles.files);
+    areaRef.current?.focus();
+  }, [incomingFiles?.id]);
 
   return (
     <div

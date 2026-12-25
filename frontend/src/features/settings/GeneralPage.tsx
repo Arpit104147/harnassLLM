@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { type ReadingWidth, useReadingWidth, useVisualEffects } from "../../utils/appearance";
 import { Switch } from "../models/load/controls";
 import { UpdateSettings } from "../updates/UpdateSettings";
 import type { AppUpdates } from "../updates/useAppUpdate";
@@ -25,6 +26,8 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
   const [highContrast, setHighContrast] = useState(
     () => window.localStorage.getItem("harnass_contrast") === "high",
   );
+  const [readingWidth, setReadingWidth] = useReadingWidth();
+  const [visualEffects, setVisualEffects] = useVisualEffects();
 
   const changeSize = (next: TextSize) => {
     setTextSize(next);
@@ -61,6 +64,26 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
       </SettingRow>
       <SettingRow name="High contrast" hint="Stronger text and border contrast (WCAG AAA).">
         <Switch label="High contrast" on={highContrast} onChange={toggleContrast} />
+      </SettingRow>
+      <SettingRow name="Reading width" hint="Wider layout helps with code blocks, tables, and split diffs.">
+        {(id, hintId) => (
+          <select
+            id={id}
+            aria-describedby={hintId}
+            className="input-line"
+            value={readingWidth}
+            onChange={(e) => setReadingWidth(e.target.value as ReadingWidth)}
+          >
+            <option value="standard">Standard</option>
+            <option value="wide">Wide</option>
+          </select>
+        )}
+      </SettingRow>
+      <SettingRow
+        name="Visual effects"
+        hint="Frosted blur, gentle animations, and Welcome dashboard cards. Turn off for maximum battery and GPU savings."
+      >
+        <Switch label="Visual effects" on={visualEffects} onChange={setVisualEffects} />
       </SettingRow>
       {NUMBERS.map(([key, name, hint, min, max]) => (
         <SettingRow key={key} name={name} hint={hint}>

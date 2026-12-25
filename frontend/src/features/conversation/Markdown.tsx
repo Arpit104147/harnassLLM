@@ -1,5 +1,5 @@
 import { Children, type ReactNode, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState } from "react";
-import { Check, Copy, MessageSquarePlus, Play } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, MessageSquarePlus, Play } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatCommandResponse } from "../../api/client";
@@ -115,6 +115,9 @@ function useCommandExecution(command: string | null) {
   return { runner, running, confirmPrompt, setConfirmPrompt, result, setResult, execute };
 }
 
+const LONG_OUTPUT_LINES = 12;
+const LONG_OUTPUT_CHARS = 1000;
+
 function CommandFeedback({
   command,
   state,
@@ -123,8 +126,17 @@ function CommandFeedback({
   state: ReturnType<typeof useCommandExecution>;
 }) {
   const { runner, running, confirmPrompt, setConfirmPrompt, result, setResult, execute } = state;
-  if (!confirmPrompt && !result) return null;
   const outText = [result?.output, result?.error].filter(Boolean).join("\n").trim();
+  const lines = outText ? outText.split("\n") : [];
+  const isLong = lines.length > LONG_OUTPUT_LINES || outText.length > LONG_OUTPUT_CHARS;
+  const [expanded, setExpanded] = useState(!isLong);
+
+  useEffect(() => {
+    setExpanded(!isLong);
+  }, [outText, isLong]);
+
+  if (!confirmPrompt && !result) return null;
+  const shownText = !isLong || expanded ? outText : lines.slice(0, 4).join("\n");
   return (
     <div className="cmd-run-panel">
       {confirmPrompt && (
@@ -145,8 +157,29 @@ function CommandFeedback({
         </div>
       )}
       {result && (
-        <div className={`cmd-output-box ${result.ok ? "ok" : "err"}`}>
-          <pre>{outText || "(no output)"}</pre>
+        <div className={`cmd-output-box ${result.ok ? "ok" : "err"} ${isLong && !expanded ? "collapsed" : ""}`}>
+          <div className="cmd-output-head">
+            <span className={`cmd-status-pill ${result.ok ? "ok" : "err"}`}>
+              {result.ok ? "OK" : "Error"}
+            </span>
+            <span className="muted cmd-line-count">
+              {lines.length === 1 ? "1 line" : `${lines.length} lines`}
+            </span>
+            <span className="grow" />
+            {isLong && (
+              <button
+                type="button"
+                className="ghost-btn cmd-expand-btn"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((open) => !open)}
+              >
+                {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                <span>{expanded ? "Collapse" : `Show all ${lines.length} lines`}</span>
+              </button>
+            )}
+            {outText && <CopyButton text={outText} label="Copy output" />}
+          </div>
+          <pre>{shownText || "(no output)"}</pre>
           <div className="cmd-output-actions">
             {runner?.sendOutput && outText && (
               <button

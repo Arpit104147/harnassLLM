@@ -1,5 +1,6 @@
 /* Colours and basics. The look: warm paper and charcoal, thin lines, one orange accent.
- * No gradients, no blur, nothing that blinks. Text is at most 740px wide. */
+ * Visual effects (frosted blur, gentle animations, dashboard cards) are gated under
+ * data-visuals="rich" and auto-suppressed under high-contrast mode and reduced motion. */
 
 :root,
 [data-theme="light"] {
@@ -146,6 +147,30 @@
 
 :root[data-size="large"] {
   --base-font-size: 16px;
+}
+
+:root,
+:root[data-width="standard"] {
+  --reading-max-width: 740px;
+}
+
+:root[data-width="wide"] {
+  --reading-max-width: 1040px;
+}
+
+/* Optional rich visual effects (glassmorphism/blur). Always suppressed in high-contrast AAA mode. */
+:root[data-theme="light"][data-visuals="rich"]:not([data-contrast="high"]) {
+  --bg-glass: rgba(250, 249, 246, 0.78);
+  --bg-glass-strong: rgba(255, 255, 255, 0.86);
+  --glass-blur: blur(12px) saturate(1.15);
+  --shadow-rich: 0 8px 28px rgba(26, 25, 23, 0.08);
+}
+
+:root[data-theme="dark"][data-visuals="rich"]:not([data-contrast="high"]) {
+  --bg-glass: rgba(22, 22, 20, 0.76);
+  --bg-glass-strong: rgba(34, 34, 31, 0.84);
+  --glass-blur: blur(12px) saturate(1.18);
+  --shadow-rich: 0 10px 30px rgba(0, 0, 0, 0.34);
 }
 
 * {

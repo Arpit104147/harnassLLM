@@ -4,6 +4,7 @@ import "./styles/theme.css";
 import "./styles/app.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { App } from "./App";
+import { applyAppearance } from "./utils/appearance";
 import { openLinksOutside } from "./utils/links";
 import { watchForProblems } from "./utils/problems";
 
@@ -18,6 +19,7 @@ if (savedSize === "small" || savedSize === "default" || savedSize === "large") {
 if (window.localStorage.getItem("harnass_contrast") === "high") {
   document.documentElement.setAttribute("data-contrast", "high");
 }
+applyAppearance();
 
 // A new link typed into an open tab only changes what is after the "#", which loads nothing
 window.addEventListener("hashchange", () => {

@@ -95,6 +95,16 @@ export interface PermissionPrompt {
   risk_level: string;
 }
 
+export interface ContextBreakdown {
+  system_tokens: number;
+  tools_tokens: number;
+  notes_tokens: number;
+  skills_tokens: number;
+  files_tokens: number;
+  history_tokens: number;
+  free_tokens: number;
+}
+
 export interface TelemetryEventData {
   provider: ProviderType;
   active_model_id: string;
@@ -110,6 +120,7 @@ export interface TelemetryEventData {
   kv_cache_status: "Warm" | "Re-prefilled" | "Cold";
   reasoning_level?: string;
   preserve_thinking?: boolean;
+  context_breakdown?: ContextBreakdown | null;
 }
 
 export interface ToolCallEventData {

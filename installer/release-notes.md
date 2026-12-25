@@ -2,6 +2,17 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.6 — Visual Effects Toggle, Auto-Title & UI Polish.**
+
+- **One-click Visual effects toggle** (sidebar footer, **Settings → General**, and `Ctrl+K`) enabling or completely disabling frosted blur/glassmorphism, gentle animations, and lightweight **Welcome dashboard cards** (blur is always suppressed in High-Contrast AAA mode, and animations stop under reduced motion).
+- **Smarter auto-title & click-to-rename header**: strips greeting/polite lead-ins cleanly without extra model tokens, and clicking the chat title renames it inline.
+- **Collapsible & copyable inline command output**: status badge, line count, one-click `Copy`, and auto-collapse for long outputs (>12 lines / 1,000 chars).
+- **Clickable context breakdown popover**: clicking `X% of context` shows a stacked bar across system prompt, tools, project notes, skills, attached files, chat history, and free headroom.
+- **Reading width toggle (`Standard` / `Wide`)** in **Settings → General** and `Ctrl+K`.
+- **Full-window file drag-and-drop overlay** across the entire chat pane.
+
+Earlier highlights:
+
 **v0.4.5 — Chat Commands, Offline PDF OCR, Branching, UX Polish & Provenance.**
 
 - **Opt-in Chat commands (`Commands` toggle)** next to `Web`, plus one-click inline **Run** buttons on suggested shell commands in Chat. Safe read-only system checks run right away; mutating and package-install commands ask first and use your system's native `pkexec` password prompt (`Approve once` only).

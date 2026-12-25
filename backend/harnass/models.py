@@ -272,6 +272,18 @@ class ToolExecutionResult(BaseModel):
     wrote: str = ""  # of an edit: what `task_changes.digest` says about the file it saved
 
 
+class ContextBreakdown(BaseModel):
+    """Estimated token share of each prompt component plus free headroom."""
+
+    system_tokens: int = 0
+    tools_tokens: int = 0
+    notes_tokens: int = 0
+    skills_tokens: int = 0
+    files_tokens: int = 0
+    history_tokens: int = 0
+    free_tokens: int = 0
+
+
 class TelemetrySnapshot(BaseModel):
     """Live iGPU inference and KV-cache metrics."""
 
@@ -288,6 +300,7 @@ class TelemetrySnapshot(BaseModel):
     kv_cache_status: Literal["Warm", "Re-prefilled", "Cold"] = "Cold"
     reasoning_level: str = ""
     preserve_thinking: bool = False
+    context_breakdown: ContextBreakdown | None = None
 
 
 class StepRecord(BaseModel):

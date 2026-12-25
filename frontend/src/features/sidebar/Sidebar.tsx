@@ -15,11 +15,13 @@ import {
   Plus,
   Search,
   Settings,
+  Sparkles,
   Sun,
   X,
 } from "lucide-react";
 import type { ChatSearchHit, SessionInfo } from "../../api/client";
 import type { AppMode } from "../../state/useHarness";
+import { useVisualEffects } from "../../utils/appearance";
 import { dayGroup } from "../../utils/describe";
 import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "../../utils/workspace";
 import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
@@ -213,6 +215,7 @@ function ProjectList({
 
 export function Sidebar(props: SidebarProps) {
   const { mode, sessions, onSearch } = props;
+  const [visualEffects, setVisualEffects] = useVisualEffects();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ChatSearchHit[]>([]);
   const trimmed = query.trim();
@@ -359,6 +362,20 @@ export function Sidebar(props: SidebarProps) {
         <button type="button" className="btn plain" onClick={props.onOpenSettings}>
           <Settings size={15} />
           Settings
+        </button>
+        <button
+          type="button"
+          className={`btn plain visual-fx-toggle ${visualEffects ? "on" : "off"}`}
+          aria-pressed={visualEffects}
+          aria-label={visualEffects ? "Disable visual effects" : "Enable visual effects"}
+          title={
+            visualEffects
+              ? "Visual effects on (blur, animations, dashboard cards) — click to disable"
+              : "Visual effects off — click to enable"
+          }
+          onClick={() => setVisualEffects(!visualEffects)}
+        >
+          <Sparkles size={15} />
         </button>
         <button
           type="button"

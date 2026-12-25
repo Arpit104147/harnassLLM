@@ -1,12 +1,14 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FilePen, Folder, Gauge, PanelLeft, PanelRight, X } from "lucide-react";
+import { Download, FilePen, Folder, Gauge, PanelLeft, PanelRight, Upload, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Composer } from "./features/composer/Composer";
 import { ModelMenu } from "./features/composer/ModelMenu";
+import { ChatTitle } from "./features/conversation/ChatTitle";
 import { Conversation, type ConversationActions } from "./features/conversation/Conversation";
 import { Welcome } from "./features/conversation/Welcome";
+import { ContextPopover } from "./features/details/ContextPopover";
 import { DetailsPanel } from "./features/details/DetailsPanel";
 import { DownloadsButton } from "./features/models/DownloadsButton";
 import { ModelsNav } from "./features/models/ModelsNav";
@@ -32,6 +34,7 @@ import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
 import { ResearchView } from "./features/research/ResearchView";
 import { followUps, isWorking } from "./features/research/report";
+import { useReadingWidth, useVisualEffects } from "./utils/appearance";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
@@ -78,8 +81,15 @@ export function App() {
   const h = useHarness();
   const canStepIn = useCanStepIn(h);
   const [theme, toggleTheme] = useTheme();
+  const [visualEffects, setVisualEffects] = useVisualEffects();
+  const [readingWidth, setReadingWidth] = useReadingWidth();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [panel, setPanel] = useState<InspectorTab | null>(null);
+  const [contextOpen, setContextOpen] = useState(false);
+  const contextBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dragDepthRef = useRef(0);
+  const [draggingFiles, setDraggingFiles] = useState(false);
+  const [incomingFiles, setIncomingFiles] = useState<{ id: number; files: File[] } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
 
@@ -148,6 +158,34 @@ export function App() {
   const title = activeSession?.title || startWord;
   const use = contextUse(h.telemetry);
   const changedFiles = new Set(h.snapshots.map((s) => s.target_path)).size;
+
+  useEffect(() => {
+    setContextOpen(false);
+  }, [activeSession?.id]);
+
+  useEffect(() => {
+    const clearDrag = () => {
+      dragDepthRef.current = 0;
+      setDraggingFiles(false);
+    };
+    window.addEventListener("dragend", clearDrag);
+    window.addEventListener("blur", clearDrag);
+    return () => {
+      window.removeEventListener("dragend", clearDrag);
+      window.removeEventListener("blur", clearDrag);
+    };
+  }, []);
+
+  const recentForWelcome = useMemo(
+    () =>
+      h.sessions
+        .filter((s) => s.chat_only && Boolean(s.research) === (mode === "research"))
+        .slice(0, 3),
+    [h.sessions, mode],
+  );
+  const welcomeRam = overview?.system.memory_total
+    ? `RAM ${(overview.system.memory_used / 1e9).toFixed(1)} of ${(overview.system.memory_total / 1e9).toFixed(0)} GB`
+    : undefined;
 
   /** On a small window the sidebar covers the chat, so it closes after a choice. */
   const thenShowChat = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
@@ -319,6 +357,16 @@ export function App() {
     { id: "settings", label: "Settings", run: () => openSettings("profile") },
     { id: "tools", label: "Extra tools (MCP)", run: () => openSettings("tools") },
     { id: "report", label: "Report a problem", run: report },
+    {
+      id: "visual-fx",
+      label: `Turn visual effects ${visualEffects ? "off" : "on"}`,
+      run: () => setVisualEffects(!visualEffects),
+    },
+    {
+      id: "reading-width",
+      label: `Switch to ${readingWidth === "standard" ? "wide" : "standard"} reading width`,
+      run: () => setReadingWidth(readingWidth === "standard" ? "wide" : "standard"),
+    },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
   ];
 
@@ -492,10 +540,48 @@ export function App() {
           </ErrorBoundary>
         </main>
       ) : (
-          <main className="main">
+          <main
+            className={`main ${draggingFiles ? "file-drop-active" : ""}`}
+            onDragEnter={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              dragDepthRef.current += 1;
+              setDraggingFiles(true);
+            }}
+            onDragOver={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+            }}
+            onDragLeave={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+              if (dragDepthRef.current === 0) setDraggingFiles(false);
+            }}
+            onDrop={(e) => {
+              if (!e.dataTransfer.types.includes("Files")) return;
+              e.preventDefault();
+              dragDepthRef.current = 0;
+              setDraggingFiles(false);
+              const dropped = [...e.dataTransfer.files];
+              if (dropped.length) setIncomingFiles({ id: Date.now(), files: dropped });
+            }}
+          >
+            {draggingFiles && (
+              <div className="drop-overlay" role="status" aria-live="polite">
+                <div className="drop-overlay-card">
+                  <Upload size={26} />
+                  <strong>Drop files to attach</strong>
+                  <span>PDF, Word, LibreOffice, text, or images</span>
+                </div>
+              </div>
+            )}
             <header className="topbar">
               {showSidebar}
-              <h1 title={title}>{title}</h1>
+              <ChatTitle
+                title={title}
+                editable={Boolean(activeSession)}
+                onRename={(next) => activeSession && void h.labelSession(activeSession.id, { title: next })}
+              />
               {mode === "code" && (
                 <span className="chip static" title={h.project}>
                   <Folder size={13} />
@@ -512,15 +598,25 @@ export function App() {
               )}
               {use.used > 0 && (
                 <button
+                  ref={contextBtnRef}
                   type="button"
                   className="btn plain"
+                  aria-haspopup="dialog"
+                  aria-expanded={contextOpen}
                   title={`${use.used.toLocaleString()} of ${use.limit.toLocaleString()} tokens`}
-                  onClick={() => setPanel("context")}
+                  onClick={() => setContextOpen((open) => !open)}
                 >
                   <Gauge size={15} />
                   {use.percent}% of context
                 </button>
               )}
+              <ContextPopover
+                anchor={contextBtnRef}
+                telemetry={h.telemetry}
+                open={contextOpen && use.used > 0}
+                onClose={() => setContextOpen(false)}
+                onDetails={() => setPanel("context")}
+              />
               {timeline.length > 0 && (
                 <button
                   type="button"
@@ -590,6 +686,18 @@ export function App() {
                     notes={h.notes}
                     missing={h.modelsError ? "server" : withoutModel || setup.running ? "model" : null}
                     firstSetup={<FirstSetup setup={setup} onChoose={() => setPage("search")} />}
+                    dashboard={{
+                      modelName:
+                        overview?.status.model_name ||
+                        h.model?.display_name ||
+                        (h.activeModelId ? modelName(h.activeModelId) : undefined),
+                      engineKind: overview?.status.engine_kind || undefined,
+                      ramText: welcomeRam,
+                      cpuPercent: overview?.system.memory_total ? overview.system.cpu_percent : undefined,
+                      recentSessions: recentForWelcome,
+                      onOpenSession: thenShowChat((s) => void h.openSession(s)),
+                      onOpenModels: () => setPage("all"),
+                    }}
                     onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
@@ -640,6 +748,7 @@ export function App() {
                 jobIsOpen ? "The job of this session is not done. Finish it, or remove its list under Tasks." : null
               }
               draft={draft}
+              incomingFiles={incomingFiles}
               unsent={unsent}
               skills={h.skills}
               onFindSkill={h.findSkill}
