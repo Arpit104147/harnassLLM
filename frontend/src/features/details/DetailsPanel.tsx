@@ -9,13 +9,17 @@ import { contextUse } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { JobPanel } from "../job/JobPanel";
+import { GitTab } from "./GitTab";
 import { ProjectMap } from "./ProjectMap";
+import { ServersTab } from "./ServersTab";
 import { Terminal } from "./Terminal";
 
 const TABS: [InspectorTab, string, AppMode[]][] = [
   ["tasks", "Tasks", ["code"]],
   ["context", "Context", ["chat", "code"]],
   ["changes", "Changes", ["code"]],
+  ["git", "Git", ["code"]],
+  ["servers", "Servers", ["code"]],
   ["archive", "Archive", ["chat", "code"]],
   ["notes", "Notes", ["code"]],
   ["map", "Map", ["code"]],
@@ -348,11 +352,13 @@ export function DetailsPanel({
   tab,
   onSelectTab,
   onClose,
+  onPreviewUrl,
 }: {
   h: Harness;
   tab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   onClose: () => void;
+  onPreviewUrl?: (url: string, title: string) => void;
 }) {
   const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode === "code" ? "code" : "chat"));
   const shown = tabs.some(([id]) => id === tab) ? tab : "context";
@@ -366,6 +372,8 @@ export function DetailsPanel({
     tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
     context: <ContextTab h={h} />,
     changes: <ChangesTab h={h} />,
+    git: <GitTab key={sessionId ?? "git"} h={h} />,
+    servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
     archive: <ArchiveTab h={h} />,
     notes: <NotesTab h={h} />,
     map: <MapTab h={h} />,

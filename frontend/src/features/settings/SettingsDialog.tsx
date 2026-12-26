@@ -8,17 +8,21 @@ import type { AppUpdates } from "../updates/useAppUpdate";
 import { type Draft, editable } from "./draft";
 import { GeneralPage } from "./GeneralPage";
 import { LengthPage } from "./LengthPage";
+import { MemoryPage } from "./MemoryPage";
 import { PermissionsPage } from "./PermissionsPage";
 import { ProfilePage } from "./ProfilePage";
 import { ProjectPage } from "./ProjectPage";
 import { ServersPage } from "./ServersPage";
+import { VoicePage } from "./VoicePage";
 
 export type SettingsSection =
-  | "profile" | "general" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
+  | "profile" | "general" | "memory" | "voice" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
 
 const SECTIONS: [SettingsSection, string][] = [
   ["profile", "Profile"],
   ["general", "General"],
+  ["memory", "Memory"],
+  ["voice", "Voice"],
   ["servers", "Model source"],
   ["tools", "Extra tools (MCP)"],
   ["project", "This project"],
@@ -119,6 +123,8 @@ export function SettingsDialog({
   const pages: Record<Exclude<SettingsSection, "tools" | "help">, ReactNode> = {
     profile: <ProfilePage {...page} tokens={h.settings?.profile_tokens ?? 0} />,
     general: <GeneralPage {...page} updates={updates} />,
+    memory: <MemoryPage {...page} h={h} />,
+    voice: <VoicePage {...page} h={h} />,
     servers: (
       <ServersPage {...page} h={h} source={picked ?? h.provider} looking={looking} choose={choose} onError={fail} onEnginePage={onEnginePage} />
     ),

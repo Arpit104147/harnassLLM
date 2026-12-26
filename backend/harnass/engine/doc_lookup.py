@@ -141,8 +141,21 @@ def _spread(count: int, wanted: int) -> list[int]:
 
 
 def _mark(item: Attachment, unit: str, place: str) -> str:
-    named = {"page": f", page {place}", "section": f", section “{place}”", "lines": f", lines {place}"}
+    named = {
+        "page": f", page {place}",
+        "section": f", section “{place}”",
+        "lines": f", lines {place}",
+        "sheet": f", sheet {place}",
+    }
     return f"{item.name}{named[unit] if place else ''}:"
+
+
+def _unit_for(item: Attachment) -> str:
+    if item.pages:
+        return "page"
+    if item.name.lower().endswith(".xlsx"):
+        return "sheet"
+    return "lines" if item.kind == "text" else "section"
 
 
 def _headings_of(item: Attachment) -> list[str]:
@@ -161,27 +174,35 @@ async def look_up(
     context: int | None,
     rows: list[StoredMessage],
     attached_now: list[Attachment],
+    *,
+    extra_docs: list[tuple[str, Attachment]] | None = None,
 ) -> tuple[str, list[DocumentSource]]:
-    """Return what of the attached files goes with a question, and where it is from.
+    """Return what of the attached (and shared Space) files goes with a question.
 
     `rows` are all messages of the chat before this one. Files that the model can still read
-    whole are left out.
+    whole are left out. `extra_docs` holds `(fts_session_id, Attachment)` pairs from a Space.
     """
     in_view = {a.id for row in rows if not row.is_archived for a in row.message.attachments if a.use == "whole"}
     in_view |= {a.id for a in attached_now if a.use == "whole"}
     every = [*(a for row in rows for a in row.message.attachments), *attached_now]
-    files = {a.id: a for a in every if a.kind != "image" and a.use and a.id not in in_view}
+    files: dict[str, Attachment] = {a.id: a for a in every if a.kind != "image" and a.use and a.id not in in_view}
+    doc_scope: dict[str, str] = {doc_id: session_id for doc_id in files}
+    for scope_sid, item in extra_docs or ():
+        if item.kind != "image" and item.id not in files:
+            files[item.id] = item
+            doc_scope[item.id] = scope_sid
     if not files or _CHATTER.fullmatch(question.strip() or "about"):
         return "", []
 
     held: dict[str, list[tuple[str, str]]] = {}
     units: dict[str, str] = {}
     for doc_id, item in list(files.items()):
-        held[doc_id] = await store.document_passages(session_id, doc_id)
+        held[doc_id] = await store.document_passages(doc_scope[doc_id], doc_id)
         if not held[doc_id]:
             del files[doc_id]
+            doc_scope.pop(doc_id, None)
             continue
-        units[doc_id] = "page" if item.pages else "lines" if item.kind == "text" else "section"
+        units[doc_id] = _unit_for(item)
     if not files:
         return "", []
 
@@ -193,7 +214,14 @@ async def look_up(
         names = " ".join(item.name.lower() for item in files.values())
         words = [w for w in words if w not in names]
     texts = [text for doc_id in files for _, text in held[doc_id]]
-    ranked = await store.search_documents(session_id, list(files), _query(words, texts)) if words else []
+    query_str = _query(words, texts) if words else ""
+    ranked: list[tuple[str, int]] = []
+    if query_str:
+        by_scope: dict[str, list[str]] = {}
+        for doc_id in files:
+            by_scope.setdefault(doc_scope[doc_id], []).append(doc_id)
+        for scope_sid, doc_ids in by_scope.items():
+            ranked.extend(await store.search_documents(scope_sid, doc_ids, query_str))
 
     if summary and not ranked:
         latest = list(files.values())[-1]

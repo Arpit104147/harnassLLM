@@ -15,8 +15,9 @@ import { QuestionContext } from "../pictures/PictureBlock";
 import { SHOW_IT, leavesOutItsPicture } from "../pictures/copied";
 import { worthShowing } from "../pictures/worthShowing";
 import { placeName, sourceLine } from "../composer/fileFacts";
+import type { ArtifactInput } from "../artifacts/ArtifactPane";
 import { AnswerStats } from "./AnswerStats";
-import { CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
+import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
 import { SkillName } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
@@ -42,6 +43,8 @@ export interface ConversationActions {
   /** Run a suggested command directly from a Chat message */
   runCommand?: (command: string, confirmed?: boolean) => Promise<ChatCommandResponse>;
   sendCommandOutput?: (command: string, output: string) => void;
+  /** Open HTML/SVG/JSX block in the live Artifact preview pane */
+  previewArtifact?: (input: ArtifactInput) => void;
 }
 
 type Block = { kind: "text"; text: string } | { kind: "work"; parts: WorkPart[] };
@@ -249,21 +252,23 @@ const Answer = memo(function Answer({
         </div>
       ))}
       <QuestionContext.Provider value={question}>
-        <CommandRunnerContext.Provider
-          value={
-            !live && actions.runCommand
-              ? { run: actions.runCommand, sendOutput: actions.sendCommandOutput }
-              : null
-          }
-        >
-          {toBlocks(entry.parts).map((block, idx) =>
-            block.kind === "text" ? (
-              <Markdown key={idx} text={block.text} writing={live} />
-            ) : (
-              <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
-            ),
-          )}
-        </CommandRunnerContext.Provider>
+        <ArtifactPreviewContext.Provider value={actions.previewArtifact ?? null}>
+          <CommandRunnerContext.Provider
+            value={
+              !live && actions.runCommand
+                ? { run: actions.runCommand, sendOutput: actions.sendCommandOutput }
+                : null
+            }
+          >
+            {toBlocks(entry.parts).map((block, idx) =>
+              block.kind === "text" ? (
+                <Markdown key={idx} text={block.text} writing={live} />
+              ) : (
+                <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
+              ),
+            )}
+          </CommandRunnerContext.Provider>
+        </ArtifactPreviewContext.Provider>
       </QuestionContext.Provider>
       {!live && leavesOutItsPicture(text, question) && (
         <div className="cut-off-row">

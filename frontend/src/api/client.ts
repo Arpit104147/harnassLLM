@@ -1,4 +1,5 @@
 import type { components } from "./schema";
+import { type V049Methods, buildV049Methods } from "./v049";
 
 export type Schema = components["schemas"];
 export type SessionInfo = Schema["SessionInfo"];
@@ -336,8 +337,25 @@ function readableError(status: number, body: string): string {
   return body.slice(0, 300) || `The backend answered with error ${status}.`;
 }
 
+export interface HarnassClient extends V049Methods {}
 export class HarnassClient {
-  constructor(private conn: BackendConnection) {}
+  constructor(private conn: BackendConnection) {
+    const uploadRaw = async <T>(path: string, file: File): Promise<T> =>
+      this.req<T>(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: file,
+      });
+    Object.assign(
+      this,
+      buildV049Methods(
+        (path, init) => this.req(path, init),
+        uploadRaw,
+        this.baseUrl,
+        this.conn.token,
+      ),
+    );
+  }
 
   get baseUrl(): string {
     return this.conn.url.replace(/\/$/, "");

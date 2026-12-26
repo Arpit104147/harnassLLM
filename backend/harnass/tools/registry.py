@@ -11,9 +11,11 @@ from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.loop import AgentLoop
 from harnass.engine.session_start import SessionStart
-from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
+from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import ApprovalCallback, PermissionManager
+from harnass.runtime.dev_servers import DevServerManager
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.data_sandbox import run_analysis
 from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphManager
 from harnass.tools.mcp_servers import McpServers
@@ -41,6 +43,7 @@ class Phase2ToolBundle:
     permissions: PermissionManager
     graph_manager: GraphManager
     mcp: McpServers
+    dev_servers: DevServerManager
     store: SessionStore | None = None
     _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
 
@@ -49,7 +52,8 @@ class Phase2ToolBundle:
         await self.permissions.initialize()
 
     async def close(self) -> None:
-        """End the MCP servers and close the SQLite permission rule store."""
+        """End dev servers, MCP servers, and close the SQLite permission rule store."""
+        await self.dev_servers.close_all()
         await self.mcp.close()
         await self.permissions.close()
 
@@ -112,6 +116,7 @@ def build_phase2_bundle(
         permissions=permissions,
         graph_manager=graph_manager,
         mcp=McpServers(layout.global_config_dir, permissions),
+        dev_servers=DevServerManager(config, permissions),
         store=store,
     )
     bundle.for_workspace(layout.workspace_root)
@@ -211,12 +216,45 @@ def attach_phase2_tools(
             )
         return await bundle.mcp.run(sess, tc, tool, layout)
 
+    async def _analyze(tc: ToolCall) -> ToolExecutionResult:
+        sess = await get_session()
+        ws_layout = bundle.for_workspace(sess.workspace_root).layout
+        save_dir = ws_layout.session_paths(sess.id).attachments_dir
+        rows = await store.get_all_messages(sess.id, include_archived=True)
+        atts: list[Attachment] = [a for row in rows for a in row.message.attachments]
+        return await run_analysis(
+            str(tc.argument("code") or ""),
+            attachments=atts,
+            save_dir=save_dir,
+            title=str(tc.argument("title") or "Analysis"),
+            tool_call_id=tc.id,
+        )
+
+    async def _server_start(tc: ToolCall) -> ToolExecutionResult:
+        return await bundle.dev_servers.tool_start(await get_session(), tc)
+
+    async def _server_logs(tc: ToolCall) -> ToolExecutionResult:
+        return await bundle.dev_servers.tool_logs(tc)
+
+    async def _server_stop(tc: ToolCall) -> ToolExecutionResult:
+        return await bundle.dev_servers.tool_stop(tc)
+
+    async def _inspect_page(tc: ToolCall) -> ToolExecutionResult:
+        sess = await get_session()
+        save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
+        return await bundle.dev_servers.tool_inspect(tc, save_dir=save_dir)
+
     loop.register_tool("read", _fs_read)
     loop.register_tool("search", _fs_search)
     loop.register_tool("edit", _fs_edit)
     loop.register_tool("run", _exec_cmd)
     loop.register_tool("map", _graph_query)
     loop.register_tool("web", _web)
+    loop.register_tool("analyze", _analyze)
+    loop.register_tool("server_start", _server_start)
+    loop.register_tool("server_logs", _server_logs)
+    loop.register_tool("server_stop", _server_stop)
+    loop.register_tool("inspect_page", _inspect_page)
     loop.register_tool(EXTRA_TOOLS, _extra)
 
 

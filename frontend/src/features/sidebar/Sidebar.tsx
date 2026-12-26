@@ -20,6 +20,7 @@ import {
   X,
 } from "lucide-react";
 import type { ChatSearchHit, SessionInfo } from "../../api/client";
+import type { ChatSpace } from "../../api/v049";
 import type { AppMode } from "../../state/useHarness";
 import { useVisualEffects } from "../../utils/appearance";
 import { dayGroup } from "../../utils/describe";
@@ -78,6 +79,10 @@ export interface SidebarProps {
   onDelete: (id: string) => Promise<void> | void;
   onOpenProject: () => void;
   onDeleteProject: (path: string) => Promise<void> | void;
+  spaces?: ChatSpace[];
+  onNewSpace?: () => void;
+  onOpenSpace?: (space: ChatSpace) => void;
+  onNewChatInSpace?: (spaceId: string) => void;
   skillsOpen: boolean;
   onOpenSkills: () => void;
   onOpenSettings: () => void;
@@ -331,7 +336,49 @@ export function Sidebar(props: SidebarProps) {
           </label>
           <nav className="session-list" aria-label={WORDS[mode].list}>
             {mode !== "code" ? (
-              <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />
+              <>
+                {mode === "chat" && props.onNewSpace && (
+                  <section className="v049-spaces-section" aria-label="Spaces">
+                    <div className="project-row">
+                      <span className="list-label v049-spaces-heading">Spaces</span>
+                      <span className="grow" />
+                      <button
+                        type="button"
+                        className="row-action"
+                        aria-label="New space"
+                        title="New shared-document Space"
+                        onClick={props.onNewSpace}
+                      >
+                        <Plus size={14} />
+                      </button>
+                    </div>
+                    {(props.spaces ?? []).map((sp) => (
+                      <div key={sp.id} className="project-row v049-space-row">
+                        <button
+                          type="button"
+                          className="project-open"
+                          onClick={() => props.onOpenSpace?.(sp)}
+                          title={sp.description || sp.name}
+                        >
+                          <Folder size={13} />
+                          <span>{sp.name}</span>
+                          {sp.doc_count > 0 && <span className="tag">{sp.doc_count}</span>}
+                        </button>
+                        <button
+                          type="button"
+                          className="row-action"
+                          aria-label={`New chat in ${sp.name}`}
+                          title={`New chat in ${sp.name}`}
+                          onClick={() => props.onNewChatInSpace?.(sp.id)}
+                        >
+                          <Plus size={13} />
+                        </button>
+                      </div>
+                    ))}
+                  </section>
+                )}
+                <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />
+              </>
             ) : (
               <ProjectList
                 projects={props.projects}

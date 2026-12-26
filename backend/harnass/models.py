@@ -144,7 +144,7 @@ class DocumentSource(BaseModel):
     """What of one attached file was looked up for a question."""
 
     file: str
-    unit: Literal["page", "section", "lines"]
+    unit: Literal["page", "section", "lines", "sheet"]
     # Fitting the question, from all over the file for a summary, or its beginning
     how: Literal["found", "spread", "beginning"]
     passages: list[Passage]
@@ -365,6 +365,10 @@ class SessionInfo(BaseModel):
     shell_enabled: bool = False
     chat_only: bool = False
     research: bool = False  # a chat that begins with a research, see `engine/research.py`
+    space_id: str = ""
+    worktree_branch: str = ""
+    worktree_base_root: str = ""
+    data_analysis_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     reasoning_mode: ReasoningMode = ReasoningMode.FAST
     reasoning_level: str = ""

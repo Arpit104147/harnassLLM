@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.4.8"
+    "version": "0.4.9"
   },
   "paths": {
     "/health": {
@@ -4814,6 +4814,1459 @@
           }
         }
       }
+    },
+    "/memories": {
+      "get": {
+        "summary": "List Memories",
+        "operationId": "list_memories_memories_get",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Scope"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Q"
+            }
+          },
+          {
+            "name": "pinned_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Pinned Only"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/MemoryEntry"
+                  },
+                  "title": "Response List Memories Memories Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Memory",
+        "operationId": "create_memory_memories_post",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMemoryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Clear Memories",
+        "operationId": "clear_memories_memories_delete",
+        "parameters": [
+          {
+            "name": "match",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200,
+              "default": "",
+              "title": "Match"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteMemoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/memories/{memory_id}": {
+      "patch": {
+        "summary": "Update Memory",
+        "operationId": "update_memory_memories__memory_id__patch",
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Memory Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMemoryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryEntry"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Memory",
+        "operationId": "delete_memory_memories__memory_id__delete",
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Memory Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteMemoryResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spaces": {
+      "get": {
+        "summary": "List Spaces",
+        "operationId": "list_spaces_spaces_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatSpace"
+                  },
+                  "type": "array",
+                  "title": "Response List Spaces Spaces Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Create Space",
+        "operationId": "create_space_spaces_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSpaceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSpace"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spaces/{space_id}": {
+      "patch": {
+        "summary": "Update Space",
+        "operationId": "update_space_spaces__space_id__patch",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Space Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSpaceRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatSpace"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Space",
+        "operationId": "delete_space_spaces__space_id__delete",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Space Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Space Spaces  Space Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spaces/{space_id}/documents": {
+      "get": {
+        "summary": "List Space Documents",
+        "operationId": "list_space_documents_spaces__space_id__documents_get",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Space Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/SpaceDocument"
+                  },
+                  "title": "Response List Space Documents Spaces  Space Id  Documents Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Add Space Document",
+        "operationId": "add_space_document_spaces__space_id__documents_post",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Space Id"
+            }
+          },
+          {
+            "name": "name",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200,
+              "title": "Name"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SpaceDocument"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/spaces/{space_id}/documents/{doc_id}": {
+      "delete": {
+        "summary": "Delete Space Document",
+        "operationId": "delete_space_document_spaces__space_id__documents__doc_id__delete",
+        "parameters": [
+          {
+            "name": "space_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Space Id"
+            }
+          },
+          {
+            "name": "doc_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Doc Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Delete Space Document Spaces  Space Id  Documents  Doc Id  Delete"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/status": {
+      "get": {
+        "summary": "Git Status",
+        "operationId": "git_status_workspaces_git_status_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitStatusResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/diff": {
+      "get": {
+        "summary": "Git Diff",
+        "operationId": "git_diff_workspaces_git_diff_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "path",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Path"
+            }
+          },
+          {
+            "name": "staged",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Staged"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitDiffResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/stage": {
+      "post": {
+        "summary": "Git Stage",
+        "operationId": "git_stage_workspaces_git_stage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitPathsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/unstage": {
+      "post": {
+        "summary": "Git Unstage",
+        "operationId": "git_unstage_workspaces_git_unstage_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitPathsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/discard": {
+      "post": {
+        "summary": "Git Discard",
+        "operationId": "git_discard_workspaces_git_discard_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitPathsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/commit": {
+      "post": {
+        "summary": "Git Commit",
+        "operationId": "git_commit_workspaces_git_commit_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitCommitRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/branches": {
+      "get": {
+        "summary": "Git Branches",
+        "operationId": "git_branches_workspaces_git_branches_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitBranchInfo"
+                  },
+                  "title": "Response Git Branches Workspaces Git Branches Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/checkout": {
+      "post": {
+        "summary": "Git Checkout",
+        "operationId": "git_checkout_workspaces_git_checkout_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GitCheckoutRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitActionResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/workspaces/git/log": {
+      "get": {
+        "summary": "Git Log",
+        "operationId": "git_log_workspaces_git_log_get",
+        "parameters": [
+          {
+            "name": "workspace_root",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Workspace Root"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 100,
+              "minimum": 1,
+              "default": 20,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/GitLogEntry"
+                  },
+                  "title": "Response Git Log Workspaces Git Log Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/worktree/diff": {
+      "get": {
+        "summary": "Worktree Diff",
+        "operationId": "worktree_diff_sessions__session_id__worktree_diff_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GitDiffResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/worktree/merge": {
+      "post": {
+        "summary": "Worktree Merge",
+        "operationId": "worktree_merge_sessions__session_id__worktree_merge_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true,
+                  "title": "Response Worktree Merge Sessions  Session Id  Worktree Merge Post"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/worktree/discard": {
+      "post": {
+        "summary": "Worktree Discard",
+        "operationId": "worktree_discard_sessions__session_id__worktree_discard_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/servers": {
+      "get": {
+        "summary": "List Servers",
+        "operationId": "list_servers_servers_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/DevServerInfo"
+                  },
+                  "title": "Response List Servers Servers Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/servers": {
+      "post": {
+        "summary": "Start Server",
+        "operationId": "start_server_sessions__session_id__servers_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartServerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStartResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/servers/{server_id}/logs": {
+      "get": {
+        "summary": "Server Logs",
+        "operationId": "server_logs_servers__server_id__logs_get",
+        "parameters": [
+          {
+            "name": "server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Server Id"
+            }
+          },
+          {
+            "name": "lines",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 120,
+              "title": "Lines"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerLogsResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/servers/{server_id}/stop": {
+      "post": {
+        "summary": "Stop Server",
+        "operationId": "stop_server_servers__server_id__stop_post",
+        "parameters": [
+          {
+            "name": "server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Server Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DevServerInfo"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/servers/{server_id}/restart": {
+      "post": {
+        "summary": "Restart Server",
+        "operationId": "restart_server_servers__server_id__restart_post",
+        "parameters": [
+          {
+            "name": "server_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Server Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerStartResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/servers/inspect": {
+      "post": {
+        "summary": "Inspect Page",
+        "operationId": "inspect_page_sessions__session_id__servers_inspect_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InspectPageRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InspectResult"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/status": {
+      "get": {
+        "summary": "Voice Status",
+        "operationId": "voice_status_voice_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/install": {
+      "post": {
+        "summary": "Voice Install",
+        "operationId": "voice_install_voice_install_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InstallVoiceRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/uninstall": {
+      "delete": {
+        "summary": "Voice Uninstall",
+        "operationId": "voice_uninstall_voice_uninstall_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceStatus"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/test": {
+      "post": {
+        "summary": "Voice Test",
+        "operationId": "voice_test_voice_test_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VoiceTestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceTestResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
     }
   },
   "components": {
@@ -5549,6 +7002,50 @@
         "title": "ChatSearchHit",
         "description": "A chat whose messages contain the search text."
       },
+      "ChatSpace": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description",
+            "default": ""
+          },
+          "instructions": {
+            "type": "string",
+            "title": "Instructions",
+            "default": ""
+          },
+          "doc_count": {
+            "type": "integer",
+            "title": "Doc Count",
+            "default": 0
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "ChatSpace",
+        "description": "A shared folder of Chat documents and custom instructions."
+      },
       "ChatTurnRequest": {
         "properties": {
           "message": {
@@ -5632,6 +7129,11 @@
               }
             ],
             "title": "Chat Only"
+          },
+          "voice_mode": {
+            "type": "boolean",
+            "title": "Voice Mode",
+            "default": false
           }
         },
         "type": "object",
@@ -5670,6 +7172,49 @@
         "type": "object",
         "title": "CompressRequest",
         "description": "Parameters for manual `/compress` chunk rollover."
+      },
+      "CreateMemoryRequest": {
+        "properties": {
+          "content": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 3,
+            "title": "Content"
+          },
+          "scope": {
+            "type": "string",
+            "maxLength": 260,
+            "title": "Scope",
+            "default": "global"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "fact",
+              "setup",
+              "decision"
+            ],
+            "title": "Category",
+            "default": "fact"
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": false
+          },
+          "source_session_id": {
+            "type": "string",
+            "title": "Source Session Id",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "content"
+        ],
+        "title": "CreateMemoryRequest",
+        "description": "Add a new persistent memory item."
       },
       "CreateSessionRequest": {
         "properties": {
@@ -5738,6 +7283,21 @@
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode",
             "default": "auto"
+          },
+          "space_id": {
+            "type": "string",
+            "title": "Space Id",
+            "default": ""
+          },
+          "data_analysis_enabled": {
+            "type": "boolean",
+            "title": "Data Analysis Enabled",
+            "default": false
+          },
+          "isolate_worktree": {
+            "type": "boolean",
+            "title": "Isolate Worktree",
+            "default": false
           }
         },
         "type": "object",
@@ -5746,6 +7306,33 @@
         ],
         "title": "CreateSessionRequest",
         "description": "Payload to create a new harness session."
+      },
+      "CreateSpaceRequest": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "maxLength": 300,
+            "title": "Description",
+            "default": ""
+          },
+          "instructions": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Instructions",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "CreateSpaceRequest"
       },
       "DeleteInfoResponse": {
         "properties": {
@@ -5764,6 +7351,20 @@
           "folder"
         ],
         "title": "DeleteInfoResponse"
+      },
+      "DeleteMemoryResponse": {
+        "properties": {
+          "deleted": {
+            "type": "integer",
+            "title": "Deleted"
+          }
+        },
+        "type": "object",
+        "required": [
+          "deleted"
+        ],
+        "title": "DeleteMemoryResponse",
+        "description": "Result of deleting one or more memories."
       },
       "DeleteRequest": {
         "properties": {
@@ -5817,6 +7418,81 @@
         "title": "DeleteSessionResponse",
         "description": "Confirmation payload after deleting a chat session."
       },
+      "DevServerInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "command": {
+            "type": "string",
+            "title": "Command"
+          },
+          "cwd": {
+            "type": "string",
+            "title": "Cwd"
+          },
+          "pid": {
+            "type": "integer",
+            "title": "Pid"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "exit_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exit Code"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url",
+            "default": ""
+          },
+          "port": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Port"
+          },
+          "started_at": {
+            "type": "number",
+            "title": "Started At",
+            "default": 0.0
+          },
+          "log_lines": {
+            "type": "integer",
+            "title": "Log Lines",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "session_id",
+          "command",
+          "cwd",
+          "pid",
+          "running"
+        ],
+        "title": "DevServerInfo"
+      },
       "DocumentSource": {
         "properties": {
           "file": {
@@ -5828,7 +7504,8 @@
             "enum": [
               "page",
               "section",
-              "lines"
+              "lines",
+              "sheet"
             ],
             "title": "Unit"
           },
@@ -6685,6 +8362,250 @@
         "title": "FoundModel",
         "description": "One model on Hugging Face, as far as it is known without its files."
       },
+      "GitActionResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok",
+            "default": true
+          },
+          "message": {
+            "type": "string",
+            "title": "Message",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "GitActionResponse"
+      },
+      "GitBranchInfo": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "current": {
+            "type": "boolean",
+            "title": "Current",
+            "default": false
+          },
+          "commit": {
+            "type": "string",
+            "title": "Commit",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "GitBranchInfo"
+      },
+      "GitCheckoutRequest": {
+        "properties": {
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "branch": {
+            "type": "string",
+            "maxLength": 160,
+            "minLength": 1,
+            "title": "Branch"
+          },
+          "create": {
+            "type": "boolean",
+            "title": "Create",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "branch"
+        ],
+        "title": "GitCheckoutRequest"
+      },
+      "GitCommitRequest": {
+        "properties": {
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "GitCommitRequest"
+      },
+      "GitDiffResponse": {
+        "properties": {
+          "diff": {
+            "type": "string",
+            "title": "Diff"
+          }
+        },
+        "type": "object",
+        "required": [
+          "diff"
+        ],
+        "title": "GitDiffResponse"
+      },
+      "GitFileStatus": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "staged": {
+            "type": "boolean",
+            "title": "Staged",
+            "default": false
+          },
+          "unstaged": {
+            "type": "boolean",
+            "title": "Unstaged",
+            "default": false
+          },
+          "untracked": {
+            "type": "boolean",
+            "title": "Untracked",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "status"
+        ],
+        "title": "GitFileStatus"
+      },
+      "GitLogEntry": {
+        "properties": {
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          },
+          "short_hash": {
+            "type": "string",
+            "title": "Short Hash"
+          },
+          "author": {
+            "type": "string",
+            "title": "Author"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "subject": {
+            "type": "string",
+            "title": "Subject"
+          }
+        },
+        "type": "object",
+        "required": [
+          "hash",
+          "short_hash",
+          "author",
+          "date",
+          "subject"
+        ],
+        "title": "GitLogEntry"
+      },
+      "GitPathsRequest": {
+        "properties": {
+          "workspace_root": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workspace Root"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Paths"
+          }
+        },
+        "type": "object",
+        "title": "GitPathsRequest"
+      },
+      "GitStatusResponse": {
+        "properties": {
+          "is_repo": {
+            "type": "boolean",
+            "title": "Is Repo"
+          },
+          "root": {
+            "type": "string",
+            "title": "Root",
+            "default": ""
+          },
+          "branch": {
+            "type": "string",
+            "title": "Branch",
+            "default": ""
+          },
+          "upstream": {
+            "type": "string",
+            "title": "Upstream",
+            "default": ""
+          },
+          "ahead": {
+            "type": "integer",
+            "title": "Ahead",
+            "default": 0
+          },
+          "behind": {
+            "type": "integer",
+            "title": "Behind",
+            "default": 0
+          },
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/GitFileStatus"
+            },
+            "type": "array",
+            "title": "Files"
+          }
+        },
+        "type": "object",
+        "required": [
+          "is_repo"
+        ],
+        "title": "GitStatusResponse"
+      },
       "Given": {
         "properties": {
           "name": {
@@ -6921,6 +8842,125 @@
         ],
         "title": "ImportSkillRequest",
         "description": "A folder with a SKILL.md, or a Markdown file."
+      },
+      "InspectPageRequest": {
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 500,
+            "minLength": 7,
+            "title": "Url"
+          },
+          "screenshot": {
+            "type": "boolean",
+            "title": "Screenshot",
+            "default": false
+          },
+          "confirm_port": {
+            "type": "boolean",
+            "title": "Confirm Port",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "url"
+        ],
+        "title": "InspectPageRequest"
+      },
+      "InspectResult": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "tier": {
+            "type": "string",
+            "title": "Tier"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "console_errors": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Console Errors",
+            "default": []
+          },
+          "console_warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Console Warnings",
+            "default": []
+          },
+          "failed_assets": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Failed Assets",
+            "default": []
+          },
+          "screenshot_id": {
+            "type": "string",
+            "title": "Screenshot Id",
+            "default": ""
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "url",
+          "tier"
+        ],
+        "title": "InspectResult"
+      },
+      "InstallVoiceRequest": {
+        "properties": {
+          "preset": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "studio",
+              "multilingual"
+            ],
+            "title": "Preset",
+            "default": "fast"
+          }
+        },
+        "type": "object",
+        "title": "InstallVoiceRequest"
       },
       "Job": {
         "properties": {
@@ -7888,6 +9928,59 @@
         ],
         "title": "McpToolInfo",
         "description": "A tool, what the model reads about it, and what that costs."
+      },
+      "MemoryEntry": {
+        "properties": {
+          "id": {
+            "type": "integer",
+            "title": "Id"
+          },
+          "scope": {
+            "type": "string",
+            "title": "Scope",
+            "default": "global"
+          },
+          "category": {
+            "type": "string",
+            "enum": [
+              "preference",
+              "fact",
+              "setup",
+              "decision"
+            ],
+            "title": "Category",
+            "default": "fact"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "source_session_id": {
+            "type": "string",
+            "title": "Source Session Id",
+            "default": ""
+          },
+          "pinned": {
+            "type": "boolean",
+            "title": "Pinned",
+            "default": false
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At"
+          },
+          "updated_at": {
+            "type": "string",
+            "title": "Updated At"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "content"
+        ],
+        "title": "MemoryEntry",
+        "description": "A persistent cross-chat memory item stored in SQLite."
       },
       "MemoryEstimate": {
         "properties": {
@@ -9349,6 +11442,41 @@
             "title": "Test After Answer",
             "default": false
           },
+          "memory_enabled": {
+            "type": "boolean",
+            "title": "Memory Enabled",
+            "default": true
+          },
+          "data_analysis_enabled": {
+            "type": "boolean",
+            "title": "Data Analysis Enabled",
+            "default": false
+          },
+          "voice_preset": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "studio",
+              "multilingual"
+            ],
+            "title": "Voice Preset",
+            "default": "fast"
+          },
+          "voice_speed": {
+            "type": "number",
+            "title": "Voice Speed",
+            "default": 1.0
+          },
+          "voice_cues": {
+            "type": "boolean",
+            "title": "Voice Cues",
+            "default": true
+          },
+          "voice_silence_ms": {
+            "type": "integer",
+            "title": "Voice Silence Ms",
+            "default": 400
+          },
           "profile_tokens": {
             "type": "integer",
             "title": "Profile Tokens",
@@ -9639,6 +11767,40 @@
         "title": "SearchSort",
         "description": "How found models are ordered."
       },
+      "ServerLogsResponse": {
+        "properties": {
+          "server": {
+            "$ref": "#/components/schemas/DevServerInfo"
+          },
+          "logs": {
+            "type": "string",
+            "title": "Logs",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "server"
+        ],
+        "title": "ServerLogsResponse"
+      },
+      "ServerStartResponse": {
+        "properties": {
+          "server": {
+            "$ref": "#/components/schemas/DevServerInfo"
+          },
+          "logs": {
+            "type": "string",
+            "title": "Logs",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "server"
+        ],
+        "title": "ServerStartResponse"
+      },
       "SessionInfo": {
         "properties": {
           "id": {
@@ -9678,6 +11840,26 @@
           "research": {
             "type": "boolean",
             "title": "Research",
+            "default": false
+          },
+          "space_id": {
+            "type": "string",
+            "title": "Space Id",
+            "default": ""
+          },
+          "worktree_branch": {
+            "type": "string",
+            "title": "Worktree Branch",
+            "default": ""
+          },
+          "worktree_base_root": {
+            "type": "string",
+            "title": "Worktree Base Root",
+            "default": ""
+          },
+          "data_analysis_enabled": {
+            "type": "boolean",
+            "title": "Data Analysis Enabled",
             "default": false
           },
           "terminal_mode": {
@@ -10076,6 +12258,70 @@
         "title": "Source",
         "description": "A page that facts are from."
       },
+      "SpaceDocument": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "space_id": {
+            "type": "string",
+            "title": "Space Id"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind"
+          },
+          "mime": {
+            "type": "string",
+            "title": "Mime"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "pages": {
+            "type": "integer",
+            "title": "Pages",
+            "default": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens",
+            "default": 0
+          },
+          "ocr": {
+            "type": "string",
+            "title": "Ocr",
+            "default": ""
+          },
+          "created_at": {
+            "type": "string",
+            "title": "Created At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "space_id",
+          "filename",
+          "kind",
+          "mime",
+          "size",
+          "path"
+        ],
+        "title": "SpaceDocument",
+        "description": "A document stored inside a Chat Space and indexed under `doc_fts`."
+      },
       "SpeedTrial": {
         "properties": {
           "label": {
@@ -10121,6 +12367,39 @@
         ],
         "title": "SpeedTrial",
         "description": "One way to run the model, and how fast it was."
+      },
+      "StartServerRequest": {
+        "properties": {
+          "command": {
+            "type": "string",
+            "maxLength": 400,
+            "minLength": 1,
+            "title": "Command"
+          },
+          "cwd": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cwd"
+          },
+          "wait_s": {
+            "type": "number",
+            "maximum": 15.0,
+            "minimum": 0.2,
+            "title": "Wait S",
+            "default": 5.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "command"
+        ],
+        "title": "StartServerRequest"
       },
       "StoredMessage": {
         "properties": {
@@ -10653,6 +12932,66 @@
         "title": "TuningStatus",
         "description": "Progress of the search for the fastest settings."
       },
+      "UpdateMemoryRequest": {
+        "properties": {
+          "content": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 400,
+                "minLength": 3
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 260
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Scope"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "preference",
+                  "fact",
+                  "setup",
+                  "decision"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "pinned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pinned"
+          }
+        },
+        "type": "object",
+        "title": "UpdateMemoryRequest",
+        "description": "Edit an existing persistent memory item."
+      },
       "UpdateProjectPromptsRequest": {
         "properties": {
           "workspace_root": {
@@ -10772,6 +13111,28 @@
               }
             ],
             "title": "Chat Only"
+          },
+          "space_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Space Id"
+          },
+          "data_analysis_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Analysis Enabled"
           },
           "terminal_mode": {
             "anyOf": [
@@ -11153,6 +13514,81 @@
             ],
             "title": "Test After Answer"
           },
+          "memory_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Memory Enabled"
+          },
+          "data_analysis_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Data Analysis Enabled"
+          },
+          "voice_preset": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "fast",
+                  "studio",
+                  "multilingual"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Preset"
+          },
+          "voice_speed": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1.5,
+                "minimum": 0.7
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Speed"
+          },
+          "voice_cues": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Cues"
+          },
+          "voice_silence_ms": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1500.0,
+                "minimum": 250.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Silence Ms"
+          },
           "disabled_skills": {
             "anyOf": [
               {
@@ -11319,6 +13755,49 @@
         "title": "UpdateSettingsRequest",
         "description": "Partial update payload for runtime settings persisted in settings.json."
       },
+      "UpdateSpaceRequest": {
+        "properties": {
+          "name": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 300
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "instructions": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instructions"
+          }
+        },
+        "type": "object",
+        "title": "UpdateSpaceRequest"
+      },
       "ValidationError": {
         "properties": {
           "loc": {
@@ -11402,6 +13881,170 @@
           "versions"
         ],
         "title": "VersionsResponse"
+      },
+      "VoicePresetInfo": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "studio",
+              "multilingual"
+            ],
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "approx_mb": {
+            "type": "integer",
+            "title": "Approx Mb"
+          },
+          "ram_mb": {
+            "type": "integer",
+            "title": "Ram Mb"
+          },
+          "stt_key": {
+            "type": "string",
+            "title": "Stt Key"
+          },
+          "tts_key": {
+            "type": "string",
+            "title": "Tts Key"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "description",
+          "approx_mb",
+          "ram_mb",
+          "stt_key",
+          "tts_key"
+        ],
+        "title": "VoicePresetInfo"
+      },
+      "VoiceStatus": {
+        "properties": {
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "runtime_ready": {
+            "type": "boolean",
+            "title": "Runtime Ready"
+          },
+          "vad_ready": {
+            "type": "boolean",
+            "title": "Vad Ready"
+          },
+          "active_preset": {
+            "type": "string",
+            "enum": [
+              "fast",
+              "studio",
+              "multilingual"
+            ],
+            "title": "Active Preset"
+          },
+          "voice_dir": {
+            "type": "string",
+            "title": "Voice Dir"
+          },
+          "presets": {
+            "items": {
+              "$ref": "#/components/schemas/VoicePresetInfo"
+            },
+            "type": "array",
+            "title": "Presets"
+          },
+          "downloading": {
+            "type": "boolean",
+            "title": "Downloading",
+            "default": false
+          },
+          "progress": {
+            "type": "number",
+            "title": "Progress",
+            "default": 0.0
+          },
+          "progress_label": {
+            "type": "string",
+            "title": "Progress Label",
+            "default": ""
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "installed",
+          "runtime_ready",
+          "vad_ready",
+          "active_preset",
+          "voice_dir"
+        ],
+        "title": "VoiceStatus"
+      },
+      "VoiceTestRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 240,
+            "minLength": 1,
+            "title": "Text",
+            "default": "Voice mode is ready on your computer."
+          }
+        },
+        "type": "object",
+        "title": "VoiceTestRequest"
+      },
+      "VoiceTestResponse": {
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "threads": {
+            "type": "integer",
+            "title": "Threads"
+          },
+          "linux_recorder": {
+            "type": "boolean",
+            "title": "Linux Recorder"
+          },
+          "message": {
+            "type": "string",
+            "title": "Message"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ok",
+          "installed",
+          "threads",
+          "linux_recorder",
+          "message"
+        ],
+        "title": "VoiceTestResponse"
       },
       "WentBackResponse": {
         "properties": {

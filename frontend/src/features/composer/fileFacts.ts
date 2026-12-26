@@ -15,6 +15,7 @@ export function placeName(unit: DocumentSource["unit"], place: string): string {
   if (!place) return "the beginning";
   if (unit === "page") return `page ${place}`;
   if (unit === "lines") return `lines ${place}`;
+  if (unit === "sheet") return `sheet ${place}`;
   return `“${place}”`;
 }
 

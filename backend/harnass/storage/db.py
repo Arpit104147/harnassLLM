@@ -43,6 +43,10 @@ CREATE TABLE IF NOT EXISTS sessions (
     shell_enabled INTEGER NOT NULL DEFAULT 0,
     chat_only INTEGER NOT NULL DEFAULT 0,
     research INTEGER NOT NULL DEFAULT 0,
+    space_id TEXT NOT NULL DEFAULT '',
+    worktree_branch TEXT NOT NULL DEFAULT '',
+    worktree_base_root TEXT NOT NULL DEFAULT '',
+    data_analysis_enabled INTEGER NOT NULL DEFAULT 0,
     terminal_mode TEXT NOT NULL DEFAULT 'advanced',
     reasoning_mode TEXT NOT NULL DEFAULT 'fast',
     reasoning_level TEXT NOT NULL DEFAULT '',
@@ -142,6 +146,53 @@ CREATE INDEX IF NOT EXISTS idx_steps_session
     ON steps(session_id, step_number);
 CREATE INDEX IF NOT EXISTS idx_archives_session
     ON archive_chunks(session_id, id);
+
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scope TEXT NOT NULL DEFAULT 'global',
+    category TEXT NOT NULL DEFAULT 'fact',
+    content TEXT NOT NULL,
+    content_key TEXT NOT NULL,
+    source_session_id TEXT NOT NULL DEFAULT '',
+    pinned INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    UNIQUE(scope, content_key)
+);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(
+    memory_id UNINDEXED,
+    scope UNINDEXED,
+    content,
+    tokenize = 'porter unicode61'
+);
+
+CREATE TABLE IF NOT EXISTS chat_spaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    instructions TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS space_documents (
+    id TEXT PRIMARY KEY,
+    space_id TEXT NOT NULL,
+    filename TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    path TEXT NOT NULL,
+    pages INTEGER NOT NULL DEFAULT 0,
+    tokens INTEGER NOT NULL DEFAULT 0,
+    ocr TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (space_id) REFERENCES chat_spaces(id) ON DELETE CASCADE
+);
+
+CREATE INDEX IF NOT EXISTS idx_space_docs_space
+    ON space_documents(space_id, id);
 """
 
 
@@ -210,6 +261,14 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN forked_from_message_id INTEGER"
             )
+        if "space_id" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN space_id TEXT NOT NULL DEFAULT ''")
+        if "worktree_branch" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN worktree_branch TEXT NOT NULL DEFAULT ''")
+        if "worktree_base_root" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN worktree_base_root TEXT NOT NULL DEFAULT ''")
+        if "data_analysis_enabled" not in cols:
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN data_analysis_enabled INTEGER NOT NULL DEFAULT 0")
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -261,6 +320,10 @@ class SessionStore:
         rollover_mode: RolloverMode = RolloverMode.AUTO,
         session_id: str | None = None,
         research: bool = False,
+        space_id: str = "",
+        worktree_branch: str = "",
+        worktree_base_root: str = "",
+        data_analysis_enabled: bool = False,
     ) -> SessionInfo:
         """Create and persist a new session row."""
         conn = self._require_conn()
@@ -276,6 +339,10 @@ class SessionStore:
             shell_enabled=shell_enabled,
             chat_only=chat_only or research,
             research=research,
+            space_id=space_id,
+            worktree_branch=worktree_branch,
+            worktree_base_root=worktree_base_root,
+            data_analysis_enabled=data_analysis_enabled,
             terminal_mode=terminal_mode,
             reasoning_mode=reasoning_mode,
             reasoning_level=reasoning_level,
@@ -291,8 +358,8 @@ class SessionStore:
                     id, workspace_root, title, provider, active_model_id,
                     web_enabled, shell_enabled, chat_only, terminal_mode, reasoning_mode, reasoning_level, preserve_thinking,
                     rollover_mode, active_handoff_note, last_prompt_tokens, last_prefix_hash, last_prefix_len,
-                    created_at, updated_at, research
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    created_at, updated_at, research, space_id, worktree_branch, worktree_base_root, data_analysis_enabled
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     info.id,
@@ -315,6 +382,10 @@ class SessionStore:
                     info.created_at,
                     info.updated_at,
                     int(info.research),
+                    info.space_id,
+                    info.worktree_branch,
+                    info.worktree_base_root,
+                    int(info.data_analysis_enabled),
                 ),
             )
         return info
@@ -400,6 +471,10 @@ class SessionStore:
         web_enabled: bool | None = None,
         shell_enabled: bool | None = None,
         chat_only: bool | None = None,
+        space_id: str | None = None,
+        worktree_branch: str | None = None,
+        worktree_base_root: str | None = None,
+        data_analysis_enabled: bool | None = None,
         terminal_mode: TerminalMode | None = None,
         reasoning_mode: ReasoningMode | None = None,
         reasoning_level: str | None = None,
@@ -419,6 +494,10 @@ class SessionStore:
             "web_enabled": web_enabled,
             "shell_enabled": shell_enabled,
             "chat_only": chat_only,
+            "space_id": space_id,
+            "worktree_branch": worktree_branch,
+            "worktree_base_root": worktree_base_root,
+            "data_analysis_enabled": data_analysis_enabled,
             "terminal_mode": terminal_mode,
             "reasoning_mode": reasoning_mode,
             "reasoning_level": reasoning_level,
@@ -1082,4 +1161,307 @@ class SessionStore:
                 if "forked_from_message_id" in row.keys() and row["forked_from_message_id"] is not None
                 else None
             ),
+            space_id=(
+                str(row["space_id"])
+                if "space_id" in row.keys() and row["space_id"] is not None
+                else ""
+            ),
+            worktree_branch=(
+                str(row["worktree_branch"])
+                if "worktree_branch" in row.keys() and row["worktree_branch"] is not None
+                else ""
+            ),
+            worktree_base_root=(
+                str(row["worktree_base_root"])
+                if "worktree_base_root" in row.keys() and row["worktree_base_root"] is not None
+                else ""
+            ),
+            data_analysis_enabled=bool(
+                row["data_analysis_enabled"]
+                if "data_analysis_enabled" in row.keys() and row["data_analysis_enabled"] is not None
+                else 0
+            ),
         )
+
+    # ---------------------------------------------------------------- cross-chat memory
+
+    async def upsert_memory(
+        self,
+        *,
+        content: str,
+        scope: str = "global",
+        category: str = "fact",
+        source_session_id: str = "",
+        pinned: bool = False,
+    ) -> dict[str, object]:
+        """Insert a memory entry (deduplicated by scope + normalized content)."""
+        cleaned = " ".join(content.strip().split())
+        key = cleaned.lower()
+        now = utc_now_iso()
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT id, pinned FROM memories WHERE scope = ? AND content_key = ?",
+                (scope, key),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None:
+                mem_id = int(existing["id"])
+                new_pinned = int(pinned or bool(existing["pinned"]))
+                await conn.execute(
+                    "UPDATE memories SET category = ?, content = ?, pinned = ?, updated_at = ? WHERE id = ?",
+                    (category, cleaned, new_pinned, now, mem_id),
+                )
+                await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
+                await conn.execute(
+                    "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
+                    (mem_id, scope, cleaned),
+                )
+            else:
+                cur = await conn.execute(
+                    """
+                    INSERT INTO memories (scope, category, content, content_key, source_session_id, pinned, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (scope, category, cleaned, key, source_session_id, int(pinned), now, now),
+                )
+                mem_id = int(cur.lastrowid or 0)
+                await conn.execute(
+                    "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
+                    (mem_id, scope, cleaned),
+                )
+            async with conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)) as cur:
+                row = await cur.fetchone()
+        return dict(row) if row is not None else {"id": mem_id, "scope": scope, "category": category, "content": cleaned}
+
+    async def list_memories(
+        self,
+        *,
+        scopes: list[str] | None = None,
+        query: str = "",
+        pinned_only: bool = False,
+        limit: int = 100,
+    ) -> list[dict[str, object]]:
+        """List memories, optionally filtered by scope, pinned flag, or substring search."""
+        clauses: list[str] = []
+        params: list[object] = []
+        if scopes:
+            marks = ",".join("?" for _ in scopes)
+            clauses.append(f"scope IN ({marks})")
+            params.extend(scopes)
+        if pinned_only:
+            clauses.append("pinned = 1")
+        if query.strip():
+            clauses.append("LOWER(content) LIKE ?")
+            params.append(f"%{query.strip().lower()}%")
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(int(limit))
+        async with self._require_conn().execute(
+            f"SELECT * FROM memories {where} ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            tuple(params),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def search_memories_fts(
+        self, scopes: list[str], fts_query: str, *, limit: int = 5
+    ) -> list[dict[str, object]]:
+        """Retrieve relevant unpinned memories matching an FTS5 query across active scopes."""
+        if not scopes or not fts_query.strip():
+            return []
+        marks = ",".join("?" for _ in scopes)
+        async with self._require_conn().execute(
+            f"""
+            SELECT m.*
+            FROM memories_fts f
+            JOIN memories m ON m.id = CAST(f.memory_id AS INTEGER)
+            WHERE memories_fts MATCH ? AND f.scope IN ({marks}) AND m.pinned = 0
+            ORDER BY bm25(memories_fts) ASC
+            LIMIT ?
+            """,
+            (fts_query, *scopes, int(limit)),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def update_memory(
+        self,
+        memory_id: int,
+        *,
+        content: str | None = None,
+        category: str | None = None,
+        pinned: bool | None = None,
+        scope: str | None = None,
+    ) -> dict[str, object] | None:
+        """Edit an existing memory row and keep memories_fts in sync."""
+        async with self._tx() as conn:
+            async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
+                existing = await cur.fetchone()
+            if existing is None:
+                return None
+            new_content = " ".join(content.strip().split()) if content is not None else str(existing["content"])
+            new_cat = category if category is not None else str(existing["category"])
+            new_pinned = int(pinned) if pinned is not None else int(existing["pinned"])
+            new_scope = scope if scope is not None else str(existing["scope"])
+            now = utc_now_iso()
+            await conn.execute(
+                """
+                UPDATE memories
+                SET scope = ?, category = ?, content = ?, content_key = ?, pinned = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (new_scope, new_cat, new_content, new_content.lower(), new_pinned, now, memory_id),
+            )
+            await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (memory_id,))
+            await conn.execute(
+                "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
+                (memory_id, new_scope, new_content),
+            )
+            async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
+                row = await cur.fetchone()
+        return dict(row) if row is not None else None
+
+    async def delete_memory(self, memory_id: int) -> bool:
+        """Delete one memory row by ID."""
+        async with self._tx() as conn:
+            await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (memory_id,))
+            cur = await conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            return (cur.rowcount or 0) > 0
+
+    async def delete_memories_matching(self, query: str) -> int:
+        """Delete all memories containing `query` (used by `/forget`)."""
+        needle = query.strip().lower()
+        if not needle:
+            return 0
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT id FROM memories WHERE LOWER(content) LIKE ?", (f"%{needle}%",)
+            ) as cur:
+                ids = [int(r["id"]) for r in await cur.fetchall()]
+            for mem_id in ids:
+                await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
+                await conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+        return len(ids)
+
+    async def clear_memories(self) -> int:
+        """Remove all stored memories."""
+        async with self._tx() as conn:
+            cur = await conn.execute("DELETE FROM memories")
+            await conn.execute("DELETE FROM memories_fts")
+            return int(cur.rowcount or 0)
+
+    # ---------------------------------------------------------------- chat spaces
+
+    async def create_space(
+        self, *, name: str, description: str = "", instructions: str = "", space_id: str | None = None
+    ) -> dict[str, object]:
+        now = utc_now_iso()
+        sid = space_id or f"sp_{uuid.uuid4().hex[:10]}"
+        async with self._tx() as conn:
+            await conn.execute(
+                """
+                INSERT INTO chat_spaces (id, name, description, instructions, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (sid, name.strip(), description.strip(), instructions.strip(), now, now),
+            )
+            async with conn.execute("SELECT * FROM chat_spaces WHERE id = ?", (sid,)) as cur:
+                row = await cur.fetchone()
+        return dict(row) if row is not None else {"id": sid, "name": name}
+
+    async def list_spaces(self) -> list[dict[str, object]]:
+        conn = self._require_conn()
+        async with conn.execute(
+            """
+            SELECT s.*, COUNT(d.id) AS doc_count
+            FROM chat_spaces s
+            LEFT JOIN space_documents d ON d.space_id = s.id
+            GROUP BY s.id
+            ORDER BY s.updated_at DESC
+            """
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def get_space(self, space_id: str) -> dict[str, object] | None:
+        async with self._require_conn().execute(
+            "SELECT * FROM chat_spaces WHERE id = ?", (space_id,)
+        ) as cur:
+            row = await cur.fetchone()
+        return dict(row) if row is not None else None
+
+    async def update_space(
+        self,
+        space_id: str,
+        *,
+        name: str | None = None,
+        description: str | None = None,
+        instructions: str | None = None,
+    ) -> dict[str, object] | None:
+        existing = await self.get_space(space_id)
+        if existing is None:
+            return None
+        new_name = name.strip() if name is not None else str(existing["name"])
+        new_desc = description.strip() if description is not None else str(existing["description"])
+        new_inst = instructions.strip() if instructions is not None else str(existing["instructions"])
+        now = utc_now_iso()
+        async with self._tx() as conn:
+            await conn.execute(
+                "UPDATE chat_spaces SET name = ?, description = ?, instructions = ?, updated_at = ? WHERE id = ?",
+                (new_name, new_desc, new_inst, now, space_id),
+            )
+            async with conn.execute("SELECT * FROM chat_spaces WHERE id = ?", (space_id,)) as cur:
+                row = await cur.fetchone()
+        return dict(row) if row is not None else None
+
+    async def delete_space(self, space_id: str) -> bool:
+        async with self._tx() as conn:
+            await conn.execute("DELETE FROM doc_fts WHERE session_id = ?", (f"space:{space_id}",))
+            await conn.execute("UPDATE sessions SET space_id = '' WHERE space_id = ?", (space_id,))
+            cur = await conn.execute("DELETE FROM chat_spaces WHERE id = ?", (space_id,))
+            return (cur.rowcount or 0) > 0
+
+    async def add_space_document(
+        self,
+        *,
+        space_id: str,
+        doc_id: str,
+        filename: str,
+        kind: str,
+        mime: str,
+        size: int,
+        path: str,
+        pages: int = 0,
+        tokens: int = 0,
+        ocr: str = "",
+    ) -> dict[str, object]:
+        now = utc_now_iso()
+        async with self._tx() as conn:
+            await conn.execute(
+                """
+                INSERT INTO space_documents (id, space_id, filename, kind, mime, size, path, pages, tokens, ocr, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (doc_id, space_id, filename, kind, mime, size, path, pages, tokens, ocr, now),
+            )
+            await conn.execute("UPDATE chat_spaces SET updated_at = ? WHERE id = ?", (now, space_id))
+            async with conn.execute("SELECT * FROM space_documents WHERE id = ?", (doc_id,)) as cur:
+                row = await cur.fetchone()
+        return dict(row) if row is not None else {"id": doc_id, "space_id": space_id, "filename": filename}
+
+    async def list_space_documents(self, space_id: str) -> list[dict[str, object]]:
+        async with self._require_conn().execute(
+            "SELECT * FROM space_documents WHERE space_id = ? ORDER BY created_at DESC",
+            (space_id,),
+        ) as cur:
+            return [dict(r) for r in await cur.fetchall()]
+
+    async def delete_space_document(self, space_id: str, doc_id: str) -> dict[str, object] | None:
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT * FROM space_documents WHERE space_id = ? AND id = ?", (space_id, doc_id)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return None
+            await conn.execute(
+                "DELETE FROM doc_fts WHERE session_id = ? AND doc_id = ?", (f"space:{space_id}", doc_id)
+            )
+            await conn.execute("DELETE FROM space_documents WHERE id = ?", (doc_id,))
+        return dict(row)

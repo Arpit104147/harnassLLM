@@ -149,6 +149,10 @@ CHAT_SHELL_NOTE = (
     "or requested package installs (installs ask user approval)."
 )
 
+VOICE_MODE_NOTE = (
+    "Voice mode is active: start with a direct 1-2 sentence spoken answer before long lists or code."
+)
+
 
 def estimate_tokens(text: str) -> int:
     """Fast local subword token approximation (~3.7 chars/token) with zero HTTP latency."""
@@ -372,6 +376,11 @@ class PromptAssembler:
         project_rules: str = "",
         project_brief: str = "",
         profile: str = "",
+        space_instructions: str = "",
+        pinned_memory_block: str = "",
+        voice_mode: bool = False,
+        data_enabled: bool = False,
+        servers_enabled: bool = False,
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
         previous_prefix_len: int = 0,
@@ -385,10 +394,16 @@ class PromptAssembler:
             has_map=has_map,
             extra=[t.definition for t in extra_tools],
             shell_enabled=shell_enabled,
+            data_enabled=data_enabled,
+            servers_enabled=servers_enabled,
         )
-        sys_base_parts = [system_prompt, profile]
+        sys_base_parts = [system_prompt, profile, pinned_memory_block]
         if chat_only and shell_enabled:
             sys_base_parts.append(CHAT_SHELL_NOTE)
+        if space_instructions.strip():
+            sys_base_parts.append(f"[SPACE INSTRUCTIONS]\n{space_instructions.strip()}")
+        if voice_mode:
+            sys_base_parts.append(VOICE_MODE_NOTE)
         if not chat_only:
             sys_base_parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
         if extra_tools:
@@ -400,9 +415,13 @@ class PromptAssembler:
             note_parts.extend(cls.format_project_sections(project_rules, project_brief))
         note_parts.extend([archive_manifest, handoff_block])
 
-        parts = [system_prompt, profile]
+        parts = [system_prompt, profile, pinned_memory_block]
         if chat_only and shell_enabled:
             parts.append(CHAT_SHELL_NOTE)
+        if space_instructions.strip():
+            parts.append(f"[SPACE INSTRUCTIONS]\n{space_instructions.strip()}")
+        if voice_mode:
+            parts.append(VOICE_MODE_NOTE)
         if not chat_only:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)

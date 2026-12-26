@@ -1795,6 +1795,488 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/memories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Memories */
+        get: operations["list_memories_memories_get"];
+        put?: never;
+        /** Create Memory */
+        post: operations["create_memory_memories_post"];
+        /** Clear Memories */
+        delete: operations["clear_memories_memories_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memories/{memory_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Memory */
+        delete: operations["delete_memory_memories__memory_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Memory */
+        patch: operations["update_memory_memories__memory_id__patch"];
+        trace?: never;
+    };
+    "/spaces": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Spaces */
+        get: operations["list_spaces_spaces_get"];
+        put?: never;
+        /** Create Space */
+        post: operations["create_space_spaces_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{space_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Space */
+        delete: operations["delete_space_spaces__space_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Space */
+        patch: operations["update_space_spaces__space_id__patch"];
+        trace?: never;
+    };
+    "/spaces/{space_id}/documents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Space Documents */
+        get: operations["list_space_documents_spaces__space_id__documents_get"];
+        put?: never;
+        /** Add Space Document */
+        post: operations["add_space_document_spaces__space_id__documents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/spaces/{space_id}/documents/{doc_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Space Document */
+        delete: operations["delete_space_document_spaces__space_id__documents__doc_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Git Status */
+        get: operations["git_status_workspaces_git_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Git Diff */
+        get: operations["git_diff_workspaces_git_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/stage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Git Stage */
+        post: operations["git_stage_workspaces_git_stage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/unstage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Git Unstage */
+        post: operations["git_unstage_workspaces_git_unstage_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Git Discard */
+        post: operations["git_discard_workspaces_git_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/commit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Git Commit */
+        post: operations["git_commit_workspaces_git_commit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/branches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Git Branches */
+        get: operations["git_branches_workspaces_git_branches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/checkout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Git Checkout */
+        post: operations["git_checkout_workspaces_git_checkout_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/workspaces/git/log": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Git Log */
+        get: operations["git_log_workspaces_git_log_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/worktree/diff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Worktree Diff */
+        get: operations["worktree_diff_sessions__session_id__worktree_diff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/worktree/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Worktree Merge */
+        post: operations["worktree_merge_sessions__session_id__worktree_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/worktree/discard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Worktree Discard */
+        post: operations["worktree_discard_sessions__session_id__worktree_discard_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Servers */
+        get: operations["list_servers_servers_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/servers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start Server */
+        post: operations["start_server_sessions__session_id__servers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{server_id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Server Logs */
+        get: operations["server_logs_servers__server_id__logs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{server_id}/stop": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Stop Server */
+        post: operations["stop_server_servers__server_id__stop_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/servers/{server_id}/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restart Server */
+        post: operations["restart_server_servers__server_id__restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/servers/inspect": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Inspect Page */
+        post: operations["inspect_page_sessions__session_id__servers_inspect_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Voice Status */
+        get: operations["voice_status_voice_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/install": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Voice Install */
+        post: operations["voice_install_voice_install_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/uninstall": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Voice Uninstall */
+        delete: operations["voice_uninstall_voice_uninstall_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Voice Test */
+        post: operations["voice_test_voice_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -2202,6 +2684,41 @@ export interface components {
             snippet: string;
         };
         /**
+         * ChatSpace
+         * @description A shared folder of Chat documents and custom instructions.
+         */
+        ChatSpace: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
+            /**
+             * Doc Count
+             * @default 0
+             */
+            doc_count: number;
+            /**
+             * Created At
+             * @default
+             */
+            created_at: string;
+            /**
+             * Updated At
+             * @default
+             */
+            updated_at: string;
+        };
+        /**
          * ChatTurnRequest
          * @description Payload to stream a user message through AgentLoop.
          */
@@ -2226,6 +2743,11 @@ export interface components {
             preserve_thinking?: boolean | null;
             /** Chat Only */
             chat_only?: boolean | null;
+            /**
+             * Voice Mode
+             * @default false
+             */
+            voice_mode: boolean;
         };
         /**
          * CheckpointRequest
@@ -2245,6 +2767,35 @@ export interface components {
         CompressRequest: {
             /** Keep Recent Turns */
             keep_recent_turns?: number | null;
+        };
+        /**
+         * CreateMemoryRequest
+         * @description Add a new persistent memory item.
+         */
+        CreateMemoryRequest: {
+            /** Content */
+            content: string;
+            /**
+             * Scope
+             * @default global
+             */
+            scope: string;
+            /**
+             * Category
+             * @default fact
+             * @enum {string}
+             */
+            category: "preference" | "fact" | "setup" | "decision";
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /**
+             * Source Session Id
+             * @default
+             */
+            source_session_id: string;
         };
         /**
          * CreateSessionRequest
@@ -2298,6 +2849,36 @@ export interface components {
             preserve_thinking: boolean;
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
+            /**
+             * Space Id
+             * @default
+             */
+            space_id: string;
+            /**
+             * Data Analysis Enabled
+             * @default false
+             */
+            data_analysis_enabled: boolean;
+            /**
+             * Isolate Worktree
+             * @default false
+             */
+            isolate_worktree: boolean;
+        };
+        /** CreateSpaceRequest */
+        CreateSpaceRequest: {
+            /** Name */
+            name: string;
+            /**
+             * Description
+             * @default
+             */
+            description: string;
+            /**
+             * Instructions
+             * @default
+             */
+            instructions: string;
         };
         /** DeleteInfoResponse */
         DeleteInfoResponse: {
@@ -2308,6 +2889,14 @@ export interface components {
              * @default 0
              */
             files: number;
+        };
+        /**
+         * DeleteMemoryResponse
+         * @description Result of deleting one or more memories.
+         */
+        DeleteMemoryResponse: {
+            /** Deleted */
+            deleted: number;
         };
         /** DeleteRequest */
         DeleteRequest: {
@@ -2338,6 +2927,40 @@ export interface components {
             /** Workspace Root */
             workspace_root: string;
         };
+        /** DevServerInfo */
+        DevServerInfo: {
+            /** Id */
+            id: string;
+            /** Session Id */
+            session_id: string;
+            /** Command */
+            command: string;
+            /** Cwd */
+            cwd: string;
+            /** Pid */
+            pid: number;
+            /** Running */
+            running: boolean;
+            /** Exit Code */
+            exit_code?: number | null;
+            /**
+             * Url
+             * @default
+             */
+            url: string;
+            /** Port */
+            port?: number | null;
+            /**
+             * Started At
+             * @default 0
+             */
+            started_at: number;
+            /**
+             * Log Lines
+             * @default 0
+             */
+            log_lines: number;
+        };
         /**
          * DocumentSource
          * @description What of one attached file was looked up for a question.
@@ -2349,7 +2972,7 @@ export interface components {
              * Unit
              * @enum {string}
              */
-            unit: "page" | "section" | "lines";
+            unit: "page" | "section" | "lines" | "sheet";
             /**
              * How
              * @enum {string}
@@ -2858,6 +3481,132 @@ export interface components {
             /** About Bytes */
             about_bytes?: number | null;
         };
+        /** GitActionResponse */
+        GitActionResponse: {
+            /**
+             * Ok
+             * @default true
+             */
+            ok: boolean;
+            /**
+             * Message
+             * @default
+             */
+            message: string;
+        };
+        /** GitBranchInfo */
+        GitBranchInfo: {
+            /** Name */
+            name: string;
+            /**
+             * Current
+             * @default false
+             */
+            current: boolean;
+            /**
+             * Commit
+             * @default
+             */
+            commit: string;
+        };
+        /** GitCheckoutRequest */
+        GitCheckoutRequest: {
+            /** Workspace Root */
+            workspace_root?: string | null;
+            /** Branch */
+            branch: string;
+            /**
+             * Create
+             * @default false
+             */
+            create: boolean;
+        };
+        /** GitCommitRequest */
+        GitCommitRequest: {
+            /** Workspace Root */
+            workspace_root?: string | null;
+            /** Message */
+            message: string;
+        };
+        /** GitDiffResponse */
+        GitDiffResponse: {
+            /** Diff */
+            diff: string;
+        };
+        /** GitFileStatus */
+        GitFileStatus: {
+            /** Path */
+            path: string;
+            /** Status */
+            status: string;
+            /**
+             * Staged
+             * @default false
+             */
+            staged: boolean;
+            /**
+             * Unstaged
+             * @default false
+             */
+            unstaged: boolean;
+            /**
+             * Untracked
+             * @default false
+             */
+            untracked: boolean;
+        };
+        /** GitLogEntry */
+        GitLogEntry: {
+            /** Hash */
+            hash: string;
+            /** Short Hash */
+            short_hash: string;
+            /** Author */
+            author: string;
+            /** Date */
+            date: string;
+            /** Subject */
+            subject: string;
+        };
+        /** GitPathsRequest */
+        GitPathsRequest: {
+            /** Workspace Root */
+            workspace_root?: string | null;
+            /** Paths */
+            paths?: string[];
+        };
+        /** GitStatusResponse */
+        GitStatusResponse: {
+            /** Is Repo */
+            is_repo: boolean;
+            /**
+             * Root
+             * @default
+             */
+            root: string;
+            /**
+             * Branch
+             * @default
+             */
+            branch: string;
+            /**
+             * Upstream
+             * @default
+             */
+            upstream: string;
+            /**
+             * Ahead
+             * @default 0
+             */
+            ahead: number;
+            /**
+             * Behind
+             * @default 0
+             */
+            behind: number;
+            /** Files */
+            files?: components["schemas"]["GitFileStatus"][];
+        };
         /** Given */
         Given: {
             /** Name */
@@ -2976,6 +3725,76 @@ export interface components {
         ImportSkillRequest: {
             /** Path */
             path: string;
+        };
+        /** InspectPageRequest */
+        InspectPageRequest: {
+            /** Url */
+            url: string;
+            /**
+             * Screenshot
+             * @default false
+             */
+            screenshot: boolean;
+            /**
+             * Confirm Port
+             * @default false
+             */
+            confirm_port: boolean;
+        };
+        /** InspectResult */
+        InspectResult: {
+            /** Ok */
+            ok: boolean;
+            /** Url */
+            url: string;
+            /** Tier */
+            tier: string;
+            /** Status Code */
+            status_code?: number | null;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Console Errors
+             * @default []
+             */
+            console_errors: string[];
+            /**
+             * Console Warnings
+             * @default []
+             */
+            console_warnings: string[];
+            /**
+             * Failed Assets
+             * @default []
+             */
+            failed_assets: string[];
+            /**
+             * Screenshot Id
+             * @default
+             */
+            screenshot_id: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** InstallVoiceRequest */
+        InstallVoiceRequest: {
+            /**
+             * Preset
+             * @default fast
+             * @enum {string}
+             */
+            preset: "fast" | "studio" | "multilingual";
         };
         /**
          * Job
@@ -3403,6 +4222,41 @@ export interface components {
             tokens: number;
             /** Ticked */
             ticked: boolean;
+        };
+        /**
+         * MemoryEntry
+         * @description A persistent cross-chat memory item stored in SQLite.
+         */
+        MemoryEntry: {
+            /** Id */
+            id: number;
+            /**
+             * Scope
+             * @default global
+             */
+            scope: string;
+            /**
+             * Category
+             * @default fact
+             * @enum {string}
+             */
+            category: "preference" | "fact" | "setup" | "decision";
+            /** Content */
+            content: string;
+            /**
+             * Source Session Id
+             * @default
+             */
+            source_session_id: string;
+            /**
+             * Pinned
+             * @default false
+             */
+            pinned: boolean;
+            /** Created At */
+            created_at?: string;
+            /** Updated At */
+            updated_at?: string;
         };
         /**
          * MemoryEstimate
@@ -4207,6 +5061,37 @@ export interface components {
              */
             test_after_answer: boolean;
             /**
+             * Memory Enabled
+             * @default true
+             */
+            memory_enabled: boolean;
+            /**
+             * Data Analysis Enabled
+             * @default false
+             */
+            data_analysis_enabled: boolean;
+            /**
+             * Voice Preset
+             * @default fast
+             * @enum {string}
+             */
+            voice_preset: "fast" | "studio" | "multilingual";
+            /**
+             * Voice Speed
+             * @default 1
+             */
+            voice_speed: number;
+            /**
+             * Voice Cues
+             * @default true
+             */
+            voice_cues: boolean;
+            /**
+             * Voice Silence Ms
+             * @default 400
+             */
+            voice_silence_ms: number;
+            /**
              * Profile Tokens
              * @default 0
              */
@@ -4343,6 +5228,24 @@ export interface components {
          * @enum {string}
          */
         SearchSort: "best" | "likes" | "downloads" | "updated";
+        /** ServerLogsResponse */
+        ServerLogsResponse: {
+            server: components["schemas"]["DevServerInfo"];
+            /**
+             * Logs
+             * @default
+             */
+            logs: string;
+        };
+        /** ServerStartResponse */
+        ServerStartResponse: {
+            server: components["schemas"]["DevServerInfo"];
+            /**
+             * Logs
+             * @default
+             */
+            logs: string;
+        };
         /**
          * SessionInfo
          * @description Persisted harness session metadata.
@@ -4377,6 +5280,26 @@ export interface components {
              * @default false
              */
             research: boolean;
+            /**
+             * Space Id
+             * @default
+             */
+            space_id: string;
+            /**
+             * Worktree Branch
+             * @default
+             */
+            worktree_branch: string;
+            /**
+             * Worktree Base Root
+             * @default
+             */
+            worktree_base_root: string;
+            /**
+             * Data Analysis Enabled
+             * @default false
+             */
+            data_analysis_enabled: boolean;
             /** @default advanced */
             terminal_mode: components["schemas"]["TerminalMode"];
             /** @default fast */
@@ -4612,6 +5535,46 @@ export interface components {
             doi: string;
         };
         /**
+         * SpaceDocument
+         * @description A document stored inside a Chat Space and indexed under `doc_fts`.
+         */
+        SpaceDocument: {
+            /** Id */
+            id: string;
+            /** Space Id */
+            space_id: string;
+            /** Filename */
+            filename: string;
+            /** Kind */
+            kind: string;
+            /** Mime */
+            mime: string;
+            /** Size */
+            size: number;
+            /** Path */
+            path: string;
+            /**
+             * Pages
+             * @default 0
+             */
+            pages: number;
+            /**
+             * Tokens
+             * @default 0
+             */
+            tokens: number;
+            /**
+             * Ocr
+             * @default
+             */
+            ocr: string;
+            /**
+             * Created At
+             * @default
+             */
+            created_at: string;
+        };
+        /**
          * SpeedTrial
          * @description One way to run the model, and how fast it was.
          */
@@ -4639,6 +5602,18 @@ export interface components {
              * @default
              */
             problem: string;
+        };
+        /** StartServerRequest */
+        StartServerRequest: {
+            /** Command */
+            command: string;
+            /** Cwd */
+            cwd?: string | null;
+            /**
+             * Wait S
+             * @default 5
+             */
+            wait_s: number;
         };
         /**
          * StoredMessage
@@ -4922,6 +5897,20 @@ export interface components {
             error: string;
         };
         /**
+         * UpdateMemoryRequest
+         * @description Edit an existing persistent memory item.
+         */
+        UpdateMemoryRequest: {
+            /** Content */
+            content?: string | null;
+            /** Scope */
+            scope?: string | null;
+            /** Category */
+            category?: ("preference" | "fact" | "setup" | "decision") | null;
+            /** Pinned */
+            pinned?: boolean | null;
+        };
+        /**
          * UpdateProjectPromptsRequest
          * @description Partial update for workspace-scoped agent project rules and brief.
          */
@@ -4951,6 +5940,10 @@ export interface components {
             shell_enabled?: boolean | null;
             /** Chat Only */
             chat_only?: boolean | null;
+            /** Space Id */
+            space_id?: string | null;
+            /** Data Analysis Enabled */
+            data_analysis_enabled?: boolean | null;
             terminal_mode?: components["schemas"]["TerminalMode"] | null;
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
             /** Reasoning Level */
@@ -5015,6 +6008,18 @@ export interface components {
             second_look?: boolean | null;
             /** Test After Answer */
             test_after_answer?: boolean | null;
+            /** Memory Enabled */
+            memory_enabled?: boolean | null;
+            /** Data Analysis Enabled */
+            data_analysis_enabled?: boolean | null;
+            /** Voice Preset */
+            voice_preset?: ("fast" | "studio" | "multilingual") | null;
+            /** Voice Speed */
+            voice_speed?: number | null;
+            /** Voice Cues */
+            voice_cues?: boolean | null;
+            /** Voice Silence Ms */
+            voice_silence_ms?: number | null;
             /** Disabled Skills */
             disabled_skills?: string[] | null;
             /** Ignored Notes */
@@ -5042,6 +6047,15 @@ export interface components {
             /** Keep Read Chats Gb */
             keep_read_chats_gb?: number | null;
         };
+        /** UpdateSpaceRequest */
+        UpdateSpaceRequest: {
+            /** Name */
+            name?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Instructions */
+            instructions?: string | null;
+        };
         /** ValidationError */
         ValidationError: {
             /** Location */
@@ -5068,6 +6082,90 @@ export interface components {
             versions: {
                 [key: string]: string | null;
             };
+        };
+        /** VoicePresetInfo */
+        VoicePresetInfo: {
+            /**
+             * Id
+             * @enum {string}
+             */
+            id: "fast" | "studio" | "multilingual";
+            /** Name */
+            name: string;
+            /** Description */
+            description: string;
+            /** Approx Mb */
+            approx_mb: number;
+            /** Ram Mb */
+            ram_mb: number;
+            /** Stt Key */
+            stt_key: string;
+            /** Tts Key */
+            tts_key: string;
+            /**
+             * Installed
+             * @default false
+             */
+            installed: boolean;
+        };
+        /** VoiceStatus */
+        VoiceStatus: {
+            /** Installed */
+            installed: boolean;
+            /** Runtime Ready */
+            runtime_ready: boolean;
+            /** Vad Ready */
+            vad_ready: boolean;
+            /**
+             * Active Preset
+             * @enum {string}
+             */
+            active_preset: "fast" | "studio" | "multilingual";
+            /** Voice Dir */
+            voice_dir: string;
+            /** Presets */
+            presets?: components["schemas"]["VoicePresetInfo"][];
+            /**
+             * Downloading
+             * @default false
+             */
+            downloading: boolean;
+            /**
+             * Progress
+             * @default 0
+             */
+            progress: number;
+            /**
+             * Progress Label
+             * @default
+             */
+            progress_label: string;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
+        /** VoiceTestRequest */
+        VoiceTestRequest: {
+            /**
+             * Text
+             * @default Voice mode is ready on your computer.
+             */
+            text: string;
+        };
+        /** VoiceTestResponse */
+        VoiceTestResponse: {
+            /** Ok */
+            ok: boolean;
+            /** Installed */
+            installed: boolean;
+            /** Threads */
+            threads: number;
+            /** Linux Recorder */
+            linux_recorder: boolean;
+            /** Message */
+            message: string;
         };
         /**
          * WentBackResponse
@@ -8685,6 +9783,1078 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_memories_memories_get: {
+        parameters: {
+            query?: {
+                scope?: string | null;
+                q?: string;
+                pinned_only?: boolean;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_memory_memories_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateMemoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_memories_memories_delete: {
+        parameters: {
+            query?: {
+                match?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteMemoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_memory_memories__memory_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteMemoryResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_memory_memories__memory_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateMemoryRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_spaces_spaces_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpace"][];
+                };
+            };
+        };
+    };
+    create_space_spaces_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateSpaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpace"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_space_spaces__space_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_space_spaces__space_id__patch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateSpaceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatSpace"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_space_documents_spaces__space_id__documents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceDocument"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_space_document_spaces__space_id__documents_post: {
+        parameters: {
+            query: {
+                name: string;
+            };
+            header?: never;
+            path: {
+                space_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SpaceDocument"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_space_document_spaces__space_id__documents__doc_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                space_id: string;
+                doc_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_status_workspaces_git_status_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitStatusResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_diff_workspaces_git_diff_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+                path?: string;
+                staged?: boolean;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_stage_workspaces_git_stage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitPathsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_unstage_workspaces_git_unstage_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitPathsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_discard_workspaces_git_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitPathsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_commit_workspaces_git_commit_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitCommitRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_branches_workspaces_git_branches_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitBranchInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_checkout_workspaces_git_checkout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GitCheckoutRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitActionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    git_log_workspaces_git_log_get: {
+        parameters: {
+            query?: {
+                workspace_root?: string | null;
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitLogEntry"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    worktree_diff_sessions__session_id__worktree_diff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["GitDiffResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    worktree_merge_sessions__session_id__worktree_merge_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    worktree_discard_sessions__session_id__worktree_discard_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_servers_servers_get: {
+        parameters: {
+            query?: {
+                session_id?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevServerInfo"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_server_sessions__session_id__servers_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartServerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    server_logs_servers__server_id__logs_get: {
+        parameters: {
+            query?: {
+                lines?: number;
+            };
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerLogsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stop_server_servers__server_id__stop_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DevServerInfo"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_server_servers__server_id__restart_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                server_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerStartResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    inspect_page_sessions__session_id__servers_inspect_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InspectPageRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InspectResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_status_voice_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatus"];
+                };
+            };
+        };
+    };
+    voice_install_voice_install_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["InstallVoiceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    voice_uninstall_voice_uninstall_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceStatus"];
+                };
+            };
+        };
+    };
+    voice_test_voice_test_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VoiceTestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceTestResponse"];
+                };
             };
             /** @description Validation Error */
             422: {

@@ -7,7 +7,8 @@ import os
 import sys
 
 from harnass import build_map
-from harnass.tools import documents
+from harnass.runtime import voice_worker
+from harnass.tools import data_sandbox, documents
 
 
 def give_back_library_path() -> None:
@@ -32,6 +33,10 @@ def main() -> None:
         raise SystemExit(build_map.main(sys.argv[2:]))
     if sys.argv[1:2] == [documents.NAME]:
         raise SystemExit(documents.main(sys.argv[2:]))
+    if sys.argv[1:2] == [data_sandbox.NAME]:
+        raise SystemExit(data_sandbox.main(sys.argv[2:]))
+    if sys.argv[1:2] == [voice_worker.NAME]:
+        raise SystemExit(voice_worker.main(sys.argv[2:]))
     from harnass.cli import main as run_command_line
 
     run_command_line()

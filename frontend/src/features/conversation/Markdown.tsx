@@ -1,8 +1,9 @@
 import { Children, type ReactNode, createContext, isValidElement, memo, useContext, useEffect, useMemo, useState } from "react";
-import { Check, ChevronDown, ChevronRight, Copy, MessageSquarePlus, Play } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Copy, Eye, MessageSquarePlus, Play } from "lucide-react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatCommandResponse } from "../../api/client";
+import type { ArtifactInput } from "../artifacts/ArtifactPane";
 import { PictureBlock, PicturePlaceholder } from "../pictures/PictureBlock";
 import { useFormulas } from "../pictures/katex";
 import { prepareMath } from "../pictures/math";
@@ -62,6 +63,9 @@ export interface CommandRunner {
 
 /**Provided in Chat mode so suggested shell commands can be run in one click. */
 export const CommandRunnerContext = createContext<CommandRunner | null>(null);
+/** Provided in Chat and Code modes so HTML/SVG/JSX blocks can open in the live ArtifactPane. */
+export const ArtifactPreviewContext = createContext<((input: ArtifactInput) => void) | null>(null);
+const PREVIEWABLE_LANGS = new Set(["html", "htm", "svg", "jsx", "tsx"]);
 
 const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh", "console", "terminal"]);
 const SHELL_HEAD_RE =
@@ -200,6 +204,8 @@ function CommandFeedback({
 
 const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: string }) {
   const hljs = useHighlighter();
+  const preview = useContext(ArtifactPreviewContext);
+  const canPreview = Boolean(preview && PREVIEWABLE_LANGS.has(lang.toLowerCase()));
   const runnable = useMemo(() => extractRunnableCommand(lang, code), [lang, code]);
   const exec = useCommandExecution(runnable);
   const colored = useMemo(() => {
@@ -212,6 +218,18 @@ const CodeBlock = memo(function CodeBlock({ lang, code }: { lang: string; code: 
       <div className="code-block-head">
         <span>{lang || "text"}</span>
         <div className="code-block-actions">
+          {canPreview && (
+            <button
+              type="button"
+              className="ghost-btn run-cmd-btn"
+              aria-label={`Preview ${lang} artifact`}
+              title="Open live sandboxed preview"
+              onClick={() => preview?.({ title: `${lang.toUpperCase()} Preview`, lang, code })}
+            >
+              <Eye size={13} />
+              <span>Preview</span>
+            </button>
+          )}
           {exec.runner && runnable && (
             <button
               type="button"

@@ -7,6 +7,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{AppHandle, Manager, RunEvent, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
@@ -422,6 +423,13 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .on_permission_request(|webview, kind| {
+            if webview.label() == "main" && matches!(kind, PermissionKind::Microphone) {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Default
+            }
+        })
         .manage(sidecar)
         .manage(OwnProgram(program))
         .invoke_handler(tauri::generate_handler![

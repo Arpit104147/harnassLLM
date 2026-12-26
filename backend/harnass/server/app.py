@@ -66,21 +66,27 @@ from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_chats import build_chat_router, load_attachments
 from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
+from harnass.server.routes_git import build_git_router
 from harnass.server.routes_job import Busy, JobWork, build_job_router
+from harnass.server.routes_memory import build_memory_router
 from harnass.engine.research_runner import Web
 from harnass.server.routes_research import ResearchWork, build_research_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_read_chats import build_read_chats_router
 from harnass.server.routes_report import build_report_router
+from harnass.server.routes_servers import build_servers_router
 from harnass.server.routes_setup import build_setup_router
 from harnass.server.routes_skills import build_skill_router
+from harnass.server.routes_spaces import build_spaces_router
+from harnass.server.routes_voice import build_voice_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
     SnapshotEntry,
     attach_phase2_tools,
     build_phase2_bundle,
+    git_ops,
 )
 from harnass.tools.save_points import SavePointError, SavePoints
 
@@ -109,6 +115,9 @@ class CreateSessionRequest(BaseModel):
     reasoning_level: str = ""
     preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
+    space_id: str = ""
+    data_analysis_enabled: bool = False
+    isolate_worktree: bool = False
 
 
 class UpdateSessionRequest(BaseModel):
@@ -121,6 +130,8 @@ class UpdateSessionRequest(BaseModel):
     web_enabled: bool | None = None
     shell_enabled: bool | None = None
     chat_only: bool | None = None
+    space_id: str | None = None
+    data_analysis_enabled: bool | None = None
     terminal_mode: TerminalMode | None = None
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
@@ -152,6 +163,7 @@ class ChatTurnRequest(BaseModel):
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
     chat_only: bool | None = None
+    voice_mode: bool = False
 
 
 class PreflightRequest(BaseModel):
@@ -334,6 +346,12 @@ class RuntimeSettingsResponse(BaseModel):
     profile_in_code: bool = True
     second_look: bool = True
     test_after_answer: bool = False
+    memory_enabled: bool = True
+    data_analysis_enabled: bool = False
+    voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
+    voice_speed: float = 1.0
+    voice_cues: bool = True
+    voice_silence_ms: int = 400
     profile_tokens: int = 0  # what the profile adds to every new chat
     ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
@@ -369,6 +387,12 @@ class UpdateSettingsRequest(BaseModel):
     profile_in_code: bool | None = None
     second_look: bool | None = None
     test_after_answer: bool | None = None
+    memory_enabled: bool | None = None
+    data_analysis_enabled: bool | None = None
+    voice_preset: Literal["fast", "studio", "multilingual"] | None = None
+    voice_speed: float | None = Field(default=None, ge=0.7, le=1.5)
+    voice_cues: bool | None = None
+    voice_silence_ms: int | None = Field(default=None, ge=250, le=1500)
     disabled_skills: list[str] | None = None
     ignored_notes: list[str] | None = None
     custom_url: str | None = None
@@ -790,7 +814,8 @@ def create_app(
         )
 
     async def _abort_session_runtime(session_id: str, reason: str) -> None:
-        """Stop a running turn and wait for it, so nothing is written after a delete."""
+        """Stop a running turn and any managed dev servers so nothing lingers after a delete."""
+        await bundle.dev_servers.stop_for_session(session_id)
         turn = live_turns.get(session_id)
         if turn is not None:
             _stop_turn(turn, reason)
@@ -989,6 +1014,19 @@ def create_app(
             if eff_level
             else body.reasoning_mode
         )
+        new_id = f"s_{uuid.uuid4().hex[:10]}"
+        wt_branch = ""
+        wt_base_root = ""
+        if body.isolate_worktree and not body.chat_only and not body.research:
+            try:
+                wt_info = await git_ops.create_worktree(ws_path, session_id=new_id, title=body.title)
+                wt_branch = wt_info.branch
+                wt_base_root = wt_info.base_root
+                ws_path = Path(wt_info.worktree_path).resolve()
+                ws_layout = WorkspaceLayout(ws_path, cfg.global_config_dir)
+                ws_layout.ensure_initialized()
+            except git_ops.GitError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
         session = await store.create_session(
             workspace_root=ws_path,
             provider=body.provider,
@@ -998,14 +1036,19 @@ def create_app(
             shell_enabled=body.shell_enabled,
             chat_only=body.chat_only,
             research=body.research,
+            space_id=body.space_id,
+            worktree_branch=wt_branch,
+            worktree_base_root=wt_base_root,
+            data_analysis_enabled=body.data_analysis_enabled,
             terminal_mode=body.terminal_mode,
             reasoning_mode=eff_mode,
             reasoning_level=eff_level,
             preserve_thinking=body.preserve_thinking,
             rollover_mode=body.rollover_mode,
+            session_id=new_id,
         )
         ws_layout.session_paths(session.id)
-        if ws_path != cfg.chats_dir:
+        if ws_path != cfg.chats_dir and not wt_base_root:
             cfg.saved_workspaces = _dedupe_workspaces([str(ws_path), *cfg.saved_workspaces])
         if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(ws_path)
@@ -1084,6 +1127,8 @@ def create_app(
                 web_enabled=body.web_enabled,
                 shell_enabled=body.shell_enabled,
                 chat_only=body.chat_only,
+                space_id=body.space_id,
+                data_analysis_enabled=body.data_analysis_enabled,
                 terminal_mode=body.terminal_mode,
                 reasoning_mode=next_mode,
                 reasoning_level=next_level,
@@ -1525,6 +1570,7 @@ def create_app(
             cancel_event=turn.cancel,
             forced_skill=body.skill,
             plan_mode=body.plan_mode,
+            voice_mode=body.voice_mode,
             # The app does not know it yet if this message is what loads the model
             engine_context_length=body.engine_context_length
             or (
@@ -1630,4 +1676,9 @@ def create_app(
     app.include_router(build_skill_router(cfg, store, layout, get_adapter))
     app.include_router(build_mcp_router(bundle.mcp))
     app.include_router(build_files_router(_all_known_workspaces))
+    app.include_router(build_memory_router(store))
+    app.include_router(build_spaces_router(cfg, store))
+    app.include_router(build_git_router(cfg, store))
+    app.include_router(build_servers_router(cfg, store, bundle.dev_servers))
+    app.include_router(build_voice_router(cfg, auth_token=effective_token))
     return app

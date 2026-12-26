@@ -35,7 +35,7 @@ import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
 
 export type AppMode = "chat" | "research" | "code";
-export type InspectorTab = "tasks" | "context" | "changes" | "archive" | "notes" | "map" | "terminal";
+export type InspectorTab = "tasks" | "context" | "changes" | "git" | "servers" | "archive" | "notes" | "map" | "terminal";
 
 /** Choices for the next conversation, before it is saved as a session */
 interface Drafts {
@@ -459,6 +459,9 @@ export function useHarness() {
       reasoning_mode: thinkingMode(s.drafts.effort),
       preserve_thinking: s.drafts.keepThinking,
       rollover_mode: s.settings?.rollover_mode ?? "auto",
+      space_id: "",
+      data_analysis_enabled: false,
+      isolate_worktree: false,
     });
     setSessions((prev) => [created, ...prev]);
     window.sessionStorage.setItem(OPEN_KEY, created.id);
@@ -629,6 +632,7 @@ export function useHarness() {
             plan_mode: opts.planMode ?? false,
             skill: opts.skill,
             engine_context_length: contextLength,
+            voice_mode: false,
           },
           onEvent,
           signal,

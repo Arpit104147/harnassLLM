@@ -2,6 +2,19 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.9 — Memory, Spaces, Live Previews, Excel/Data Sandbox, Git/Worktrees, Dev Servers & Real-Time Voice.**
+
+- **Cross-chat auto-memory**: SQLite + FTS5 persistent memory across chats (secret-scrubbed, KV-stable ≤ 250 tokens), `/remember` and `/forget` slash commands, and **Settings → Memory**.
+- **Chat Spaces**: shared folders of PDF/OCR/Word/ODT/Excel/text docs and custom instructions across unlimited chats via existing `doc_fts` retrieval with zero re-uploading.
+- **Sandboxed Live Artifacts preview pane**: `Preview` button on `html`/`svg`/`jsx`/`tsx` blocks opens a split pane (`Preview` / `Code` / `Console`) using `<iframe sandbox="allow-scripts">` (never `allow-same-origin`), offline JSX/TSX transpilation via `sucrase` with built-in hooks runtime, default offline CSP + per-artifact external assets toggle, nonce-verified console bridge, responsive viewports, and one-click error fixes.
+- **Native Excel (`.xlsx`) reader & isolated Python data sandbox**: zero-dependency stdlib `.xlsx` parser with `unit="sheet"` citations plus a resource-capped `analyze` tool (`harnassllm run-sandbox`) with built-in pure-Python SVG chart generation (`harnass_plot`).
+- **Built-in Git panel & isolated Git worktrees**: visual **Git** tab in Code mode (status, diffs, stage/unstage/discard, commit, branches, log) plus opt-in isolated Git worktrees (`New session in isolated Git worktree`) with Diff, Merge, and Discard actions.
+- **Background dev servers & localhost inspection**: process-group-managed dev servers (max 3, 500-line scrubbed logs, guaranteed cleanup), `Servers` tab opening live localhost previews in the artifact pane, and strictly localhost-only `inspect_page`.
+- **Real-time voice-to-voice + simultaneous text (Chat & Code)**: single offline `sherpa-onnx` engine downloaded on demand under `~/.config/local-harness/voice/` (`Fast` Zipformer + Piper default, optional `Studio` Kokoro & `Multilingual` SenseVoice), live clause-pipelined TTS with Markdown/code stripping, pre-cached anti-stall status cues, instant barge-in, **Settings → Voice**, and mic toggle in both Chat and Code modes.
+- **CSP, microphone permission & CI stability**: tightened Tauri CSP for sandboxed previews/local WebSockets, WebKitGTK microphone permission hook on Linux, and stabilized `e2e/editor.spec.ts` typing thresholds.
+
+Earlier highlights:
+
 **v0.4.8 — Popover Layering, Header Title & Permission Fixes.**
 
 - **Context breakdown popover layering fix**: portaled `ContextPopover` to `document.body` (`z-index: 60`) and added `z-index` layering on `.topbar` and `.composer` so chat bubbles no longer paint over open popovers or menus when visual effects are enabled.

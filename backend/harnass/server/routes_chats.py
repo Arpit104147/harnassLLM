@@ -25,7 +25,7 @@ from harnass.tools import documents
 
 
 _MAX_IMAGE_BYTES = 20 * 1024 * 1024
-_MAX_TEXT_BYTES = 2 * 1024 * 1024
+MAX_TEXT_BYTES = 2 * 1024 * 1024
 _ATTACHMENT_ID_RE = re.compile(r"[0-9a-f]{12}")
 _IMAGE_SIGNATURES = (
     (b"\x89PNG\r\n\x1a\n", "image/png"),
@@ -33,12 +33,13 @@ _IMAGE_SIGNATURES = (
     (b"GIF8", "image/gif"),
     (b"BM", "image/bmp"),
 )
-_DOCUMENT_MIMES = {
+DOCUMENT_MIMES = {
     "pdf": "application/pdf",
     "docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
     "odt": "application/vnd.oasis.opendocument.text",
+    "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-_WHAT_WORKS = "Only PDF, Word and LibreOffice texts, pictures (PNG, JPEG, GIF, BMP) and text files work here."
+WHAT_WORKS = "Only PDF, Word, LibreOffice, Excel (.xlsx), pictures (PNG, JPEG, GIF, BMP) and text files work here."
 
 
 class FileFacts(BaseModel):
@@ -81,7 +82,7 @@ class ChatSearchHit(BaseModel):
     snippet: str
 
 
-def _detect_kind(raw: bytes) -> tuple[str, str] | None:
+def detect_kind(raw: bytes) -> tuple[str, str] | None:
     """Return `(kind, mime)` from the content, not the file name, or None if unsupported."""
     for signature, mime in _IMAGE_SIGNATURES:
         if raw.startswith(signature):
@@ -157,11 +158,11 @@ def build_chat_router(
                 doc = await _read_document(raw, document, name)
             except documents.DocumentProblem as problem:
                 raise HTTPException(status_code=415, detail=str(problem)) from None
-            return "document", _DOCUMENT_MIMES[document], doc
-        kind = _detect_kind(raw) if raw else None
+            return "document", DOCUMENT_MIMES[document], doc
+        kind = detect_kind(raw) if raw else None
         if kind is None:
-            raise HTTPException(status_code=415, detail=_WHAT_WORKS)
-        if kind[0] == "text" and len(raw) > _MAX_TEXT_BYTES:
+            raise HTTPException(status_code=415, detail=WHAT_WORKS)
+        if kind[0] == "text" and len(raw) > MAX_TEXT_BYTES:
             raise HTTPException(status_code=413, detail="Text files can be up to 2 MB.")
         if kind[0] == "image" and len(raw) > _MAX_IMAGE_BYTES:
             raise HTTPException(status_code=413, detail="Pictures can be up to 20 MB.")

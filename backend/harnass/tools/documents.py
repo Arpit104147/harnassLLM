@@ -48,8 +48,14 @@ NO_WORDS = "This file holds no text."
 
 _OLE = b"\xd0\xcf\x11\xe0"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+_REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+_PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 _ODF_TEXT = "{urn:oasis:names:tc:opendocument:xmlns:text:1.0}"
 _ODF_TABLE = "{urn:oasis:names:tc:opendocument:xmlns:table:1.0}"
+_XLSX_CHUNK_ROWS = 100
+_XLSX_MAX_ROWS_PER_SHEET = 5_000
+_XLSX_MAX_COLS = 100
 
 
 class DocumentProblem(Exception):
@@ -57,7 +63,7 @@ class DocumentProblem(Exception):
 
 
 def kind_of(raw: bytes, name: str) -> str | None:
-    """Return "pdf", "docx" or "odt" for a document, from its content, or None for other files."""
+    """Return "pdf", "docx", "odt" or "xlsx" for a document, from its content, or None."""
     if raw.startswith(b"%PDF"):
         return "pdf"
     suffix = Path(name).suffix.lower()
@@ -69,12 +75,14 @@ def kind_of(raw: bytes, name: str) -> str | None:
         with zipfile.ZipFile(io.BytesIO(raw)) as packed:
             names = set(packed.namelist())
     except (zipfile.BadZipFile, ValueError, OSError):
-        return suffix[1:] if suffix in (".docx", ".odt") else None
+        return suffix[1:] if suffix in (".docx", ".odt", ".xlsx") else None
     if "word/document.xml" in names:
         return "docx"
+    if "xl/workbook.xml" in names:
+        return "xlsx"
     if "content.xml" in names and suffix == ".odt":
         return "odt"
-    return suffix[1:] if suffix in (".docx", ".odt") else None
+    return suffix[1:] if suffix in (".docx", ".odt", ".xlsx") else None
 
 
 def command(path: Path, kind: str) -> list[str]:
@@ -145,6 +153,8 @@ def _read_here(raw: bytes, kind: str, name: str) -> dict[str, Any]:
     with zipfile.ZipFile(io.BytesIO(raw)) as packed:
         if sum(item.file_size for item in packed.infolist()) > _MAX_UNPACKED:
             raise DocumentProblem(TOO_LARGE)
+        if kind == "xlsx":
+            return _read_xlsx(packed)
         lines = _docx_lines(packed) if kind == "docx" else _odt_lines(packed)
     return _by_sections(lines)
 
@@ -471,3 +481,139 @@ def _by_sections(lines: list[tuple[bool, str]]) -> dict[str, Any]:
     if not blocks:
         raise DocumentProblem(NO_WORDS)
     return {"unit": "section", "pages": 0, "headings": headings[:60], "blocks": blocks}
+
+
+def _col_index(cell_ref: str) -> int:
+    """Convert an Excel cell reference like `AB12` into a 0-based column index."""
+    idx = 0
+    for ch in cell_ref:
+        if "A" <= ch <= "Z":
+            idx = idx * 26 + (ord(ch) - 64)
+        elif "a" <= ch <= "z":
+            idx = idx * 26 + (ord(ch) - 96)
+        else:
+            break
+    return max(0, idx - 1)
+
+
+def _cell_value(cell: ElementTree.Element, shared: list[str]) -> str:
+    kind = cell.get("t", "")
+    if kind == "inlineStr":
+        return " ".join("".join(t.text or "" for t in cell.iter(f"{_S}t")).split())
+    val_el = cell.find(f"{_S}v")
+    if val_el is None or val_el.text is None:
+        return ""
+    raw = val_el.text
+    if kind == "s":
+        try:
+            pos = int(raw)
+        except ValueError:
+            return ""
+        return shared[pos] if 0 <= pos < len(shared) else ""
+    if kind == "b":
+        return "TRUE" if raw == "1" else "FALSE"
+    return " ".join(raw.split())
+
+
+def _format_markdown_table(rows: list[list[str]]) -> str:
+    if not rows:
+        return ""
+    width = max(len(r) for r in rows)
+    padded = [r + [""] * (width - len(r)) for r in rows]
+    def _esc(val: str) -> str:
+        return val.replace("|", "\\|").replace("\n", " ").strip()
+    lines = ["| " + " | ".join(_esc(c) for c in padded[0]) + " |"]
+    lines.append("| " + " | ".join("---" for _ in range(width)) + " |")
+    for row in padded[1:]:
+        lines.append("| " + " | ".join(_esc(c) for c in row) + " |")
+    return "\n".join(lines)
+
+
+def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
+    """Read an `.xlsx` workbook using only stdlib zipfile + hardened XML parsing."""
+    names = set(packed.namelist())
+    if "xl/workbook.xml" not in names:
+        raise DocumentProblem(BROKEN)
+
+    shared: list[str] = []
+    if "xl/sharedStrings.xml" in names:
+        ss_root = _xml(packed, "xl/sharedStrings.xml")
+        for si in ss_root.findall(f"{_S}si"):
+            text = "".join(t.text or "" for t in si.iter(f"{_S}t"))
+            shared.append(" ".join(text.split()))
+
+    targets: dict[str, str] = {}
+    if "xl/_rels/workbook.xml.rels" in names:
+        rels_root = _xml(packed, "xl/_rels/workbook.xml.rels")
+        for rel in rels_root.findall(f"{_PKG_REL}Relationship"):
+            rid = rel.get("Id", "")
+            tgt = rel.get("Target", "").lstrip("/")
+            if rid and tgt:
+                targets[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
+
+    wb_root = _xml(packed, "xl/workbook.xml")
+    sheet_entries: list[tuple[str, str]] = []
+    for idx, sheet in enumerate(wb_root.iter(f"{_S}sheet"), 1):
+        name = (sheet.get("name") or f"Sheet{idx}").strip()
+        rid = sheet.get(f"{_REL}id", "")
+        target = targets.get(rid, f"xl/worksheets/sheet{idx}.xml")
+        if target in names:
+            sheet_entries.append((name, target))
+    if not sheet_entries:
+        raise DocumentProblem(NO_WORDS)
+
+    blocks: list[list[str]] = []
+    headings: list[str] = []
+    total_chars = 0
+    for sheet_name, target in sheet_entries:
+        ws_root = _xml(packed, target)
+        rows_out: list[tuple[int, list[str]]] = []
+        max_col = 0
+        for row_el in ws_root.iter(f"{_S}row"):
+            if len(rows_out) >= _XLSX_MAX_ROWS_PER_SHEET:
+                break
+            row_num = int(row_el.get("r") or (len(rows_out) + 1))
+            values: dict[int, str] = {}
+            next_col = 0
+            for cell in row_el.findall(f"{_S}c"):
+                ref = cell.get("r", "")
+                col = _col_index(ref) if ref else next_col
+                next_col = col + 1
+                if col >= _XLSX_MAX_COLS:
+                    continue
+                val = _cell_value(cell, shared)
+                if val:
+                    values[col] = val
+                    if col + 1 > max_col:
+                        max_col = col + 1
+            if values:
+                row_vals = [values.get(c, "") for c in range(max_col)]
+                rows_out.append((row_num, row_vals))
+        if not rows_out:
+            continue
+        headings.append(sheet_name[:80])
+        header_vals = rows_out[0][1]
+        if max_col and len(header_vals) < max_col:
+            header_vals = header_vals + [""] * (max_col - len(header_vals))
+        for start in range(0, len(rows_out), _XLSX_CHUNK_ROWS):
+            chunk = rows_out[start : start + _XLSX_CHUNK_ROWS]
+            first_row = chunk[0][0]
+            last_row = chunk[-1][0]
+            table_rows = [vals + [""] * (max_col - len(vals)) for _, vals in chunk]
+            if start > 0:
+                table_rows = [header_vals, *table_rows]
+            md = f"## {sheet_name} (rows {first_row}-{last_row})\n" + _format_markdown_table(table_rows)
+            total_chars += len(md)
+            if total_chars > _MAX_CHARS:
+                raise DocumentProblem(TOO_LARGE)
+            place = f"{sheet_name} (rows {first_row}-{last_row})"
+            blocks.append([place, md])
+    if not blocks:
+        raise DocumentProblem(NO_WORDS)
+    return {
+        "unit": "sheet",
+        "pages": 0,
+        "sheets": len(headings),
+        "headings": headings[:60],
+        "blocks": blocks,
+    }

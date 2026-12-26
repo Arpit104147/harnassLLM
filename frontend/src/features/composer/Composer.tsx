@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Plus, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
 import type { FileFacts, SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
@@ -41,6 +41,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
   { cmd: "/commands", desc: "Turn terminal commands on or off", modes: ["chat"] },
+  { cmd: "/remember", desc: "Save a preference or fact across chats", modes: ["chat", "research", "code"], takesText: true },
+  { cmd: "/forget", desc: "Delete matching saved memories", modes: ["chat", "research", "code"], takesText: true },
   { cmd: "/compress", desc: "Archive older messages to save space", modes: ["chat", "research", "code"] },
   { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "research", "code"] },
   { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "research", "code"] },
@@ -102,7 +104,9 @@ export function Composer({
   onStop,
   onSlash,
   onInspectFile,
+  voice,
 }: {
+  voice?: { active: boolean; onToggle: () => void };
   /** Says how large a file is before it is sent */
   onInspectFile?: (file: File) => Promise<FileFacts>;
   mode: AppMode;
@@ -570,6 +574,18 @@ export function Composer({
         )}
         <span className="grow" />
         {modelMenu}
+        {voice && (
+          <button
+            type="button"
+            className={`chip icon-only ${voice.active ? "on" : ""}`}
+            aria-label={voice.active ? "Stop voice mode" : "Start voice mode"}
+            aria-pressed={voice.active}
+            title={voice.active ? "Voice mode is on (click to stop)" : "Start real-time voice mode"}
+            onClick={voice.onToggle}
+          >
+            {voice.active ? <MicOff size={15} /> : <Mic size={15} />}
+          </button>
+        )}
         {busy ? (
           <button type="button" className="send-button" aria-label="Stop" title="Stop (Esc)" onClick={onStop}>
             <Square size={13} fill="currentColor" />

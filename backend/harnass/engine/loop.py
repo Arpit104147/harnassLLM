@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
-from harnass.engine import doc_lookup, token_scale
+from harnass.engine import doc_lookup, memory as mem, token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -338,6 +338,7 @@ class AgentLoop:
         *,
         chat_only: bool = False,
         shell_enabled: bool = False,
+        data_enabled: bool = False,
         extra: Collection[str] = (),
     ) -> ToolExecutionResult:
         """Dispatch a single tool call with Chat-only/Web gating and error safety.
@@ -345,7 +346,13 @@ class AgentLoop:
         `extra` are the names of the session's tools from MCP servers.
         """
         canon = tool_name(tc.name)
-        if chat_only and canon != "web" and tc.name not in extra and not (shell_enabled and canon == "run"):
+        allowed_in_chat = (
+            canon == "web"
+            or tc.name in extra
+            or (shell_enabled and canon == "run")
+            or (data_enabled and canon == "analyze")
+        )
+        if chat_only and not allowed_in_chat:
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
@@ -426,6 +433,7 @@ class AgentLoop:
             session.web_enabled,
             chat_only=session.chat_only,
             shell_enabled=session.shell_enabled,
+            data_enabled=bool(session.data_analysis_enabled or self.config.data_analysis_enabled),
             extra=extra,
         )
         if cancel_event is None or tc.name in MUTATING_TOOLS:
@@ -454,6 +462,7 @@ class AgentLoop:
         name: str | None = None,
         about: str = "",
         closing: str = "",
+        voice_mode: bool = False,
     ) -> AsyncIterator[StreamEvent]:
         """Run one user turn (potentially multi-step tool loop) and yield SSE events.
 
@@ -543,17 +552,106 @@ class AgentLoop:
 
         earlier = await _look_up() if existing_chunks else ""
 
+        # Cross-chat memory extraction (0 LLM tokens) and active Space context
+        space_instructions = ""
+        space_extra_docs: list[tuple[str, Attachment]] = []
+        if session.space_id:
+            space_row = await self.store.get_space(session.space_id)
+            if space_row is not None:
+                space_instructions = str(space_row.get("instructions") or "")
+                for sdoc in await self.store.list_space_documents(session.space_id):
+                    dk = "text" if str(sdoc.get("kind")) == "text" else "document"
+                    space_extra_docs.append(
+                        (
+                            f"space:{session.space_id}",
+                            Attachment(
+                                id=str(sdoc["id"]),
+                                name=str(sdoc.get("filename") or "file"),
+                                kind=dk,
+                                mime=str(sdoc.get("mime") or "application/octet-stream"),
+                                size=int(sdoc.get("size") or 0),  # type: ignore[arg-type]
+                                path=str(sdoc.get("path") or ""),
+                                pages=int(sdoc.get("pages") or 0),  # type: ignore[arg-type]
+                                tokens=int(sdoc.get("tokens") or 0),  # type: ignore[arg-type]
+                                use="parts",
+                            ),
+                        )
+                    )
+
+        pinned_memory_block = ""
+        matched_memory_block = ""
+        if self.config.memory_enabled and not in_job:
+            active_scopes = mem.memory_scopes_for(
+                workspace_root=str(workspace_root),
+                space_id=session.space_id,
+                chat_only=session.chat_only,
+            )
+            pinned_rows = await self.store.list_memories(
+                scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES
+            )
+            pinned_entries = [
+                mem.MemoryEntry(
+                    id=int(r["id"]),  # type: ignore[arg-type]
+                    scope=str(r.get("scope") or "global"),
+                    category=str(r.get("category") or "fact"),  # type: ignore[arg-type]
+                    content=str(r.get("content") or ""),
+                    pinned=True,
+                )
+                for r in pinned_rows
+            ]
+            pinned_memory_block = mem.format_memory_block(pinned_entries, token_cap=160)
+            mem_query = mem.build_memory_query(about or user_text)
+            if mem_query:
+                matched_rows = await self.store.search_memories_fts(
+                    active_scopes, mem_query, limit=mem.MAX_MATCHED_MEMORIES
+                )
+                matched_entries = [
+                    mem.MemoryEntry(
+                        id=int(r["id"]),  # type: ignore[arg-type]
+                        scope=str(r.get("scope") or "global"),
+                        category=str(r.get("category") or "fact"),  # type: ignore[arg-type]
+                        content=str(r.get("content") or ""),
+                        pinned=False,
+                    )
+                    for r in matched_rows
+                ]
+                rem_budget = max(0, mem.MAX_MEMORY_TOKENS - estimate_tokens(pinned_memory_block))
+                matched_memory_block = mem.format_memory_block(
+                    matched_entries, header="[Recalled memory]", token_cap=rem_budget
+                )
+            for cat, fact in mem.extract_memories(user_text):
+                await self.store.upsert_memory(
+                    scope="global",
+                    category=cat,
+                    content=fact,
+                    source_session_id=session.id,
+                    pinned=False,
+                )
+
         # Attached files: whole in the message, or the passages that fit this question
         turn_idx = await self.store.next_turn_index(session.id)
         attached = doc_lookup.decide(attachments or [], about or user_text, engine_context_length)
         await doc_lookup.index(self.store, session.id, attached, turn_idx)
         rows_before = await self.store.get_all_messages(session.id, include_archived=True)
+        has_data_files = any(
+            Path(a.name).suffix.lower() in {".csv", ".tsv", ".xlsx", ".json", ".jsonl"}
+            for a in [*(a for r in rows_before for a in r.message.attachments), *attached, *(d for _, d in space_extra_docs)]
+        )
+        data_enabled = bool(session.data_analysis_enabled or self.config.data_analysis_enabled or has_data_files)
 
         async def _look_in_files(rows: list[StoredMessage]) -> tuple[str, list[DocumentSource]]:
             if name == JOB_CHECK:
                 return "", []
             question = about or user_text
-            return await doc_lookup.look_up(self.store, session.id, question, engine_context_length, rows, attached)
+            return await doc_lookup.look_up(
+                self.store,
+                session.id,
+                question,
+                engine_context_length,
+                rows,
+                attached,
+                extra_docs=space_extra_docs,
+            )
 
         from_files, sources = await _look_in_files(rows_before)
         routed = choose_skill(
@@ -595,7 +693,9 @@ class AgentLoop:
             content=user_text,
             name=name,
             model_id=session.active_model_id,
-            skill_note="\n\n".join(part for part in (persisted_skill_note, from_files, earlier) if part),
+            skill_note="\n\n".join(
+                part for part in (persisted_skill_note, matched_memory_block, from_files, earlier) if part
+            ),
             attachments=attached,
             sources=sources,
         )
@@ -661,7 +761,7 @@ class AgentLoop:
                 # A file that was whole in an older message may be out of sight now
                 rows_now = await self.store.get_all_messages(session.id, include_archived=True)
                 from_files, sources = await _look_in_files([r for r in rows_now if r.id != user_message_id])
-                note = "\n\n".join(part for part in (persisted_skill_note, from_files, earlier) if part)
+                note = "\n\n".join(part for part in (persisted_skill_note, matched_memory_block, from_files, earlier) if part)
                 await self.store.set_note(user_message_id, note, sources)
             if loop_idx == 1 and (sources or attached):
                 # Also the files, because only now is it settled how the model gets them
@@ -685,6 +785,10 @@ class AgentLoop:
             def _assemble(messages: list[ChatMessage], cached_messages: int) -> AssembledPrompt:
                 return PromptAssembler.assemble(
                     **basis,
+                    space_instructions=space_instructions,
+                    pinned_memory_block=pinned_memory_block,
+                    voice_mode=voice_mode,
+                    data_enabled=data_enabled,
                     active_messages=messages,
                     archive_manifest=archive_manifest,
                     handoff_block=pending_handoff,

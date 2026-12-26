@@ -96,6 +96,12 @@ USER_SETTINGS = (
     "test_after_answer",
     "terminal_mode",
     "saved_workspaces",
+    "memory_enabled",
+    "data_analysis_enabled",
+    "voice_preset",
+    "voice_speed",
+    "voice_cues",
+    "voice_silence_ms",
 )
 
 
@@ -210,7 +216,24 @@ class HarnessConfig(BaseModel):
     test_after_answer: bool = False  # run the project's tests after an answer that changed files
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
+    # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
+    memory_enabled: bool = True
+    data_analysis_enabled: bool = False
+    voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
+    voice_speed: float = Field(default=1.0, ge=0.7, le=1.5)
+    voice_cues: bool = True
+    voice_silence_ms: int = Field(default=400, ge=250, le=1500)
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
+
+    @property
+    def spaces_dir(self) -> Path:
+        """Folder holding shared Chat Spaces documents."""
+        return self.global_config_dir.expanduser().resolve() / "spaces"
+
+    @property
+    def voice_dir(self) -> Path:
+        """Folder holding on-demand sherpa-onnx voice runtime and models."""
+        return self.global_config_dir.expanduser().resolve() / "voice"
 
     def resolve_workspace(self) -> Path:
         """Return resolved absolute workspace path."""

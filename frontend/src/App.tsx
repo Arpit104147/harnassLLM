@@ -1,8 +1,10 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FilePen, Folder, Gauge, PanelLeft, PanelRight, Upload, X } from "lucide-react";
+import { Download, FilePen, Folder, Gauge, GitBranch, PanelLeft, PanelRight, Upload, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
+import type { ChatSpace } from "./api/v049";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ArtifactPane, type ArtifactInput } from "./features/artifacts/ArtifactPane";
 import { Composer } from "./features/composer/Composer";
 import { ModelMenu } from "./features/composer/ModelMenu";
 import { ChatTitle } from "./features/conversation/ChatTitle";
@@ -26,6 +28,9 @@ import { useAppUpdate } from "./features/updates/useAppUpdate";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
 import { Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
+import { SpaceDialog } from "./features/spaces/SpaceDialog";
+import { VoiceBar } from "./features/voice/VoiceBar";
+import { useVoice } from "./features/voice/useVoice";
 import { CloseQuestion } from "./features/editor/CloseQuestion";
 import type { EditorScreenApi } from "./features/editor/EditorScreen";
 import { useWindowClose } from "./features/editor/useWindowClose";
@@ -124,6 +129,71 @@ export function App() {
   }, [h.client, contextLength]);
 
   const { mode, live, activeSession, timeline } = h;
+  const [artifact, setArtifact] = useState<ArtifactInput | null>(null);
+  const [spaces, setSpaces] = useState<ChatSpace[]>([]);
+  const [spaceDialog, setSpaceDialog] = useState<{ open: boolean; space: ChatSpace | null }>({
+    open: false,
+    space: null,
+  });
+  const refreshSpaces = useCallback(async () => {
+    if (!h.client) return;
+    try {
+      setSpaces(await h.client.listSpaces());
+    } catch {
+      // non-fatal during boot
+    }
+  }, [h.client]);
+  useEffect(() => {
+    void refreshSpaces();
+  }, [refreshSpaces]);
+
+  const voice = useVoice({
+    wsUrl: h.client?.voiceWsUrl() ?? null,
+    speed: h.settings?.voice_speed ?? 1.0,
+    cuesEnabled: h.settings?.voice_cues ?? true,
+    silenceMs: h.settings?.voice_silence_ms ?? 400,
+    onTranscriptFinal: (text) => {
+      void h.send(text);
+    },
+    onBargeIn: () => {
+      if (h.live) void h.stop();
+    },
+  });
+
+  // Stream assistant text deltas to Voice Mode for simultaneous typing + speaking
+  const lastSpokenRef = useRef<{ turnId: string; len: number; cuesSent: number }>({
+    turnId: "",
+    len: 0,
+    cuesSent: 0,
+  });
+  useEffect(() => {
+    if (!voice.active) return;
+    if (!live) {
+      if (lastSpokenRef.current.turnId) {
+        voice.finishTurn();
+        lastSpokenRef.current = { turnId: "", len: 0, cuesSent: 0 };
+      }
+      return;
+    }
+    const turnId = String(live.answer.id);
+    if (lastSpokenRef.current.turnId !== turnId) {
+      lastSpokenRef.current = { turnId, len: 0, cuesSent: 0 };
+    }
+    const fullText = live.answer.parts
+      .filter((p) => p.kind === "text")
+      .map((p) => p.text)
+      .join("\n");
+    if (fullText.length > lastSpokenRef.current.len) {
+      const delta = fullText.slice(lastSpokenRef.current.len);
+      lastSpokenRef.current.len = fullText.length;
+      voice.feedDelta(delta);
+    }
+    if (live.permissionPrompt && lastSpokenRef.current.cuesSent < 999) {
+      lastSpokenRef.current.cuesSent = 999;
+      voice.announceCue("permission", `Permission needed for ${live.permissionPrompt.target}.`);
+    }
+  }, [voice.active, live, voice.feedDelta, voice.finishTurn, voice.announceCue]);
+
   const editor = useEditor(h.client, h.project, inEditor);
   const updates = useAppUpdate(h.client, h.settings?.check_app_updates ?? false, {
     inTheWay:
@@ -235,6 +305,26 @@ export function App() {
         return void h.updateSession({ web_enabled: !h.web });
       case "/commands":
         return void h.updateSession({ shell_enabled: !h.shell });
+      case "/remember":
+        if (arg.trim()) {
+          void h.client
+            ?.createMemory({ content: arg.trim(), category: "fact", pinned: false })
+            .then(() => h.setBanner(`Remembered: ${arg.trim()}`))
+            .catch((err) => h.setBanner(String(err?.message ?? err)));
+        } else {
+          openSettings("memory");
+        }
+        return;
+      case "/forget":
+        if (arg.trim()) {
+          void h.client
+            ?.clearMemories(arg.trim())
+            .then((res) => h.setBanner(`Forgot ${res.deleted} matching memor${res.deleted === 1 ? "y" : "ies"}.`))
+            .catch((err) => h.setBanner(String(err?.message ?? err)));
+        } else {
+          openSettings("memory");
+        }
+        return;
       case "/graph":
         setPanel("map");
         return void h.refreshInspector("map", true);
@@ -293,6 +383,7 @@ export function App() {
           ? (command, output) =>
               void h.send(`Output of \`${command}\`:\n\`\`\`text\n${output.slice(0, 8000)}\n\`\`\``)
           : undefined,
+      previewArtifact: (input) => setArtifact(input),
     }),
     [h.undoEdit, h.resend, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
   );
@@ -340,14 +431,50 @@ export function App() {
     { id: "compress", label: "Archive older messages", hint: "/compress", run: () => runCommand("/compress", "") },
     ...(mode === "code"
       ? [
+          {
+            id: "new-worktree",
+            label: "New session in isolated Git worktree",
+            run: () => {
+              if (!h.client) return;
+              void h.client
+                .createSession({
+                  title: "New Session",
+                  active_model_id: h.activeModelId || "local-model",
+                  provider: h.provider,
+                  workspace_root: h.project !== "." ? h.project : undefined,
+                  web_enabled: h.web,
+                  shell_enabled: false,
+                  chat_only: false,
+                  research: false,
+                  space_id: "",
+                  data_analysis_enabled: false,
+                  isolate_worktree: true,
+                  terminal_mode: h.terminalMode,
+                  reasoning_mode: "fast",
+                  reasoning_level: "",
+                  preserve_thinking: h.keepThinking,
+                  rollover_mode: h.settings?.rollover_mode ?? "auto",
+                })
+                .then((created) => {
+                  setPage(null);
+                  void h.openSession(created);
+                })
+                .catch((err) => h.setBanner(String(err?.message ?? err)));
+            },
+          },
           { id: "checkpoint", label: "Finish this task and start light", hint: "/checkpoint", run: () => runCommand("/checkpoint", "") },
           { id: "tasks", label: "Show the tasks of the long job", run: () => setPanel("tasks") },
           { id: "changes", label: "Show changed files", run: () => setPanel("changes") },
+          { id: "git", label: "Open Git panel", run: () => setPanel("git") },
+          { id: "servers", label: "Open dev servers panel", run: () => setPanel("servers") },
           { id: "notes", label: "Show the notes for the next model", run: () => setPanel("notes") },
           { id: "map", label: "Show the project map", run: () => setPanel("map") },
           { id: "terminal", label: "Open the terminal", run: () => setPanel("terminal") },
         ]
       : []),
+    { id: "memory", label: "Manage cross-chat memory", hint: "/remember", run: () => openSettings("memory") },
+    { id: "voice", label: "Toggle real-time voice mode", run: () => voice.toggle() },
+    { id: "voice-settings", label: "Voice settings", run: () => openSettings("voice") },
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
     { id: "models", label: "Models on this computer", run: () => setPage("all") },
     { id: "find-models", label: "Find and download models", run: () => setPage("search") },
@@ -488,6 +615,35 @@ export function App() {
           onDelete={h.deleteSession}
           onOpenProject={() => void openProject()}
           onDeleteProject={h.deleteProject}
+          spaces={spaces}
+          onNewSpace={() => setSpaceDialog({ open: true, space: null })}
+          onOpenSpace={(space) => setSpaceDialog({ open: true, space })}
+          onNewChatInSpace={(spaceId) => {
+            if (!h.client) return;
+            void h.client
+              .createSession({
+                title: "New Session",
+                active_model_id: h.activeModelId || "local-model",
+                provider: h.provider,
+                web_enabled: h.web,
+                shell_enabled: h.shell,
+                chat_only: true,
+                research: false,
+                space_id: spaceId,
+                data_analysis_enabled: false,
+                isolate_worktree: false,
+                terminal_mode: h.terminalMode,
+                reasoning_mode: "fast",
+                reasoning_level: "",
+                preserve_thinking: h.keepThinking,
+                rollover_mode: h.settings?.rollover_mode ?? "auto",
+              })
+              .then((created) => {
+                setPage(null);
+                void h.openSession(created);
+              })
+              .catch((err) => h.setBanner(String(err?.message ?? err)));
+          }}
           skillsOpen={page === "skills"}
           onOpenSkills={() => {
             setPage("skills");
@@ -586,6 +742,51 @@ export function App() {
                 <span className="chip static" title={h.project}>
                   <Folder size={13} />
                   {workspaceDisplayName(h.project)}
+                </span>
+              )}
+              {mode === "code" && activeSession?.worktree_branch && (
+                <span className="v049-worktree-chip">
+                  <GitBranch size={13} />
+                  <span>{activeSession.worktree_branch}</span>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    title="Review worktree diff vs base branch"
+                    onClick={() =>
+                      void h.client
+                        ?.worktreeDiff(activeSession.id)
+                        .then((r) => setArtifact({ title: `Worktree diff (${activeSession.worktree_branch})`, lang: "diff", code: r.diff || "(no changes)" }))
+                    }
+                  >
+                    Diff
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    title="Squash-merge worktree into base branch"
+                    onClick={() =>
+                      void h.client
+                        ?.worktreeMerge(activeSession.id)
+                        .then(() => h.setBanner("Worktree merged into base branch."))
+                        .catch((err) => h.setBanner(String(err?.message ?? err)))
+                    }
+                  >
+                    Merge
+                  </button>
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    title="Discard temporary worktree"
+                    onClick={() => {
+                      if (!window.confirm("Discard this isolated worktree and its branch?")) return;
+                      void h.client
+                        ?.worktreeDiscard(activeSession.id)
+                        .then(() => h.setBanner("Worktree discarded."))
+                        .catch((err) => h.setBanner(String(err?.message ?? err)));
+                    }}
+                  >
+                    Discard
+                  </button>
                 </span>
               )}
               <span className="grow" />
@@ -708,9 +909,11 @@ export function App() {
               />
             </ErrorBoundary>
 
+            <VoiceBar voice={voice} />
             <Composer
               mode={mode}
               busy={live !== null}
+              voice={{ active: voice.active, onToggle: voice.toggle }}
               placeholder={
                 live?.research
                   ? "The research is running. Stop it to write a message."
@@ -765,8 +968,33 @@ export function App() {
           </main>
       )}
 
+      {artifact && !page && (
+        <ArtifactPane
+          artifact={artifact}
+          onClose={() => setArtifact(null)}
+          onSendError={(errText) =>
+            void h.send(`The preview threw this error:\n\`\`\`text\n${errText}\n\`\`\`\nPlease fix it.`)
+          }
+        />
+      )}
+
       {panel && !page && (
-        <DetailsPanel h={h} tab={panel} onSelectTab={setPanel} onClose={() => setPanel(null)} />
+        <DetailsPanel
+          h={h}
+          tab={panel}
+          onSelectTab={setPanel}
+          onClose={() => setPanel(null)}
+          onPreviewUrl={(url, title) => setArtifact({ title, lang: "html", code: "", url })}
+        />
+      )}
+
+      {spaceDialog.open && (
+        <SpaceDialog
+          h={h}
+          space={spaceDialog.space}
+          onClose={() => setSpaceDialog({ open: false, space: null })}
+          onChanged={() => void refreshSpaces()}
+        />
       )}
 
       {toLoad && h.client && (
