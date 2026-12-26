@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { HarnassClient, SessionInfo, SseEvent } from "../api/client";
 import type { LiveStatus } from "../features/sidebar/SessionRow";
 import { type LiveTurn, withAnswer } from "./liveTurn";
@@ -28,6 +28,16 @@ export function useTurns() {
   const viewedId = useRef<string | null>(null);
   const liveTurns = useRef(new Map<string, LiveTurn>());
   const timelineRef = useRef<TimelineEntry[]>([]);
+  const pendingFrame = useRef<number | null>(null);
+
+  const cancelPendingFrame = useCallback(() => {
+    if (pendingFrame.current !== null && typeof cancelAnimationFrame === "function") {
+      cancelAnimationFrame(pendingFrame.current);
+    }
+    pendingFrame.current = null;
+  }, []);
+
+  useEffect(() => cancelPendingFrame, [cancelPendingFrame]);
 
   const setTimeline = useCallback((next: TimelineEntry[]) => {
     timelineRef.current = next;
@@ -50,30 +60,50 @@ export function useTurns() {
   /** Open another chat. An answer that is in progress there is shown right away. */
   const viewChat = useCallback(
     (id: string | null) => {
+      cancelPendingFrame();
       viewedId.current = id;
       const turn = id ? (liveTurns.current.get(id) ?? null) : null;
       setLive(turn);
       setTimeline(turn?.timeline ?? []);
     },
-    [setTimeline],
+    [cancelPendingFrame, setTimeline],
   );
 
-  /** Show the next state of an answer, or one that just began. */
+  /** Show the next state of an answer, or one that just began. Pass `batch` for high-frequency deltas. */
   const showTurn = useCallback(
-    (id: string, turn: LiveTurn) => {
+    (id: string, turn: LiveTurn, batch = false) => {
       liveTurns.current.set(id, turn);
       const status: LiveStatus = turn.permissionPrompt ? "approval" : "running";
       setLiveStatus((prev) => (prev[id] === status ? prev : { ...prev, [id]: status }));
       if (viewedId.current !== id) return;
+      if (batch && typeof requestAnimationFrame === "function") {
+        if (pendingFrame.current === null) {
+          pendingFrame.current = requestAnimationFrame(() => {
+            pendingFrame.current = null;
+            const activeId = viewedId.current;
+            if (!activeId) return;
+            const latest = liveTurns.current.get(activeId);
+            if (!latest) return;
+            setLive(latest);
+            if (timelineRef.current !== latest.timeline) setTimeline(latest.timeline);
+          });
+        }
+        return;
+      }
+      cancelPendingFrame();
       setLive(turn);
       if (timelineRef.current !== turn.timeline) setTimeline(turn.timeline);
     },
-    [setTimeline],
+    [cancelPendingFrame, setTimeline],
   );
-  const dropTurn = useCallback((id: string) => {
-    liveTurns.current.delete(id);
-    setLiveStatus(({ [id]: _done, ...others }) => others);
-  }, []);
+  const dropTurn = useCallback(
+    (id: string) => {
+      if (viewedId.current === id) cancelPendingFrame();
+      liveTurns.current.delete(id);
+      setLiveStatus(({ [id]: _done, ...others }) => others);
+    },
+    [cancelPendingFrame],
+  );
   /** Take an answer that has ended into the chat. */
   const endTurn = useCallback(
     (id: string, end: Partial<AssistantEntry> = {}) => {

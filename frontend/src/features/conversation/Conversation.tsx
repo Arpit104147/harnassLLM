@@ -470,8 +470,17 @@ export function Conversation({
       if (scrolledUp) setHasNewOutput(true);
       return;
     }
-    el.scrollTop = el.scrollHeight;
-    lastTop.current = el.scrollTop;
+    const scrollToEnd = () => {
+      if (!atBottom.current) return;
+      el.scrollTop = el.scrollHeight;
+      lastTop.current = el.scrollTop;
+    };
+    if (!live || typeof requestAnimationFrame !== "function") {
+      scrollToEnd();
+      return;
+    }
+    const id = requestAnimationFrame(scrollToEnd);
+    return () => cancelAnimationFrame(id);
   }, [timeline, live]);
 
   const jumpToBottom = () => {

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer } from "../features/composer/Composer";
 import { Conversation } from "../features/conversation/Conversation";
@@ -9,6 +9,7 @@ import { worthShowing } from "../features/pictures/worthShowing";
 import { EngineCard } from "../features/sidebar/EngineCard";
 import type { LiveTurn } from "../state/liveTurn";
 import type { Harness } from "../state/useHarness";
+import { setLiveTokenSpeed } from "../utils/appearance";
 
 describe("worthShowing", () => {
   it("hides short, trivial, command-only, yes/no and already-visual answers", () => {
@@ -152,7 +153,9 @@ describe("Conversation v0.4.5 UX", () => {
 });
 
 describe("TurnStatus and EngineCard telemetry", () => {
-  it("shows KV badge while reading and live tok/s while writing", () => {
+  it("shows KV badge while reading, omits live tok/s by default, and shows it when enabled", () => {
+    window.localStorage.clear();
+    setLiveTokenSpeed(false);
     const now = performance.now();
     const reading: LiveTurn = {
       controller: new AbortController(),
@@ -168,17 +171,19 @@ describe("TurnStatus and EngineCard telemetry", () => {
     const { rerender } = render(<TurnStatus turn={reading} />);
     expect(screen.getByText("KV Warm")).toBeInTheDocument();
 
-    rerender(
-      <TurnStatus
-        turn={{
-          ...reading,
-          stage: "writing",
-          firstTokenAt: now - 2000,
-          writtenChars: 80,
-        }}
-      />,
-    );
+    const writing: LiveTurn = {
+      ...reading,
+      stage: "writing",
+      firstTokenAt: now - 2000,
+      writtenChars: 80,
+    };
+    rerender(<TurnStatus turn={writing} />);
+    expect(screen.queryByText(/tok\/s/)).toBeNull();
+
+    act(() => setLiveTokenSpeed(true));
+    rerender(<TurnStatus turn={writing} />);
     expect(screen.getByText(/tok\/s/)).toBeInTheDocument();
+    act(() => setLiveTokenSpeed(false));
   });
 
   it("shows engine_kind badge and amber/red RAM bar", () => {

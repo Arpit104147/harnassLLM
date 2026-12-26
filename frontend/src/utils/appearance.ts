@@ -4,6 +4,7 @@ export type ReadingWidth = "standard" | "wide";
 
 export const VISUAL_FX_KEY = "harnass_visual_fx";
 export const READING_WIDTH_KEY = "harnass_reading_width";
+export const LIVE_TOK_SPEED_KEY = "harnass_live_tok_speed";
 const EVENT_NAME = "harnass:appearance";
 
 function notify(): void {
@@ -64,6 +65,37 @@ export function useVisualEffects(): [boolean, (enabled: boolean) => void] {
     };
   }, []);
   return [enabled, setVisualEffects];
+}
+
+export function getLiveTokenSpeed(): boolean {
+  try {
+    return window.localStorage.getItem(LIVE_TOK_SPEED_KEY) === "on";
+  } catch {
+    return false;
+  }
+}
+
+export function setLiveTokenSpeed(enabled: boolean): void {
+  try {
+    window.localStorage.setItem(LIVE_TOK_SPEED_KEY, enabled ? "on" : "off");
+  } catch {
+    // Ignore storage errors.
+  }
+  notify();
+}
+
+export function useLiveTokenSpeed(): [boolean, (enabled: boolean) => void] {
+  const [enabled, setEnabled] = useState<boolean>(getLiveTokenSpeed);
+  useEffect(() => {
+    const sync = () => setEnabled(getLiveTokenSpeed());
+    window.addEventListener(EVENT_NAME, sync);
+    window.addEventListener("storage", sync);
+    return () => {
+      window.removeEventListener(EVENT_NAME, sync);
+      window.removeEventListener("storage", sync);
+    };
+  }, []);
+  return [enabled, setLiveTokenSpeed];
 }
 
 export function useReadingWidth(): [ReadingWidth, (width: ReadingWidth) => void] {

@@ -349,10 +349,16 @@ const PLUGINS = [remarkGfm];
 // A picture whose block is not closed yet
 const OPEN_PICTURE_RE = /^[ \t]*(`{3,}|~{3,})[ \t]*picture\b(?![\s\S]*\n[ \t]*\1[`~]*[ \t]*(?:\n|$))[\s\S]*/im;
 
+const HAS_MATH_RE = /\$|\\\(|\\\[/;
+
 const Block = memo(function Block({ text }: { text: string }) {
-  const found = useMemo(() => prepareMath(text), [text]);
-  const formulas = useFormulas(found.math);
-  const prepared = useMemo(() => (formulas ? prepareMath(text, formulas.fits) : null), [text, formulas]);
+  const hasMath = HAS_MATH_RE.test(text);
+  const found = useMemo(() => (hasMath ? prepareMath(text) : null), [text, hasMath]);
+  const formulas = useFormulas(found?.math ?? false);
+  const prepared = useMemo(
+    () => (hasMath && formulas ? prepareMath(text, formulas.fits) : null),
+    [text, hasMath, formulas],
+  );
   // If no formula can be drawn, the dollars left in the text are none either
   const drawn = prepared?.math ? formulas : null;
   const shown = prepared?.math ? prepared.text : text;
@@ -368,10 +374,15 @@ const Block = memo(function Block({ text }: { text: string }) {
 });
 
 export const Markdown = memo(function Markdown({ text, writing }: { text: string; writing?: boolean }) {
-  const blocks = splitMarkdown(text);
-  const last = blocks[blocks.length - 1] ?? "";
-  const waiting = writing && OPEN_PICTURE_RE.test(last);
-  if (waiting) blocks[blocks.length - 1] = last.replace(OPEN_PICTURE_RE, "");
+  const rawBlocks = useMemo(() => splitMarkdown(text), [text]);
+  const last = rawBlocks[rawBlocks.length - 1] ?? "";
+  const waiting = Boolean(writing && OPEN_PICTURE_RE.test(last));
+  const blocks = useMemo(() => {
+    if (!waiting) return rawBlocks;
+    const copy = rawBlocks.slice();
+    copy[copy.length - 1] = last.replace(OPEN_PICTURE_RE, "");
+    return copy;
+  }, [rawBlocks, waiting, last]);
   return (
     <div className="prose">
       {blocks.map((block, idx) => (

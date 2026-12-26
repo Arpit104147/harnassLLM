@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**v0.6.1 — Smoother token streaming & optional Live token speed switch.**
+
+- **Smoother streaming UI (`requestAnimationFrame` batching)**: coalesced high-frequency `content_delta`, `thinking_delta`, and `prompt_progress` events to at most one React update per animation frame in `useTurns.ts` (flushing immediately on structural events, chat switch, stop, and completion), and coalesced auto-scroll in `Conversation.tsx` to eliminate per-chunk layout thrash.
+- **Faster live Markdown rendering**: memoized `splitMarkdown(text)` so completed blocks never re-split or re-render, and skipped `prepareMath()` work whenever a block has no math delimiters (`$`, `\(`, `\[`).
+- **New `Live token speed` switch in Settings → General (off by default)**: keeps the in-progress status clean with just the stage and elapsed timer while final speed and token count still show when the answer completes. Turning **Live token speed** on shows a steadier 3-second rolling `~X.X tok/s` estimate while generating (falling back to cumulative speed during the first 1.5 s).
+
+Earlier highlights:
+
 **v0.6.0 — Windows x64 installer (`.exe`) & full cross-platform support.**
 
 - **Windows x64 NSIS installer (`harnassLLM_VERSION_x64-setup.exe`)**: built natively on `windows-latest` alongside Linux (`.deb` / `.AppImage`) and Apple Silicon macOS (`.dmg`), with GitHub build provenance attestations.

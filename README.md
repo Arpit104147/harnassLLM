@@ -177,7 +177,7 @@ and open **harnassLLM** again. On Apple Silicon Macs, the engine picker recommen
 
 ### Windows (x64)
 
-Download `harnassLLM_0.6.0_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
+Download `harnassLLM_0.6.1_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
 
 Because the Windows installer is unsigned, Microsoft Defender SmartScreen may warn "Windows protected your PC" on first run — click **More info** → **Run anyway**. In **Models → Engine**, harnassLLM recommends CUDA, Vulkan, or processor only automatically based on your GPU.
 

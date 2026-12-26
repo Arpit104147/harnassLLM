@@ -1,6 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LiveTurn } from "../../state/liveTurn";
+import { useLiveTokenSpeed } from "../../utils/appearance";
 import { describeTool, formatSeconds } from "../../utils/describe";
+
+const SPEED_WINDOW_MS = 3000;
 
 function useNow(active: boolean): number {
   const [now, setNow] = useState(() => performance.now());
@@ -59,7 +62,12 @@ function Progress({ label, share, note, kvStatus }: { label: string; share: numb
 
 /** What is happening right now, with a bar while a model loads or reads the prompt. */
 export function TurnStatus({ turn }: { turn: LiveTurn }) {
+  const [showLiveSpeed] = useLiveTokenSpeed();
   const now = useNow(true);
+  const speedSamples = useRef<{ key: number; samples: Array<{ t: number; chars: number }> }>({
+    key: -1,
+    samples: [],
+  });
   const waited = Math.max(0, (now - turn.stageStartedAt) / 1000);
   const total = Math.max(0, (now - turn.startedAt) / 1000);
   if (turn.stage === "approval") return null;
@@ -97,9 +105,34 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
       ? turn.label
       : turn.stage === "thinking" ? "Thinking" : turn.stage === "writing" ? "Writing" : runningLabel(turn);
   const streaming = (turn.stage === "thinking" || turn.stage === "writing") && turn.firstTokenAt !== undefined;
-  const genSeconds = streaming ? (now - turn.firstTokenAt!) / 1000 : 0;
-  const estTokens = (turn.writtenChars ?? 0) / 4;
-  const liveSpeed = streaming && genSeconds >= 0.4 && estTokens >= 1 ? estTokens / genSeconds : null;
+  let liveSpeed: number | null = null;
+  if (showLiveSpeed && streaming) {
+    const genSeconds = (now - turn.firstTokenAt!) / 1000;
+    const chars = turn.writtenChars ?? 0;
+    const key = turn.firstTokenAt!;
+    const buf = speedSamples.current;
+    if (buf.key !== key || (buf.samples.length > 0 && chars < buf.samples[buf.samples.length - 1].chars)) {
+      buf.key = key;
+      buf.samples = [{ t: key, chars: 0 }];
+    }
+    const last = buf.samples[buf.samples.length - 1];
+    if (!last || (now > last.t && (now - last.t >= 200 || chars > last.chars))) {
+      buf.samples.push({ t: now, chars });
+    }
+    const cutoff = now - SPEED_WINDOW_MS;
+    while (buf.samples.length > 2 && buf.samples[1].t <= cutoff) {
+      buf.samples.shift();
+    }
+    const oldest = buf.samples[0];
+    const dt = (now - oldest.t) / 1000;
+    const dChars = chars - oldest.chars;
+    const estTokens = chars / 4;
+    if (genSeconds >= 1.5 && dt >= 0.5 && dChars >= 0) {
+      liveSpeed = dChars / 4 / dt;
+    } else if (genSeconds >= 0.4 && estTokens >= 1) {
+      liveSpeed = estTokens / genSeconds;
+    }
+  }
   const meta = [
     liveSpeed !== null ? `~${liveSpeed.toFixed(1)} tok/s` : "",
     formatSeconds(turn.stage === "app" ? waited : total),

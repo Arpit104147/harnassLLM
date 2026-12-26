@@ -505,7 +505,11 @@ export function useHarness() {
       const onEvent = (ev: SseEvent) => {
         const turn = current();
         if (!turn) return;
-        showTurn(id, applyTurnEvent(turn, ev, performance.now()));
+        const batch =
+          ev.type === "content_delta" ||
+          ev.type === "thinking_delta" ||
+          ev.type === "prompt_progress";
+        showTurn(id, applyTurnEvent(turn, ev, performance.now()), batch);
         const drop = () => {};
         switch (ev.type) {
           case "status": {

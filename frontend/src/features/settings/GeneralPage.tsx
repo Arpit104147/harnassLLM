@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { type ReadingWidth, useReadingWidth, useVisualEffects } from "../../utils/appearance";
+import { type ReadingWidth, useLiveTokenSpeed, useReadingWidth, useVisualEffects } from "../../utils/appearance";
 import { Switch } from "../models/load/controls";
 import { UpdateSettings } from "../updates/UpdateSettings";
 import type { AppUpdates } from "../updates/useAppUpdate";
@@ -29,6 +29,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
   );
   const [readingWidth, setReadingWidth] = useReadingWidth();
   const [visualEffects, setVisualEffects] = useVisualEffects();
+  const [liveTokenSpeed, setLiveTokenSpeed] = useLiveTokenSpeed();
 
   const changeSize = (next: TextSize) => {
     setTextSize(next);
@@ -85,6 +86,12 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
         hint="Frosted blur, gentle animations, and Welcome dashboard cards. Turn off for maximum battery and GPU savings."
       >
         <Switch label="Visual effects" on={visualEffects} onChange={setVisualEffects} />
+      </SettingRow>
+      <SettingRow
+        name="Live token speed"
+        hint="Show estimated tokens per second while generating. When off, speed and token count appear when the answer finishes."
+      >
+        <Switch label="Live token speed" on={liveTokenSpeed} onChange={setLiveTokenSpeed} />
       </SettingRow>
       {NUMBERS.map(([key, name, hint, min, max]) => (
         <SettingRow key={key} name={name} hint={hint}>
