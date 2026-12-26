@@ -4,7 +4,7 @@ Chat and code with language models that run on your own Linux or Apple Silicon M
 
 **v0.5.0 — macOS Apple Silicon (`.dmg`) & `llama.cpp` Metal support.**
 
-- **macOS Apple Silicon installer (`harnassLLM_VERSION_aarch64.dmg`)**: built natively on `macos-14` (`arm64`) alongside the Linux `.deb` and `.AppImage` builds, with GitHub build provenance attestations.
+- **macOS Apple Silicon installer (`harnassLLM_VERSION_aarch64.dmg`)**: built natively on `macos-15` (`arm64`) alongside the Linux `.deb` and `.AppImage` builds, with GitHub build provenance attestations.
 - **`llama.cpp` Metal engine support**: detects Apple Silicon Macs (`Apple M*`), recommends and downloads the official `llama-*-bin-macos-arm64.tar.gz` build with Metal acceleration, and discovers LM Studio macOS backends. Intel Macs report honestly that upstream macOS builds are Apple Silicon only.
 - **macOS runtime & UI polish**: `sysctl`/`vm_stat`/`ps` memory and CPU fallbacks, `DYLD_LIBRARY_PATH` cleanup for child processes, `open` instead of `xdg-open` for external links, `Info.plist` microphone permission string (`NSMicrophoneUsageDescription`), `osx-universal2` `sherpa-onnx` voice runtime selection, safe `RLIMIT_AS` handling in document reading, OS-neutral approval/RAM-tooltip text, and `brew` command recognition.
 - **Note for unsigned macOS builds**: this `.dmg` is not notarized with an Apple Developer certificate. If Gatekeeper blocks first launch, run `xattr -cr /Applications/harnassLLM.app` once.
