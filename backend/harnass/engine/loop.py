@@ -41,6 +41,7 @@ from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY
 from harnass.engine.worklog import WorklogManager
 from harnass.models import (
     ACT_NOW,
+    CRAFT_REVIEW,
     JOB_CHECK,
     JOB_TASK,
     TEST_CHECK,
@@ -144,6 +145,14 @@ _ACT_NOW_TEXT = (
     "[If you have not made this change yet, make it now with edit. A description does not reach the files. "
     "If it is made or nothing has to change, say so in one sentence.]"
 )
+_CRAFT_REVIEW_TEXT = (
+    "[Code craft review] Look over the files you just changed once for: "
+    "(1) duplicated logic or missed helper reuse, (2) oversized functions or deep nesting, "
+    "(3) naming and repo conventions, (4) leftover stubs or unhandled errors. "
+    "Fix any clear issue now, or confirm cleanly in one sentence if everything looks idiomatic."
+)
+_CRAFT_REVIEW_MIN_FILES = 2
+_CRAFT_REVIEW_MIN_LINES = 40
 
 
 def _error_signature(res: ToolExecutionResult) -> str:
@@ -738,6 +747,8 @@ class AgentLoop:
         max_steps = self.config.max_steps_per_turn
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
         repair_asked = False
+        craft_reviewed = False
+        craft_changed_lines = 0
         long_from, shorten_to = chat_limits(self.config, engine_context_length)
         for loop_idx in range(1, max_steps + 1):
             if cancel_event is not None and cancel_event.is_set():
@@ -1284,6 +1295,29 @@ class AgentLoop:
                     note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                     continue
+            if (
+                not parsed.tool_calls
+                and self.config.code_craft_review
+                and not in_job
+                and not plan_mode
+                and not session.chat_only
+                and not craft_reviewed
+                and loop_idx < max_steps
+                and (
+                    len(steps_so_far.changed_files) >= _CRAFT_REVIEW_MIN_FILES
+                    or craft_changed_lines >= _CRAFT_REVIEW_MIN_LINES
+                )
+            ):
+                craft_reviewed = True
+                note = ChatMessage(
+                    role="user",
+                    name=CRAFT_REVIEW,
+                    content=_CRAFT_REVIEW_TEXT,
+                    model_id=session.active_model_id,
+                )
+                await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
+                continue
             if not parsed.tool_calls:
                 done_data: dict[str, Any] = {
                     "content": parsed.content,
@@ -1410,6 +1444,15 @@ class AgentLoop:
             stopped = cancel_event is not None and cancel_event.is_set()
             doom_tripped = False
             steps_so_far.add_step(parsed.tool_calls, [results_by_id[tc.id] for tc in parsed.tool_calls])
+            for tc in parsed.tool_calls:
+                res = results_by_id[tc.id]
+                if res.ok and res.diff:
+                    craft_changed_lines += sum(
+                        1
+                        for ln in res.diff.splitlines()
+                        if (ln.startswith("+") and not ln.startswith("+++"))
+                        or (ln.startswith("-") and not ln.startswith("---"))
+                    )
             for tc in parsed.tool_calls:
                 res = results_by_id[tc.id]
                 if in_plain_chat and res.ok and tool_name(tc.name) == "web" and res.output:

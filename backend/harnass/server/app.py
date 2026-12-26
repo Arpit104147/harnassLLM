@@ -346,6 +346,7 @@ class RuntimeSettingsResponse(BaseModel):
     profile_in_code: bool = True
     second_look: bool = True
     test_after_answer: bool = False
+    code_craft_review: bool = False
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
     voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
@@ -387,6 +388,7 @@ class UpdateSettingsRequest(BaseModel):
     profile_in_code: bool | None = None
     second_look: bool | None = None
     test_after_answer: bool | None = None
+    code_craft_review: bool | None = None
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
     voice_preset: Literal["fast", "studio", "multilingual"] | None = None

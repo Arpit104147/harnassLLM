@@ -192,7 +192,7 @@ export function SkillForm({
           {draft.placeOpen && (
             <Field label="Use it for">
               <select
-                className="input-line"
+                className="input-line ui-select"
                 value={draft.scope}
                 onChange={(e) =>
                   // Chats belong to no project, so a skill of one project only works in Code
@@ -207,7 +207,7 @@ export function SkillForm({
           {(draft.scope === "global" || draft.mode !== "code") && (
             <Field label="Works in">
               <select
-                className="input-line"
+                className="input-line ui-select"
                 value={draft.mode}
                 onChange={(e) => set({ mode: e.target.value as SkillDraft["mode"] })}
               >

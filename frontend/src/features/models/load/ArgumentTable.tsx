@@ -109,6 +109,7 @@ export function ArgumentTable({
           <td>
             <input
               type="checkbox"
+              className="ui-checkbox"
               aria-label={`Use ${shown.flag}`}
               checked={shown.on}
               onChange={() => put({ flag: shown.flag, value: shown.value, enabled: !shown.on })}
@@ -263,6 +264,7 @@ export function ArgumentTable({
           <label>
             <input
               type="checkbox"
+              className="ui-checkbox"
               checked={excluded}
               onChange={() =>
                 excluded

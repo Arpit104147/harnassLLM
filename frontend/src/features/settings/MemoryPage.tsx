@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Brain, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MemoryCategory, MemoryEntry } from "../../api/v049";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Harness } from "../../state/useHarness";
 import { Switch } from "../models/load/controls";
 import type { PageProps } from "./draft";
@@ -26,6 +27,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [newCategory, setNewCategory] = useState<MemoryCategory>("fact");
   const [newPinned, setNewPinned] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
 
   const load = useCallback(async () => {
@@ -84,7 +86,8 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   };
 
   const clearAll = async () => {
-    if (!h.client || !window.confirm("Remove all saved cross-chat memories?")) return;
+    if (!h.client) return;
+    setConfirmClear(false);
     try {
       await h.client.clearMemories();
       setItems([]);
@@ -187,7 +190,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
             </span>
           )}
           {items.length > 0 && (
-            <button type="button" className="btn small plain mem-clear-btn" onClick={() => void clearAll()}>
+            <button type="button" className="btn small plain mem-clear-btn" onClick={() => setConfirmClear(true)}>
               <Trash2 size={13} />
               <span>Clear all</span>
             </button>
@@ -258,6 +261,16 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
             </li>
           ))}
         </ul>
+      )}
+      {confirmClear && (
+        <ConfirmDialog
+          title="Clear memories"
+          message="Remove all saved cross-chat memories? This cannot be undone."
+          confirmLabel="Clear all"
+          danger
+          onConfirm={() => void clearAll()}
+          onCancel={() => setConfirmClear(false)}
+        />
       )}
     </div>
   );

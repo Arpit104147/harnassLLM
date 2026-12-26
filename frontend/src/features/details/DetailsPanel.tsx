@@ -91,7 +91,7 @@ function ContextTab({ h }: { h: Harness }) {
       </dl>
       <Field label="When a chat gets long">
         <select
-          className="input-line"
+          className="input-line ui-select"
           value={session?.rollover_mode ?? h.settings?.rollover_mode ?? "auto"}
           disabled={!session}
           onChange={(e) => void h.updateSession({ rollover_mode: e.target.value as RolloverMode })}

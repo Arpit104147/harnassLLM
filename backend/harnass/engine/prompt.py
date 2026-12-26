@@ -357,7 +357,7 @@ class PromptAssembler:
         rules, brief = layout.read_project_prompts()
         return same | {
             "has_map": start.has_map,
-            "project_notes": start.notes,
+            "project_notes": "\n\n".join(p for p in (start.notes, start.style_hint) if p),
             "project_rules": rules,
             "project_brief": brief,
         }

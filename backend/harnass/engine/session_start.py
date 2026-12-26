@@ -84,6 +84,7 @@ class SessionStart(BaseModel):
 
     has_map: bool = False
     notes: str = ""
+    style_hint: str = ""
     extra_tools: list[ExtraTool] = Field(default_factory=list)
     # None in a session from before there was a profile
     profile: str | None = None
@@ -108,9 +109,16 @@ class SessionStart(BaseModel):
         except (OSError, ValidationError):
             pass
         notes = read_project_notes(layout.workspace_root) if use_notes else None
+        if is_new:
+            from harnass.engine.project_facts import find_style_tools
+
+            style_hint = find_style_tools(layout.workspace_root)
+        else:
+            style_hint = ""
         start = cls(
             has_map=layout.graph_json_path.exists(),
             notes=notes.section if notes else "",
+            style_hint=style_hint,
             extra_tools=ticked_tools(layout.global_config_dir) if is_new else [],
             profile=profile if is_new else None,
         )

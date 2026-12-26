@@ -94,6 +94,7 @@ USER_SETTINGS = (
     "auto_index_graph",
     "second_look",
     "test_after_answer",
+    "code_craft_review",
     "terminal_mode",
     "saved_workspaces",
     "memory_enabled",
@@ -214,6 +215,7 @@ class HarnessConfig(BaseModel):
     profile_in_code: bool = True
     second_look: bool = True  # look over finished tasks of a long job again
     test_after_answer: bool = False  # run the project's tests after an answer that changed files
+    code_craft_review: bool = False  # opt-in one-pass craft self-review on multi-file/large edits
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

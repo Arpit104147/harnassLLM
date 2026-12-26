@@ -11,6 +11,7 @@ import importlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import tomllib
 from collections import Counter
@@ -198,9 +199,17 @@ def _problem(node, name: str, lines: list[str]) -> Problem:
 def _by_tools(path: Path, root: Path, old: str | None, new: str, session_id: str) -> list[Problem]:
     suffix = path.suffix.lower()
     if suffix in (".py", ".pyi"):
-        return _by_ruff(path, root, old, new)
+        found = _by_ruff(path, root, old, new)
+        fmt = _by_python_format(path, root, old, new)
+        return [*found, *fmt]
     if suffix in (".ts", ".tsx"):
-        return _by_tsc(path, root, old, new, session_id)
+        found = _by_tsc(path, root, old, new, session_id)
+        lint = _by_eslint(path, root, old, new)
+        return [*found, *lint]
+    if suffix in (".js", ".jsx", ".mjs", ".cjs"):
+        return _by_eslint(path, root, old, new)
+    if suffix == ".go":
+        return _by_gofmt(path, root, old, new)
     return []
 
 
@@ -262,9 +271,120 @@ def _only_new(now: list[Problem], before: Counter[str]) -> list[Problem]:
     return found
 
 
+def _by_python_format(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
+    """Flag newly unformatted Python files when ruff or black is installed in the project venv."""
+    ruff = _own_tool(path, root, ".venv/bin/ruff", ".venv/Scripts/ruff.exe")
+    black = _own_tool(path, root, ".venv/bin/black", ".venv/Scripts/black.exe")
+    if ruff is not None:
+        cmd = [str(ruff[0]), "format", "--check", "--stdin-filename", str(path), "-"]
+        cwd = ruff[1]
+        tool_name = "ruff format"
+    elif black is not None:
+        cmd = [str(black[0]), "--check", "-q", "-"]
+        cwd = black[1]
+        tool_name = "black"
+    else:
+        return []
+
+    def needs_format(text: str) -> bool:
+        try:
+            keep = ("PATH", "HOME", "LANG", "SYSTEMROOT", "TMPDIR", "TEMP", "USERPROFILE")
+            done = subprocess.run(
+                cmd,
+                cwd=cwd,
+                input=text,
+                capture_output=True,
+                text=True,
+                errors="replace",
+                timeout=_RUFF_SECONDS,
+                env={k: os.environ[k] for k in keep if k in os.environ},
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return done.returncode == 1
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    if not needs_format(new):
+        return []
+    if old is not None and needs_format(old):
+        return []
+    return [Problem(1, f"differs from `{tool_name}` formatting", "")]
+
+
+def _has_eslint_config(folder: Path) -> bool:
+    names = (
+        "eslint.config.js",
+        "eslint.config.mjs",
+        "eslint.config.cjs",
+        "eslint.config.ts",
+        ".eslintrc",
+        ".eslintrc.js",
+        ".eslintrc.cjs",
+        ".eslintrc.json",
+        ".eslintrc.yml",
+        ".eslintrc.yaml",
+    )
+    return any((folder / name).is_file() for name in names)
+
+
+def _by_eslint(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
+    tool = _own_tool(path, root, "node_modules/.bin/eslint.cmd", "node_modules/.bin/eslint")
+    if tool is None or not _has_eslint_config(tool[1]):
+        return []
+
+    def look(text: str) -> list[Problem]:
+        command = [str(tool[0]), "--stdin", "--stdin-filename", str(path), "-f", "json"]
+        try:
+            out = _run(command, tool[1], _RUFF_SECONDS, text)
+            data = json.loads(out)
+        except (OSError, subprocess.SubprocessError, ValueError):
+            return []
+        if not isinstance(data, list) or not data:
+            return []
+        lines = text.splitlines()
+        problems: list[Problem] = []
+        for msg in data[0].get("messages", []):
+            if not isinstance(msg, dict) or msg.get("severity", 0) < 2:
+                continue
+            line_no = int(msg.get("line") or 1)
+            rule = msg.get("ruleId") or "error"
+            detail = str(msg.get("message") or "").strip()
+            problems.append(
+                Problem(line_no, f"has a mistake (eslint {rule}: {detail})", _line_of(lines, line_no))
+            )
+        return problems
+
+    now = look(new)
+    before = Counter(p.key for p in look(old)) if now and old is not None else Counter()
+    return _only_new(now, before)
+
+
+def _by_gofmt(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
+    gofmt = shutil.which("gofmt")
+    if not gofmt:
+        return []
+
+    def differs(text: str) -> bool:
+        try:
+            out = _run([gofmt, "-d"], root, _RUFF_SECONDS, text)
+            return bool(out.strip())
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    if not differs(new):
+        return []
+    if old is not None and differs(old):
+        return []
+    return [Problem(1, "differs from `gofmt` formatting", "")]
+
+
 def _by_tsc(path: Path, root: Path, old: str | None, new: str, session_id: str) -> list[Problem]:
     """tsc reads the whole project from disk, so what it said before is kept from the last edit."""
-    tool = None if os.name == "nt" or session_id in _SKIP_TSC else _own_tool(path, root, "node_modules/.bin/tsc")
+    tool = (
+        None
+        if session_id in _SKIP_TSC
+        else _own_tool(path, root, "node_modules/.bin/tsc.cmd", "node_modules/.bin/tsc")
+    )
     if tool is None or not (tool[1] / "tsconfig.json").is_file():
         return []
     command = [str(tool[0]), "--noEmit", "--pretty", "false", "--incremental", "false", "-p", "tsconfig.json"]

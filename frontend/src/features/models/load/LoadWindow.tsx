@@ -185,7 +185,7 @@ export function LoadWindow({
       <footer className="lw-foot">
         <div className="lw-choices">
           <label>
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
+            <input type="checkbox" className="ui-checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
             <span>
               Remember settings for <span className="lw-pill">{name}</span>
             </span>

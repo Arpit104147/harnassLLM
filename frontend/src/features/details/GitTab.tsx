@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { GitBranch, GitCommit, Minus, Plus, RefreshCw, Undo2 } from "lucide-react";
 import type { GitBranchInfo, GitLogEntry, GitStatusResponse } from "../../api/v049";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Harness } from "../../state/useHarness";
 import { DiffView } from "../conversation/DiffView";
 
@@ -13,6 +14,7 @@ export function GitTab({ h }: { h: Harness }) {
   const [diff, setDiff] = useState("");
   const [commitMsg, setCommitMsg] = useState("");
   const [busy, setBusy] = useState(false);
+  const [discardPath, setDiscardPath] = useState<string | null>(null);
   const [error, setError] = useState("");
 
   const refresh = useCallback(async () => {
@@ -77,7 +79,7 @@ export function GitTab({ h }: { h: Harness }) {
       <div className="field-row">
         <GitBranch size={14} />
         <select
-          className="input-line"
+          className="input-line ui-select"
           aria-label="Git branch"
           value={status.branch}
           disabled={busy}
@@ -148,11 +150,7 @@ export function GitTab({ h }: { h: Harness }) {
               type="button"
               className="ghost-btn"
               aria-label={`Discard ${f.path}`}
-              onClick={() => {
-                if (window.confirm(`Discard local changes to ${f.path}?`)) {
-                  void act(() => h.client!.gitDiscard(ws, [f.path]));
-                }
-              }}
+              onClick={() => setDiscardPath(f.path)}
             >
               <Undo2 size={13} />
             </button>
@@ -206,6 +204,20 @@ export function GitTab({ h }: { h: Harness }) {
             ))}
           </ul>
         </section>
+      )}
+      {discardPath && (
+        <ConfirmDialog
+          title="Discard changes"
+          message={`Discard local changes to ${discardPath}? This cannot be undone.`}
+          confirmLabel="Discard"
+          danger
+          onConfirm={() => {
+            const target = discardPath;
+            setDiscardPath(null);
+            void act(() => h.client!.gitDiscard(ws, [target]));
+          }}
+          onCancel={() => setDiscardPath(null)}
+        />
       )}
     </div>
   );

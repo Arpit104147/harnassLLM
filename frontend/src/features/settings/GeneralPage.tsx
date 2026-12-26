@@ -16,6 +16,7 @@ const NUMBERS = [
 const CHECKS = [
   ["second_look", "Look over finished tasks again (long jobs)"],
   ["test_after_answer", "Run the project's tests after an answer that changed files"],
+  ["code_craft_review", "Run a one-pass code craft review on larger edits"],
 ] as const;
 
 export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppUpdates }) {
@@ -52,7 +53,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
           <select
             id={id}
             aria-describedby={hintId}
-            className="input-line"
+            className="input-line ui-select"
             value={textSize}
             onChange={(e) => changeSize(e.target.value as TextSize)}
           >
@@ -70,7 +71,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
           <select
             id={id}
             aria-describedby={hintId}
-            className="input-line"
+            className="input-line ui-select"
             value={readingWidth}
             onChange={(e) => setReadingWidth(e.target.value as ReadingWidth)}
           >

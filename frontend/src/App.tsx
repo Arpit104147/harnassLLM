@@ -3,6 +3,7 @@ import { Download, FilePen, Folder, Gauge, GitBranch, Layers, PanelLeft, PanelRi
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import type { ChatSpace } from "./api/v049";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ArtifactPane, type ArtifactInput } from "./features/artifacts/ArtifactPane";
 import { Composer } from "./features/composer/Composer";
@@ -135,6 +136,7 @@ export function App() {
     open: false,
     space: null,
   });
+  const [confirmWorktreeDiscard, setConfirmWorktreeDiscard] = useState(false);
   const startChatInSpace = useCallback(
     (spaceId: string) => {
       if (!h.client) return;
@@ -798,13 +800,7 @@ export function App() {
                     type="button"
                     className="ghost-btn"
                     title="Discard temporary worktree"
-                    onClick={() => {
-                      if (!window.confirm("Discard this isolated worktree and its branch?")) return;
-                      void h.client
-                        ?.worktreeDiscard(activeSession.id)
-                        .then(() => h.setBanner("Worktree discarded."))
-                        .catch((err) => h.setBanner(String(err?.message ?? err)));
-                    }}
+                    onClick={() => setConfirmWorktreeDiscard(true)}
                   >
                     Discard
                   </button>
@@ -1082,6 +1078,22 @@ export function App() {
       )}
       {dialog?.kind === "project" && (
         <OpenProjectDialog onOpen={h.openProject} onClose={closeDialog} />
+      )}
+      {confirmWorktreeDiscard && activeSession && (
+        <ConfirmDialog
+          title="Discard worktree"
+          message="Discard this isolated worktree and its branch? Unmerged changes will be lost."
+          confirmLabel="Discard"
+          danger
+          onConfirm={() => {
+            setConfirmWorktreeDiscard(false);
+            void h.client
+              ?.worktreeDiscard(activeSession.id)
+              .then(() => h.setBanner("Worktree discarded."))
+              .catch((err) => h.setBanner(String(err?.message ?? err)));
+          }}
+          onCancel={() => setConfirmWorktreeDiscard(false)}
+        />
       )}
     </div>
   );

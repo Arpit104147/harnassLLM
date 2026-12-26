@@ -11442,6 +11442,11 @@
             "title": "Test After Answer",
             "default": false
           },
+          "code_craft_review": {
+            "type": "boolean",
+            "title": "Code Craft Review",
+            "default": false
+          },
           "memory_enabled": {
             "type": "boolean",
             "title": "Memory Enabled",
@@ -13513,6 +13518,17 @@
               }
             ],
             "title": "Test After Answer"
+          },
+          "code_craft_review": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code Craft Review"
           },
           "memory_enabled": {
             "anyOf": [

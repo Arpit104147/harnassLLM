@@ -112,6 +112,7 @@ export function ServersPage({
               <label>
                 <input
                   type="radio"
+                  className="ui-radio"
                   name="model-source"
                   aria-label={name}
                   checked={source === id}

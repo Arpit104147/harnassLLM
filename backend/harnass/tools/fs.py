@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from harnass.config import HarnessConfig
-from harnass.engine import syntax_check
+from harnass.engine import code_craft, syntax_check
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.policy import is_sensitive_path, is_within_workspace
@@ -874,6 +874,9 @@ class FileSystemTools:
         found = await asyncio.to_thread(syntax_check.note_for, abs_path, ws_root, before, new_text, session.id)
         if found:
             out_parts.append(found)
+        craft = await asyncio.to_thread(code_craft.note_for, abs_path, before, new_text)
+        if craft:
+            out_parts.append(craft)
         kept_diff = diff_preview[:_MAX_KEPT_DIFF_CHARS]
         if len(kept_diff) < len(diff_preview):
             kept_diff = kept_diff.rsplit("\n", 1)[0] + "\n"

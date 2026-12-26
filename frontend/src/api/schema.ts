@@ -5061,6 +5061,11 @@ export interface components {
              */
             test_after_answer: boolean;
             /**
+             * Code Craft Review
+             * @default false
+             */
+            code_craft_review: boolean;
+            /**
              * Memory Enabled
              * @default true
              */
@@ -6008,6 +6013,8 @@ export interface components {
             second_look?: boolean | null;
             /** Test After Answer */
             test_after_answer?: boolean | null;
+            /** Code Craft Review */
+            code_craft_review?: boolean | null;
             /** Memory Enabled */
             memory_enabled?: boolean | null;
             /** Data Analysis Enabled */

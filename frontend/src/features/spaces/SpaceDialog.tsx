@@ -8,6 +8,7 @@ import {
   Upload,
 } from "lucide-react";
 import type { ChatSpace, SpaceDocument } from "../../api/v049";
+import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
@@ -74,6 +75,7 @@ export function SpaceDialog({
   const [stagedFiles, setStagedFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
@@ -179,7 +181,7 @@ export function SpaceDialog({
 
   const removeSpace = async () => {
     if (!h.client || !space) return;
-    if (!window.confirm(`Delete space "${space.name}" and its shared documents? Chats inside it will stay.`)) return;
+    setConfirmDelete(false);
     setBusy(true);
     try {
       await h.client.deleteSpace(space.id);
@@ -386,7 +388,7 @@ export function SpaceDialog({
               type="button"
               className="btn plain space-delete-btn"
               disabled={busy}
-              onClick={() => void removeSpace()}
+              onClick={() => setConfirmDelete(true)}
             >
               Delete space
             </button>
@@ -413,6 +415,17 @@ export function SpaceDialog({
           </button>
         </footer>
       </form>
+      {confirmDelete && space && (
+        <ConfirmDialog
+          title="Delete space"
+          message={`Delete space "${space.name}" and its shared documents? Chats inside it will stay.`}
+          confirmLabel="Delete space"
+          danger
+          busy={busy}
+          onConfirm={() => void removeSpace()}
+          onCancel={() => setConfirmDelete(false)}
+        />
+      )}
     </Dialog>
   );
 }

@@ -33,7 +33,7 @@ function SearchFilters({ search }: { search: ModelSearch }) {
   return (
     <div className="nav-group search-filters">
       <label className="nav-item">
-        <input type="checkbox" checked={query.fits} onChange={(e) => change({ fits: e.target.checked })} />
+        <input type="checkbox" className="ui-checkbox" checked={query.fits} onChange={(e) => change({ fits: e.target.checked })} />
         <span>
           Fits on this computer
           {limit > 0 && <small>Up to about {formatBytes(limit)} right now</small>}
@@ -45,6 +45,7 @@ function SearchFilters({ search }: { search: ModelSearch }) {
           <label key={value} className="nav-item">
             <input
               type="radio"
+              className="ui-radio"
               name="model-search-sort"
               checked={query.sort === value}
               onChange={() => change({ sort: value })}

@@ -185,3 +185,30 @@ def _has_pytest(environment: Path) -> bool:
     return any(environment.glob("lib/python3*/site-packages/pytest")) or (
         environment / "Lib" / "site-packages" / "pytest"
     ).exists()
+
+
+def find_style_tools(root: Path) -> str:
+    """Return a concise one-line summary of detected repo lint/format tools, or empty string."""
+    tools: list[str] = []
+    if any((root / name).is_file() for name in (".venv/bin/ruff", ".venv/Scripts/ruff.exe")) or (
+        "[tool.ruff" in _text(root / "pyproject.toml")
+    ):
+        tools.append("ruff")
+    if any((root / name).is_file() for name in (".venv/bin/black", ".venv/Scripts/black.exe")) or (
+        "[tool.black" in _text(root / "pyproject.toml")
+    ):
+        tools.append("black")
+    for label, paths in (
+        ("tsc", ("node_modules/.bin/tsc", "node_modules/.bin/tsc.cmd")),
+        ("eslint", ("node_modules/.bin/eslint", "node_modules/.bin/eslint.cmd")),
+        ("prettier", ("node_modules/.bin/prettier", "node_modules/.bin/prettier.cmd")),
+    ):
+        if any((root / p).is_file() for p in paths):
+            tools.append(label)
+    if (root / "Cargo.toml").is_file():
+        tools.append("rustfmt")
+    if (root / "go.mod").is_file():
+        tools.append("gofmt")
+    if not tools:
+        return ""
+    return f"Style tools: {', '.join(tools)}."

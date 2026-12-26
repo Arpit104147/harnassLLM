@@ -58,6 +58,7 @@ function Tools({ server, onTick }: { server: McpServer; onTick: (tools: string[]
             <label className="mcp-tool">
               <input
                 type="checkbox"
+                className="ui-checkbox"
                 aria-label={tool.name}
                 checked={tool.ticked}
                 onChange={() =>

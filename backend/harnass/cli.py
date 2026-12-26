@@ -640,14 +640,37 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
 
 def _stop_with_app(server: uvicorn.Server) -> None:
     """Stop when the input closes: the app holds its other end, so that also works after a crash."""
+    loop = asyncio.get_running_loop()
+
+    def _trigger_exit() -> None:
+        if hasattr(signal, "alarm"):
+            signal.alarm(_STOP_LIMIT_S)  # the system ends this program if tidying up gets stuck
+        server.should_exit = True
+
+    if sys.platform == "win32":
+        import threading
+
+        def _watch_stdin() -> None:
+            while True:
+                try:
+                    data = os.read(0, 1024)
+                except OSError:
+                    break
+                if not data:
+                    break
+            try:
+                loop.call_soon_threadsafe(_trigger_exit)
+            except RuntimeError:
+                pass
+
+        threading.Thread(target=_watch_stdin, name="harnass-stdin-watch", daemon=True).start()
+        return
 
     def _on_input() -> None:
         if not os.read(0, 1024):
             loop.remove_reader(0)
-            signal.alarm(_STOP_LIMIT_S)  # the system ends this program if tidying up gets stuck
-            server.should_exit = True
+            _trigger_exit()
 
-    loop = asyncio.get_running_loop()
     loop.add_reader(0, _on_input)
 
 
