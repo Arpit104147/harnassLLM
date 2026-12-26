@@ -9,6 +9,7 @@ import re
 import shlex
 import shutil
 import signal
+import sys
 import time
 import uuid
 from collections import deque
@@ -112,6 +113,28 @@ async def _kill_process_group(proc: asyncio.subprocess.Process, grace_s: float =
     pid = proc.pid
     if not pid:
         return
+    if sys.platform == "win32":
+        import subprocess
+
+        try:
+            proc.terminate()
+        except (ProcessLookupError, OSError):
+            return
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=grace_s)
+        except asyncio.TimeoutError:
+            with suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(proc.wait(), timeout=2.0)
+        return
     try:
         os.killpg(os.getpgid(pid), signal.SIGTERM)
     except (ProcessLookupError, PermissionError, OSError):
@@ -200,13 +223,20 @@ class DevServerManager:
             if not decision.allowed:
                 raise PermissionError(decision.reason)
 
+        import subprocess
+
+        spawn_kwargs: dict[str, object] = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+            if sys.platform == "win32"
+            else {"start_new_session": True}
+        )
         proc = await asyncio.create_subprocess_shell(
             cmd,
             cwd=str(target_cwd),
             stdin=asyncio.subprocess.DEVNULL,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
-            start_new_session=True,
+            **spawn_kwargs,  # type: ignore[arg-type]
         )
         server_id = f"srv_{uuid.uuid4().hex[:8]}"
         managed = _ManagedServer(

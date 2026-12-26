@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import time
+import zipfile
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any, Literal
@@ -24,6 +25,7 @@ from harnass.runtime.engines import (
     EngineError,
     EngineRegistry,
     build_kind,
+    build_runs,
 )
 from harnass.runtime.hardware import Hardware, detect, machine_name
 from harnass.runtime.release_files import Asset, fetch, read_assets
@@ -80,25 +82,37 @@ def row_of(kind: str, runs: str) -> str:
     return f"{kind}-{runs.split('.')[0]}" if kind == "cuda" and runs else kind
 
 
+def _strip_archive_ext(name: str) -> str:
+    return name.removesuffix(".tar.gz").removesuffix(".zip")
+
+
 def read_builds(assets: list[dict[str, Any]], machine: str, *, platform: str | None = None) -> list[Build]:
     """Pick the builds for this kind of computer out of the files of a release."""
-    is_mac = (sys.platform if platform is None else platform) == "darwin"
+    active = sys.platform if platform is None else platform
+    is_mac = active == "darwin"
+    is_win = active == "win32"
+    ext = ".zip" if is_win else ".tar.gz"
     files = read_assets(assets)
     builds = []
     for name, asset in files.items():
-        match = BUILD_RE.fullmatch(name.removesuffix(".tar.gz")) if name.endswith(".tar.gz") else None
+        if not name.endswith(ext):
+            continue
+        match = BUILD_RE.fullmatch(name.removesuffix(ext))
         if not match or match["machine"] != machine:
             continue
-        if bool(match["macos"]) != is_mac:
+        if bool(match["macos"]) != is_mac or bool(match["win"]) != is_win:
             continue
         kind = build_kind(match)
+        runs = build_runs(match)
         parts = [asset]
         if kind == "cuda":
-            libraries = files.get(f"cudart-{name}")
+            # Windows upstream omits the build tag in cudart-llama-bin-win-cuda-<ver>-<arch>.zip
+            libraries = files.get(f"cudart-{name}") or (
+                files.get(f"cudart-llama-bin-win-cuda-{runs}-{machine}.zip") if is_win else None
+            )
             if libraries is None:
                 continue  # it would not start without them
             parts.append(libraries)
-        runs = match["runs"] or ""
         builds.append(
             Build(id=row_of(kind, runs), kind=kind, runs=runs, version=match["build"], files=parts)
         )
@@ -248,6 +262,8 @@ def hint_for(hardware: Hardware) -> str:
     if hardware.has("intel") or hardware.has("amd"):
         if sys.platform == "darwin":
             return ""
+        if sys.platform == "win32":
+            return "To use the graphics chip, update your graphics driver."
         return "To use the graphics chip, install mesa-vulkan-drivers (on Ubuntu)."
     return "" if hardware.cuda else "To use the graphics chip, install NVIDIA's driver."
 
@@ -265,12 +281,13 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
     needed = build.size_bytes * _ROOM_FOR_UNPACKING + _SPARE_BYTES
     if shutil.disk_usage(app_dir).free < needed:
         raise EngineError(f"There is not enough free disk space. It needs about {needed / 1e9:.1f} GB.")
-    target = app_dir / build.files[0].file.removesuffix(".tar.gz")
+    target = app_dir / _strip_archive_ext(build.files[0].file)
     with tempfile.TemporaryDirectory(dir=app_dir, prefix=".download-") as temporary:
         received = 0
         unpacked: list[Path] = []
         for index, asset in enumerate(build.files):
-            archive = Path(temporary) / f"{index}.tar.gz"
+            suffix = ".zip" if asset.file.endswith(".zip") else ".tar.gz"
+            archive = Path(temporary) / f"{index}{suffix}"
             async for size in fetch(client, asset, archive, at_most=_MAX_DOWNLOAD_BYTES):
                 yield received + size
             received += archive.stat().st_size
@@ -290,9 +307,22 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
 
 def _unpack(archive: Path, target: Path) -> None:
     try:
-        with tarfile.open(archive, "r:gz") as tar:
-            tar.extractall(target, filter="data")  # refuses files outside the folder
-    except (tarfile.TarError, OSError, EOFError) as exc:
+        if archive.suffix == ".zip":
+            target.mkdir(parents=True, exist_ok=True)
+            root = target.resolve()
+            with zipfile.ZipFile(archive, "r") as zf:
+                for info in zf.infolist():
+                    mode = info.external_attr >> 16
+                    if (mode & 0o170000) == 0o120000:
+                        raise EngineError("The download cannot be unpacked.")
+                    dest = (root / info.filename).resolve()
+                    if not dest.is_relative_to(root):
+                        raise EngineError("The download cannot be unpacked.")
+                zf.extractall(root)
+        else:
+            with tarfile.open(archive, "r:gz") as tar:
+                tar.extractall(target, filter="data")  # refuses files outside the folder
+    except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, ValueError) as exc:
         raise EngineError("The download cannot be unpacked.") from exc
 
 
@@ -362,7 +392,7 @@ class OfficialEngines:
             path = Path(engine.path).parent
             match = BUILD_RE.fullmatch(path.name)
             if engine.source == "official" and match and path.parent == self._registry.app_dir:
-                rows.setdefault(row_of(engine.kind, match["runs"] or ""), []).append(engine)
+                rows.setdefault(row_of(engine.kind, build_runs(match)), []).append(engine)
         return rows
 
     def in_use(self) -> Engine | None:
@@ -455,7 +485,7 @@ class OfficialEngines:
             async for received in download_build(client, build, self._registry.app_dir):
                 progress(received)
             await self._rescan()
-            folder = build.files[0].file.removesuffix(".tar.gz")
+            folder = _strip_archive_ext(build.files[0].file)
             new = next(e for e in self.installed()[build.id] if Path(e.path).parent.name == folder)
             if new.problem:
                 raise EngineError(f"It was downloaded, but it does not run: {new.problem}")
@@ -528,4 +558,4 @@ class OfficialEngines:
 
 def _runs(engine: Engine) -> str:
     match = BUILD_RE.fullmatch(Path(engine.path).parent.name)
-    return (match["runs"] or "") if match else ""
+    return build_runs(match) if match else ""

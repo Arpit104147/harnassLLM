@@ -1,6 +1,6 @@
 # harnassLLM
 
-An app for chatting and coding with language models that run on your own computer. It is made for laptops without a big graphics card, so it keeps what the model has to read as short as possible. It runs on Linux and Apple Silicon macOS.
+An app for chatting and coding with language models that run on your own computer. It is made for laptops without a big graphics card, so it keeps what the model has to read as short as possible. It runs on Linux, Apple Silicon macOS, and Windows (x64).
 
 This project was made with the help of two AI models: **Claude Opus 5.6** and **Gemini 4 Hydrogen** ([who helped with what](#made-with-the-help-of-ai)).
 
@@ -127,7 +127,7 @@ A model that is bigger than your memory can still be loaded: choose **Memory-map
 
 ![Searching for a model to download](docs/pictures/find-models.png)
 
-For the engine, the app looks which graphics chip you have and recommends an official llama.cpp build for it: Metal on Apple Silicon Macs, or processor only, Vulkan, CUDA for NVIDIA or ROCm for AMD on Linux. It checks that the download arrived unchanged. When a newer build is out, one button gets it, and you can go back to the one before. The app can also use your own `llama-server`, or one that another program installed. You can also leave the app's engine aside and connect to LM Studio, Unsloth Studio or any server that speaks the OpenAI API.
+For the engine, the app looks which graphics chip you have and recommends an official llama.cpp build for it: Metal on Apple Silicon Macs, or processor only, Vulkan, CUDA for NVIDIA or ROCm for AMD on Linux and Windows. It checks that the download arrived unchanged. When a newer build is out, one button gets it, and you can go back to the one before. The app can also use your own `llama-server`, or one that another program installed. You can also leave the app's engine aside and connect to LM Studio, Unsloth Studio or any server that speaks the OpenAI API.
 
 **App Engram** is on by default. It remembers which words followed which in earlier text and guesses ahead where text repeats, which makes writing faster there.
 
@@ -174,6 +174,12 @@ xattr -cr /Applications/harnassLLM.app
 ```
 
 and open **harnassLLM** again. On Apple Silicon Macs, the engine picker recommends **llama.cpp Metal** automatically. Intel Macs are not covered by upstream `llama.cpp` macOS builds, so you can connect LM Studio or another local `llama-server` instead.
+
+### Windows (x64)
+
+Download `harnassLLM_0.6.0_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
+
+Because the Windows installer is unsigned, Microsoft Defender SmartScreen may warn "Windows protected your PC" on first run — click **More info** → **Run anyway**. In **Models → Engine**, harnassLLM recommends CUDA, Vulkan, or processor only automatically based on your GPU.
 
 Each release has a `SHA256SUMS.txt`, with which you can check that a file arrived undamaged:
 
@@ -241,7 +247,7 @@ Open **Settings**, then **Help**. The app puts together a text with your system,
 
 ## What it needs
 
-- A 64-bit Linux computer (Intel/AMD) or an Apple Silicon Mac (M1 or newer).
+- A 64-bit Linux computer (Intel/AMD), an Apple Silicon Mac (M1 or newer), or a 64-bit Windows 10/11 PC.
 - Enough memory for the model: roughly the size of its file, plus room for the context. The app shows the number before you load.
 - Disk space for the models. One model is often several gigabytes.
 - A graphics card is not needed. A graphics chip that works with Vulkan can help.

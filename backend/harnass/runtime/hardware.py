@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes.util
 import os
+import platform as _platform
 import re
 import subprocess
 import sys
@@ -73,7 +74,8 @@ class Hardware(BaseModel):
 
 def machine_name() -> str:
     """Return the processor type as the official builds call it."""
-    return {"x86_64": "x64", "aarch64": "arm64"}.get(os.uname().machine, os.uname().machine)
+    raw = _platform.machine().lower()
+    return {"x86_64": "x64", "amd64": "x64", "aarch64": "arm64", "arm64": "arm64"}.get(raw, raw)
 
 
 def _nvidia_smi(*arguments: str) -> str:
@@ -136,6 +138,41 @@ def _sysctl(key: str) -> str:
     return done.stdout.strip() if done.returncode == 0 else ""
 
 
+def _windows_gpus() -> list[str]:
+    """List Windows display adapter names via PowerShell CIM query."""
+    try:
+        done = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "Get-CimInstance Win32_VideoController | Select-Object -ExpandProperty Name",
+            ],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=_SMI_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    if done.returncode != 0:
+        return []
+    return [line.strip() for line in done.stdout.splitlines() if line.strip()]
+
+
+def _vendor_of_name(name: str) -> Vendor | None:
+    lower = name.lower()
+    if any(tok in lower for tok in ("nvidia", "geforce", "quadro", "rtx", "gtx")):
+        return "nvidia"
+    if any(tok in lower for tok in ("amd", "radeon")):
+        return "amd"
+    if "intel" in lower:
+        return "intel"
+    return None
+
+
 def detect(
     root: Path = Path("/"),
     *,
@@ -144,6 +181,7 @@ def detect(
     platform: str | None = None,
     machine: str | None = None,
     sysctl: Callable[[str], str] = _sysctl,
+    win_gpus: Callable[[], list[str]] = _windows_gpus,
 ) -> Hardware:
     """Look for graphics chips and their drivers. `root` lets a test bring its own computer."""
     active_platform = sys.platform if platform is None else platform
@@ -155,6 +193,29 @@ def detect(
                 name = f"Apple {name}"
             return Hardware(machine=active_machine, chips=[Chip(vendor="apple", name=name)], metal=True)
         return Hardware(machine=active_machine, chips=[], metal=False)
+
+    if active_platform == "win32":
+        names = win_gpus()
+        nvidia_names = [
+            n.strip() for n in smi("--query-gpu=name", "--format=csv,noheader").splitlines() if n.strip()
+        ]
+        cuda_match = _CUDA_RE.search(smi())
+        cuda = cuda_match[1] if cuda_match else ""
+        if not names and nvidia_names:
+            names = list(nvidia_names)
+        chips: list[Chip] = []
+        for raw_name in names:
+            vendor = _vendor_of_name(raw_name)
+            if vendor is None:
+                continue
+            label = raw_name if raw_name.startswith(_COMPANIES[vendor]) else f"{_COMPANIES[vendor]} {raw_name}"
+            chips.append(Chip(vendor=vendor, name=label))
+        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"
+        vulkan_ok = bool(find_library("vulkan-1")) or (sys_root / "vulkan-1.dll").is_file()
+        hardware = Hardware(machine=active_machine, chips=chips, cuda=cuda)
+        hardware.vulkan = bool(chips) and vulkan_ok
+        hardware.rocm = hardware.has("amd") and bool(find_library("amdhip64"))
+        return hardware
 
     cards = sorted(
         (p for p in (root / "sys/class/drm").glob("card*") if re.fullmatch(r"card\d+", p.name)),

@@ -135,8 +135,9 @@ def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> b
     return False
 
 
+_HOST_OS = "Windows" if sys.platform == "win32" else "macOS" if sys.platform == "darwin" else "Ubuntu"
 SYSTEM_PROMPT = (
-    f"{'macOS' if sys.platform == 'darwin' else 'Ubuntu'} coding agent. "
+    f"{_HOST_OS} coding agent. "
     "Search and read before you edit; reuse helpers, no stubs. "
     "Verify with run. Cite verified facts."
 )

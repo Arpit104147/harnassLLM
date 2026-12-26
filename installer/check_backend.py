@@ -7,6 +7,7 @@ them. A stand-in model therefore asks for every tool that depends on such parts.
 """
 
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -50,10 +51,15 @@ CODE = {
     "zig": "pub fn hello_zig() i32 { return 1; }",
 }
 
+_SHELL_CHECK = (
+    'Write-Output "libraries=[]"; git --version'
+    if sys.platform == "win32"
+    else "echo libraries=[$LD_LIBRARY_PATH$LD_LIBRARY_PATH_ORIG$DYLD_LIBRARY_PATH$DYLD_LIBRARY_PATH_ORIG]; git --version"
+)
 # What the stand-in model asks for, one step after the other
 STEPS = [
     ("graph_query", {"mode": "overview"}),
-    ("exec_cmd", {"command": "echo libraries=[$LD_LIBRARY_PATH$LD_LIBRARY_PATH_ORIG$DYLD_LIBRARY_PATH$DYLD_LIBRARY_PATH_ORIG]; git --version"}),
+    ("exec_cmd", {"command": _SHELL_CHECK}),
     ("web", {"target": "https://github.com/Arpit104147/harnassLLM"}),
     ("web", {"target": "what is a lighthouse"}),
 ]
@@ -97,7 +103,16 @@ def main(program: list[str]) -> None:
         for ending, text in CODE.items():
             (project / f"sample.{ending}").write_text(text + "\n")
         # Nothing of this computer's own Python may help out
-        environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        if sys.platform == "win32":
+            environment = {
+                k: v
+                for k, v in os.environ.items()
+                if k.upper() not in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
+            }
+            environment["HOME"] = folder
+            environment["USERPROFILE"] = folder
+        else:
+            environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         backend = subprocess.Popen(
             [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
             stdin=subprocess.PIPE,

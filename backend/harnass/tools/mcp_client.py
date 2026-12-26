@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import signal
+import sys
 from collections import deque
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -133,11 +134,18 @@ class ProgramLink:
                 f'The program "{name}" was not found. {tip}'
                 "If it is installed, use its full path, which starts with a slash."
             )
-        guard = shutil.which("setpriv")
-        command = [
-            *([guard, "--pdeathsig", "TERM", "--"] if guard else []),
-            "/bin/sh", "-c", _KEEPER, "mcp", program, *self._command[1:],
-        ]  # fmt: skip
+        if sys.platform == "win32":
+            import subprocess
+
+            command = [program, *self._command[1:]]
+            spawn_kwargs: dict[str, object] = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+        else:
+            guard = shutil.which("setpriv")
+            command = [
+                *([guard, "--pdeathsig", "TERM", "--"] if guard else []),
+                "/bin/sh", "-c", _KEEPER, "mcp", program, *self._command[1:],
+            ]  # fmt: skip
+            spawn_kwargs = {"start_new_session": True}
         try:
             self._process = await asyncio.create_subprocess_exec(
                 *command,
@@ -146,8 +154,8 @@ class ProgramLink:
                 stderr=asyncio.subprocess.PIPE,
                 env=self._environment,
                 cwd=Path.home(),
-                start_new_session=True,
                 limit=_MAX_ANSWER_BYTES,
+                **spawn_kwargs,  # type: ignore[arg-type]
             )
         except (OSError, ValueError) as exc:
             raise McpError("The program could not be started.") from exc
@@ -259,6 +267,21 @@ class ProgramLink:
     def _signal(self, number: signal.Signals) -> None:
         """Send a signal to the program and everything it started."""
         assert self._process is not None
+        if sys.platform == "win32":
+            import subprocess
+
+            if self._process.returncode is not None:
+                return
+            with contextlib.suppress(OSError, subprocess.SubprocessError):
+                subprocess.run(
+                    ["taskkill", "/T", "/F", "/PID", str(self._process.pid)],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=5,
+                    check=False,
+                )
+            return
         with contextlib.suppress(ProcessLookupError):
             os.killpg(self._process.pid, number)
 

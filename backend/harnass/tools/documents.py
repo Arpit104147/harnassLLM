@@ -96,7 +96,7 @@ async def read(path: Path, kind: str) -> dict[str, Any]:
     """Return `{"unit", "pages", "headings", "blocks": [[place, text]]}` of a document."""
     process = await asyncio.create_subprocess_exec(
         *command(path, kind),
-        cwd="/",  # so that no file of the current folder is taken for a part of the app
+        cwd=tempfile.gettempdir() if sys.platform == "win32" else "/",
         stdin=asyncio.subprocess.DEVNULL,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.DEVNULL,
@@ -125,15 +125,16 @@ async def read(path: Path, kind: str) -> dict[str, Any]:
 
 def main(arguments: list[str]) -> int:
     """Read one file as `command` asks for it and print what `read` returns."""
-    import resource
-
     kind, path = arguments
-    seconds = (max(int(TIME_LIMIT), _OCR_CPU_SECONDS) if kind == "pdf" else int(TIME_LIMIT)) + 5
-    resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
-    try:
-        resource.setrlimit(resource.RLIMIT_AS, (_MAX_MEMORY, _MAX_MEMORY))
-    except (ValueError, OSError):
-        pass  # macOS does not always permit lowering RLIMIT_AS
+    if sys.platform != "win32":
+        import resource
+
+        seconds = (max(int(TIME_LIMIT), _OCR_CPU_SECONDS) if kind == "pdf" else int(TIME_LIMIT)) + 5
+        resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
+        try:
+            resource.setrlimit(resource.RLIMIT_AS, (_MAX_MEMORY, _MAX_MEMORY))
+        except (ValueError, OSError):
+            pass  # macOS does not always permit lowering RLIMIT_AS
     try:
         answer = _read_here(Path(path).read_bytes(), kind, path)
     except DocumentProblem as problem:
@@ -210,11 +211,15 @@ def _read_pdf(raw: bytes) -> dict[str, Any]:
 
     # A scan may carry a page number or a stamp as text
     if sum(len(text.split()) for _, text in blocks) < 3 * len(blocks) and ocr_pages == 0:
-        scanned_msg = (
-            "This PDF is a scan. Install Tesseract to read it offline: brew install tesseract poppler"
-            if sys.platform == "darwin"
-            else SCANNED
-        )
+        if sys.platform == "darwin":
+            scanned_msg = "This PDF is a scan. Install Tesseract to read it offline: brew install tesseract poppler"
+        elif sys.platform == "win32":
+            scanned_msg = (
+                "This PDF is a scan. Install Tesseract to read it offline: "
+                "winget install UB-Mannheim.TesseractOCR"
+            )
+        else:
+            scanned_msg = SCANNED
         raise DocumentProblem(scanned_msg if scanned_pages or _has_pictures(reader) else NO_WORDS)
     result: dict[str, Any] = {
         "unit": "page",

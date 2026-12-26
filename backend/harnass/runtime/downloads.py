@@ -92,7 +92,7 @@ def usable_folder(text: str) -> Path:
     """Return a folder that models can be saved in, or say why it cannot be used."""
     folder = Path(text.strip()).expanduser()
     if not folder.is_absolute():
-        raise DownloadError("Write the whole path of the folder, starting with /.")
+        raise DownloadError("Write the whole path of the folder.")
     try:
         folder.mkdir(parents=True, exist_ok=True)
     except OSError as exc:

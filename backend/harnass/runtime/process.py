@@ -10,6 +10,8 @@ import secrets
 import shutil
 import signal
 import socket
+import subprocess
+import sys
 import time
 from collections import deque
 from collections.abc import Callable
@@ -58,7 +60,7 @@ def explain_failure(lines: list[str], exit_code: int | None) -> str:
     for pattern, sentence in _REASONS:
         if match := pattern.search(text):
             return sentence.format(*(g.strip().rstrip(".") for g in match.groups()))
-    if exit_code is not None and exit_code < 0:
+    if exit_code is not None and exit_code < 0 and sys.platform != "win32":
         name = signal.Signals(-exit_code).name if -exit_code in iter(signal.Signals) else str(-exit_code)
         if name == "SIGKILL":
             return "The system ended the engine, most likely because memory ran out."
@@ -114,6 +116,11 @@ class EngineProcess:
             *prefix, self.engine.path, *self.arguments, "--host", "127.0.0.1", "--port", str(port),
             *([no_page] if no_page else []), *extra,
         ]  # fmt: skip
+        spawn_kwargs: dict[str, object] = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
+            if sys.platform == "win32"
+            else {"start_new_session": True}
+        )
         try:
             self._process = await asyncio.create_subprocess_exec(
                 *command,
@@ -121,8 +128,8 @@ class EngineProcess:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.STDOUT,
                 env=environment,
-                start_new_session=True,
                 limit=1024 * 1024,
+                **spawn_kwargs,  # type: ignore[arg-type]
             )
         except OSError as exc:
             raise EngineError(f"The engine could not be started: {exc.strerror}.") from exc
@@ -215,8 +222,11 @@ class EngineProcess:
     async def stop(self, *, at_most_s: float | None = None) -> None:
         """End the engine. It saves its App Engram table and read chats first, so it gets some time."""
         if self._process is not None and self.running:
-            with contextlib.suppress(ProcessLookupError):
-                self._process.send_signal(signal.SIGTERM)
+            with contextlib.suppress(ProcessLookupError, OSError):
+                if sys.platform == "win32":
+                    self._process.terminate()
+                else:
+                    self._process.send_signal(signal.SIGTERM)
             with contextlib.suppress(TimeoutError):
                 grace = _STOP_WRITE_S if "--cache-disk" in self.arguments else _STOP_GRACE_S
                 async with asyncio.timeout(grace if at_most_s is None else min(grace, at_most_s)):

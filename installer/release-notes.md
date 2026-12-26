@@ -1,6 +1,16 @@
-Chat and code with language models that run on your own Linux or Apple Silicon Mac computer. Everything the app needs is inside, so you do not have to install Python.
+Chat and code with language models that run on your own Linux, Apple Silicon Mac, or Windows PC. Everything the app needs is inside, so you do not have to install Python.
 
 ## New in this version
+
+**v0.6.0 — Windows x64 installer (`.exe`) & full cross-platform support.**
+
+- **Windows x64 NSIS installer (`harnassLLM_VERSION_x64-setup.exe`)**: built natively on `windows-latest` alongside Linux (`.deb` / `.AppImage`) and Apple Silicon macOS (`.dmg`), with GitHub build provenance attestations.
+- **Official Windows `llama.cpp` engine support**: detects Windows GPUs via CIM/`nvidia-smi`/`vulkan-1.dll`, downloads `.zip` builds safely (with path-traversal/symlink checks) for `cpu`, `vulkan`, `cuda` (including upstream's unversioned `cudart-llama-bin-win-cuda-*.zip` naming), and `rocm`, detects `ggml-*.dll` and LM Studio Windows backends, and sets `PATH` for DLL loading.
+- **Windows runtime & tool compatibility**: Win32 `ctypes` memory/CPU metrics (`GlobalMemoryStatusEx`, `K32GetProcessMemoryInfo`, `GetProcessTimes`), piped PowerShell/`cmd.exe` command execution with `taskkill /T /F` process-tree cleanup across terminal, dev servers, and MCP clients, `.venv\Scripts\python.exe` discovery, `CREATE_NO_WINDOW` backend launch, safe `rundll32` link opening, `win-x64-shared` `sherpa-onnx` voice runtime selection, guarded POSIX `resource` imports, and `icon.ico`.
+- **Settings → Memory & Voice UI polish**: replaced default browser checkboxes with native `<Switch>` toggles, added a structured composer card with segmented category pills (`Fact`, `Preference`, `Setup`, `Decision`), inline `Pin` toggle button, rounded `.search-box` filter, polished empty state with one-click starter chips, and cleaner preset/action buttons in **Voice**.
+- **Note for unsigned Windows builds**: without a code-signing certificate, SmartScreen may warn on first run — click **More info** → **Run anyway**.
+
+Earlier highlights:
 
 **v0.5.0 — macOS Apple Silicon (`.dmg`) & `llama.cpp` Metal support.**
 
@@ -125,9 +135,16 @@ CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.co
 | `harnassLLM_VERSION_amd64.deb` | Ubuntu 22.04 or newer. The app appears in your app menu |
 | `harnassLLM_VERSION_amd64.AppImage` | Other Linux systems. Nothing gets installed |
 | `harnassLLM_VERSION_aarch64.dmg` | macOS on Apple Silicon (M1 or newer). Uses Metal |
+| `harnassLLM_VERSION_x64-setup.exe` | Windows 10/11 (64-bit). CUDA, Vulkan, ROCm, or CPU |
 | `SHA256SUMS.txt` | To check that a file arrived undamaged |
 
-You need either a 64-bit Linux computer (Intel/AMD) or an Apple Silicon Mac, and enough memory for your model: roughly the size of its file, plus some room for the chat. A separate graphics card is not needed.
+You need a 64-bit Linux PC, Apple Silicon Mac, or 64-bit Windows PC, and enough memory for your model: roughly the size of its file, plus some room for the chat. A separate graphics card is not needed.
+
+## Install on Windows (x64)
+
+1. Download `harnassLLM_VERSION_x64-setup.exe` below and run it.
+2. If SmartScreen shows "Windows protected your PC" (unsigned build), click **More info** → **Run anyway**.
+3. Open **harnassLLM**. In **Models → Engine**, download the **Recommended** build (CUDA, Vulkan, or processor only).
 
 ## Install on macOS (Apple Silicon)
 

@@ -1,7 +1,8 @@
-"""Memory and processor use, read from the system's own files or macOS tools."""
+"""Memory and processor use, read from the system's own files or OS tools."""
 
 from __future__ import annotations
 
+import ctypes
 import os
 import re
 import subprocess
@@ -11,8 +12,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
-_PAGE = os.sysconf("SC_PAGE_SIZE")
-_TICKS = os.sysconf("SC_CLK_TCK")
+_PAGE = os.sysconf("SC_PAGE_SIZE") if hasattr(os, "sysconf") else 4096
+_TICKS = os.sysconf("SC_CLK_TCK") if hasattr(os, "sysconf") else 100
 _VM_PAGE_SIZE_RE = re.compile(r"page size of (\d+) bytes")
 _VM_STAT_KEY_RE = re.compile(r"^Pages (free|inactive|speculative|purgeable):\s+(\d+)\.")
 
@@ -66,8 +67,96 @@ def _parse_ps_seconds(text: str) -> float:
     return 0.0
 
 
+def _read_windows_memory() -> Memory:
+    class _MemoryStatusEx(ctypes.Structure):
+        _fields_ = [
+            ("dwLength", ctypes.c_ulong),
+            ("dwMemoryLoad", ctypes.c_ulong),
+            ("ullTotalPhys", ctypes.c_ulonglong),
+            ("ullAvailPhys", ctypes.c_ulonglong),
+            ("ullTotalPageFile", ctypes.c_ulonglong),
+            ("ullAvailPageFile", ctypes.c_ulonglong),
+            ("ullTotalVirtual", ctypes.c_ulonglong),
+            ("ullAvailVirtual", ctypes.c_ulonglong),
+            ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+        ]
+
+    status = _MemoryStatusEx()
+    status.dwLength = ctypes.sizeof(_MemoryStatusEx)
+    try:
+        ok = ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status))  # type: ignore[attr-defined]
+        if not ok:
+            return Memory(0, 0)
+        return Memory(int(status.ullTotalPhys), int(status.ullAvailPhys))
+    except (AttributeError, OSError):
+        return Memory(0, 0)
+
+
+def _read_windows_process_memory(pid: int) -> int:
+    class _ProcessMemoryCounters(ctypes.Structure):
+        _fields_ = [
+            ("cb", ctypes.c_ulong),
+            ("PageFaultCount", ctypes.c_ulong),
+            ("PeakWorkingSetSize", ctypes.c_size_t),
+            ("WorkingSetSize", ctypes.c_size_t),
+            ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+            ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+            ("PagefileUsage", ctypes.c_size_t),
+            ("PeakPagefileUsage", ctypes.c_size_t),
+        ]
+
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    _PROCESS_VM_READ = 0x0010
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION | _PROCESS_VM_READ, False, int(pid))
+        if not handle:
+            return 0
+        try:
+            counters = _ProcessMemoryCounters()
+            counters.cb = ctypes.sizeof(_ProcessMemoryCounters)
+            if kernel32.K32GetProcessMemoryInfo(handle, ctypes.byref(counters), counters.cb):
+                return int(counters.WorkingSetSize)
+            return 0
+        finally:
+            kernel32.CloseHandle(handle)
+    except (AttributeError, OSError):
+        return 0
+
+
+def _read_windows_process_cpu(pid: int) -> float:
+    class _FileTime(ctypes.Structure):
+        _fields_ = [("dwLowDateTime", ctypes.c_ulong), ("dwHighDateTime", ctypes.c_ulong)]
+
+    _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+    try:
+        kernel32 = ctypes.windll.kernel32  # type: ignore[attr-defined]
+        handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, int(pid))
+        if not handle:
+            return 0.0
+        try:
+            creation, exit_t, kernel_t, user_t = _FileTime(), _FileTime(), _FileTime(), _FileTime()
+            if not kernel32.GetProcessTimes(
+                handle, ctypes.byref(creation), ctypes.byref(exit_t), ctypes.byref(kernel_t), ctypes.byref(user_t)
+            ):
+                return 0.0
+            total_100ns = (
+                ((kernel_t.dwHighDateTime << 32) | kernel_t.dwLowDateTime)
+                + ((user_t.dwHighDateTime << 32) | user_t.dwLowDateTime)
+            )
+            return total_100ns / 10_000_000.0
+        finally:
+            kernel32.CloseHandle(handle)
+    except (AttributeError, OSError):
+        return 0.0
+
+
 def read_memory() -> Memory:
     """Return how much memory there is and how much could be used right now."""
+    if sys.platform == "win32":
+        return _read_windows_memory()
     if sys.platform == "darwin":
         return parse_macos_memory(_run_text("sysctl", "-n", "hw.memsize"), _run_text("vm_stat"))
     values: dict[str, int] = {}
@@ -82,6 +171,8 @@ def read_memory() -> Memory:
 
 def process_memory(pid: int) -> int:
     """Return the memory a program holds, in bytes. Zero when it is gone."""
+    if sys.platform == "win32":
+        return _read_windows_process_memory(pid)
     if sys.platform == "darwin":
         try:
             return int(_run_text("ps", "-o", "rss=", "-p", str(pid)).strip()) * 1024
@@ -114,6 +205,8 @@ class CpuMeter:
 
     @staticmethod
     def _busy_seconds(pid: int | None) -> float:
+        if sys.platform == "win32":
+            return 0.0 if pid is None else _read_windows_process_cpu(pid)
         if sys.platform == "darwin":
             if pid is None:
                 return 0.0

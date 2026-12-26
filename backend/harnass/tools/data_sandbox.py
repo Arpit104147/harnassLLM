@@ -220,7 +220,6 @@ def main(arguments: list[str]) -> int:
     """Subprocess entry point: enforce resource limits, block net/subprocess, run analysis script."""
     import builtins
     import io
-    import resource
     import socket
     import subprocess
     import traceback
@@ -235,17 +234,20 @@ def main(arguments: list[str]) -> int:
     data_dir = (workdir / "data").resolve()
     sys.path.insert(0, str(workdir))
 
-    # Resource caps (skip RLIMIT_AS failures on restricted runners cleanly)
-    for limit, val in (
-        (resource.RLIMIT_CPU, (CPU_LIMIT_S, CPU_LIMIT_S)),
-        (resource.RLIMIT_FSIZE, (FILE_LIMIT_BYTES, FILE_LIMIT_BYTES)),
-        (resource.RLIMIT_NOFILE, (NOFILE_LIMIT, NOFILE_LIMIT)),
-        (resource.RLIMIT_AS, (MEM_LIMIT_BYTES, MEM_LIMIT_BYTES)),
-    ):
-        try:
-            resource.setrlimit(limit, val)
-        except (ValueError, OSError):
-            pass
+    # Resource caps (POSIX only; skip RLIMIT_AS failures on restricted runners cleanly)
+    if sys.platform != "win32":
+        import resource
+
+        for limit, val in (
+            (resource.RLIMIT_CPU, (CPU_LIMIT_S, CPU_LIMIT_S)),
+            (resource.RLIMIT_FSIZE, (FILE_LIMIT_BYTES, FILE_LIMIT_BYTES)),
+            (resource.RLIMIT_NOFILE, (NOFILE_LIMIT, NOFILE_LIMIT)),
+            (resource.RLIMIT_AS, (MEM_LIMIT_BYTES, MEM_LIMIT_BYTES)),
+        ):
+            try:
+                resource.setrlimit(limit, val)
+            except (ValueError, OSError):
+                pass
 
     os.chdir(workdir)
 

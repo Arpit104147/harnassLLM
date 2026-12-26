@@ -57,12 +57,22 @@ class VoiceStatus(BaseModel):
 def runtime_lib_name(platform: str | None = None) -> str:
     """Return the shared library filename of sherpa-onnx for this OS."""
     active = sys.platform if platform is None else platform
+    if active == "win32":
+        return "sherpa-onnx-c-api.dll"
     return "libsherpa-onnx-c-api.dylib" if active == "darwin" else "libsherpa-onnx-c-api.so"
 
 
 def runtime_asset_for(platform: str | None = None) -> VoiceAssetSpec:
     """Return the official sherpa-onnx shared CPU runtime archive for this OS."""
     active = sys.platform if platform is None else platform
+    if active == "win32":
+        return VoiceAssetSpec(
+            key="runtime",
+            label="sherpa-onnx Windows runtime",
+            url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.39/sherpa-onnx-v1.10.39-win-x64-shared.tar.bz2",
+            target_subdir="runtime",
+            size_mb=20,
+        )
     if active == "darwin":
         return VoiceAssetSpec(
             key="runtime",

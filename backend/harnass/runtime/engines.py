@@ -13,7 +13,7 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 
-PROGRAM = "llama-server"
+PROGRAM = "llama-server.exe" if sys.platform == "win32" else "llama-server"
 _FLAG_GROUP_RE = re.compile(r"^(-{1,2}[A-Za-z][\w-]*(?:,\s*-{1,2}[A-Za-z][\w-]*)*)")
 _VERSION_RE = re.compile(r"version:\s*(\S+)")
 _KINDS_RE = re.compile(r"^--spec-type\s+(\S+)", re.MULTILINE)
@@ -28,13 +28,15 @@ KIND_NAMES = {
     "metal": "Metal",
     "": "",
 }
-# The names of the official files, such as llama-b7-bin-ubuntu-cuda-13.5-x64.tar.gz or llama-b13368-bin-macos-arm64.tar.gz
+# The names of the official files, e.g. llama-b7-bin-ubuntu-cuda-13.5-x64.tar.gz,
+# llama-b13368-bin-macos-arm64.tar.gz, llama-b13368-bin-win-vulkan-x64.zip
 BUILD_RE = re.compile(
     r"llama-(?P<build>b\d+)-bin-"
     r"(?:"
     r"ubuntu-(?:(?P<vulkan>vulkan)-|(?P<kind>cuda|rocm)-(?P<runs>\d+\.\d+)-)"
     r"|ubuntu-"
     r"|(?P<macos>macos)-"
+    r"|(?P<win>win)-(?:(?P<win_cpu>cpu)|(?P<win_vulkan>vulkan)|(?P<win_kind>cuda|rocm)-(?P<win_runs>\d+\.\d+))-"
     r")(?P<machine>x64|arm64)"
 )
 
@@ -43,7 +45,14 @@ def build_kind(match: re.Match[str]) -> str:
     """Return the backend kind named by a matched official build folder or file."""
     if match["macos"]:
         return "metal" if match["machine"] == "arm64" else "cpu"
+    if match["win"]:
+        return "vulkan" if match["win_vulkan"] else match["win_kind"] or "cpu"
     return "vulkan" if match["vulkan"] else match["kind"] or "cpu"
+
+
+def build_runs(match: re.Match[str]) -> str:
+    """Return the CUDA/ROCm version named by a matched official build folder or file."""
+    return match["runs"] or match["win_runs"] or ""
 
 
 class EngineError(RuntimeError):
@@ -83,7 +92,12 @@ class Engine(BaseModel):
         if self.source == "lmstudio":  # it keeps shared libraries beside its engines
             vendor = folder.parent / "vendor"
             libraries += [str(p) for p in sorted(vendor.glob("*")) if p.is_dir()]
-        var = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        if sys.platform == "win32":
+            var = "PATH"
+        elif sys.platform == "darwin":
+            var = "DYLD_LIBRARY_PATH"
+        else:
+            var = "LD_LIBRARY_PATH"
         inherited = os.environ.get(var)
         return {
             **os.environ,
@@ -157,9 +171,13 @@ def kind_of_libraries(folder: Path) -> str:
         ("metal", "metal"),
         ("vulkan", "vulkan"),
     ):
-        if any(folder.glob(f"libggml-{pattern}*")):
+        if any(folder.glob(f"libggml-{pattern}*")) or any(folder.glob(f"ggml-{pattern}*")):
             return kind
-    return "cpu" if any(folder.glob("libggml-cpu*")) else ""
+    return (
+        "cpu"
+        if any(folder.glob("libggml-cpu*")) or any(folder.glob("ggml-cpu*"))
+        else ""
+    )
 
 
 def _titled(maker: str, kind: str) -> str:
@@ -193,6 +211,7 @@ def _candidates(app_dir: Path, custom: list[str], home: Path) -> list[Engine]:
     paths = [
         *lm_studio.glob(f"llama.cpp-linux-*/{PROGRAM}"),
         *lm_studio.glob(f"llama.cpp-mac-*/{PROGRAM}"),
+        *lm_studio.glob(f"llama.cpp-win-*/{PROGRAM}"),
     ]
     for path in sorted(paths, key=lambda p: _numbers(p.parent.name.rpartition("-")[2]), reverse=True):
         folder = path.parent.name

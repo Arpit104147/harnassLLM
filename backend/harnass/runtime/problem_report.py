@@ -62,6 +62,9 @@ class LastErrors(logging.Handler):
 
 
 def _processor() -> str:
+    if sys.platform == "win32":
+        name = platform.processor() or platform.machine()
+        return f"{name}, {os.cpu_count()} threads"
     if sys.platform == "darwin":
         try:
             done = subprocess.run(
@@ -83,6 +86,8 @@ def _processor() -> str:
 
 
 def _system() -> str:
+    if sys.platform == "win32":
+        return f"Windows {platform.release()}"
     if sys.platform == "darwin":
         ver = platform.mac_ver()[0]
         return f"macOS {ver}" if ver else "macOS"

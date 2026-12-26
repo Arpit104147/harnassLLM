@@ -1,11 +1,23 @@
 import { useCallback, useEffect, useState } from "react";
-import { Pin, Plus, Search, Trash2 } from "lucide-react";
+import { Brain, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MemoryCategory, MemoryEntry } from "../../api/v049";
 import type { Harness } from "../../state/useHarness";
+import { Switch } from "../models/load/controls";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
 
-const CATEGORIES: MemoryCategory[] = ["preference", "fact", "setup", "decision"];
+const CATEGORIES: { id: MemoryCategory; label: string }[] = [
+  { id: "fact", label: "Fact" },
+  { id: "preference", label: "Preference" },
+  { id: "setup", label: "Setup" },
+  { id: "decision", label: "Decision" },
+];
+
+const STARTERS: { text: string; category: MemoryCategory }[] = [
+  { text: "Keep answers concise and direct with examples only when asked.", category: "preference" },
+  { text: "Use pytest and type hints for Python projects.", category: "setup" },
+  { text: "Prefer explaining trade-offs briefly before major refactors.", category: "decision" },
+];
 
 export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [items, setItems] = useState<MemoryEntry[]>([]);
@@ -81,107 +93,172 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
     }
   };
 
+  const pinnedCount = items.filter((i) => i.pinned).length;
+  const canAdd = !busy && newText.trim().length >= 3;
+
   return (
-    <>
+    <div className="mem-page">
       <SettingRow
         name="Cross-chat memory"
-        hint="Remembers explicit preferences and setup details across chats (passwords and API keys are never saved). Use /remember or /forget anytime."
+        hint="Remembers explicit preferences and setup details across chats. Passwords and API keys are never saved."
       >
-        <input
-          type="checkbox"
-          aria-label="Enable cross-chat memory"
-          checked={draft.memory_enabled}
-          onChange={(e) => set({ memory_enabled: e.target.checked })}
+        <Switch
+          label="Enable cross-chat memory"
+          on={draft.memory_enabled}
+          onChange={(next) => set({ memory_enabled: next })}
         />
       </SettingRow>
 
-      <div className="v049-memory-add">
+      <div className="mem-add-card">
         <input
           type="text"
-          className="input-line"
-          placeholder="Add a fact or preference to remember…"
+          className="input-line mem-add-input"
+          placeholder="Add a fact, preference, or setup detail to remember…"
           aria-label="New memory"
           value={newText}
           onChange={(e) => setNewText(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === "Enter") {
+            if (e.key === "Enter" && canAdd) {
               e.preventDefault();
               void add();
             }
           }}
         />
-        <select
-          className="input-line"
-          aria-label="Memory category"
-          value={newCategory}
-          onChange={(e) => setNewCategory(e.target.value as MemoryCategory)}
-        >
-          {CATEGORIES.map((c) => (
-            <option key={c} value={c}>
-              {c}
-            </option>
-          ))}
-        </select>
-        <label className="v049-inline-check">
-          <input type="checkbox" checked={newPinned} onChange={(e) => setNewPinned(e.target.checked)} />
-          Pin
-        </label>
-        <button type="button" className="btn small primary" disabled={busy || newText.trim().length < 3} onClick={() => void add()}>
-          <Plus size={14} /> Add
-        </button>
+        <div className="mem-add-bar">
+          <div className="mem-cat-pills" role="radiogroup" aria-label="Memory category">
+            {CATEGORIES.map((c) => (
+              <button
+                key={c.id}
+                type="button"
+                role="radio"
+                aria-checked={newCategory === c.id}
+                className={`mem-cat-pill ${newCategory === c.id ? "active" : ""}`}
+                onClick={() => setNewCategory(c.id)}
+              >
+                {c.label}
+              </button>
+            ))}
+          </div>
+          <span className="grow" />
+          <div className="mem-add-actions">
+            <button
+              type="button"
+              className={`btn small mem-pin-toggle ${newPinned ? "active" : ""}`}
+              aria-pressed={newPinned}
+              title="Pinned memories are always included in context"
+              onClick={() => setNewPinned((v) => !v)}
+            >
+              <Pin size={13} />
+              <span>{newPinned ? "Pinned" : "Pin"}</span>
+            </button>
+            <button
+              type="button"
+              className="btn small primary mem-submit-btn"
+              disabled={!canAdd}
+              onClick={() => void add()}
+            >
+              <Plus size={14} />
+              <span>{busy ? "Adding…" : "Add memory"}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
-      <div className="v049-memory-toolbar">
-        <div className="v049-search-inline">
-          <Search size={13} />
+      <div className="mem-toolbar">
+        <label className="search-box mem-search">
+          <Search size={14} aria-hidden="true" />
           <input
             type="search"
-            className="input-line"
             placeholder="Filter memories…"
             aria-label="Filter memories"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
           />
+          {query && (
+            <button type="button" aria-label="Clear filter" onClick={() => setQuery("")}>
+              <X size={13} />
+            </button>
+          )}
+        </label>
+        <div className="mem-meta">
+          {items.length > 0 && (
+            <span className="muted mem-count">
+              {items.length} saved{pinnedCount > 0 ? ` · ${pinnedCount} pinned` : ""}
+            </span>
+          )}
+          {items.length > 0 && (
+            <button type="button" className="btn small plain mem-clear-btn" onClick={() => void clearAll()}>
+              <Trash2 size={13} />
+              <span>Clear all</span>
+            </button>
+          )}
         </div>
-        {items.length > 0 && (
-          <button type="button" className="btn small plain" onClick={() => void clearAll()}>
-            Clear all
-          </button>
-        )}
       </div>
 
       {error && <p className="error-text">{error}</p>}
 
       {items.length === 0 ? (
-        <p className="hint">No memories saved yet.</p>
+        <div className="mem-empty">
+          <span className="mem-empty-icon" aria-hidden="true">
+            <Brain size={18} />
+          </span>
+          <div className="mem-empty-copy">
+            <strong>{query.trim() ? "No matching memories" : "No memories saved yet"}</strong>
+            <p className="hint">
+              {query.trim()
+                ? "Try a different filter term or clear the search box."
+                : "Add preferences above, or type /remember and /forget in any chat."}
+            </p>
+          </div>
+          {!query.trim() && (
+            <div className="mem-starters" aria-label="Memory examples">
+              {STARTERS.map((s) => (
+                <button
+                  key={s.text}
+                  type="button"
+                  className="mem-starter-chip"
+                  onClick={() => {
+                    setNewText(s.text);
+                    setNewCategory(s.category);
+                  }}
+                >
+                  <Plus size={12} />
+                  <span>{s.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       ) : (
-        <ul className="plain-list v049-memory-list" aria-label="Saved memories">
+        <ul className="plain-list mem-list" aria-label="Saved memories">
           {items.map((item) => (
-            <li key={item.id} className="v049-memory-row">
-              <span className="tag">{item.category}</span>
-              <span className="v049-memory-text">{item.content}</span>
-              <button
-                type="button"
-                className={`ghost-btn ${item.pinned ? "active" : ""}`}
-                aria-label={item.pinned ? "Unpin memory" : "Pin memory"}
-                title={item.pinned ? "Pinned (always included)" : "Pin (always included)"}
-                onClick={() => void togglePin(item)}
-              >
-                <Pin size={13} />
-              </button>
-              <button
-                type="button"
-                className="ghost-btn"
-                aria-label="Delete memory"
-                title="Delete memory"
-                onClick={() => void remove(item.id)}
-              >
-                <Trash2 size={13} />
-              </button>
+            <li key={item.id} className={`mem-row ${item.pinned ? "pinned" : ""}`}>
+              <span className={`mem-badge cat-${item.category}`}>{item.category}</span>
+              <span className="mem-text">{item.content}</span>
+              <div className="mem-row-actions">
+                <button
+                  type="button"
+                  className={`ghost-btn mem-row-pin ${item.pinned ? "active" : ""}`}
+                  aria-label={item.pinned ? "Unpin memory" : "Pin memory"}
+                  title={item.pinned ? "Pinned (always included)" : "Pin (always included)"}
+                  onClick={() => void togglePin(item)}
+                >
+                  <Pin size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="ghost-btn mem-row-del"
+                  aria-label="Delete memory"
+                  title="Delete memory"
+                  onClick={() => void remove(item.id)}
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             </li>
           ))}
         </ul>
       )}
-    </>
+    </div>
   );
 }

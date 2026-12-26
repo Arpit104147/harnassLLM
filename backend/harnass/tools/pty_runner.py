@@ -5,14 +5,20 @@ from __future__ import annotations
 import asyncio
 import errno
 import os
-import pty
 import re
 import shlex
 import shutil
 import signal
+import subprocess
+import sys
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from pathlib import Path
+
+if sys.platform != "win32":
+    import pty
+else:
+    pty = None  # type: ignore[assignment]
 
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
@@ -52,6 +58,14 @@ _BASIC_ENV_KEYS = frozenset(
         "TMPDIR",
         "TEMP",
         "TMP",
+        "SYSTEMROOT",
+        "WINDIR",
+        "COMSPEC",
+        "PATHEXT",
+        "USERPROFILE",
+        "APPDATA",
+        "LOCALAPPDATA",
+        "PROGRAMDATA",
     }
 )
 
@@ -86,6 +100,8 @@ def find_python_environment(*folders: Path) -> Path | None:
         for environment in (folder / ".venv", folder / "venv"):
             if os.access(environment / "bin" / "python", os.X_OK):
                 return environment
+            if (environment / "Scripts" / "python.exe").is_file():
+                return environment
     return None
 
 
@@ -107,7 +123,8 @@ def build_command_env(
     env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
     if python_environment is not None:
         env["VIRTUAL_ENV"] = str(python_environment)
-        env["PATH"] = f"{python_environment / 'bin'}{os.pathsep}{env['PATH']}"
+        bin_dir = python_environment / ("Scripts" if sys.platform == "win32" else "bin")
+        env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
         env.pop("PYTHONHOME", None)
     env["PWD"] = str(cwd)
     env |= _NEVER_WAIT
@@ -133,12 +150,28 @@ def _spawn_argv(command: str, mode: TerminalMode) -> tuple[list[str], str | None
             return [], "Empty command."
         return argv, None
 
+    if sys.platform == "win32":
+        pwsh = shutil.which("pwsh") or shutil.which("powershell")
+        if pwsh:
+            return [pwsh, "-NoProfile", "-NonInteractive", "-Command", command], None
+        return [os.environ.get("COMSPEC", "cmd.exe"), "/C", command], None
     shell_bin = "/bin/bash" if Path("/bin/bash").exists() else "/bin/sh"
     return [shell_bin, "-c", command], None
 
 
 async def _terminate_process_group(pid: int) -> None:
-    """Terminate an entire child session/process group safely (SIGTERM then SIGKILL)."""
+    """Terminate an entire child session/process group safely (SIGTERM then SIGKILL, or taskkill)."""
+    if sys.platform == "win32":
+        with suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(
+                ["taskkill", "/T", "/F", "/PID", str(pid)],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                check=False,
+            )
+        return
     pgid: int | None = None
     with suppress(ProcessLookupError, PermissionError):
         pgid = os.getpgid(pid)
@@ -341,6 +374,16 @@ class PtyTerminalRunner:
 
         own = None if uses_only_system_programs(command) else find_python_environment(cwd, ws_root)
         env = build_command_env(cwd, session.terminal_mode, own)
+        if sys.platform == "win32" or pty is None:
+            return await self._exec_pipes(
+                tc,
+                argv,
+                cwd,
+                env,
+                timeout_s,
+                cancel_event=cancel_event,
+                on_output=on_output,
+            )
         loop = asyncio.get_running_loop()
         master_fd, slave_fd = pty.openpty()
         slave_open = True
@@ -525,4 +568,132 @@ class PtyTerminalRunner:
             exit_code=0,
             scratch_path=scratch_path,
             is_mutating=True,
+        )
+
+    async def _exec_pipes(
+        self,
+        tc: ToolCall,
+        argv: list[str],
+        cwd: Path,
+        env: dict[str, str],
+        timeout_s: int,
+        *,
+        cancel_event: asyncio.Event | None = None,
+        on_output: Callable[[str], Awaitable[None]] | None = None,
+    ) -> ToolExecutionResult:
+        """Execute a command via piped stdout/stderr on Windows (no POSIX PTY)."""
+        chunks: list[bytes] = []
+        received = 0
+        too_much = asyncio.Event()
+        timed_out = False
+        cancelled = False
+        exit_code: int | None = None
+        spawn_kwargs: dict[str, object] = (
+            {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {}
+        )
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv,
+                stdin=asyncio.subprocess.DEVNULL,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.STDOUT,
+                cwd=str(cwd),
+                env=env,
+                **spawn_kwargs,  # type: ignore[arg-type]
+            )
+        except OSError as exc:
+            return ToolExecutionResult(
+                tool_call_id=tc.id,
+                tool_name=tc.name,
+                ok=False,
+                output="",
+                error=f"Failed to execute `{argv[0]}`: {exc}",
+                is_mutating=True,
+            )
+
+        async def _pump() -> None:
+            nonlocal received
+            assert proc.stdout is not None
+            while True:
+                data = await proc.stdout.read(8192)
+                if not data:
+                    return
+                chunks.append(data)
+                shown, received = received, received + len(data)
+                if on_output is not None and shown <= _MAX_LIVE_BYTES:
+                    delta = clean_terminal_output(data.decode("utf-8", errors="replace"))
+                    if received > _MAX_LIVE_BYTES:
+                        delta += "\n... (there is more, but it is not shown here) ...\n"
+                    if delta:
+                        await on_output(delta)
+                if received > _MAX_OUTPUT_BYTES:
+                    too_much.set()
+                    return
+
+        pump_task = asyncio.create_task(_pump())
+        wait_task = asyncio.create_task(proc.wait())
+        stop_events = [too_much] if cancel_event is None else [too_much, cancel_event]
+        stop_tasks = [asyncio.create_task(ev.wait()) for ev in stop_events]
+        try:
+            done, _ = await asyncio.wait(
+                {wait_task, *stop_tasks},
+                timeout=float(timeout_s),
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            if wait_task not in done:
+                timed_out = not done
+                cancelled = cancel_event is not None and cancel_event.is_set()
+                await _terminate_process_group(proc.pid)
+                with suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(wait_task, timeout=2.0)
+        finally:
+            for task in stop_tasks:
+                task.cancel()
+            await asyncio.gather(*stop_tasks, return_exceptions=True)
+            if not wait_task.done():
+                await _terminate_process_group(proc.pid)
+                wait_task.cancel()
+                await asyncio.gather(wait_task, return_exceptions=True)
+            with suppress(asyncio.TimeoutError):
+                await asyncio.wait_for(pump_task, timeout=1.5)
+            if not pump_task.done():
+                pump_task.cancel()
+                await asyncio.gather(pump_task, return_exceptions=True)
+
+        if wait_task.done() and not wait_task.cancelled():
+            exit_code = wait_task.result()
+        raw_output = b"".join(chunks).decode("utf-8", errors="replace")
+        cleaned_output = clean_terminal_output(raw_output).strip("\n")
+        preview, scratch_path = self._format_or_offload(cleaned_output)
+        if cancelled:
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=False, output=preview,
+                error="Command aborted due to user cancellation.", exit_code=exit_code,
+                scratch_path=scratch_path, is_mutating=True,
+            )
+        if too_much.is_set():
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=False, output=preview,
+                error=f"Stopped, because the command printed more than {_MAX_OUTPUT_BYTES // 1_000_000} MB.",
+                exit_code=exit_code, scratch_path=scratch_path, is_mutating=True,
+            )
+        if timed_out:
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=False, output=preview,
+                error=f"Command timed out after {timeout_s}s and process group was terminated.",
+                exit_code=exit_code, scratch_path=scratch_path, is_mutating=True,
+            )
+        code = 0 if exit_code is None else exit_code
+        if code != 0:
+            nonempty = [ln.strip() for ln in preview.splitlines() if ln.strip()]
+            tail_hint = " | ".join(nonempty[-2:])[:240] if nonempty else "no output"
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=False, output=preview,
+                error=f"Command exited with code {code} ({tail_hint}).", exit_code=code,
+                scratch_path=scratch_path, is_mutating=True,
+            )
+        return ToolExecutionResult(
+            tool_call_id=tc.id, tool_name=tc.name, ok=True,
+            output=preview if preview else "(command exited with code 0; no output)",
+            exit_code=0, scratch_path=scratch_path, is_mutating=True,
         )

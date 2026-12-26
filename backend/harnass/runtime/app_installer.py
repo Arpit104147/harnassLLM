@@ -91,6 +91,8 @@ class AppInstaller:
             self.kind = "installed as a package"
         elif sys.platform == "darwin" and getattr(sys, "frozen", False):
             self.kind = "macOS app"
+        elif sys.platform == "win32" and getattr(sys, "frozen", False):
+            self.kind = "Windows app"
         else:
             self.kind = "from its source code"
         self.status = AppInstall()

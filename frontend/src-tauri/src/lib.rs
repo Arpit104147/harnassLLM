@@ -77,7 +77,11 @@ fn own_appimage() -> Option<PathBuf> {
 /// The backend that is packed into an installed app. A source folder has none.
 fn packaged_backend(package: &tauri::PackageInfo) -> Option<PathBuf> {
     let resources = tauri::utils::platform::resource_dir(package, &tauri::Env::default()).ok()?;
-    Some(resources.join("backend/harnassllm")).filter(|path| path.is_file())
+    #[cfg(target_os = "windows")]
+    let rel = "backend/harnassllm.exe";
+    #[cfg(not(target_os = "windows"))]
+    let rel = "backend/harnassllm";
+    Some(resources.join(rel)).filter(|path| path.is_file())
 }
 
 /// An AppImage points Python, Perl and library paths at its own files. The backend starts the
@@ -148,19 +152,25 @@ fn find_backend(packaged: Option<PathBuf>) -> (String, Vec<String>) {
         PathBuf::from(".venv/bin/python"),
         PathBuf::from("../.venv/bin/python"),
         PathBuf::from("../../.venv/bin/python"),
+        PathBuf::from(".venv/Scripts/python.exe"),
+        PathBuf::from("../.venv/Scripts/python.exe"),
+        PathBuf::from("../../.venv/Scripts/python.exe"),
     ];
 
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors().skip(1).take(5) {
             candidates.push(ancestor.join(".venv/bin/python"));
+            candidates.push(ancestor.join(".venv/Scripts/python.exe"));
             candidates.push(ancestor.join("harnassllm"));
+            candidates.push(ancestor.join("harnassllm.exe"));
         }
     }
 
-    if let Ok(home) = std::env::var("HOME") {
+    if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
         let h = home.trim();
         if !h.is_empty() {
             candidates.push(PathBuf::from(h).join(".local/bin/harnassllm"));
+            candidates.push(PathBuf::from(h).join(".local/bin/harnassllm.exe"));
         }
     }
 
@@ -170,6 +180,7 @@ fn find_backend(packaged: Option<PathBuf>) -> (String, Vec<String>) {
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
             candidates.push(dir.join("harnassllm"));
+            candidates.push(dir.join("harnassllm.exe"));
         }
     }
 
@@ -209,6 +220,7 @@ fn resolve_default_workspace() -> Option<String> {
         }
     }
     std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
         .ok()
         .map(|h| h.trim().to_string())
         .filter(|h| !h.is_empty())
@@ -239,6 +251,11 @@ fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
         cmd.args(["--workspace", &ws]);
     }
     cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
 
     let mut child = match cmd.spawn() {
         Ok(proc) => proc,
@@ -392,13 +409,26 @@ fn open_link(url: String) -> Result<(), String> {
     if !is_web_link(&url) {
         return Err(format!("This is not a link to a web page: {url}"));
     }
+    #[cfg(target_os = "windows")]
+    let mut cmd = {
+        let mut c = Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", &url]);
+        c
+    };
     #[cfg(target_os = "macos")]
-    let opener_program = "open";
-    #[cfg(not(target_os = "macos"))]
-    let opener_program = "xdg-open";
-    let mut cmd = Command::new(opener_program);
+    let mut cmd = {
+        let mut c = Command::new("open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let mut cmd = {
+        let mut c = Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
     with_users_variables(&mut cmd);
-    cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut opener = cmd.spawn().map_err(|e| e.to_string())?;
     thread::spawn(move || opener.wait()); // an ended program stays in the list until somebody asks
     Ok(())

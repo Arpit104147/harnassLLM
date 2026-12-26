@@ -163,19 +163,25 @@ def _python_of(root: Path, place: Path) -> tuple[str, bool]:
     just `python`. The `.venv` of a sub-folder has to be named.
     """
     if place != root and (own := find_python_environment(place)):
-        return f"{own.name}/bin/python", _has_pytest(own)
+        py_rel = f"{own.name}/Scripts/python.exe" if (own / "Scripts" / "python.exe").is_file() else f"{own.name}/bin/python"
+        return py_rel, _has_pytest(own)
     if environment := find_python_environment(root):
         return "python", _has_pytest(environment)
-    python = shutil.which("python3")
+    python = shutil.which("python3") or shutil.which("python")
     if python is None or Path(python).absolute().is_relative_to(root):
         return "", False
     check = "import importlib.util, sys; sys.exit(importlib.util.find_spec('pytest') is None)"
     try:
-        done = subprocess.run([python, "-c", check], cwd="/", capture_output=True, timeout=5, check=False)
+        import tempfile
+
+        cwd = tempfile.gettempdir() if os.name == "nt" else "/"
+        done = subprocess.run([python, "-c", check], cwd=cwd, capture_output=True, timeout=5, check=False)
     except (OSError, subprocess.SubprocessError):
-        return "python3", False
-    return "python3", done.returncode == 0
+        return Path(python).name, False
+    return Path(python).name, done.returncode == 0
 
 
 def _has_pytest(environment: Path) -> bool:
-    return any(environment.glob("lib/python3*/site-packages/pytest"))
+    return any(environment.glob("lib/python3*/site-packages/pytest")) or (
+        environment / "Lib" / "site-packages" / "pytest"
+    ).exists()

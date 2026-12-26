@@ -85,22 +85,30 @@ class _SherpaRuntime:
         self._load_error = ""
         self._init_lib()
 
+    def _lib_name(self) -> str:
+        if sys.platform == "win32":
+            return "sherpa-onnx-c-api.dll"
+        return "libsherpa-onnx-c-api.dylib" if sys.platform == "darwin" else "libsherpa-onnx-c-api.so"
+
     def _find_library(self) -> Path | None:
         rt = self.voice_dir / "runtime"
         if not rt.is_dir():
             return None
-        lib_name = "libsherpa-onnx-c-api.dylib" if sys.platform == "darwin" else "libsherpa-onnx-c-api.so"
-        return next(rt.rglob(lib_name), None)
+        return next(rt.rglob(self._lib_name()), None)
 
     def _init_lib(self) -> None:
         lib_path = self._find_library()
         if lib_path is None:
-            lib_name = "libsherpa-onnx-c-api.dylib" if sys.platform == "darwin" else "libsherpa-onnx-c-api.so"
-            self._load_error = f"{lib_name} not found."
+            self._load_error = f"{self._lib_name()} not found."
             return
         try:
             # Preload onnxruntime next to sherpa-onnx if bundled
-            ort_pattern = "libonnxruntime*.dylib" if sys.platform == "darwin" else "libonnxruntime.so*"
+            if sys.platform == "win32":
+                ort_pattern = "onnxruntime*.dll"
+            elif sys.platform == "darwin":
+                ort_pattern = "libonnxruntime*.dylib"
+            else:
+                ort_pattern = "libonnxruntime.so*"
             for ort in lib_path.parent.glob(ort_pattern):
                 try:
                     ctypes.CDLL(str(ort), mode=ctypes.RTLD_GLOBAL)
@@ -139,10 +147,11 @@ def _emit(payload: dict[str, Any]) -> None:
 
 def main(arguments: list[str]) -> int:
     """JSONL stdio worker loop communicating with `routes_voice.py`."""
-    try:
-        os.nice(5)
-    except OSError:
-        pass
+    if hasattr(os, "nice"):
+        try:
+            os.nice(5)
+        except OSError:
+            pass
 
     voice_dir = Path(arguments[0]) if arguments else Path.home() / ".config" / "local-harness" / "voice"
     preset = arguments[1] if len(arguments) > 1 else "fast"

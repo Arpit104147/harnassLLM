@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useState } from "react";
-import { Download, Trash2, Volume2 } from "lucide-react";
+import { Check, Download, Trash2, Volume2 } from "lucide-react";
 import type { VoicePreset, VoiceStatus } from "../../api/v049";
 import type { Harness } from "../../state/useHarness";
+import { Switch } from "../models/load/controls";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
 
@@ -60,16 +61,19 @@ export function VoicePage({ h, draft, set }: PageProps & { h: Harness }) {
   };
 
   return (
-    <>
+    <div className="voice-page">
       <SettingRow
         name="Voice engine (sherpa-onnx)"
-        hint="Single offline CPU engine shared across Chat and Code modes (capped to <=3 CPU threads, nice +5)."
+        hint="Single offline CPU engine shared across Chat and Code modes (capped to ≤3 CPU threads, nice +5)."
       >
         <div className="field-row">
-          <span className="tag">{status?.installed ? "Installed" : "On-demand"}</span>
+          <span className={`tag ${status?.installed ? "voice-ready-tag" : ""}`}>
+            {status?.installed ? "Installed" : "On-demand"}
+          </span>
           {status?.installed && (
             <button type="button" className="btn small plain" onClick={() => void uninstall()}>
-              <Trash2 size={13} /> Uninstall
+              <Trash2 size={13} />
+              <span>Uninstall</span>
             </button>
           )}
         </div>
@@ -86,33 +90,38 @@ export function VoicePage({ h, draft, set }: PageProps & { h: Harness }) {
 
       {status?.presets && (
         <div className="v049-voice-presets" role="radiogroup" aria-label="Voice presets">
-          {status.presets.map((preset) => (
-            <div key={preset.id} className={`v049-preset-card ${draft.voice_preset === preset.id ? "selected" : ""}`}>
-              <label className="v049-preset-label">
-                <input
-                  type="radio"
-                  name="voice_preset"
-                  checked={draft.voice_preset === preset.id}
-                  onChange={() => set({ voice_preset: preset.id })}
-                />
-                <div>
-                  <strong>{preset.name}</strong>
-                  <p className="hint">{preset.description}</p>
-                  <span className="muted">
-                    ~{preset.approx_mb} MB download · ~{preset.ram_mb} MB RAM
-                  </span>
-                </div>
-              </label>
-              <button
-                type="button"
-                className="btn small"
-                disabled={status.downloading}
-                onClick={() => void install(preset.id)}
-              >
-                <Download size={13} /> {preset.installed ? "Ready" : "Download"}
-              </button>
-            </div>
-          ))}
+          {status.presets.map((preset) => {
+            const selected = draft.voice_preset === preset.id;
+            return (
+              <div key={preset.id} className={`v049-preset-card ${selected ? "selected" : ""}`}>
+                <label className="v049-preset-label">
+                  <input
+                    type="radio"
+                    name="voice_preset"
+                    className="voice-radio"
+                    checked={selected}
+                    onChange={() => set({ voice_preset: preset.id })}
+                  />
+                  <div>
+                    <strong>{preset.name}</strong>
+                    <p className="hint">{preset.description}</p>
+                    <span className="muted voice-meta">
+                      ~{preset.approx_mb} MB download · ~{preset.ram_mb} MB RAM
+                    </span>
+                  </div>
+                </label>
+                <button
+                  type="button"
+                  className={`btn small ${preset.installed ? "plain voice-ready-btn" : "primary"}`}
+                  disabled={status.downloading}
+                  onClick={() => void install(preset.id)}
+                >
+                  {preset.installed ? <Check size={13} /> : <Download size={13} />}
+                  <span>{preset.installed ? "Ready" : "Download"}</span>
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -147,21 +156,21 @@ export function VoicePage({ h, draft, set }: PageProps & { h: Harness }) {
         name="Instant status cues"
         hint="Plays soft 0ms cues during slow prefill or tool calls so Voice Mode never feels stuck."
       >
-        <input
-          type="checkbox"
-          aria-label="Enable status cues"
-          checked={draft.voice_cues}
-          onChange={(e) => set({ voice_cues: e.target.checked })}
+        <Switch
+          label="Enable status cues"
+          on={draft.voice_cues}
+          onChange={(next) => set({ voice_cues: next })}
         />
       </SettingRow>
 
-      <div className="field-row">
+      <div className="field-row voice-test-row">
         <button type="button" className="btn small" onClick={() => void runTest()}>
-          <Volume2 size={13} /> Test voice engine
+          <Volume2 size={14} />
+          <span>Test voice engine</span>
         </button>
         {testMsg && <span className="muted">{testMsg}</span>}
       </div>
       {(error || status?.error) && <p className="error-text">{error || status?.error}</p>}
-    </>
+    </div>
   );
 }

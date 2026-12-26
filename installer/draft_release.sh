@@ -6,7 +6,7 @@ version=$(jq -r .version frontend/src-tauri/tauri.conf.json)
 tag="v$version"
 
 shopt -s nullglob
-packages=(*.deb *.AppImage *.dmg)
+packages=(*.deb *.AppImage *.dmg *.exe)
 if (( ${#packages[@]} == 0 )); then
   echo "No installers found to publish."
   exit 1
