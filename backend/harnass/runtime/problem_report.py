@@ -9,6 +9,8 @@ import logging
 import os
 import platform
 import re
+import subprocess
+import sys
 from collections import deque
 from pathlib import Path
 
@@ -60,6 +62,19 @@ class LastErrors(logging.Handler):
 
 
 def _processor() -> str:
+    if sys.platform == "darwin":
+        try:
+            done = subprocess.run(
+                ["sysctl", "-n", "machdep.cpu.brand_string"],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+                check=False,
+            )
+            name = done.stdout.strip() if done.returncode == 0 else ""
+        except (OSError, subprocess.TimeoutExpired):
+            name = ""
+        return f"{name or platform.machine()}, {os.cpu_count()} threads"
     try:
         names = re.findall(r"^model name\s*: (.+)$", Path("/proc/cpuinfo").read_text(), re.MULTILINE)
     except OSError:
@@ -68,6 +83,9 @@ def _processor() -> str:
 
 
 def _system() -> str:
+    if sys.platform == "darwin":
+        ver = platform.mac_ver()[0]
+        return f"macOS {ver}" if ver else "macOS"
     try:
         name = platform.freedesktop_os_release()["PRETTY_NAME"]
     except (OSError, KeyError):
@@ -107,10 +125,16 @@ async def describe(
     engine = manager.official.in_use()
     system = f"{_system()}, {memory.total / 1e9:.0f} GB memory, {hardware.summary()}"
     model = f"{status.model_name or 'none'} ({status.state})"
+    desktop = os.environ.get("XDG_CURRENT_DESKTOP")
+    session_type = os.environ.get("XDG_SESSION_TYPE")
+    system_line = (
+        f"System: {_system()}, {platform.release()}, {desktop or '?'} on {session_type or '?'}"
+        if desktop or session_type
+        else f"System: {_system()}, {platform.release()}"
+    )
     lines = [
         f"harnassLLM {__version__}, {installed}",
-        f"System: {_system()}, {platform.release()}, "
-        f"{os.environ.get('XDG_CURRENT_DESKTOP', '?')} on {os.environ.get('XDG_SESSION_TYPE', '?')}",
+        system_line,
         f"Processor: {_processor()}",
         f"Memory: {memory.available / 1e9:.1f} of {memory.total / 1e9:.1f} GB free",
         f"Disk: {free_bytes(manager.data_dir) / 1e9:.0f} GB free",

@@ -82,7 +82,7 @@ export function PermissionCard({
       {(sensitive || elevated || prompt.risk_level === "outside_workspace") && (
         <p className="permission-warning">
           {elevated
-            ? "Ubuntu will ask for your system password in its own window."
+            ? "Your system will ask for your password in its own window."
             : reason ??
               (sensitive
                 ? "This file can hold passwords or keys."

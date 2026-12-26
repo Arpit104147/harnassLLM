@@ -988,7 +988,7 @@ class TerminalPolicyEngine:
                 allowed=True,
                 requires_approval=True,
                 risk="elevated",
-                reason="Installing or changing system packages requires your approval and Ubuntu password.",
+                reason="Installing or changing system packages requires your approval and system password.",
             )
 
         # 2. BYPASS mode allows everything else

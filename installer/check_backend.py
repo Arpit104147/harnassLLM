@@ -53,7 +53,7 @@ CODE = {
 # What the stand-in model asks for, one step after the other
 STEPS = [
     ("graph_query", {"mode": "overview"}),
-    ("exec_cmd", {"command": "echo libraries=[$LD_LIBRARY_PATH$LD_LIBRARY_PATH_ORIG]; git --version"}),
+    ("exec_cmd", {"command": "echo libraries=[$LD_LIBRARY_PATH$LD_LIBRARY_PATH_ORIG$DYLD_LIBRARY_PATH$DYLD_LIBRARY_PATH_ORIG]; git --version"}),
     ("web", {"target": "https://github.com/Arpit104147/harnassLLM"}),
     ("web", {"target": "what is a lighthouse"}),
 ]

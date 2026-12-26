@@ -69,7 +69,7 @@ const PREVIEWABLE_LANGS = new Set(["html", "htm", "svg", "jsx", "tsx"]);
 
 const SHELL_LANGS = new Set(["bash", "sh", "shell", "zsh", "console", "terminal"]);
 const SHELL_HEAD_RE =
-  /^(?:sudo|pkexec|apt|apt-get|snap|flatpak|free|df|du|uname|lscpu|lsblk|lspci|lsusb|glxinfo|vulkaninfo|inxi|hostnamectl|uptime|nproc|ps|ls|cat|head|tail|wc|grep|rg|find|ip|ss|ping|curl|wget|systemctl|journalctl|dmesg|git|python3?|pip|uv|npm|node|cargo|docker)(?:\s+|$)/;
+  /^(?:sudo|pkexec|apt|apt-get|brew|snap|flatpak|free|df|du|uname|lscpu|lsblk|lspci|lsusb|glxinfo|vulkaninfo|inxi|hostnamectl|uptime|nproc|ps|ls|cat|head|tail|wc|grep|rg|find|ip|ss|ping|curl|wget|systemctl|journalctl|dmesg|git|python3?|pip|uv|npm|node|cargo|docker)(?:\s+|$)/;
 
 export function extractRunnableCommand(lang: string, code: string): string | null {
   const trimmed = code.trim();
@@ -144,7 +144,7 @@ function CommandFeedback({
         <div className="cmd-confirm-bar" role="region" aria-label="Confirm command">
           <span>
             {confirmPrompt.risk === "elevated"
-              ? "Run this package command? Ubuntu will ask for your system password."
+              ? "Run this package command? Your system will ask for your password."
               : "Run this command in your home folder?"}
           </span>
           <div className="cmd-confirm-actions">

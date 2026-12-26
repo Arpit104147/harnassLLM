@@ -6,6 +6,7 @@ import ctypes.util
 import os
 import re
 import subprocess
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
@@ -13,10 +14,20 @@ from typing import Literal
 from pydantic import BaseModel
 
 
-Vendor = Literal["nvidia", "amd", "intel"]
+Vendor = Literal["nvidia", "amd", "intel", "apple"]
 _VENDORS: dict[str, Vendor] = {"0x10de": "nvidia", "0x1002": "amd", "0x8086": "intel"}
-_PLAIN_NAMES: dict[Vendor, str] = {"nvidia": "NVIDIA graphics", "amd": "AMD graphics", "intel": "Intel graphics"}
-_COMPANIES: dict[Vendor, str] = {"nvidia": "NVIDIA", "amd": "AMD", "intel": "Intel"}
+_PLAIN_NAMES: dict[Vendor, str] = {
+    "nvidia": "NVIDIA graphics",
+    "amd": "AMD graphics",
+    "intel": "Intel graphics",
+    "apple": "Apple Silicon graphics",
+}
+_COMPANIES: dict[Vendor, str] = {
+    "nvidia": "NVIDIA",
+    "amd": "AMD",
+    "intel": "Intel",
+    "apple": "Apple",
+}
 _CUDA_RE = re.compile(r"CUDA(?: UMD)? Version:\s*(\d+\.\d+)")
 _SMI_TIMEOUT_S = 5.0
 
@@ -36,6 +47,7 @@ class Hardware(BaseModel):
     cuda: str = ""  # the newest CUDA the NVIDIA driver can run, empty without one
     vulkan: bool = False
     rocm: bool = False
+    metal: bool = False
 
     def has(self, vendor: Vendor) -> bool:
         """Return whether there is a graphics chip of this company."""
@@ -48,6 +60,7 @@ class Hardware(BaseModel):
         works = [
             name
             for name, there in (
+                ("Metal", self.metal),
                 (f"CUDA {self.cuda}", bool(self.cuda)),
                 ("ROCm", self.rocm),
                 ("Vulkan", self.vulkan),
@@ -107,13 +120,42 @@ def _read(path: Path) -> str:
         return ""
 
 
+def _sysctl(key: str) -> str:
+    """Read a macOS sysctl key, or return empty text if unavailable."""
+    try:
+        done = subprocess.run(
+            ["sysctl", "-n", key],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            timeout=_SMI_TIMEOUT_S,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
+
+
 def detect(
     root: Path = Path("/"),
     *,
     smi: Callable[..., str] = _nvidia_smi,
     find_library: Callable[[str], str | None] = ctypes.util.find_library,
+    platform: str | None = None,
+    machine: str | None = None,
+    sysctl: Callable[[str], str] = _sysctl,
 ) -> Hardware:
     """Look for graphics chips and their drivers. `root` lets a test bring its own computer."""
+    active_platform = sys.platform if platform is None else platform
+    active_machine = machine_name() if machine is None else machine
+    if active_platform == "darwin":
+        if active_machine == "arm64":
+            name = sysctl("machdep.cpu.brand_string").strip() or _PLAIN_NAMES["apple"]
+            if not name.startswith("Apple"):
+                name = f"Apple {name}"
+            return Hardware(machine=active_machine, chips=[Chip(vendor="apple", name=name)], metal=True)
+        return Hardware(machine=active_machine, chips=[], metal=False)
+
     cards = sorted(
         (p for p in (root / "sys/class/drm").glob("card*") if re.fullmatch(r"card\d+", p.name)),
         key=lambda p: int(p.name[4:]),
@@ -136,7 +178,7 @@ def detect(
             name = f"{_COMPANIES[vendor]} {name}"
         chips.append(Chip(vendor=vendor, name=name))
     drivers = [root / "usr/share/vulkan/icd.d", root / "etc/vulkan/icd.d"]
-    hardware = Hardware(machine=machine_name(), chips=chips, cuda=cuda)
+    hardware = Hardware(machine=active_machine, chips=chips, cuda=cuda)
     hardware.vulkan = bool(find_library("vulkan")) and any(any(d.glob("*.json")) for d in drivers)
     hardware.rocm = hardware.has("amd") and (root / "dev/kfd").exists()
     return hardware

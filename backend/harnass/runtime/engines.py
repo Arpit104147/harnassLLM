@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import re
+import sys
 from pathlib import Path
 from typing import Any, Literal
 
@@ -18,13 +19,31 @@ _VERSION_RE = re.compile(r"version:\s*(\S+)")
 _KINDS_RE = re.compile(r"^--spec-type\s+(\S+)", re.MULTILINE)
 _GRAPHICS_RE = re.compile(r"\((\d+) MiB, \d+ MiB free\)")
 _CHECK_TIMEOUT_S = 15.0
-_GPU_KINDS = ("vulkan", "cuda", "rocm")
-KIND_NAMES = {"cpu": "processor only", "vulkan": "Vulkan", "cuda": "CUDA", "rocm": "ROCm", "": ""}
-# The names of the official files, such as llama-b7-bin-ubuntu-cuda-13.5-x64.tar.gz
+_GPU_KINDS = ("vulkan", "cuda", "rocm", "metal")
+KIND_NAMES = {
+    "cpu": "processor only",
+    "vulkan": "Vulkan",
+    "cuda": "CUDA",
+    "rocm": "ROCm",
+    "metal": "Metal",
+    "": "",
+}
+# The names of the official files, such as llama-b7-bin-ubuntu-cuda-13.5-x64.tar.gz or llama-b13368-bin-macos-arm64.tar.gz
 BUILD_RE = re.compile(
-    r"llama-(?P<build>b\d+)-bin-ubuntu-"
-    r"(?:(?P<vulkan>vulkan)-|(?P<kind>cuda|rocm)-(?P<runs>\d+\.\d+)-)?(?P<machine>x64|arm64)"
+    r"llama-(?P<build>b\d+)-bin-"
+    r"(?:"
+    r"ubuntu-(?:(?P<vulkan>vulkan)-|(?P<kind>cuda|rocm)-(?P<runs>\d+\.\d+)-)"
+    r"|ubuntu-"
+    r"|(?P<macos>macos)-"
+    r")(?P<machine>x64|arm64)"
 )
+
+
+def build_kind(match: re.Match[str]) -> str:
+    """Return the backend kind named by a matched official build folder or file."""
+    if match["macos"]:
+        return "metal" if match["machine"] == "arm64" else "cpu"
+    return "vulkan" if match["vulkan"] else match["kind"] or "cpu"
 
 
 class EngineError(RuntimeError):
@@ -64,10 +83,11 @@ class Engine(BaseModel):
         if self.source == "lmstudio":  # it keeps shared libraries beside its engines
             vendor = folder.parent / "vendor"
             libraries += [str(p) for p in sorted(vendor.glob("*")) if p.is_dir()]
-        inherited = os.environ.get("LD_LIBRARY_PATH")
+        var = "DYLD_LIBRARY_PATH" if sys.platform == "darwin" else "LD_LIBRARY_PATH"
+        inherited = os.environ.get(var)
         return {
             **os.environ,
-            "LD_LIBRARY_PATH": os.pathsep.join([*libraries, *([inherited] if inherited else [])]),
+            var: os.pathsep.join([*libraries, *([inherited] if inherited else [])]),
         }
 
 
@@ -130,7 +150,13 @@ def _engine(path: Path | str, source: str, name: str, kind: str, release: str = 
 
 def kind_of_libraries(folder: Path) -> str:
     """Tell what a build runs models with from the libraries beside it."""
-    for kind, pattern in (("cuda", "cuda"), ("rocm", "hip"), ("rocm", "rocm"), ("vulkan", "vulkan")):
+    for kind, pattern in (
+        ("cuda", "cuda"),
+        ("rocm", "hip"),
+        ("rocm", "rocm"),
+        ("metal", "metal"),
+        ("vulkan", "vulkan"),
+    ):
         if any(folder.glob(f"libggml-{pattern}*")):
             return kind
     return "cpu" if any(folder.glob("libggml-cpu*")) else ""
@@ -157,17 +183,20 @@ def _candidates(app_dir: Path, custom: list[str], home: Path) -> list[Engine]:
     for path in sorted(downloaded, key=_newness, reverse=True):
         build = BUILD_RE.fullmatch(path.parent.name)
         if build:
-            kind = "vulkan" if build["vulkan"] else build["kind"] or "cpu"
+            kind = build_kind(build)
             release = build["build"]
         else:
             kind, release = kind_of_libraries(path.parent), ""
         found.append(_engine(path, "official", _titled("llama.cpp", kind), kind, release))
 
     lm_studio = home / ".lmstudio" / "extensions" / "backends"
-    paths = lm_studio.glob(f"llama.cpp-linux-*/{PROGRAM}")
+    paths = [
+        *lm_studio.glob(f"llama.cpp-linux-*/{PROGRAM}"),
+        *lm_studio.glob(f"llama.cpp-mac-*/{PROGRAM}"),
+    ]
     for path in sorted(paths, key=lambda p: _numbers(p.parent.name.rpartition("-")[2]), reverse=True):
         folder = path.parent.name
-        kind = next((k for k in _GPU_KINDS if k in folder), "cpu")
+        kind = next((k for k in _GPU_KINDS if k in folder), "metal" if "mac-arm64" in folder else "cpu")
         found.append(_engine(path, "lmstudio", _titled("LM Studio", kind), kind, folder.rpartition("-")[2]))
     unsloth = home / ".unsloth" / "llama.cpp"
     for path in (unsloth / "build" / "bin" / PROGRAM, unsloth / PROGRAM):

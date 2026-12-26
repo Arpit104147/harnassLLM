@@ -1,8 +1,11 @@
-"""Memory and processor use, read from the system's own files."""
+"""Memory and processor use, read from the system's own files or macOS tools."""
 
 from __future__ import annotations
 
 import os
+import re
+import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,6 +13,8 @@ from pathlib import Path
 
 _PAGE = os.sysconf("SC_PAGE_SIZE")
 _TICKS = os.sysconf("SC_CLK_TCK")
+_VM_PAGE_SIZE_RE = re.compile(r"page size of (\d+) bytes")
+_VM_STAT_KEY_RE = re.compile(r"^Pages (free|inactive|speculative|purgeable):\s+(\d+)\.")
 
 
 @dataclass(frozen=True)
@@ -20,8 +25,51 @@ class Memory:
     available: int
 
 
+def _run_text(*args: str) -> str:
+    try:
+        done = subprocess.run(args, capture_output=True, text=True, errors="replace", timeout=2.0, check=False)
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return done.stdout if done.returncode == 0 else ""
+
+
+def parse_macos_memory(total_text: str, vm_stat_text: str) -> Memory:
+    """Parse `sysctl -n hw.memsize` and `vm_stat` outputs into total/available bytes."""
+    try:
+        total = int(total_text.strip())
+    except ValueError:
+        return Memory(0, 0)
+    size_match = _VM_PAGE_SIZE_RE.search(vm_stat_text)
+    page_size = int(size_match[1]) if size_match else _PAGE
+    free_pages = 0
+    for line in vm_stat_text.splitlines():
+        if match := _VM_STAT_KEY_RE.match(line.strip()):
+            free_pages += int(match[2])
+    available = min(total, free_pages * page_size)
+    return Memory(total, available)
+
+
+def _parse_ps_seconds(text: str) -> float:
+    """Parse `ps -o cputime=` output (`[DD-]HH:MM:SS` or `MM:SS.cc`) into seconds."""
+    raw = text.strip()
+    if not raw:
+        return 0.0
+    days = 0
+    if "-" in raw:
+        day_part, _, raw = raw.partition("-")
+        days = int(day_part)
+    parts = [float(p) for p in raw.split(":")]
+    if len(parts) == 2:
+        return days * 86400 + parts[0] * 60 + parts[1]
+    if len(parts) == 3:
+        return days * 86400 + parts[0] * 3600 + parts[1] * 60 + parts[2]
+    return 0.0
+
+
 def read_memory() -> Memory:
     """Return how much memory there is and how much could be used right now."""
+    if sys.platform == "darwin":
+        return parse_macos_memory(_run_text("sysctl", "-n", "hw.memsize"), _run_text("vm_stat"))
     values: dict[str, int] = {}
     try:
         for line in Path("/proc/meminfo").read_text(encoding="ascii").splitlines():
@@ -34,6 +82,11 @@ def read_memory() -> Memory:
 
 def process_memory(pid: int) -> int:
     """Return the memory a program holds, in bytes. Zero when it is gone."""
+    if sys.platform == "darwin":
+        try:
+            return int(_run_text("ps", "-o", "rss=", "-p", str(pid)).strip()) * 1024
+        except ValueError:
+            return 0
     try:
         return int(Path(f"/proc/{pid}/statm").read_text(encoding="ascii").split()[1]) * _PAGE
     except (OSError, ValueError, IndexError):
@@ -61,6 +114,13 @@ class CpuMeter:
 
     @staticmethod
     def _busy_seconds(pid: int | None) -> float:
+        if sys.platform == "darwin":
+            if pid is None:
+                return 0.0
+            try:
+                return _parse_ps_seconds(_run_text("ps", "-o", "cputime=", "-p", str(pid)))
+            except ValueError:
+                return 0.0
         try:
             if pid is None:
                 fields = Path("/proc/stat").read_text(encoding="ascii").split("\n", 1)[0].split()[1:]

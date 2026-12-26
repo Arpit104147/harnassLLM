@@ -170,7 +170,7 @@ export function EngineCard({
         return (
           <div
             className="system-use"
-            title="Total system RAM used. Process RSS (proc) omits memory-mapped model files and Vulkan/GPU memory."
+            title="Total system RAM used. Process memory (proc) omits memory-mapped model files and GPU/Metal/Vulkan memory."
           >
             <div className="system-use-row">
               <span>

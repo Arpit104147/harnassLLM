@@ -130,7 +130,10 @@ def main(arguments: list[str]) -> int:
     kind, path = arguments
     seconds = (max(int(TIME_LIMIT), _OCR_CPU_SECONDS) if kind == "pdf" else int(TIME_LIMIT)) + 5
     resource.setrlimit(resource.RLIMIT_CPU, (seconds, seconds))
-    resource.setrlimit(resource.RLIMIT_AS, (_MAX_MEMORY, _MAX_MEMORY))
+    try:
+        resource.setrlimit(resource.RLIMIT_AS, (_MAX_MEMORY, _MAX_MEMORY))
+    except (ValueError, OSError):
+        pass  # macOS does not always permit lowering RLIMIT_AS
     try:
         answer = _read_here(Path(path).read_bytes(), kind, path)
     except DocumentProblem as problem:
@@ -207,7 +210,12 @@ def _read_pdf(raw: bytes) -> dict[str, Any]:
 
     # A scan may carry a page number or a stamp as text
     if sum(len(text.split()) for _, text in blocks) < 3 * len(blocks) and ocr_pages == 0:
-        raise DocumentProblem(SCANNED if scanned_pages or _has_pictures(reader) else NO_WORDS)
+        scanned_msg = (
+            "This PDF is a scan. Install Tesseract to read it offline: brew install tesseract poppler"
+            if sys.platform == "darwin"
+            else SCANNED
+        )
+        raise DocumentProblem(scanned_msg if scanned_pages or _has_pictures(reader) else NO_WORDS)
     result: dict[str, Any] = {
         "unit": "page",
         "pages": len(blocks),

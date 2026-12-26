@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import json
 import os
+import sys
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -135,7 +136,8 @@ def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> b
 
 
 SYSTEM_PROMPT = (
-    "Ubuntu coding agent. Search and read before you edit; reuse helpers, no stubs. "
+    f"{'macOS' if sys.platform == 'darwin' else 'Ubuntu'} coding agent. "
+    "Search and read before you edit; reuse helpers, no stubs. "
     "Verify with run. Cite verified facts."
 )
 

@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "harnassLLM",
-  "version": "0.4.10",
+  "version": "0.5.0",
   "identifier": "com.arpit104147.harnassllm",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -35,7 +35,8 @@
       "icons/48x48.png",
       "icons/64x64.png",
       "icons/256x256.png",
-      "icons/512x512.png"
+      "icons/512x512.png",
+      "icons/icon.icns"
     ],
     "publisher": "Arpit104147",
     "homepage": "https://github.com/Arpit104147/harnassLLM",

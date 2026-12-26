@@ -5,8 +5,14 @@ set -euo pipefail
 version=$(jq -r .version frontend/src-tauri/tauri.conf.json)
 tag="v$version"
 
-sha256sum -- *.deb *.AppImage | tee SHA256SUMS.txt
-files=(*.deb *.AppImage SHA256SUMS.txt)
+shopt -s nullglob
+packages=(*.deb *.AppImage *.dmg)
+if (( ${#packages[@]} == 0 )); then
+  echo "No installers found to publish."
+  exit 1
+fi
+sha256sum -- "${packages[@]}" | tee SHA256SUMS.txt
+files=("${packages[@]}" SHA256SUMS.txt)
 sed "s/VERSION/$version/g" installer/release-notes.md >notes.md
 
 case $(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null || true) in

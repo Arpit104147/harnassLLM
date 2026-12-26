@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+import sys
 import tarfile
 import tempfile
 import time
@@ -22,6 +23,7 @@ from harnass.runtime.engines import (
     Engine,
     EngineError,
     EngineRegistry,
+    build_kind,
 )
 from harnass.runtime.hardware import Hardware, detect, machine_name
 from harnass.runtime.release_files import Asset, fetch, read_assets
@@ -36,14 +38,15 @@ _SPARE_BYTES = 500 * 1024 * 1024
 _KEEP_ANSWER_S = 24 * 3600
 _ASK_AGAIN_AFTER_FAILURE_S = 3600
 _BUILD_TAG_RE = re.compile(r"b\d+")
-_ORDER = ("cpu", "vulkan", "cuda", "rocm")
+_ORDER = ("cpu", "metal", "vulkan", "cuda", "rocm")
 _ABOUT = {
     "cpu": "Runs on the processor alone. Works on every computer.",
+    "metal": "Uses Apple's Metal graphics chip and unified memory.",
     "vulkan": "Uses the graphics chip: Intel, AMD or NVIDIA.",
     "cuda": "For NVIDIA graphics chips.",
     "rocm": "For AMD graphics chips, with AMD's compute driver.",
 }
-_TITLES = {"cpu": "Processor only", "vulkan": "Vulkan", "cuda": "CUDA", "rocm": "ROCm"}
+_TITLES = {"cpu": "Processor only", "metal": "Metal", "vulkan": "Vulkan", "cuda": "CUDA", "rocm": "ROCm"}
 
 
 # ---------------------------------------------------------------- what GitHub offers
@@ -77,15 +80,18 @@ def row_of(kind: str, runs: str) -> str:
     return f"{kind}-{runs.split('.')[0]}" if kind == "cuda" and runs else kind
 
 
-def read_builds(assets: list[dict[str, Any]], machine: str) -> list[Build]:
+def read_builds(assets: list[dict[str, Any]], machine: str, *, platform: str | None = None) -> list[Build]:
     """Pick the builds for this kind of computer out of the files of a release."""
+    is_mac = (sys.platform if platform is None else platform) == "darwin"
     files = read_assets(assets)
     builds = []
     for name, asset in files.items():
         match = BUILD_RE.fullmatch(name.removesuffix(".tar.gz")) if name.endswith(".tar.gz") else None
         if not match or match["machine"] != machine:
             continue
-        kind = "vulkan" if match["vulkan"] else match["kind"] or "cpu"
+        if bool(match["macos"]) != is_mac:
+            continue
+        kind = build_kind(match)
         parts = [asset]
         if kind == "cuda":
             libraries = files.get(f"cudart-{name}")
@@ -103,6 +109,11 @@ def read_builds(assets: list[dict[str, Any]], machine: str) -> list[Build]:
 async def find_release(client: httpx.AsyncClient, url: str, channel: Channel) -> Release:
     """Ask GitHub for the newest builds: of the stable release, or the newest there are."""
     machine = machine_name()
+    if sys.platform == "darwin" and machine != "arm64":
+        raise EngineError(
+            "Official llama.cpp macOS builds are currently Apple Silicon (arm64) only. "
+            "You can point to your own llama-server or connect LM Studio."
+        )
 
     async def ask(address: str) -> Any:
         response = await client.get(address, headers={"Accept": "application/vnd.github+json"})
@@ -116,7 +127,7 @@ async def find_release(client: httpx.AsyncClient, url: str, channel: Channel) ->
             recent = [r for r in await ask(f"{url}?per_page=15") if _BUILD_TAG_RE.fullmatch(r["tag_name"])]
             for found in sorted(recent, key=lambda r: _number(r["tag_name"]), reverse=True):
                 builds = read_builds(found["assets"], machine)
-                if any(b.kind == "cpu" for b in builds):  # its files are all there
+                if any(b.kind in ("cpu", "metal") for b in builds):  # its files are all there
                     return _release(found, "", builds)
         else:
             latest = found = await ask(f"{url}/latest")
@@ -197,6 +208,8 @@ class Answers:
 
 def why_not(hardware: Hardware, kind: str, runs: str) -> str:
     """Say why a build cannot be used on this computer. Empty when it can."""
+    if kind == "metal":
+        return "" if hardware.metal else "Needs an Apple Silicon Mac with Metal."
     if kind == "vulkan":
         if not hardware.chips:
             return "Needs a graphics chip."
@@ -215,6 +228,8 @@ def why_not(hardware: Hardware, kind: str, runs: str) -> str:
 
 def recommend(hardware: Hardware, builds: list[Build]) -> tuple[str, str]:
     """Return which build suits this computer best, and why."""
+    if not why_not(hardware, "metal", ""):
+        return "metal", "Recommended: Metal, which uses your Apple Silicon graphics chip."
     fitting = [b for b in builds if b.kind == "cuda" and not why_not(hardware, "cuda", b.runs)]
     if fitting:
         best = max(fitting, key=lambda b: _version(b.runs))
@@ -228,9 +243,11 @@ def recommend(hardware: Hardware, builds: list[Build]) -> tuple[str, str]:
 
 def hint_for(hardware: Hardware) -> str:
     """Say what to install when a graphics chip cannot be used yet."""
-    if hardware.vulkan or not hardware.chips:
+    if hardware.metal or hardware.vulkan or not hardware.chips:
         return ""
     if hardware.has("intel") or hardware.has("amd"):
+        if sys.platform == "darwin":
+            return ""
         return "To use the graphics chip, install mesa-vulkan-drivers (on Ubuntu)."
     return "" if hardware.cuda else "To use the graphics chip, install NVIDIA's driver."
 
@@ -362,8 +379,9 @@ class OfficialEngines:
         builds = {b.id: b for b in release.builds} if release else {}
         installed = self.installed()
         recommended, reason = recommend(hardware, list(builds.values()))
+        fallback = {"metal"} if hardware.metal else {"cpu", "vulkan"}
         ids = sorted(
-            {*builds, *installed} | ({"cpu", "vulkan"} if release is None else set()),
+            {*builds, *installed} | (fallback if release is None else set()),
             key=lambda i: (_ORDER.index(i.split("-")[0]), _version(i)),
         )
         used = self.in_use()

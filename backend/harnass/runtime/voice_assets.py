@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import shutil
+import sys
 import tarfile
 from pathlib import Path
 from typing import Any, Callable, Literal
@@ -53,14 +54,34 @@ class VoiceStatus(BaseModel):
     error: str = ""
 
 
-# Official sherpa-onnx v1.10+ CPU Linux releases (single common runtime for VAD + STT + TTS).
-RUNTIME_ASSET = VoiceAssetSpec(
-    key="runtime",
-    label="sherpa-onnx CPU runtime",
-    url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.39/sherpa-onnx-v1.10.39-linux-x64-shared.tar.bz2",
-    target_subdir="runtime",
-    size_mb=18,
-)
+def runtime_lib_name(platform: str | None = None) -> str:
+    """Return the shared library filename of sherpa-onnx for this OS."""
+    active = sys.platform if platform is None else platform
+    return "libsherpa-onnx-c-api.dylib" if active == "darwin" else "libsherpa-onnx-c-api.so"
+
+
+def runtime_asset_for(platform: str | None = None) -> VoiceAssetSpec:
+    """Return the official sherpa-onnx shared CPU runtime archive for this OS."""
+    active = sys.platform if platform is None else platform
+    if active == "darwin":
+        return VoiceAssetSpec(
+            key="runtime",
+            label="sherpa-onnx macOS universal runtime",
+            url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.39/sherpa-onnx-v1.10.39-osx-universal2-shared.tar.bz2",
+            target_subdir="runtime",
+            size_mb=22,
+        )
+    return VoiceAssetSpec(
+        key="runtime",
+        label="sherpa-onnx CPU runtime",
+        url="https://github.com/k2-fsa/sherpa-onnx/releases/download/v1.10.39/sherpa-onnx-v1.10.39-linux-x64-shared.tar.bz2",
+        target_subdir="runtime",
+        size_mb=18,
+    )
+
+
+# Official sherpa-onnx v1.10+ CPU releases (single common runtime for VAD + STT + TTS).
+RUNTIME_ASSET = runtime_asset_for()
 VAD_ASSET = VoiceAssetSpec(
     key="vad",
     label="Silero VAD",
@@ -144,7 +165,7 @@ def _has_runtime(voice_dir: Path) -> bool:
     runtime = voice_dir / "runtime"
     if not runtime.is_dir():
         return False
-    return any(runtime.rglob("libsherpa-onnx-c-api.so"))
+    return any(runtime.rglob(runtime_lib_name()))
 
 
 def _has_vad(voice_dir: Path) -> bool:

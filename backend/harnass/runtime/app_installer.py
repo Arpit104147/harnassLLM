@@ -85,7 +85,14 @@ class AppInstaller:
         self._file = self._folder
         self._task: asyncio.Task[None] | None = None
         self.possible = bool(appimage or helper)
-        self.kind = "AppImage" if appimage else "installed as a package" if helper else "from its source code"
+        if appimage:
+            self.kind = "AppImage"
+        elif helper:
+            self.kind = "installed as a package"
+        elif sys.platform == "darwin" and getattr(sys, "frozen", False):
+            self.kind = "macOS app"
+        else:
+            self.kind = "from its source code"
         self.status = AppInstall()
 
     def start(self) -> None:

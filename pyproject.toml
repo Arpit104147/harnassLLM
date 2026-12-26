@@ -1,7 +1,7 @@
 [project]
 name = "harnassllm"
-version = "0.4.10"
-description = "harnassLLM: low-overhead, high-accuracy local LLM harness for 26B-36B MoE models on Ubuntu Linux"
+version = "0.5.0"
+description = "harnassLLM: low-overhead, high-accuracy local LLM harness for Linux and Apple Silicon macOS"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.12"

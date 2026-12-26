@@ -392,7 +392,11 @@ fn open_link(url: String) -> Result<(), String> {
     if !is_web_link(&url) {
         return Err(format!("This is not a link to a web page: {url}"));
     }
-    let mut cmd = Command::new("xdg-open");
+    #[cfg(target_os = "macos")]
+    let opener_program = "open";
+    #[cfg(not(target_os = "macos"))]
+    let opener_program = "xdg-open";
+    let mut cmd = Command::new(opener_program);
     with_users_variables(&mut cmd);
     cmd.arg(url).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     let mut opener = cmd.spawn().map_err(|e| e.to_string())?;

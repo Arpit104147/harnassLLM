@@ -63,6 +63,53 @@ jobs:
             *.AppImage
           if-no-files-found: error
 
+  build-macos:
+    runs-on: macos-14 # Apple Silicon (arm64)
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          workspaces: frontend/src-tauri
+      - name: Pack the backend with its own Python
+        run: |
+          uv sync --locked
+          uv pip install pyinstaller==6.22.3 pyinstaller-hooks-contrib==2026.11
+          uv run --no-sync pyinstaller installer/harnassllm.spec
+      - name: Check that nothing was left out of it
+        run: uv run --no-sync python installer/check_backend.py dist/harnassllm/harnassllm
+      - run: npm ci
+        working-directory: frontend
+      - name: Build the macOS .dmg
+        run: npx tauri build --bundles dmg --config src-tauri/tauri.release.conf.json -- --locked
+        working-directory: frontend
+      - name: Stage macOS installer
+        run: |
+          mv frontend/src-tauri/target/release/bundle/dmg/*.dmg .
+          ls -l *.dmg
+      - name: Attest build provenance
+        if: github.ref == 'refs/heads/main'
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "*.dmg"
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: packages-macos
+          path: "*.dmg"
+          if-no-files-found: error
+
   try:
     needs: build
     runs-on: ubuntu-24.04
@@ -85,7 +132,7 @@ jobs:
           /files/installer/check_app.sh ${{ matrix.package }}
 
   draft:
-    needs: try
+    needs: [try, build-macos]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
@@ -95,6 +142,9 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: packages
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: packages-macos
       - run: installer/draft_release.sh
         env:
           GH_TOKEN: ${{ github.token }}

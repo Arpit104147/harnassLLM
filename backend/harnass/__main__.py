@@ -14,14 +14,16 @@ from harnass.tools import data_sandbox, documents
 def give_back_library_path() -> None:
     """Let git, Node or the engine use the system's own libraries.
 
-    An installed app finds its libraries through LD_LIBRARY_PATH. Programs started from here would
-    inherit that and could crash, because the packed libraries are older than what they need.
+    An installed app finds its libraries through LD_LIBRARY_PATH (Linux) or DYLD_LIBRARY_PATH
+    (macOS). Programs started from here would inherit that and could crash, because the packed
+    libraries are older than what they need.
     """
-    earlier = os.environ.pop("LD_LIBRARY_PATH_ORIG", "")
-    if earlier:
-        os.environ["LD_LIBRARY_PATH"] = earlier
-    else:
-        os.environ.pop("LD_LIBRARY_PATH", None)
+    for var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH"):
+        earlier = os.environ.pop(f"{var}_ORIG", "")
+        if earlier:
+            os.environ[var] = earlier
+        else:
+            os.environ.pop(var, None)
 
 
 def main() -> None:

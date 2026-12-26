@@ -89,22 +89,25 @@ class _SherpaRuntime:
         rt = self.voice_dir / "runtime"
         if not rt.is_dir():
             return None
-        return next(rt.rglob("libsherpa-onnx-c-api.so"), None)
+        lib_name = "libsherpa-onnx-c-api.dylib" if sys.platform == "darwin" else "libsherpa-onnx-c-api.so"
+        return next(rt.rglob(lib_name), None)
 
     def _init_lib(self) -> None:
-        so_path = self._find_library()
-        if so_path is None:
-            self._load_error = "libsherpa-onnx-c-api.so not found."
+        lib_path = self._find_library()
+        if lib_path is None:
+            lib_name = "libsherpa-onnx-c-api.dylib" if sys.platform == "darwin" else "libsherpa-onnx-c-api.so"
+            self._load_error = f"{lib_name} not found."
             return
         try:
             # Preload onnxruntime next to sherpa-onnx if bundled
-            for ort in so_path.parent.glob("libonnxruntime.so*"):
+            ort_pattern = "libonnxruntime*.dylib" if sys.platform == "darwin" else "libonnxruntime.so*"
+            for ort in lib_path.parent.glob(ort_pattern):
                 try:
                     ctypes.CDLL(str(ort), mode=ctypes.RTLD_GLOBAL)
                     break
                 except OSError:
                     continue
-            self.lib = ctypes.CDLL(str(so_path))
+            self.lib = ctypes.CDLL(str(lib_path))
         except OSError as exc:
             self._load_error = f"Could not load sherpa-onnx: {exc}"
 

@@ -1,6 +1,15 @@
-Chat and code with language models that run on your own Linux computer. Everything the app needs is inside, so you do not have to install Python.
+Chat and code with language models that run on your own Linux or Apple Silicon Mac computer. Everything the app needs is inside, so you do not have to install Python.
 
 ## New in this version
+
+**v0.5.0 — macOS Apple Silicon (`.dmg`) & `llama.cpp` Metal support.**
+
+- **macOS Apple Silicon installer (`harnassLLM_VERSION_aarch64.dmg`)**: built natively on `macos-14` (`arm64`) alongside the Linux `.deb` and `.AppImage` builds, with GitHub build provenance attestations.
+- **`llama.cpp` Metal engine support**: detects Apple Silicon Macs (`Apple M*`), recommends and downloads the official `llama-*-bin-macos-arm64.tar.gz` build with Metal acceleration, and discovers LM Studio macOS backends. Intel Macs report honestly that upstream macOS builds are Apple Silicon only.
+- **macOS runtime & UI polish**: `sysctl`/`vm_stat`/`ps` memory and CPU fallbacks, `DYLD_LIBRARY_PATH` cleanup for child processes, `open` instead of `xdg-open` for external links, `Info.plist` microphone permission string (`NSMicrophoneUsageDescription`), `osx-universal2` `sherpa-onnx` voice runtime selection, safe `RLIMIT_AS` handling in document reading, OS-neutral approval/RAM-tooltip text, and `brew` command recognition.
+- **Note for unsigned macOS builds**: this `.dmg` is not notarized with an Apple Developer certificate. If Gatekeeper blocks first launch, run `xattr -cr /Applications/harnassLLM.app` once.
+
+Earlier highlights:
 
 **v0.4.10 — Redesigned Chat Spaces UI.**
 
@@ -115,9 +124,20 @@ CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.co
 |---|---|
 | `harnassLLM_VERSION_amd64.deb` | Ubuntu 22.04 or newer. The app appears in your app menu |
 | `harnassLLM_VERSION_amd64.AppImage` | Other Linux systems. Nothing gets installed |
+| `harnassLLM_VERSION_aarch64.dmg` | macOS on Apple Silicon (M1 or newer). Uses Metal |
 | `SHA256SUMS.txt` | To check that a file arrived undamaged |
 
-You need a 64-bit computer with an Intel or AMD processor, and enough memory for your model: roughly the size of its file, plus some room for the chat. A graphics card is not needed.
+You need either a 64-bit Linux computer (Intel/AMD) or an Apple Silicon Mac, and enough memory for your model: roughly the size of its file, plus some room for the chat. A separate graphics card is not needed.
+
+## Install on macOS (Apple Silicon)
+
+1. Download `harnassLLM_VERSION_aarch64.dmg` below.
+2. Open it and drag **harnassLLM** into **Applications**.
+3. If macOS says the app cannot be verified (unsigned build), run:
+   ```
+   xattr -cr /Applications/harnassLLM.app
+   ```
+4. Open **harnassLLM**. In **Models → Engine**, **Metal** is recommended automatically.
 
 ## Install on Ubuntu 22.04 or newer
 
