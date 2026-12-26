@@ -331,6 +331,7 @@ class GraphManager:
             async def _run_rebuild_subprocess(incremental: bool, force_flag: bool) -> tuple[bool, str]:
                 proc = await asyncio.create_subprocess_exec(
                     *build_map.command(ws, incremental=incremental, force=force_flag),
+                    stdin=asyncio.subprocess.DEVNULL,
                     stdout=asyncio.subprocess.PIPE,
                     stderr=asyncio.subprocess.PIPE,
                 )

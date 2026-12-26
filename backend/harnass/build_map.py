@@ -21,8 +21,11 @@ def command(folder: Path, *, incremental: bool, force: bool) -> list[str]:
 def main(arguments: list[str]) -> int:
     """Build the map as `command` asks for it, and return the exit code."""
     if sys.platform == "win32":
+        import faulthandler
+
         # Avoid Windows ProcessPoolExecutor spawn deadlocks under PyInstaller (graphify #2173)
         os.environ.setdefault("GRAPHIFY_MAX_WORKERS", "1")
+        faulthandler.dump_traceback_later(15, repeat=False)
     from graphify.watch import _rebuild_code
 
     folder, *options = arguments
@@ -32,4 +35,8 @@ def main(arguments: list[str]) -> int:
         force="--force" in options,
         block_on_lock=True,
     )
+    if sys.platform == "win32":
+        import faulthandler
+
+        faulthandler.cancel_dump_traceback_later()
     return 0 if done else 1

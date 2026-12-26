@@ -127,6 +127,22 @@ def main(program: list[str]) -> None:
             use(f"http://127.0.0.1:{ready['port']}", project, f"http://127.0.0.1:{model.server_port}")
             backend.stdin.close()
             assert backend.wait(timeout=15) == 0, "it did not end well"
+        except Exception:
+            # Surface direct build-map output if graph refresh stalled or failed on this platform
+            try:
+                probe = subprocess.run(
+                    [*program, "build-map", str(project), "--force"],
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    text=True,
+                    env={**environment, "PYTHONFAULTHANDLER": "1"},
+                    timeout=20,
+                )
+                print(f"build-map probe rc={probe.returncode}\nOUT:\n{probe.stdout[-2000:]}\nERR:\n{probe.stderr[-2000:]}")
+            except subprocess.TimeoutExpired as exc:
+                print(f"build-map probe TIMED OUT\nOUT:\n{exc.stdout}\nERR:\n{exc.stderr}")
+            raise
         finally:
             backend.kill()
     print("The backend has everything it needs.")
@@ -173,7 +189,8 @@ def use(url: str, project: Path, model_url: str) -> None:
     assert attached["pages"] == 1 and attached["tokens"], attached
 
     built = json.loads(ask(f"/sessions/{chat['id']}/graph/refresh", {}))
-    assert built["ok"], built
+    if not built["ok"]:
+        raise AssertionError(f"graph/refresh failed: {built}")
     code_map = (project / "graphify-out" / "graph.json").read_text().lower()
     unknown = [ending for ending in CODE if f"hello_{ending}" not in code_map]
     assert not unknown, f"the code map cannot read: {unknown}"
