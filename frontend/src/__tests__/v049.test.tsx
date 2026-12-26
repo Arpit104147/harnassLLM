@@ -2,7 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ArtifactPane, buildArtifactSrcDoc, transpileJsxForPreview } from "../features/artifacts/ArtifactPane";
 import { GroundingStrip } from "../features/conversation/Conversation";
+import { SpaceDialog } from "../features/spaces/SpaceDialog";
 import { VoiceBar } from "../features/voice/VoiceBar";
+import type { Harness } from "../state/useHarness";
 import type { VoiceState } from "../features/voice/useVoice";
 
 describe("v0.4.9 ArtifactPane security and controls", () => {
@@ -123,5 +125,38 @@ describe("v0.4.9 Chat GroundingStrip", () => {
     expect(screen.getByText(/1 quote not matched verbatim/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /Web was off · Check on Web/i }));
     expect(onCheckOnWeb).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("v0.4.10 SpaceDialog UI", () => {
+  it("uses native dialog layout, applies starter templates, and creates cleanly", async () => {
+    const createSpace = vi.fn().mockResolvedValue({
+      id: "sp_123",
+      name: "Exam Prep",
+      description: "Syllabi, lecture PDFs, and past papers",
+      instructions: "Explain concepts step by step and cite page numbers or sheet names from my files.",
+      doc_count: 0,
+      created_at: "",
+      updated_at: "",
+    });
+    const onClose = vi.fn();
+    const onChanged = vi.fn();
+    const fakeHarness = { client: { createSpace } } as unknown as Harness;
+
+    render(<SpaceDialog h={fakeHarness} space={null} onClose={onClose} onChanged={onChanged} />);
+
+    expect(document.querySelector(".dialog-body")).not.toBeNull();
+    expect(document.querySelector(".dialog-foot")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Exam Prep" }));
+    expect(screen.getByDisplayValue("Exam Prep")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Create space" }));
+    await waitFor(() => expect(createSpace).toHaveBeenCalledTimes(1));
+    expect(createSpace).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "Exam Prep" }),
+    );
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux computer. Everythi
 
 ## New in this version
 
+**v0.4.10 — Redesigned Chat Spaces UI.**
+
+- **Polished `SpaceDialog` modal**: rebuilt with the native `.dialog-body` and `.dialog-foot` layout, intro header card, one-click starter templates (`Exam Prep`, `Research Notes`, `Work & Docs`), side-by-side Name/Description fields, clean token-counted instructions box, drag-and-drop shared file area available **during creation and editing**, file-type badges (`PDF`, `XLSX`, `DOCX`, `OCR`), and a direct **New chat** footer action.
+- **Redesigned sidebar Spaces section**: always-visible `+` button beside `Spaces`, clean `New space` empty-state row, distinct `Layers` icon, doc-count pill, active-space highlight, and quick manage/new-chat row actions.
+- **Top-bar Space pill**: chats inside a Space now show a clickable Space pill in the header to jump directly to shared files and instructions.
+
+Earlier highlights:
+
 **v0.4.9 — Memory, Spaces, Live Previews, Excel/Data Sandbox, Git/Worktrees, Dev Servers & Real-Time Voice.**
 
 - **Cross-chat auto-memory**: SQLite + FTS5 persistent memory across chats (secret-scrubbed, KV-stable ≤ 250 tokens), `/remember` and `/forget` slash commands, and **Settings → Memory**.

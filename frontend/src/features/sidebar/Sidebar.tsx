@@ -8,6 +8,7 @@ import {
   FilePen,
   Folder,
   FolderPlus,
+  Layers,
   MessageCircle,
   Microscope,
   Moon,
@@ -80,6 +81,7 @@ export interface SidebarProps {
   onOpenProject: () => void;
   onDeleteProject: (path: string) => Promise<void> | void;
   spaces?: ChatSpace[];
+  activeSpaceId?: string;
   onNewSpace?: () => void;
   onOpenSpace?: (space: ChatSpace) => void;
   onNewChatInSpace?: (spaceId: string) => void;
@@ -338,43 +340,72 @@ export function Sidebar(props: SidebarProps) {
             {mode !== "code" ? (
               <>
                 {mode === "chat" && props.onNewSpace && (
-                  <section className="v049-spaces-section" aria-label="Spaces">
-                    <div className="project-row">
-                      <span className="list-label v049-spaces-heading">Spaces</span>
-                      <span className="grow" />
+                  <section className="spaces-section" aria-label="Spaces">
+                    <div className="spaces-head">
+                      <h2 className="list-label spaces-heading">Spaces</h2>
                       <button
                         type="button"
-                        className="row-action"
+                        className="space-add-btn"
                         aria-label="New space"
-                        title="New shared-document Space"
+                        title="Create a shared-document Space"
                         onClick={props.onNewSpace}
                       >
                         <Plus size={14} />
                       </button>
                     </div>
-                    {(props.spaces ?? []).map((sp) => (
-                      <div key={sp.id} className="project-row v049-space-row">
-                        <button
-                          type="button"
-                          className="project-open"
-                          onClick={() => props.onOpenSpace?.(sp)}
-                          title={sp.description || sp.name}
-                        >
-                          <Folder size={13} />
-                          <span>{sp.name}</span>
-                          {sp.doc_count > 0 && <span className="tag">{sp.doc_count}</span>}
-                        </button>
-                        <button
-                          type="button"
-                          className="row-action"
-                          aria-label={`New chat in ${sp.name}`}
-                          title={`New chat in ${sp.name}`}
-                          onClick={() => props.onNewChatInSpace?.(sp.id)}
-                        >
-                          <Plus size={13} />
-                        </button>
+                    {(props.spaces ?? []).length === 0 ? (
+                      <button
+                        type="button"
+                        className="list-link space-empty-btn"
+                        onClick={props.onNewSpace}
+                        title="Group chats around shared PDFs, Excel sheets, and instructions"
+                      >
+                        <Layers size={14} />
+                        <span>New space</span>
+                      </button>
+                    ) : (
+                      <div className="spaces-list">
+                        {(props.spaces ?? []).map((sp) => (
+                          <div
+                            key={sp.id}
+                            className={`space-row ${props.activeSpaceId === sp.id ? "active" : ""}`}
+                          >
+                            <button
+                              type="button"
+                              className="space-open"
+                              onClick={() => props.onOpenSpace?.(sp)}
+                              title={sp.description || `Open ${sp.name}`}
+                            >
+                              <Layers size={13} className="space-row-icon" />
+                              <span className="space-row-name">{sp.name}</span>
+                              {sp.doc_count > 0 && (
+                                <span className="space-row-count" title={`${sp.doc_count} shared file${sp.doc_count === 1 ? "" : "s"}`}>
+                                  {sp.doc_count}
+                                </span>
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              className="space-row-act"
+                              aria-label={`Manage ${sp.name}`}
+                              title="Edit Space & shared files"
+                              onClick={() => props.onOpenSpace?.(sp)}
+                            >
+                              <Settings size={12} />
+                            </button>
+                            <button
+                              type="button"
+                              className="space-row-act"
+                              aria-label={`New chat in ${sp.name}`}
+                              title={`New chat in ${sp.name}`}
+                              onClick={() => props.onNewChatInSpace?.(sp.id)}
+                            >
+                              <Plus size={13} />
+                            </button>
+                          </div>
+                        ))}
                       </div>
-                    ))}
+                    )}
                   </section>
                 )}
                 <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />

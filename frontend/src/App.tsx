@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FilePen, Folder, Gauge, GitBranch, PanelLeft, PanelRight, Upload, X } from "lucide-react";
+import { Download, FilePen, Folder, Gauge, GitBranch, Layers, PanelLeft, PanelRight, Upload, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import type { ChatSpace } from "./api/v049";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -135,6 +135,39 @@ export function App() {
     open: false,
     space: null,
   });
+  const startChatInSpace = useCallback(
+    (spaceId: string) => {
+      if (!h.client) return;
+      void h.client
+        .createSession({
+          title: "New Session",
+          active_model_id: h.activeModelId || "local-model",
+          provider: h.provider,
+          web_enabled: h.web,
+          shell_enabled: h.shell,
+          chat_only: true,
+          research: false,
+          space_id: spaceId,
+          data_analysis_enabled: false,
+          isolate_worktree: false,
+          terminal_mode: h.terminalMode,
+          reasoning_mode: "fast",
+          reasoning_level: "",
+          preserve_thinking: h.keepThinking,
+          rollover_mode: h.settings?.rollover_mode ?? "auto",
+        })
+        .then((created) => {
+          setPage(null);
+          void h.openSession(created);
+        })
+        .catch((err) => h.setBanner(String(err?.message ?? err)));
+    },
+    [h],
+  );
+  const activeSpace = activeSession?.space_id
+    ? spaces.find((s) => s.id === activeSession.space_id) ?? null
+    : null;
+
   const refreshSpaces = useCallback(async () => {
     if (!h.client) return;
     try {
@@ -617,34 +650,10 @@ export function App() {
           onOpenProject={() => void openProject()}
           onDeleteProject={h.deleteProject}
           spaces={spaces}
+          activeSpaceId={activeSession?.space_id || undefined}
           onNewSpace={() => setSpaceDialog({ open: true, space: null })}
           onOpenSpace={(space) => setSpaceDialog({ open: true, space })}
-          onNewChatInSpace={(spaceId) => {
-            if (!h.client) return;
-            void h.client
-              .createSession({
-                title: "New Session",
-                active_model_id: h.activeModelId || "local-model",
-                provider: h.provider,
-                web_enabled: h.web,
-                shell_enabled: h.shell,
-                chat_only: true,
-                research: false,
-                space_id: spaceId,
-                data_analysis_enabled: false,
-                isolate_worktree: false,
-                terminal_mode: h.terminalMode,
-                reasoning_mode: "fast",
-                reasoning_level: "",
-                preserve_thinking: h.keepThinking,
-                rollover_mode: h.settings?.rollover_mode ?? "auto",
-              })
-              .then((created) => {
-                setPage(null);
-                void h.openSession(created);
-              })
-              .catch((err) => h.setBanner(String(err?.message ?? err)));
-          }}
+          onNewChatInSpace={startChatInSpace}
           skillsOpen={page === "skills"}
           onOpenSkills={() => {
             setPage("skills");
@@ -739,6 +748,17 @@ export function App() {
                 editable={Boolean(activeSession)}
                 onRename={(next) => activeSession && void h.labelSession(activeSession.id, { title: next })}
               />
+              {mode === "chat" && activeSpace && (
+                <button
+                  type="button"
+                  className="chip static topbar-space-pill"
+                  title={activeSpace.description || `Open Space: ${activeSpace.name}`}
+                  onClick={() => setSpaceDialog({ open: true, space: activeSpace })}
+                >
+                  <Layers size={13} />
+                  {activeSpace.name}
+                </button>
+              )}
               {mode === "code" && (
                 <span className="chip static" title={h.project}>
                   <Folder size={13} />
@@ -995,6 +1015,7 @@ export function App() {
           space={spaceDialog.space}
           onClose={() => setSpaceDialog({ open: false, space: null })}
           onChanged={() => void refreshSpaces()}
+          onStartChat={startChatInSpace}
         />
       )}
 
