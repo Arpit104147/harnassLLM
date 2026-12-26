@@ -106,10 +106,28 @@ function ContextTab({ h }: { h: Harness }) {
           type="button"
           className="btn"
           disabled={!session || busy}
-          title="Keeps the latest messages"
+          title="Save older messages to disk without calling the model (/archive)"
+          onClick={() => void h.archive("archive")}
+        >
+          Archive older
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!session || busy}
+          title="Build an instant 0-LLM key-details summary card + archive (/fast-compress)"
+          onClick={() => void h.archive("fast-compress")}
+        >
+          Fast compress
+        </button>
+        <button
+          type="button"
+          className="btn"
+          disabled={!session || busy}
+          title="Build a low-budget reconciled summary with the active model + archive (/compress)"
           onClick={() => void h.archive("compress")}
         >
-          Archive older messages
+          Smart compress
         </button>
         {h.mode === "code" && (
           <button
@@ -231,6 +249,9 @@ function ArchiveTab({ h }: { h: Harness }) {
   };
   const chunks = h.archives?.chunks ?? [];
   const files = h.scratch?.files ?? [];
+  const summary = h.archives?.compressed_summary ?? "";
+  const summaryMode = h.archives?.compressed_summary_mode ?? "";
+  const busy = h.live !== null;
   if (open) {
     return (
       <>
@@ -255,6 +276,28 @@ function ArchiveTab({ h }: { h: Harness }) {
   return (
     <>
       {error && <p className="error-text">{error}</p>}
+      {summary && (
+        <>
+          <div className="field-row wrap" style={{ alignItems: "center", justifyContent: "space-between" }}>
+            <h3 className="list-label" style={{ margin: 0 }}>
+              Compressed summary{" "}
+              <span className="muted">({summaryMode === "llm" ? "Smart · LLM" : "Fast · 0 LLM"})</span>
+            </h3>
+            <button
+              type="button"
+              className="ghost-btn"
+              disabled={!sessionId || busy}
+              title="Remove the compressed summary from active context (archived disk files stay untouched)"
+              onClick={() => void h.clearCompressedSummary()}
+            >
+              Clear summary
+            </button>
+          </div>
+          <div className="text-box">
+            <Markdown text={summary} />
+          </div>
+        </>
+      )}
       <h3 className="list-label">Older messages</h3>
       {chunks.length === 0 && <p className="hint">Nothing archived yet.</p>}
       <ul className="plain-list">

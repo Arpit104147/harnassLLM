@@ -77,6 +77,7 @@ USER_SETTINGS = (
     "rollover_floor_tokens",
     "checkpoint_floor_tokens",
     "rollover_mode",
+    "auto_rollover_strategy",
     "rollover_keep_recent_turns",
     "max_output_tokens",
     "max_steps_per_turn",
@@ -184,6 +185,7 @@ class HarnessConfig(BaseModel):
     recommended_ctx_min: int = 16_384
     recommended_ctx_max: int = 24_576
     rollover_mode: RolloverMode = RolloverMode.AUTO
+    auto_rollover_strategy: Literal["archive", "fast_compress"] = "archive"
     rollover_keep_recent_turns: int = 2
     auto_rollover_silent: bool = True
 

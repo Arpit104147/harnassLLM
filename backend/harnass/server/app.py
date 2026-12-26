@@ -145,9 +145,19 @@ class CheckpointRequest(BaseModel):
     note: str = ""
 
 
-class CompressRequest(BaseModel):
-    """Parameters for manual `/compress` chunk rollover."""
+class ArchiveRequest(BaseModel):
+    """Parameters for manual `/archive` lossless chunk rollover."""
 
+    all_turns: bool = False
+    keep_recent_turns: int | None = None
+
+
+class CompressRequest(BaseModel):
+    """Parameters for manual `/compress` or `/fast-compress` summarization + archive."""
+
+    mode: Literal["llm", "fast", "archive"] = "llm"
+    focus: str = ""
+    all_turns: bool = False
     keep_recent_turns: int | None = None
 
 
@@ -217,11 +227,14 @@ class TranscriptResponse(BaseModel):
 
 
 class ArchivesResponse(BaseModel):
-    """Archived rollover chunks and compact Slot 3 manifest."""
+    """Archived rollover chunks, compressed summary card, and compact Slot 3 manifest."""
 
     session_id: str
     chunks: list[ArchiveChunkRecord]
     manifest: str
+    compressed_summary: str = ""
+    compressed_summary_mode: str = ""
+    compressed_summary_updated_at: str = ""
 
 
 class GraphViewResponse(BaseModel):
@@ -329,6 +342,7 @@ class RuntimeSettingsResponse(BaseModel):
     rollover_floor_tokens: int
     checkpoint_floor_tokens: int
     rollover_mode: RolloverMode
+    auto_rollover_strategy: Literal["archive", "fast_compress"] = "archive"
     rollover_keep_recent_turns: int
     max_output_tokens: int
     max_steps_per_turn: int
@@ -371,6 +385,7 @@ class UpdateSettingsRequest(BaseModel):
     rollover_floor_tokens: int | None = Field(default=None, ge=500, le=1_000_000)
     checkpoint_floor_tokens: int | None = Field(default=None, ge=200, le=1_000_000)
     rollover_mode: RolloverMode | None = None
+    auto_rollover_strategy: Literal["archive", "fast_compress"] | None = None
     rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
     max_steps_per_turn: int | None = Field(default=None, ge=10, le=500)
@@ -1201,6 +1216,34 @@ def create_app(
             session_id=session_id,
             chunks=chunks,
             manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            compressed_summary=session.compressed_summary,
+            compressed_summary_mode=session.compressed_summary_mode,
+            compressed_summary_updated_at=session.compressed_summary_updated_at,
+        )
+
+    @app.delete("/sessions/{session_id}/compressed-summary", response_model=ArchivesResponse)
+    async def clear_session_compressed_summary(session_id: str) -> ArchivesResponse:
+        if session_id in live_turns:
+            raise HTTPException(status_code=409, detail="Cannot clear summary while a turn is running.")
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        updated = await store.update_session_settings(
+            session_id,
+            compressed_summary="",
+            compressed_summary_mode="",
+            compressed_summary_updated_at="",
+            last_prefix_hash="",
+            last_prefix_len=0,
+        )
+        chunks = await store.list_archive_chunks(session_id)
+        return ArchivesResponse(
+            session_id=session_id,
+            chunks=chunks,
+            manifest=build_archive_manifest(chunks, chat_only=updated.chat_only),
+            compressed_summary=updated.compressed_summary,
+            compressed_summary_mode=updated.compressed_summary_mode,
+            compressed_summary_updated_at=updated.compressed_summary_updated_at,
         )
 
     @app.get("/sessions/{session_id}/archives/read", response_model=TextSliceResponse)
@@ -1282,21 +1325,67 @@ def create_app(
             content="\n".join(lines[start - 1 : end]),
         )
 
-    @app.post("/sessions/{session_id}/compress", response_model=RolloverOutcome)
-    async def compress_session(
-        session_id: str, body: CompressRequest | None = None
+    @app.post("/sessions/{session_id}/archive", response_model=RolloverOutcome)
+    async def archive_session(
+        session_id: str, body: ArchiveRequest | None = None
     ) -> RolloverOutcome:
+        if session_id in live_turns:
+            raise HTTPException(status_code=409, detail="Cannot archive while a turn is running.")
         session = await store.get_session(session_id)
         if session is None:
             raise HTTPException(status_code=404, detail="Session not found")
         ws_root = Path(session.workspace_root)
         ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
         archiver = ChunkArchiver(config=cfg, store=store)
-        return await archiver.compress_turns(
+        outcome, _ = await archiver.archive_turns(
             session=session,
             layout=ws_layout,
             force=True,
+            all_turns=bool(body and body.all_turns),
             keep_recent_turns=body.keep_recent_turns if body else None,
+        )
+        return outcome
+
+    @app.post("/sessions/{session_id}/compress", response_model=RolloverOutcome)
+    async def compress_session(
+        session_id: str, body: CompressRequest | None = None
+    ) -> RolloverOutcome:
+        if session_id in live_turns:
+            raise HTTPException(status_code=409, detail="Cannot compress while a turn is running.")
+        session = await store.get_session(session_id)
+        if session is None:
+            raise HTTPException(status_code=404, detail="Session not found")
+        ws_root = Path(session.workspace_root)
+        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
+        archiver = ChunkArchiver(config=cfg, store=store)
+        mode = body.mode if body else "llm"
+        focus = body.focus if body else ""
+        all_turns = bool(body and body.all_turns)
+        keep_recent = body.keep_recent_turns if body else None
+        if mode == "archive":
+            outcome, _ = await archiver.archive_turns(
+                session=session,
+                layout=ws_layout,
+                force=True,
+                all_turns=all_turns,
+                keep_recent_turns=keep_recent,
+            )
+            return outcome
+        if mode == "fast":
+            return await archiver.fast_compress(
+                session=session,
+                layout=ws_layout,
+                focus=focus,
+                all_turns=all_turns,
+                keep_recent_turns=keep_recent,
+            )
+        return await archiver.llm_compress(
+            session=session,
+            layout=ws_layout,
+            adapter=get_adapter(session.provider),
+            focus=focus,
+            all_turns=all_turns,
+            keep_recent_turns=keep_recent,
         )
 
     @app.post("/sessions/{session_id}/checkpoint", response_model=RolloverOutcome)

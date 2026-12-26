@@ -351,6 +351,7 @@ class PromptAssembler:
             "preserve_thinking": session.preserve_thinking,
             "profile": profile,
             "extra_tools": start.extra_tools,
+            "compressed_summary": session.compressed_summary,
         }
         if session.chat_only:
             return same
@@ -373,6 +374,7 @@ class PromptAssembler:
         chat_only: bool = False,
         has_map: bool = False,
         extra_tools: Sequence[ExtraTool] = (),
+        compressed_summary: str = "",
         archive_manifest: str = "",
         handoff_block: str = "",
         project_notes: str = "",
@@ -412,11 +414,17 @@ class PromptAssembler:
         if extra_tools:
             sys_base_parts.append(EXTRA_TOOLS_NOTE)
 
+        summary_block = (
+            f"[COMPRESSED SESSION SUMMARY]\n{compressed_summary.strip()}"
+            if compressed_summary.strip()
+            else ""
+        )
+
         note_parts: list[str] = []
         if not chat_only:
             note_parts.append(project_notes)
             note_parts.extend(cls.format_project_sections(project_rules, project_brief))
-        note_parts.extend([archive_manifest, handoff_block])
+        note_parts.extend([summary_block, archive_manifest, handoff_block])
 
         parts = [system_prompt, profile, pinned_memory_block]
         if chat_only and shell_enabled:
@@ -429,7 +437,7 @@ class PromptAssembler:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)
             parts.extend(cls.format_project_sections(project_rules, project_brief))
-        parts += [EXTRA_TOOLS_NOTE if extra_tools else "", archive_manifest, handoff_block]
+        parts += [EXTRA_TOOLS_NOTE if extra_tools else "", summary_block, archive_manifest, handoff_block]
 
         outbound: list[dict[str, Any]] = [
             {"role": "system", "content": "\n\n".join(p.strip() for p in parts if p.strip())},

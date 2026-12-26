@@ -778,28 +778,81 @@ export function useHarness() {
     [addDivider],
   );
 
-  /** Archive older messages: all of a finished task, or just the oldest ones. */
+  /** Archive or compress older messages: lossless `/archive`, 0-LLM `/fast-compress`, smart `/compress`, or `/checkpoint`. */
   const archive = useCallback(
-    async (kind: "checkpoint" | "compress", note = "") => {
+    async (kind: "checkpoint" | "archive" | "fast-compress" | "compress", arg = "") => {
       const { client: api, activeSession: session } = now.current;
       if (!api || !session || liveTurns.current.has(session.id)) return;
+
+      let effectiveKind = kind;
+      let rest = arg.trim();
+      if (effectiveKind === "compress" && /^fast(?:\s+|$)/i.test(rest)) {
+        effectiveKind = "fast-compress";
+        rest = rest.slice(4).trim();
+      }
+      let allTurns = false;
+      if (effectiveKind !== "checkpoint" && /^all(?:\s+|$)/i.test(rest)) {
+        allTurns = true;
+        rest = rest.slice(3).trim();
+      }
+
+      const controller = new AbortController();
+      if (effectiveKind === "compress") {
+        showTurn(session.id, {
+          ...newTurn(controller, timelineRef.current, performance.now()),
+          stage: "app",
+          label: "Summarizing conversation...",
+        });
+      }
       try {
         const done =
-          kind === "checkpoint" ? await api.checkpoint(session.id, note) : await api.compress(session.id);
+          effectiveKind === "checkpoint"
+            ? await api.checkpoint(session.id, arg)
+            : effectiveKind === "archive"
+              ? await api.archive(session.id, { all_turns: allTurns })
+              : await api.compress(session.id, {
+                  mode: effectiveKind === "fast-compress" ? "fast" : "llm",
+                  focus: rest,
+                  all_turns: allTurns,
+                });
+        if (effectiveKind === "compress") dropTurn(session.id);
         if (viewedId.current !== session.id) return;
-        addDivider(
-          done.triggered === false
-            ? "Nothing to archive yet"
-            : `Older messages archived: ${done.before_tokens} to ${done.after_tokens} tokens`,
-        );
+        let text: string;
+        if (done.triggered === false) {
+          text = effectiveKind === "archive" || effectiveKind === "checkpoint" ? "Nothing to archive yet" : "Nothing to compress yet";
+        } else if (effectiveKind === "checkpoint") {
+          text = `Task archived: ${done.before_tokens} to ${done.after_tokens} tokens`;
+        } else if (done.summary_mode === "llm") {
+          text = `Smart-compressed chat: ${done.before_tokens} to ${done.after_tokens} tokens`;
+        } else if (done.summary_mode === "fast") {
+          const suffix = done.fallback_note ? ` (${done.fallback_note})` : "";
+          text = `Fast-compressed chat (0 LLM): ${done.before_tokens} to ${done.after_tokens} tokens${suffix}`;
+        } else {
+          text = `Older messages archived: ${done.before_tokens} to ${done.after_tokens} tokens`;
+        }
+        addDivider(text);
         setTelemetry((t) => t && { ...t, hot_tokens_estimate: done.after_tokens ?? 0 });
         setArchives(await api.getArchives(session.id));
       } catch (err) {
+        if (effectiveKind === "compress") dropTurn(session.id);
         ifViewed(session.id, setBanner)(message(err));
       }
     },
-    [addDivider, ifViewed],
+    [addDivider, dropTurn, ifViewed, showTurn, timelineRef],
   );
+
+  const clearCompressedSummary = useCallback(async () => {
+    const { client: api, activeSession: session } = now.current;
+    if (!api || !session || liveTurns.current.has(session.id)) return;
+    try {
+      const updated = await api.clearCompressedSummary(session.id);
+      if (viewedId.current !== session.id) return;
+      setArchives(updated);
+      addDivider("Cleared compressed session summary");
+    } catch (err) {
+      ifViewed(session.id, setBanner)(message(err));
+    }
+  }, [addDivider, ifViewed]);
 
   const refreshInspector = useCallback(
     async (tab: InspectorTab, rebuild = false) => {
@@ -1027,7 +1080,7 @@ export function useHarness() {
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
     telemetry, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
-    send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive,
+    send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,
     refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,

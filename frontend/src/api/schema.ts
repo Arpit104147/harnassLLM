@@ -232,6 +232,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/compressed-summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Clear Session Compressed Summary */
+        delete: operations["clear_session_compressed_summary_sessions__session_id__compressed_summary_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/archives/read": {
         parameters: {
             query?: never;
@@ -277,6 +294,23 @@ export interface paths {
         get: operations["read_scratch_slice_sessions__session_id__scratch_read_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/archive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Archive Session */
+        post: operations["archive_session_sessions__session_id__archive_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2445,7 +2479,7 @@ export interface components {
              * @default rollover
              * @enum {string}
              */
-            kind: "rollover" | "checkpoint";
+            kind: "rollover" | "checkpoint" | "offload";
             /** Turn Start */
             turn_start: number;
             /** Turn End */
@@ -2464,8 +2498,21 @@ export interface components {
             created_at?: string;
         };
         /**
+         * ArchiveRequest
+         * @description Parameters for manual `/archive` lossless chunk rollover.
+         */
+        ArchiveRequest: {
+            /**
+             * All Turns
+             * @default false
+             */
+            all_turns: boolean;
+            /** Keep Recent Turns */
+            keep_recent_turns?: number | null;
+        };
+        /**
          * ArchivesResponse
-         * @description Archived rollover chunks and compact Slot 3 manifest.
+         * @description Archived rollover chunks, compressed summary card, and compact Slot 3 manifest.
          */
         ArchivesResponse: {
             /** Session Id */
@@ -2474,6 +2521,21 @@ export interface components {
             chunks: components["schemas"]["ArchiveChunkRecord"][];
             /** Manifest */
             manifest: string;
+            /**
+             * Compressed Summary
+             * @default
+             */
+            compressed_summary: string;
+            /**
+             * Compressed Summary Mode
+             * @default
+             */
+            compressed_summary_mode: string;
+            /**
+             * Compressed Summary Updated At
+             * @default
+             */
+            compressed_summary_updated_at: string;
         };
         /**
          * ArgumentOverride
@@ -2762,9 +2824,25 @@ export interface components {
         };
         /**
          * CompressRequest
-         * @description Parameters for manual `/compress` chunk rollover.
+         * @description Parameters for manual `/compress` or `/fast-compress` summarization + archive.
          */
         CompressRequest: {
+            /**
+             * Mode
+             * @default llm
+             * @enum {string}
+             */
+            mode: "llm" | "fast" | "archive";
+            /**
+             * Focus
+             * @default
+             */
+            focus: string;
+            /**
+             * All Turns
+             * @default false
+             */
+            all_turns: boolean;
             /** Keep Recent Turns */
             keep_recent_turns?: number | null;
         };
@@ -4908,7 +4986,7 @@ export interface components {
         RolloverMode: "auto" | "ask" | "off";
         /**
          * RolloverOutcome
-         * @description Outcome emitted when auto-rollover, /compress, or /checkpoint archives context.
+         * @description Outcome emitted when auto-rollover, /archive, /fast-compress, /compress, or /checkpoint shortens context.
          */
         RolloverOutcome: {
             /** Triggered */
@@ -4918,7 +4996,7 @@ export interface components {
              * @default none
              * @enum {string}
              */
-            kind: "rollover" | "checkpoint" | "suggested" | "none";
+            kind: "rollover" | "checkpoint" | "fast_compress" | "compress" | "suggested" | "none";
             /**
              * Reason
              * @default
@@ -4929,6 +5007,11 @@ export interface components {
              * @default 0
              */
             archived_messages: number;
+            /**
+             * Offloaded Messages
+             * @default 0
+             */
+            offloaded_messages: number;
             /** Turn Start */
             turn_start?: number | null;
             /** Turn End */
@@ -4949,6 +5032,22 @@ export interface components {
              * @default
              */
             manifest: string;
+            /**
+             * Summary
+             * @default
+             */
+            summary: string;
+            /**
+             * Summary Mode
+             * @default
+             * @enum {string}
+             */
+            summary_mode: "" | "fast" | "llm";
+            /**
+             * Fallback Note
+             * @default
+             */
+            fallback_note: string;
         };
         /**
          * RunJobRequest
@@ -5006,6 +5105,12 @@ export interface components {
             /** Checkpoint Floor Tokens */
             checkpoint_floor_tokens: number;
             rollover_mode: components["schemas"]["RolloverMode"];
+            /**
+             * Auto Rollover Strategy
+             * @default archive
+             * @enum {string}
+             */
+            auto_rollover_strategy: "archive" | "fast_compress";
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns: number;
             /** Max Output Tokens */
@@ -5326,6 +5431,22 @@ export interface components {
              * @default
              */
             active_handoff_note: string;
+            /**
+             * Compressed Summary
+             * @default
+             */
+            compressed_summary: string;
+            /**
+             * Compressed Summary Mode
+             * @default
+             * @enum {string}
+             */
+            compressed_summary_mode: "" | "fast" | "llm";
+            /**
+             * Compressed Summary Updated At
+             * @default
+             */
+            compressed_summary_updated_at: string;
             /**
              * Last Prompt Tokens
              * @default 0
@@ -5980,6 +6101,8 @@ export interface components {
             /** Checkpoint Floor Tokens */
             checkpoint_floor_tokens?: number | null;
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
+            /** Auto Rollover Strategy */
+            auto_rollover_strategy?: ("archive" | "fast_compress") | null;
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns?: number | null;
             /** Max Output Tokens */
@@ -6845,6 +6968,37 @@ export interface operations {
             };
         };
     };
+    clear_session_compressed_summary_sessions__session_id__compressed_summary_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArchivesResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     read_archive_slice_sessions__session_id__archives_read_get: {
         parameters: {
             query: {
@@ -6931,6 +7085,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TextSliceResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    archive_session_sessions__session_id__archive_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ArchiveRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RolloverOutcome"];
                 };
             };
             /** @description Validation Error */

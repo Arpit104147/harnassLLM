@@ -2,6 +2,17 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**v0.6.2 — Universal `/archive` + dedicated `/fast-compress` (0-LLM) & `/compress` (2-stage hybrid).**
+
+- **Three distinct long-chat commands (`/archive`, `/fast-compress`, `/compress`)**:
+  - **`/archive` (and `/archive all`)**: instant (`<15 ms`, 0 LLM) lossless disk archive + FTS5 recall across Chat, Research, and Code, now including **oversized-message offloading** (`> 1,500` tokens) so single giant log/code pastes shrink cleanly even in 1-turn chats while UI scrollback stays 100% verbatim.
+  - **`/fast-compress` (Option A, 0 LLM, `<20 ms`)**: archives raw turns to disk and builds a deterministic 4-section **State Card** (`Goal`, `Decisions & Constraints`, `Key Facts / Code State`, `Open / Next`) via TF-IDF sentence scoring, code-block signature extraction, error-resolution tracking, optional `<focus>`, and rolling multi-compression merges.
+  - **`/compress` (Option B, 2-Stage Hybrid)**: pre-shrinks raw history deterministically by ~80–90% first, then runs **one** low-budget no-thinking LLM synthesis call (`temperature=0.1`, `max_tokens=450`, `cache_prompt=False`) with automatic fallback to `/fast-compress` if no model is loaded or reachable.
+- **Universal archive auto-recall (`recall.py` + `turns_fts`)**: removed the silent 40-word prompt cutoff (extracting high-signal identifiers, paths, and numbers on long prompts), fixed Porter-stem hit filtering (`migration` ↔ `migrated`), upgraded `turns_fts` with Unicode/Indic diacritics handling (with automatic SQLite migration for existing chats), enabled Chat-mode tool-output recall (`web_search`/`run_command`), and added broad recap digest recall.
+- **Context & Archive UI + Long-chat settings**: added **Archive older**, **Fast compress**, and **Smart compress** controls in the **Context** panel, a live **Compressed summary** viewer with **Clear summary** in the **Archive** panel, and an **Automatic shortening style** setting (`Archive only (0 LLM)` vs `Fast compress summary + archive (0 LLM)`) in **Settings → Long chats**.
+
+Earlier highlights:
+
 **v0.6.1 — Smoother token streaming & optional Live token speed switch.**
 
 - **Smoother streaming UI (`requestAnimationFrame` batching)**: coalesced high-frequency `content_delta`, `thinking_delta`, and `prompt_progress` events to at most one React update per animation frame in `useTurns.ts` (flushing immediately on structural events, chat switch, stop, and completion), and coalesced auto-scroll in `Conversation.tsx` to eliminate per-chunk layout thrash.

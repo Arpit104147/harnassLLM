@@ -881,15 +881,42 @@ export class HarnassClient {
     });
   }
 
-  compress(sessionId: string, keepRecentTurns?: number) {
+  archive(
+    sessionId: string,
+    opts?: { all_turns?: boolean; keep_recent_turns?: number },
+  ) {
+    return this.req<RolloverOutcome>(`/sessions/${sessionId}/archive`, {
+      method: "POST",
+      body: JSON.stringify(opts ?? {}),
+    });
+  }
+
+  compress(
+    sessionId: string,
+    opts?:
+      | number
+      | {
+          mode?: "llm" | "fast" | "archive";
+          focus?: string;
+          all_turns?: boolean;
+          keep_recent_turns?: number;
+        },
+  ) {
+    const body =
+      typeof opts === "number"
+        ? { keep_recent_turns: opts }
+        : (opts ?? {});
     return this.req<RolloverOutcome>(`/sessions/${sessionId}/compress`, {
       method: "POST",
-      body: JSON.stringify(
-        keepRecentTurns !== undefined
-          ? { keep_recent_turns: keepRecentTurns }
-          : {},
-      ),
+      body: JSON.stringify(body),
     });
+  }
+
+  clearCompressedSummary(sessionId: string) {
+    return this.req<Schema["ArchivesResponse"]>(
+      `/sessions/${sessionId}/compressed-summary`,
+      { method: "DELETE" },
+    );
   }
 
   abortSession(sessionId: string) {

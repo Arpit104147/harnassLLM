@@ -10,6 +10,12 @@ from typing import Any, Literal
 
 from harnass.config import HarnessConfig, RolloverMode
 from harnass.engine import token_scale
+from harnass.engine.compress import (
+    OVERSIZED_MSG_TOKENS,
+    build_fast_summary,
+    compact_oversized_text,
+    synthesize_summary_llm,
+)
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
@@ -24,13 +30,16 @@ from harnass.models import (
     RolloverOutcome,
     SessionInfo,
     StoredMessage,
+    utc_now_iso,
 )
+from harnass.providers.base import BaseProviderAdapter
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
 
 _CONSTRAINT_RE = re.compile(
-    r"\b(?:must|never|always|constraint|important|port|deadline|rule|avoid)\b",
+    r"\b(?:must|never|always|don't|do not|instead|prefer|decided|agreed|constraint|"
+    r"important|port|deadline|rule|avoid)\b",
     re.IGNORECASE,
 )
 
@@ -44,7 +53,7 @@ def group_turns(rows: list[StoredMessage]) -> list[tuple[int, list[StoredMessage
 
 
 def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
-    """Deterministically extract topic, files, commands, errors, and pins (<2 ms, 0 LLM tokens)."""
+    """Deterministically extract topic, files, commands, errors, decisions, and outcomes (<2 ms, 0 LLM tokens)."""
     topic = ""
     files: list[str] = []
     seen_files: set[str] = set()
@@ -53,6 +62,8 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
     errors: list[str] = []
     seen_errs: set[str] = set()
     pins: list[str] = []
+    decisions: list[str] = []
+    outcomes: list[str] = []
     topics: list[str] = []
 
     for row in turns:
@@ -64,11 +75,21 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
             topics.append(first_line[:60])
             for line in cleaned.splitlines():
                 s = line.strip()
-                if s and _CONSTRAINT_RE.search(s) and len(pins) < 4 and s[:110] not in pins:
-                    pins.append(s[:110])
+                if s and _CONSTRAINT_RE.search(s) and len(pins) < 5 and s[:120] not in pins:
+                    pins.append(s[:120])
+        elif msg.role == "assistant" and cleaned and msg.name not in (JOB_TASK, JOB_CHECK, TEST_CHECK, CRAFT_REVIEW):
+            lines_a = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+            for line in lines_a:
+                s = line.lstrip("#*-• ").strip()
+                if len(s) >= 12 and _CONSTRAINT_RE.search(s) and len(decisions) < 4 and s[:120] not in decisions:
+                    decisions.append(s[:120])
+            if lines_a and not msg.tool_calls:
+                last_ln = lines_a[-1].lstrip("#*-• ").strip()
+                if len(last_ln) >= 12 and not last_ln.endswith("?") and len(outcomes) < 3:
+                    outcomes.append(last_ln[:120])
 
         for tc in msg.tool_calls:
-            p = tc.arguments.get("path")
+            p = tc.arguments.get("path") or tc.arguments.get("file_path")
             if p and str(p) not in seen_files and len(files) < 10:
                 seen_files.add(str(p))
                 files.append(str(p))
@@ -77,12 +98,13 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
                 seen_cmds.add(str(cmd))
                 commands.append(str(cmd).replace("\n", " ")[:64])
 
-        if msg.role == "tool" and cleaned.startswith("ERROR:"):
-            first_err = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
-            short_err = first_err[:120]
-            if short_err and short_err not in seen_errs and len(errors) < 4:
-                seen_errs.add(short_err)
-                errors.append(short_err)
+        if msg.role == "tool":
+            if cleaned.startswith("ERROR:") or "FAILED" in cleaned[:200]:
+                first_err = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+                short_err = first_err[:120]
+                if short_err and short_err not in seen_errs and len(errors) < 4:
+                    seen_errs.add(short_err)
+                    errors.append(short_err)
 
     return {
         "topic": topic or "General task discussion",
@@ -90,6 +112,8 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
         "commands": commands,
         "errors": errors,
         "pins": pins,
+        "decisions": decisions,
+        "outcomes": outcomes,
         "topics": topics,
     }
 
@@ -182,7 +206,9 @@ def _shown(path: Path) -> str:
 
 def _chat_headlines(chunks: list[ArchiveChunkRecord]) -> str:
     """List how the messages that were put away begin, as far as about 200 tokens reach."""
-    topics = [t for ch in chunks for t in (ch.metadata or {}).get("topics") or [ch.summary]]
+    rollover_chunks = [ch for ch in chunks if ch.kind != "offload"]
+    source = rollover_chunks or chunks
+    topics = [t for ch in source for t in (ch.metadata or {}).get("topics") or [ch.summary]]
     shown: list[str] = []
     room = 800
     for topic in reversed(topics):
@@ -262,11 +288,14 @@ class ChunkArchiver:
         chunks: list[ArchiveChunkRecord],
         *,
         handoff_block: str = "",
+        compressed_summary: str | None = None,
         active_turn_index: int | None = None,
         long_from: int | None = None,
     ) -> int:
         layout = WorkspaceLayout(Path(session.workspace_root), self.config.global_config_dir)
         basis = PromptAssembler.basis(self.config, layout, session)
+        if compressed_summary is not None:
+            basis = {**basis, "compressed_summary": compressed_summary}
         manifest = build_archive_manifest(chunks, chat_only=session.chat_only)
 
         def _count(turns: list[StoredMessage]) -> int:
@@ -368,20 +397,94 @@ class ChunkArchiver:
         lines.append("")
         layout.handoff_path.write_text("\n".join(lines), encoding="utf-8")
 
-    async def compress_turns(
+    async def _offload_oversized_messages(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        protect_latest_user_id: int | None = None,
+    ) -> tuple[int, ArchiveChunkRecord | None]:
+        """Offload oversized active messages (>1,500 tokens) to disk + FTS5 via `compact_content`."""
+        raw_turns = await self.store.get_active_turns(session.id, use_compact=False)
+        compact_turns = await self.store.get_active_turns(session.id, use_compact=True)
+        already_compacted = {
+            c.id for r, c in zip(raw_turns, compact_turns, strict=False) if r.message.content != c.message.content
+        }
+
+        offloaded = 0
+        last_saved: ArchiveChunkRecord | None = None
+        paths = layout.session_paths(session.id)
+        paths.archive_dir.mkdir(parents=True, exist_ok=True)
+
+        for row in raw_turns:
+            if row.id in already_compacted or row.id == protect_latest_user_id:
+                continue
+            body = row.message.content or ""
+            if estimate_tokens(body) < OVERSIZED_MSG_TOKENS:
+                continue
+            seq = await self.store.next_archive_sequence(session.id, kind="offload")
+            chunk_name = f"large_{seq:03d}_t{row.turn_index:03d}_m{row.id}.md"
+            meta = extract_chunk_metadata([row])
+            md_text, fts_rows = format_turns_markdown(
+                [row],
+                kind="rollover",
+                chunk_name=chunk_name,
+                turn_start=row.turn_index,
+                turn_end=row.turn_index,
+                metadata=meta,
+                note="Oversized message offloaded cleanly",
+            )
+            chunk_path = paths.archive_dir / chunk_name
+            chunk_path.write_text(md_text, encoding="utf-8")
+            line_count = len(md_text.splitlines())
+            record = ArchiveChunkRecord(
+                session_id=session.id,
+                chunk_name=chunk_name,
+                kind="offload",
+                turn_start=row.turn_index,
+                turn_end=row.turn_index,
+                file_path=str(chunk_path),
+                line_count=line_count,
+                summary=f"Offloaded {row.message.role} message ({line_count}L)",
+                metadata=meta,
+            )
+            last_saved = await self.store.save_archive_chunk(record)
+            await self.store.index_archive_lines(
+                session.id, last_saved.chunk_name, last_saved.file_path, fts_rows
+            )
+            content_start = next((ln_no for ln_no, _, r_tag, _ in fts_rows if r_tag != "meta"), 1)
+            stub = compact_oversized_text(
+                body,
+                chunk_rel_path=_shown(chunk_path),
+                start_line=content_start,
+                end_line=line_count,
+            )
+            await self.store.set_message_compact_content(session.id, row.id, stub)
+            offloaded += 1
+
+        return offloaded, last_saved
+
+    async def archive_turns(
         self,
         *,
         session: SessionInfo,
         layout: WorkspaceLayout,
         force: bool = False,
+        all_turns: bool = False,
         protect_turn_index: int | None = None,
         keep_recent_turns: int | None = None,
         preserve_handoff_note: bool = False,
         context_length: int | None = None,
-    ) -> RolloverOutcome:
-        """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k)."""
+    ) -> tuple[RolloverOutcome, list[StoredMessage]]:
+        """Losslessly archive older (or all) turns + offload oversized messages.
+
+        Returns `(outcome, raw_turns_affected)` so callers like `/fast-compress` and `/compress`
+        can summarize the exact turns that were moved out of hot context.
+        """
         long_from, floor = chat_limits(self.config, context_length)
-        active_turns = await self.store.get_active_turns(session.id)
+        active_turns = await self.store.get_active_turns(session.id, use_compact=True)
+        raw_active_turns = await self.store.get_active_turns(session.id, use_compact=False)
+        raw_by_id = {r.id: r for r in raw_active_turns}
         chunks = await self.store.list_archive_chunks(session.id)
         before_tokens = self._estimate_active_tokens(
             session,
@@ -393,56 +496,75 @@ class ChunkArchiver:
         )
 
         if not active_turns:
-            return RolloverOutcome(
-                triggered=False,
-                kind="none",
-                reason="No active messages to compress.",
-                before_tokens=before_tokens,
-                after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            return (
+                RolloverOutcome(
+                    triggered=False,
+                    kind="none",
+                    reason="No active messages to archive.",
+                    before_tokens=before_tokens,
+                    after_tokens=before_tokens,
+                    manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+                ),
+                [],
             )
 
         if not force and before_tokens <= long_from:
-            return RolloverOutcome(
-                triggered=False,
-                kind="none",
-                reason="Hot prompt is within soft token cap.",
-                before_tokens=before_tokens,
-                after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            return (
+                RolloverOutcome(
+                    triggered=False,
+                    kind="none",
+                    reason="Hot prompt is within soft token cap.",
+                    before_tokens=before_tokens,
+                    after_tokens=before_tokens,
+                    manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+                ),
+                [],
             )
 
         if not force and session.rollover_mode == RolloverMode.OFF:
-            return RolloverOutcome(
-                triggered=False,
-                kind="none",
-                reason="Auto-rollover is OFF.",
-                before_tokens=before_tokens,
-                after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            return (
+                RolloverOutcome(
+                    triggered=False,
+                    kind="none",
+                    reason="Auto-rollover is OFF.",
+                    before_tokens=before_tokens,
+                    after_tokens=before_tokens,
+                    manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+                ),
+                [],
             )
 
         if not force and session.rollover_mode == RolloverMode.ASK:
-            return RolloverOutcome(
-                triggered=False,
-                kind="suggested",
-                reason=(
-                    f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
-                    f"({long_from:,}); awaiting user confirmation to compress."
+            return (
+                RolloverOutcome(
+                    triggered=False,
+                    kind="suggested",
+                    reason=(
+                        f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
+                        f"({long_from:,}); awaiting user confirmation to compress."
+                    ),
+                    before_tokens=before_tokens,
+                    after_tokens=before_tokens,
+                    manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
                 ),
-                before_tokens=before_tokens,
-                after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+                [],
             )
 
         groups = group_turns(active_turns)
         keep_n = (
-            keep_recent_turns
-            if keep_recent_turns is not None
-            else self.config.rollover_keep_recent_turns
+            0
+            if all_turns
+            else (
+                keep_recent_turns
+                if keep_recent_turns is not None
+                else self.config.rollover_keep_recent_turns
+            )
         )
-        # Partition into archivable prefix vs protected recent tail
-        if protect_turn_index is not None:
+
+        if all_turns:
+            cand_groups = list(groups)
+            protected_groups: list[tuple[int, list[StoredMessage]]] = []
+        elif protect_turn_index is not None:
             cand_groups = [(t, ms) for t, ms in groups if t < protect_turn_index]
             protected_groups = [(t, ms) for t, ms in groups if t >= protect_turn_index]
             if len(cand_groups) > keep_n:
@@ -456,59 +578,105 @@ class ChunkArchiver:
                 protected_groups = groups
             else:
                 eff_keep = min(keep_n, len(groups) - 1)
-                cand_groups = groups[:-eff_keep] if eff_keep > 0 else groups[:-1]
-                protected_groups = groups[-eff_keep:] if eff_keep > 0 else groups[-1:]
+                cand_groups = groups[:-eff_keep] if eff_keep > 0 else groups
+                protected_groups = groups[-eff_keep:] if eff_keep > 0 else []
 
-        if not cand_groups:
-            return RolloverOutcome(
-                triggered=False,
-                kind="none",
-                reason="Too few completed older turns to archive safely.",
-                before_tokens=before_tokens,
-                after_tokens=before_tokens,
-                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+        archived_raw: list[StoredMessage] = []
+        saved_chunk: ArchiveChunkRecord | None = None
+        t_start: int | None = None
+        t_end: int | None = None
+
+        if cand_groups:
+            keep_msgs = [r for _, ms in protected_groups for r in ms]
+            to_archive_groups: list[tuple[int, list[StoredMessage]]] = []
+            if all_turns or force:
+                to_archive_groups = list(cand_groups)
+            else:
+                rem_candidates = list(cand_groups)
+                while rem_candidates:
+                    candidate_hot = [r for _, ms in rem_candidates for r in ms] + keep_msgs
+                    est_hot = self._estimate_active_tokens(
+                        session,
+                        candidate_hot,
+                        chunks,
+                        handoff_block=session.active_handoff_note,
+                        active_turn_index=protect_turn_index,
+                    )
+                    if est_hot <= floor and to_archive_groups:
+                        break
+                    to_archive_groups.append(rem_candidates.pop(0))
+                if not to_archive_groups:
+                    to_archive_groups = list(cand_groups)
+
+            turns_flat = [r for _, ms in to_archive_groups for r in ms]
+            archived_raw = [raw_by_id.get(r.id, r) for r in turns_flat]
+            seq = await self.store.next_archive_sequence(session.id, kind="rollover")
+            t_start = archived_raw[0].turn_index
+            t_end = archived_raw[-1].turn_index
+            chunk_name = f"chunk_{seq:03d}_t{t_start:03d}-t{t_end:03d}.md"
+
+            record, fts_rows = self._write_and_index(
+                layout=layout,
+                session=session,
+                turns_to_archive=archived_raw,
+                kind="rollover",
+                chunk_name=chunk_name,
+            )
+            saved_chunk = await self.store.save_archive_chunk(record)
+            await self.store.index_archive_lines(
+                session.id, saved_chunk.chunk_name, saved_chunk.file_path, fts_rows
+            )
+            await self.store.mark_messages_archived(session.id, [r.id for r in archived_raw])
+            paths = layout.session_paths(session.id)
+            TranscriptLogger.append_marker(
+                paths.transcript_path,
+                "rollover",
+                {
+                    "chunk_name": saved_chunk.chunk_name,
+                    "turn_start": t_start,
+                    "turn_end": t_end,
+                    "archived_messages": len(archived_raw),
+                },
             )
 
-        # Estimate base token overhead with current manifest + kept groups
-        keep_msgs = [r for _, ms in protected_groups for r in ms]
-        to_archive_groups: list[tuple[int, list[StoredMessage]]] = []
-
-        # Greedily move oldest candidate groups to archive until remaining <= floor
-        rem_candidates = list(cand_groups)
-        while rem_candidates:
-            candidate_hot = [r for _, ms in rem_candidates for r in ms] + keep_msgs
-            est_hot = self._estimate_active_tokens(
-                session,
-                candidate_hot,
-                chunks,
-                handoff_block=session.active_handoff_note,
-                active_turn_index=protect_turn_index,
+        # Also offload any oversized message still sitting in kept turns (e.g. a 1-turn huge paste!)
+        protect_user_id: int | None = None
+        if protect_turn_index is not None:
+            for r in reversed(active_turns):
+                if r.turn_index == protect_turn_index and r.message.role == "user":
+                    protect_user_id = r.id
+                    break
+        offloaded_count = 0
+        offloaded_chunk: ArchiveChunkRecord | None = None
+        cur_active = await self.store.get_active_turns(session.id, use_compact=True)
+        cur_chunks = await self.store.list_archive_chunks(session.id)
+        cur_tokens = self._estimate_active_tokens(
+            session,
+            cur_active,
+            cur_chunks,
+            handoff_block=session.active_handoff_note,
+            active_turn_index=protect_turn_index,
+        )
+        if not archived_raw or cur_tokens > floor:
+            offloaded_count, offloaded_chunk = await self._offload_oversized_messages(
+                session=session,
+                layout=layout,
+                protect_latest_user_id=protect_user_id,
             )
-            if est_hot <= floor and to_archive_groups:
-                break
-            to_archive_groups.append(rem_candidates.pop(0))
 
-        if not to_archive_groups:
-            to_archive_groups = list(cand_groups)
+        if not archived_raw and offloaded_count == 0:
+            return (
+                RolloverOutcome(
+                    triggered=False,
+                    kind="none",
+                    reason="Too few completed older turns to archive safely.",
+                    before_tokens=before_tokens,
+                    after_tokens=before_tokens,
+                    manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+                ),
+                [],
+            )
 
-        turns_flat = [r for _, ms in to_archive_groups for r in ms]
-        seq = await self.store.next_archive_sequence(session.id, kind="rollover")
-        t_start = turns_flat[0].turn_index
-        t_end = turns_flat[-1].turn_index
-        chunk_name = f"chunk_{seq:03d}_t{t_start:03d}-t{t_end:03d}.md"
-
-        record, fts_rows = self._write_and_index(
-            layout=layout,
-            session=session,
-            turns_to_archive=turns_flat,
-            kind="rollover",
-            chunk_name=chunk_name,
-        )
-        saved = await self.store.save_archive_chunk(record)
-        await self.store.index_archive_lines(
-            session.id, saved.chunk_name, saved.file_path, fts_rows
-        )
-        await self.store.mark_messages_archived(session.id, [r.id for r in turns_flat])
         update_kwargs: dict[str, Any] = {
             "last_prefix_hash": "",
             "last_prefix_len": 0,
@@ -516,22 +684,9 @@ class ChunkArchiver:
         if not preserve_handoff_note:
             update_kwargs["active_handoff_note"] = ""
         await self.store.update_session_settings(session.id, **update_kwargs)
-
-        # The engine reads everything again anyway, so newer project notes can take effect
         SessionStart.forget(layout, session.id)
-        paths = layout.session_paths(session.id)
-        TranscriptLogger.append_marker(
-            paths.transcript_path,
-            "rollover",
-            {
-                "chunk_name": saved.chunk_name,
-                "turn_start": t_start,
-                "turn_end": t_end,
-                "archived_messages": len(turns_flat),
-            },
-        )
 
-        new_active = await self.store.get_active_turns(session.id)
+        new_active = await self.store.get_active_turns(session.id, use_compact=True)
         new_chunks = await self.store.list_archive_chunks(session.id)
         after_tokens = self._estimate_active_tokens(
             session,
@@ -541,18 +696,258 @@ class ChunkArchiver:
             active_turn_index=protect_turn_index,
         )
         manifest = build_archive_manifest(new_chunks, chat_only=session.chat_only)
+        primary_chunk = saved_chunk or offloaded_chunk
+        reason_parts: list[str] = []
+        if saved_chunk is not None and t_start is not None and t_end is not None:
+            reason_parts.append(f"Archived turns {t_start}-{t_end} to `{saved_chunk.chunk_name}`.")
+        if offloaded_count:
+            reason_parts.append(f"Offloaded {offloaded_count} oversized message(s) to disk.")
+        affected_for_summary = archived_raw or raw_active_turns
+        return (
+            RolloverOutcome(
+                triggered=True,
+                kind="rollover",
+                reason=" ".join(reason_parts),
+                archived_messages=len(archived_raw),
+                offloaded_messages=offloaded_count,
+                turn_start=t_start,
+                turn_end=t_end,
+                before_tokens=before_tokens,
+                after_tokens=after_tokens,
+                chunk=primary_chunk,
+                manifest=manifest,
+            ),
+            affected_for_summary,
+        )
+
+    async def fast_compress(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        focus: str = "",
+        all_turns: bool = False,
+        keep_recent_turns: int | None = None,
+        protect_turn_index: int | None = None,
+        preserve_handoff_note: bool = False,
+        context_length: int | None = None,
+    ) -> RolloverOutcome:
+        """Option A (`/fast-compress`): 0-LLM deterministic State Card + lossless archive."""
+        raw_before = await self.store.get_active_turns(session.id, use_compact=False)
+        if not raw_before and not session.compressed_summary:
+            chunks = await self.store.list_archive_chunks(session.id)
+            toks = self._estimate_active_tokens(session, [], chunks)
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="No active messages to compress.",
+                before_tokens=toks,
+                after_tokens=toks,
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            )
+
+        chunks_before = await self.store.list_archive_chunks(session.id)
+        active_compact_before = await self.store.get_active_turns(session.id, use_compact=True)
+        before_tokens = self._estimate_active_tokens(
+            session,
+            active_compact_before,
+            chunks_before,
+            handoff_block=session.active_handoff_note,
+            active_turn_index=protect_turn_index,
+        )
+
+        arch_out, affected_turns = await self.archive_turns(
+            session=session,
+            layout=layout,
+            force=True,
+            all_turns=all_turns,
+            protect_turn_index=protect_turn_index,
+            keep_recent_turns=keep_recent_turns,
+            preserve_handoff_note=preserve_handoff_note,
+            context_length=context_length,
+        )
+        turns_to_summarize = affected_turns or raw_before
+        summary = build_fast_summary(
+            turns_to_summarize,
+            previous_summary=session.compressed_summary,
+            focus=focus,
+            chat_only=session.chat_only,
+        )
+        now_iso = utc_now_iso()
+        updated_session = await self.store.update_session_settings(
+            session.id,
+            compressed_summary=summary,
+            compressed_summary_mode="fast",
+            compressed_summary_updated_at=now_iso,
+            last_prefix_hash="",
+            last_prefix_len=0,
+        )
+        SessionStart.forget(layout, session.id)
+        new_active = await self.store.get_active_turns(session.id, use_compact=True)
+        new_chunks = await self.store.list_archive_chunks(session.id)
+        after_tokens = self._estimate_active_tokens(
+            updated_session,
+            new_active,
+            new_chunks,
+            handoff_block=updated_session.active_handoff_note if preserve_handoff_note else "",
+            compressed_summary=summary,
+            active_turn_index=protect_turn_index,
+        )
+        manifest = build_archive_manifest(new_chunks, chat_only=session.chat_only)
+        base_reason = arch_out.reason if arch_out.triggered else "Built 0-LLM State Card for active chat."
         return RolloverOutcome(
             triggered=True,
-            kind="rollover",
-            reason=f"Archived turns {t_start}-{t_end} to `{saved.chunk_name}`.",
-            archived_messages=len(turns_flat),
-            turn_start=t_start,
-            turn_end=t_end,
+            kind="fast_compress",
+            reason=f"Fast-compressed session (0 LLM). {base_reason}".strip(),
+            archived_messages=arch_out.archived_messages,
+            offloaded_messages=arch_out.offloaded_messages,
+            turn_start=arch_out.turn_start,
+            turn_end=arch_out.turn_end,
             before_tokens=before_tokens,
             after_tokens=after_tokens,
-            chunk=saved,
+            chunk=arch_out.chunk,
             manifest=manifest,
+            summary=summary,
+            summary_mode="fast",
         )
+
+    async def llm_compress(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        adapter: BaseProviderAdapter | None,
+        focus: str = "",
+        all_turns: bool = False,
+        keep_recent_turns: int | None = None,
+        context_length: int | None = None,
+    ) -> RolloverOutcome:
+        """Option B (`/compress`): 2-Stage Hybrid low-budget LLM summary + lossless archive."""
+        raw_before = await self.store.get_active_turns(session.id, use_compact=False)
+        if not raw_before and not session.compressed_summary:
+            chunks = await self.store.list_archive_chunks(session.id)
+            toks = self._estimate_active_tokens(session, [], chunks)
+            return RolloverOutcome(
+                triggered=False,
+                kind="none",
+                reason="No active messages to compress.",
+                before_tokens=toks,
+                after_tokens=toks,
+                manifest=build_archive_manifest(chunks, chat_only=session.chat_only),
+            )
+
+        chunks_before = await self.store.list_archive_chunks(session.id)
+        active_compact_before = await self.store.get_active_turns(session.id, use_compact=True)
+        before_tokens = self._estimate_active_tokens(
+            session,
+            active_compact_before,
+            chunks_before,
+            handoff_block=session.active_handoff_note,
+        )
+
+        arch_out, affected_turns = await self.archive_turns(
+            session=session,
+            layout=layout,
+            force=True,
+            all_turns=all_turns,
+            keep_recent_turns=keep_recent_turns,
+            context_length=context_length,
+        )
+        turns_to_summarize = affected_turns or raw_before
+        summary, mode_used, fallback_note = await synthesize_summary_llm(
+            adapter,
+            model_id=session.active_model_id,
+            turns=turns_to_summarize,
+            previous_summary=session.compressed_summary,
+            focus=focus,
+            chat_only=session.chat_only,
+        )
+        now_iso = utc_now_iso()
+        updated_session = await self.store.update_session_settings(
+            session.id,
+            compressed_summary=summary,
+            compressed_summary_mode=mode_used,
+            compressed_summary_updated_at=now_iso,
+            last_prefix_hash="",
+            last_prefix_len=0,
+        )
+        SessionStart.forget(layout, session.id)
+        new_active = await self.store.get_active_turns(session.id, use_compact=True)
+        new_chunks = await self.store.list_archive_chunks(session.id)
+        after_tokens = self._estimate_active_tokens(
+            updated_session,
+            new_active,
+            new_chunks,
+            compressed_summary=summary,
+        )
+        manifest = build_archive_manifest(new_chunks, chat_only=session.chat_only)
+        kind_out: Literal["compress", "fast_compress"] = "compress" if mode_used == "llm" else "fast_compress"
+        label = "Smart-compressed session." if mode_used == "llm" else "Compressed session (fast fallback)."
+        base_reason = arch_out.reason if arch_out.triggered else ""
+        return RolloverOutcome(
+            triggered=True,
+            kind=kind_out,
+            reason=" ".join(p for p in (label, base_reason, fallback_note) if p),
+            archived_messages=arch_out.archived_messages,
+            offloaded_messages=arch_out.offloaded_messages,
+            turn_start=arch_out.turn_start,
+            turn_end=arch_out.turn_end,
+            before_tokens=before_tokens,
+            after_tokens=after_tokens,
+            chunk=arch_out.chunk,
+            manifest=manifest,
+            summary=summary,
+            summary_mode=mode_used,
+            fallback_note=fallback_note,
+        )
+
+    async def compress_turns(
+        self,
+        *,
+        session: SessionInfo,
+        layout: WorkspaceLayout,
+        force: bool = False,
+        protect_turn_index: int | None = None,
+        keep_recent_turns: int | None = None,
+        preserve_handoff_note: bool = False,
+        context_length: int | None = None,
+    ) -> RolloverOutcome:
+        """Archive oldest active turn groups down toward `rollover_floor_tokens` (~2.8k).
+
+        When triggered automatically (`force=False`) and `auto_rollover_strategy == 'fast_compress'`,
+        also updates the deterministic 0-LLM State Card.
+        """
+        if not force and self.config.auto_rollover_strategy == "fast_compress":
+            long_from, _ = chat_limits(self.config, context_length)
+            active_turns = await self.store.get_active_turns(session.id, use_compact=True)
+            chunks = await self.store.list_archive_chunks(session.id)
+            est = self._estimate_active_tokens(
+                session,
+                active_turns,
+                chunks,
+                handoff_block=session.active_handoff_note,
+                active_turn_index=protect_turn_index,
+                long_from=long_from,
+            )
+            if active_turns and est > long_from and session.rollover_mode == RolloverMode.AUTO:
+                return await self.fast_compress(
+                    session=session,
+                    layout=layout,
+                    keep_recent_turns=keep_recent_turns,
+                    protect_turn_index=protect_turn_index,
+                    preserve_handoff_note=preserve_handoff_note,
+                    context_length=context_length,
+                )
+        outcome, _ = await self.archive_turns(
+            session=session,
+            layout=layout,
+            force=force,
+            protect_turn_index=protect_turn_index,
+            keep_recent_turns=keep_recent_turns,
+            preserve_handoff_note=preserve_handoff_note,
+            context_length=context_length,
+        )
+        return outcome
 
     async def checkpoint(
         self,

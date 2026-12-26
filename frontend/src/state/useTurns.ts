@@ -98,7 +98,10 @@ export function useTurns() {
   );
   const dropTurn = useCallback(
     (id: string) => {
-      if (viewedId.current === id) cancelPendingFrame();
+      if (viewedId.current === id) {
+        cancelPendingFrame();
+        setLive(null);
+      }
       liveTurns.current.delete(id);
       setLiveStatus(({ [id]: _done, ...others }) => others);
     },

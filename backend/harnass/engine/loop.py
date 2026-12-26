@@ -557,9 +557,16 @@ class AgentLoop:
             if name == JOB_CHECK:  # the task it belongs to is just above, with what was found for it
                 return ""
             shown = user_text if in_job else ""
-            return await find_earlier(self.store, session.id, about or user_text, shown=shown)
+            return await find_earlier(
+                self.store,
+                session.id,
+                about or user_text,
+                shown=shown,
+                include_tool_results=session.chat_only,
+                compressed_summary=session.compressed_summary,
+            )
 
-        earlier = await _look_up() if existing_chunks else ""
+        earlier = await _look_up() if (existing_chunks or session.compressed_summary) else ""
 
         # Cross-chat memory extraction (0 LLM tokens) and active Space context
         space_instructions = ""

@@ -21,6 +21,7 @@ export function editable(s: RuntimeSettingsResponse) {
     max_output_tokens: s.max_output_tokens,
     max_steps_per_turn: s.max_steps_per_turn,
     rollover_mode: s.rollover_mode,
+    auto_rollover_strategy: s.auto_rollover_strategy ?? "archive",
     terminal_mode: s.terminal_mode,
     ignored_notes: s.ignored_notes ?? [],
     check_app_updates: s.check_app_updates,

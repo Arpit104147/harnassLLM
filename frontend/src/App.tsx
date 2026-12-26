@@ -334,8 +334,12 @@ export function App() {
     switch (cmd) {
       case "/checkpoint":
         return void h.archive("checkpoint", arg);
+      case "/archive":
+        return void h.archive("archive", arg);
+      case "/fast-compress":
+        return void h.archive("fast-compress", arg);
       case "/compress":
-        return void h.archive("compress");
+        return void h.archive("compress", arg);
       case "/web":
         return void h.updateSession({ web_enabled: !h.web });
       case "/commands":
@@ -464,7 +468,9 @@ export function App() {
           },
         ]
       : []),
-    { id: "compress", label: "Archive older messages", hint: "/compress", run: () => runCommand("/compress", "") },
+    { id: "archive-now", label: "Archive older messages (0 LLM)", hint: "/archive", run: () => runCommand("/archive", "") },
+    { id: "fast-compress", label: "Fast compress summary + archive (0 LLM)", hint: "/fast-compress", run: () => runCommand("/fast-compress", "") },
+    { id: "compress", label: "Smart compress summary + archive", hint: "/compress", run: () => runCommand("/compress", "") },
     ...(mode === "code"
       ? [
           {

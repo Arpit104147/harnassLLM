@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.6.0"
+    "version": "0.6.2"
   },
   "paths": {
     "/health": {
@@ -765,6 +765,45 @@
         }
       }
     },
+    "/sessions/{session_id}/compressed-summary": {
+      "delete": {
+        "summary": "Clear Session Compressed Summary",
+        "operationId": "clear_session_compressed_summary_sessions__session_id__compressed_summary_delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchivesResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/archives/read": {
       "get": {
         "summary": "Read Archive Slice",
@@ -905,6 +944,62 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/TextSliceResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/archive": {
+      "post": {
+        "summary": "Archive Session",
+        "operationId": "archive_session_sessions__session_id__archive_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/ArchiveRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RolloverOutcome"
                 }
               }
             }
@@ -6559,7 +6654,8 @@
             "type": "string",
             "enum": [
               "rollover",
-              "checkpoint"
+              "checkpoint",
+              "offload"
             ],
             "title": "Kind",
             "default": "rollover"
@@ -6607,6 +6703,29 @@
         "title": "ArchiveChunkRecord",
         "description": "Metadata describing an offloaded rollover or checkpoint Markdown chunk."
       },
+      "ArchiveRequest": {
+        "properties": {
+          "all_turns": {
+            "type": "boolean",
+            "title": "All Turns",
+            "default": false
+          },
+          "keep_recent_turns": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Keep Recent Turns"
+          }
+        },
+        "type": "object",
+        "title": "ArchiveRequest",
+        "description": "Parameters for manual `/archive` lossless chunk rollover."
+      },
       "ArchivesResponse": {
         "properties": {
           "session_id": {
@@ -6623,6 +6742,21 @@
           "manifest": {
             "type": "string",
             "title": "Manifest"
+          },
+          "compressed_summary": {
+            "type": "string",
+            "title": "Compressed Summary",
+            "default": ""
+          },
+          "compressed_summary_mode": {
+            "type": "string",
+            "title": "Compressed Summary Mode",
+            "default": ""
+          },
+          "compressed_summary_updated_at": {
+            "type": "string",
+            "title": "Compressed Summary Updated At",
+            "default": ""
           }
         },
         "type": "object",
@@ -6632,7 +6766,7 @@
           "manifest"
         ],
         "title": "ArchivesResponse",
-        "description": "Archived rollover chunks and compact Slot 3 manifest."
+        "description": "Archived rollover chunks, compressed summary card, and compact Slot 3 manifest."
       },
       "ArgumentOverride": {
         "properties": {
@@ -7157,6 +7291,26 @@
       },
       "CompressRequest": {
         "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "llm",
+              "fast",
+              "archive"
+            ],
+            "title": "Mode",
+            "default": "llm"
+          },
+          "focus": {
+            "type": "string",
+            "title": "Focus",
+            "default": ""
+          },
+          "all_turns": {
+            "type": "boolean",
+            "title": "All Turns",
+            "default": false
+          },
           "keep_recent_turns": {
             "anyOf": [
               {
@@ -7171,7 +7325,7 @@
         },
         "type": "object",
         "title": "CompressRequest",
-        "description": "Parameters for manual `/compress` chunk rollover."
+        "description": "Parameters for manual `/compress` or `/fast-compress` summarization + archive."
       },
       "CreateMemoryRequest": {
         "properties": {
@@ -11175,6 +11329,8 @@
             "enum": [
               "rollover",
               "checkpoint",
+              "fast_compress",
+              "compress",
               "suggested",
               "none"
             ],
@@ -11189,6 +11345,11 @@
           "archived_messages": {
             "type": "integer",
             "title": "Archived Messages",
+            "default": 0
+          },
+          "offloaded_messages": {
+            "type": "integer",
+            "title": "Offloaded Messages",
             "default": 0
           },
           "turn_start": {
@@ -11237,6 +11398,26 @@
             "type": "string",
             "title": "Manifest",
             "default": ""
+          },
+          "summary": {
+            "type": "string",
+            "title": "Summary",
+            "default": ""
+          },
+          "summary_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "fast",
+              "llm"
+            ],
+            "title": "Summary Mode",
+            "default": ""
+          },
+          "fallback_note": {
+            "type": "string",
+            "title": "Fallback Note",
+            "default": ""
           }
         },
         "type": "object",
@@ -11244,7 +11425,7 @@
           "triggered"
         ],
         "title": "RolloverOutcome",
-        "description": "Outcome emitted when auto-rollover, /compress, or /checkpoint archives context."
+        "description": "Outcome emitted when auto-rollover, /archive, /fast-compress, /compress, or /checkpoint shortens context."
       },
       "RunJobRequest": {
         "properties": {
@@ -11364,6 +11545,15 @@
           },
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode"
+          },
+          "auto_rollover_strategy": {
+            "type": "string",
+            "enum": [
+              "archive",
+              "fast_compress"
+            ],
+            "title": "Auto Rollover Strategy",
+            "default": "archive"
           },
           "rollover_keep_recent_turns": {
             "type": "integer",
@@ -11892,6 +12082,26 @@
           "active_handoff_note": {
             "type": "string",
             "title": "Active Handoff Note",
+            "default": ""
+          },
+          "compressed_summary": {
+            "type": "string",
+            "title": "Compressed Summary",
+            "default": ""
+          },
+          "compressed_summary_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "fast",
+              "llm"
+            ],
+            "title": "Compressed Summary Mode",
+            "default": ""
+          },
+          "compressed_summary_updated_at": {
+            "type": "string",
+            "title": "Compressed Summary Updated At",
             "default": ""
           },
           "last_prompt_tokens": {
@@ -13311,6 +13521,21 @@
                 "type": "null"
               }
             ]
+          },
+          "auto_rollover_strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "archive",
+                  "fast_compress"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Rollover Strategy"
           },
           "rollover_keep_recent_turns": {
             "anyOf": [

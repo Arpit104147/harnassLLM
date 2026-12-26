@@ -53,6 +53,9 @@ CREATE TABLE IF NOT EXISTS sessions (
     preserve_thinking INTEGER NOT NULL DEFAULT 0,
     rollover_mode TEXT NOT NULL DEFAULT 'auto',
     active_handoff_note TEXT NOT NULL DEFAULT '',
+    compressed_summary TEXT NOT NULL DEFAULT '',
+    compressed_summary_mode TEXT NOT NULL DEFAULT '',
+    compressed_summary_updated_at TEXT NOT NULL DEFAULT '',
     last_prompt_tokens INTEGER NOT NULL DEFAULT 0,
     last_prefix_hash TEXT NOT NULL DEFAULT '',
     last_prefix_len INTEGER NOT NULL DEFAULT 0,
@@ -81,6 +84,7 @@ CREATE TABLE IF NOT EXISTS messages (
     diff TEXT NOT NULL DEFAULT '',
     sources_json TEXT NOT NULL DEFAULT '[]',
     routed_skill TEXT NOT NULL DEFAULT '',
+    compact_content TEXT NOT NULL DEFAULT '',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -126,7 +130,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS turns_fts USING fts5(
     turn_index UNINDEXED,
     role UNINDEXED,
     content,
-    tokenize = 'porter unicode61'
+    tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co'"
 );
 
 -- The passages of attached files. Marks such as Hindi vowel signs belong to their word
@@ -269,6 +273,18 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE sessions ADD COLUMN worktree_base_root TEXT NOT NULL DEFAULT ''")
         if "data_analysis_enabled" not in cols:
             await self._conn.execute("ALTER TABLE sessions ADD COLUMN data_analysis_enabled INTEGER NOT NULL DEFAULT 0")
+        if "compressed_summary" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN compressed_summary TEXT NOT NULL DEFAULT ''"
+            )
+        if "compressed_summary_mode" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN compressed_summary_mode TEXT NOT NULL DEFAULT ''"
+            )
+        if "compressed_summary_updated_at" not in cols:
+            await self._conn.execute(
+                "ALTER TABLE sessions ADD COLUMN compressed_summary_updated_at TEXT NOT NULL DEFAULT ''"
+            )
         async with self._conn.execute("PRAGMA table_info(messages)") as cur:
             msg_cols = {r["name"] for r in await cur.fetchall()}
         if "skill_note" not in msg_cols:
@@ -291,6 +307,35 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN sources_json TEXT NOT NULL DEFAULT '[]'")
         if "routed_skill" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN routed_skill TEXT NOT NULL DEFAULT ''")
+        if "compact_content" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN compact_content TEXT NOT NULL DEFAULT ''")
+        async with self._conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns_fts'"
+        ) as cur:
+            fts_row = await cur.fetchone()
+        if fts_row is not None and "remove_diacritics 2" not in str(fts_row["sql"] or ""):
+            await self._conn.executescript(
+                """
+                CREATE TEMP TABLE _turns_fts_migrate AS
+                    SELECT session_id, chunk_name, file_path, line_no, turn_index, role, content
+                    FROM turns_fts;
+                DROP TABLE turns_fts;
+                CREATE VIRTUAL TABLE turns_fts USING fts5(
+                    session_id UNINDEXED,
+                    chunk_name UNINDEXED,
+                    file_path UNINDEXED,
+                    line_no UNINDEXED,
+                    turn_index UNINDEXED,
+                    role UNINDEXED,
+                    content,
+                    tokenize = "porter unicode61 remove_diacritics 2 categories 'L* M* N* Co'"
+                );
+                INSERT INTO turns_fts (session_id, chunk_name, file_path, line_no, turn_index, role, content)
+                    SELECT session_id, chunk_name, file_path, line_no, turn_index, role, content
+                    FROM _turns_fts_migrate;
+                DROP TABLE _turns_fts_migrate;
+                """
+            )
         await self._conn.commit()
 
     async def close(self) -> None:
@@ -481,6 +526,9 @@ class SessionStore:
         preserve_thinking: bool | None = None,
         rollover_mode: RolloverMode | None = None,
         active_handoff_note: str | None = None,
+        compressed_summary: str | None = None,
+        compressed_summary_mode: str | None = None,
+        compressed_summary_updated_at: str | None = None,
         last_prompt_tokens: int | None = None,
         last_prefix_hash: str | None = None,
         last_prefix_len: int | None = None,
@@ -504,6 +552,9 @@ class SessionStore:
             "preserve_thinking": preserve_thinking,
             "rollover_mode": rollover_mode,
             "active_handoff_note": active_handoff_note,
+            "compressed_summary": compressed_summary,
+            "compressed_summary_mode": compressed_summary_mode,
+            "compressed_summary_updated_at": compressed_summary_updated_at,
             "last_prompt_tokens": last_prompt_tokens,
             "last_prefix_hash": last_prefix_hash,
             "last_prefix_len": last_prefix_len,
@@ -567,11 +618,16 @@ class SessionStore:
         return int(cursor.lastrowid or 0)
 
     @staticmethod
-    def _row_to_stored_message(row: aiosqlite.Row) -> StoredMessage:
+    def _row_to_stored_message(row: aiosqlite.Row, *, use_compact: bool = False) -> StoredMessage:
         raw_calls = json.loads(row["tool_calls_json"] or "[]")
+        compact = (
+            str(row["compact_content"])
+            if use_compact and "compact_content" in row.keys() and row["compact_content"]
+            else ""
+        )
         msg = ChatMessage(
             role=row["role"],
-            content=row["content"],
+            content=compact or row["content"],
             thinking=row["thinking"],
             thinking_tokens=(
                 int(row["thinking_tokens"])
@@ -604,12 +660,14 @@ class SessionStore:
             is_archived=bool(row["is_archived"]),
         )
 
-    async def get_active_messages(self, session_id: str) -> list[ChatMessage]:
+    async def get_active_messages(self, session_id: str, *, use_compact: bool = True) -> list[ChatMessage]:
         """Load non-archived messages in chronological order."""
-        turns = await self.get_active_turns(session_id)
+        turns = await self.get_active_turns(session_id, use_compact=use_compact)
         return [item.message for item in turns]
 
-    async def get_active_turns(self, session_id: str) -> list[StoredMessage]:
+    async def get_active_turns(
+        self, session_id: str, *, use_compact: bool = True
+    ) -> list[StoredMessage]:
         """Load non-archived StoredMessage rows (retaining DB id and turn_index)."""
         conn = self._require_conn()
         async with conn.execute(
@@ -621,7 +679,17 @@ class SessionStore:
             (session_id,),
         ) as cur:
             rows = await cur.fetchall()
-        return [self._row_to_stored_message(r) for r in rows]
+        return [self._row_to_stored_message(r, use_compact=use_compact) for r in rows]
+
+    async def set_message_compact_content(
+        self, session_id: str, message_id: int, compact_content: str
+    ) -> None:
+        """Store compact offloaded stub for an oversized message without modifying raw `content`."""
+        async with self._tx() as conn:
+            await conn.execute(
+                "UPDATE messages SET compact_content = ? WHERE session_id = ? AND id = ?",
+                (compact_content, session_id, message_id),
+            )
 
     async def get_all_messages(
         self, session_id: str, *, include_archived: bool = True
@@ -703,9 +771,10 @@ class SessionStore:
                     id, workspace_root, title, provider, active_model_id,
                     web_enabled, shell_enabled, chat_only, terminal_mode, reasoning_mode,
                     reasoning_level, preserve_thinking, rollover_mode, active_handoff_note,
+                    compressed_summary, compressed_summary_mode, compressed_summary_updated_at,
                     last_prompt_tokens, last_prefix_hash, last_prefix_len,
                     parent_session_id, forked_from_message_id, created_at, updated_at, research
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', 0, '', 0, ?, ?, ?, ?, 0)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', ?, ?, ?, 0, '', 0, ?, ?, ?, ?, 0)
                 """,
                 (
                     new_id,
@@ -721,6 +790,9 @@ class SessionStore:
                     parent["reasoning_level"] if "reasoning_level" in parent.keys() and parent["reasoning_level"] is not None else "",
                     int(parent["preserve_thinking"] if "preserve_thinking" in parent.keys() and parent["preserve_thinking"] is not None else 0),
                     parent["rollover_mode"] if "rollover_mode" in parent.keys() and parent["rollover_mode"] else "auto",
+                    parent["compressed_summary"] if "compressed_summary" in parent.keys() and parent["compressed_summary"] else "",
+                    parent["compressed_summary_mode"] if "compressed_summary_mode" in parent.keys() and parent["compressed_summary_mode"] else "",
+                    parent["compressed_summary_updated_at"] if "compressed_summary_updated_at" in parent.keys() and parent["compressed_summary_updated_at"] else "",
                     session_id,
                     int(up_to_message_id),
                     now,
@@ -742,14 +814,15 @@ class SessionStore:
                         att["path"] = str(new_attachments_dir / att_id)
                 atts_json = json.dumps(raw_atts, ensure_ascii=False)
                 routed_skill = row["routed_skill"] if "routed_skill" in row.keys() and row["routed_skill"] else ""
+                compact_content = row["compact_content"] if "compact_content" in row.keys() and row["compact_content"] else ""
                 cur = await conn.execute(
                     """
                     INSERT INTO messages (
                         session_id, turn_index, role, content, thinking, thinking_tokens,
                         tool_calls_json, tool_call_id, tool_name, model_id,
                         skill_note, attachments_json, timing_json, diff, is_archived,
-                        created_at, sources_json, routed_skill
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                        created_at, sources_json, routed_skill, compact_content
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                     """,
                     (
                         new_id,
@@ -769,6 +842,7 @@ class SessionStore:
                         row["created_at"],
                         row["sources_json"],
                         routed_skill,
+                        compact_content,
                     ),
                 )
                 msg = ChatMessage(
@@ -1143,6 +1217,22 @@ class SessionStore:
             active_handoff_note=(
                 row["active_handoff_note"]
                 if "active_handoff_note" in row.keys() and row["active_handoff_note"]
+                else ""
+            ),
+            compressed_summary=(
+                str(row["compressed_summary"])
+                if "compressed_summary" in row.keys() and row["compressed_summary"]
+                else ""
+            ),
+            compressed_summary_mode=(
+                str(row["compressed_summary_mode"])  # type: ignore[arg-type]
+                if "compressed_summary_mode" in row.keys()
+                and row["compressed_summary_mode"] in ("fast", "llm")
+                else ""
+            ),
+            compressed_summary_updated_at=(
+                str(row["compressed_summary_updated_at"])
+                if "compressed_summary_updated_at" in row.keys() and row["compressed_summary_updated_at"]
                 else ""
             ),
             last_prompt_tokens=row["last_prompt_tokens"],

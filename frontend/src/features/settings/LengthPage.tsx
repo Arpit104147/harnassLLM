@@ -35,6 +35,20 @@ export function LengthPage({
           onChange={(rollover_mode) => set({ rollover_mode })}
         />
       </SettingRow>
+      <SettingRow
+        name="Automatic shortening style"
+        hint="Both options run locally in milliseconds without calling the model."
+      >
+        <Select<"archive" | "fast_compress">
+          label="Automatic shortening style"
+          value={draft.auto_rollover_strategy}
+          options={[
+            ["archive", "Archive only (0 LLM)"],
+            ["fast_compress", "Fast compress summary + archive (0 LLM)"],
+          ]}
+          onChange={(auto_rollover_strategy) => set({ auto_rollover_strategy })}
+        />
+      </SettingRow>
       <div className="load-rows narrow">
         <SliderSetting
           label="Long means more than, in tokens"

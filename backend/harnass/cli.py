@@ -469,7 +469,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         )
         print(
             f"Commands: /chat, /web, /fast, /think, /model <id>, /mode {'|'.join(TerminalMode)}, "
-            "/rollover auto|ask|off, /checkpoint [note], /compress, /archives, "
+            "/rollover auto|ask|off, /checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
             "/plan <task>, /skills, /skill <name> <prompt>, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
         )
@@ -487,7 +487,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 print(
                     "Commands: /chat, /web, /fast, /think, /model <id>, "
                     f"/mode {'|'.join(TerminalMode)}, /rollover auto|ask|off, "
-                    "/checkpoint [note], /compress, /archives, "
+                    "/checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
                     "/plan <task>, /skills, /skill <name> <prompt>, "
                     "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
                 )
@@ -518,15 +518,49 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 session = await store.get_session(session.id) or session
                 print(f"[CHECKPOINT] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
                 continue
-            if line == "/compress":
-                out = await ChunkArchiver(config=cfg, store=store).compress_turns(
-                    session=session, layout=layout, force=True
+            if line == "/archive" or line.startswith("/archive "):
+                arg = line[8:].strip()
+                out, _ = await ChunkArchiver(config=cfg, store=store).archive_turns(
+                    session=session,
+                    layout=layout,
+                    force=True,
+                    all_turns=(arg.lower() == "all"),
+                )
+                session = await store.get_session(session.id) or session
+                print(f"[ARCHIVE] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
+                continue
+            if line == "/fast-compress" or line.startswith("/fast-compress "):
+                arg = line[14:].strip()
+                all_turns = arg.lower() == "all" or arg.lower().startswith("all ")
+                focus = arg[4:].strip() if arg.lower().startswith("all ") else ("" if arg.lower() == "all" else arg)
+                out = await ChunkArchiver(config=cfg, store=store).fast_compress(
+                    session=session, layout=layout, focus=focus, all_turns=all_turns
+                )
+                session = await store.get_session(session.id) or session
+                print(f"[FAST-COMPRESS] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
+                continue
+            if line == "/compress" or line.startswith("/compress "):
+                arg = line[9:].strip()
+                use_fast = arg.lower() == "fast" or arg.lower().startswith("fast ")
+                if use_fast:
+                    arg = arg[4:].strip()
+                all_turns = arg.lower() == "all" or arg.lower().startswith("all ")
+                focus = arg[4:].strip() if arg.lower().startswith("all ") else ("" if arg.lower() == "all" else arg)
+                archiver = ChunkArchiver(config=cfg, store=store)
+                out = (
+                    await archiver.fast_compress(session=session, layout=layout, focus=focus, all_turns=all_turns)
+                    if use_fast
+                    else await archiver.llm_compress(
+                        session=session, layout=layout, adapter=adapter, focus=focus, all_turns=all_turns
+                    )
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[COMPRESS] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
                 continue
             if line == "/archives":
                 chunks = await store.list_archive_chunks(session.id)
+                if session.compressed_summary:
+                    print(f"[COMPRESSED SUMMARY ({session.compressed_summary_mode or 'fast'})]\n{session.compressed_summary}\n")
                 if not chunks:
                     print("No archived chunks or checkpoints yet.")
                 for ch in chunks:

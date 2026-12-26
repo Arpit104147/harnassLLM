@@ -200,9 +200,15 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       return { ...turn, answer: { ...answer, skill: ev.data.name } };
     case "rollover":
       if (ev.data.kind === "suggested") {
-        return note(turn, "This chat is getting long. Type /compress to shorten it.");
+        return note(turn, "This chat is getting long. Type /archive or /compress to shorten it.");
       }
       if (!ev.data.triggered) return turn;
+      if (ev.data.kind === "fast_compress") {
+        return note(
+          turn,
+          `Fast-compressed older messages (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
+        );
+      }
       return note(
         turn,
         `Older messages were archived to save space (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,

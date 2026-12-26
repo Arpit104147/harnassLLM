@@ -236,7 +236,7 @@ class ArchiveChunkRecord(BaseModel):
     id: int | None = None
     session_id: str
     chunk_name: str
-    kind: Literal["rollover", "checkpoint"] = "rollover"
+    kind: Literal["rollover", "checkpoint", "offload"] = "rollover"
     turn_start: int
     turn_end: int
     file_path: str
@@ -376,6 +376,9 @@ class SessionInfo(BaseModel):
     preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
     active_handoff_note: str = ""
+    compressed_summary: str = ""
+    compressed_summary_mode: Literal["", "fast", "llm"] = ""
+    compressed_summary_updated_at: str = ""
     last_prompt_tokens: int = 0
     last_prefix_hash: str = ""
     last_prefix_len: int = 0
@@ -388,15 +391,19 @@ class SessionInfo(BaseModel):
 
 
 class RolloverOutcome(BaseModel):
-    """Outcome emitted when auto-rollover, /compress, or /checkpoint archives context."""
+    """Outcome emitted when auto-rollover, /archive, /fast-compress, /compress, or /checkpoint shortens context."""
 
     triggered: bool
-    kind: Literal["rollover", "checkpoint", "suggested", "none"] = "none"
+    kind: Literal["rollover", "checkpoint", "fast_compress", "compress", "suggested", "none"] = "none"
     reason: str = ""
     archived_messages: int = 0
+    offloaded_messages: int = 0
     turn_start: int | None = None
     turn_end: int | None = None
     before_tokens: int = 0
     after_tokens: int = 0
     chunk: ArchiveChunkRecord | None = None
     manifest: str = ""
+    summary: str = ""
+    summary_mode: Literal["", "fast", "llm"] = ""
+    fallback_note: str = ""

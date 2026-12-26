@@ -1,0 +1,669 @@
+"""Deterministic 0-LLM State Card (`/fast-compress`) and 2-Stage Hybrid LLM `/compress`.
+
+Stage 1 (`build_pre_shrink_digest` + `build_fast_summary`) runs in <20 ms with 0 LLM tokens:
+  - strips thinking traces and conversational filler
+  - collapses tool results to 1-line outcomes and tracks resolved vs. unresolved errors
+  - reduces long code blocks to signatures
+  - scores key sentences via pure-stdlib TF-IDF + decision/number/focus boosts
+  - merges rolling summaries cleanly without losing earlier goals or non-superseded constraints
+
+Stage 2 (`synthesize_summary_llm`) runs ONE low-budget LLM pass over Stage 1's pre-shrunk digest
+(`reasoning_mode=FAST`, `temperature=0.1`, `max_tokens=450`, `tools=[]`, `cache_prompt=False`)
+and automatically falls back to Stage 1 if no model is loaded, offline, or times out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import math
+import re
+from collections import Counter
+from typing import Any, Literal
+
+from harnass.config import ReasoningMode
+from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.prompt import estimate_tokens
+from harnass.models import (
+    ACT_NOW,
+    CRAFT_REVIEW,
+    JOB_CHECK,
+    JOB_GOAL,
+    JOB_TASK,
+    TEST_CHECK,
+    StoredMessage,
+)
+from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.scrubber import SecretScrubber
+from harnass.storage.transcript import words_of
+
+
+OVERSIZED_MSG_TOKENS = 1_500
+
+_DECISION_RE = re.compile(
+    r"\b(?:must|never|always|don't|do not|instead|prefer|decided|agreed|constraint|"
+    r"important|rule|avoid|keep|enforce|require|ensure|switch(?:ed)? to|use only|port|deadline|version)\b",
+    re.IGNORECASE,
+)
+_CODE_FENCE_RE = re.compile(r"(`{3,}|~{3,})([^\n`~]*)\n([\s\S]*?)\n\1", re.MULTILINE)
+_SIG_LINE_RE = re.compile(
+    r"^\s*(?:async\s+def|def|class|function|export\s+(?:default\s+)?(?:async\s+)?(?:function|class|interface|type|const)|"
+    r"interface|struct|enum|fn|pub\s+fn|CREATE\s+TABLE)\s+([A-Za-z_][A-Za-z0-9_]*)",
+)
+_FILLER_RE = re.compile(
+    r"^(?:sure|certainly|of course|let me (?:check|look|read|inspect|run)|"
+    r"i(?:'ll| will) (?:check|look|read|inspect|now)|here(?:'s| is) (?:the|what)|"
+    r"great question|happy to help)[!.,:\s]*$",
+    re.IGNORECASE,
+)
+_THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+_STOPWORDS = frozenset(
+    """
+    a about above after again all also am an and any are as at be because been before being below
+    between both but by can could did do does doing down during each few for from further get got
+    had has have having he her here hers herself him himself his how i if in into is it its itself
+    just let like make me more most my myself no nor not now of off on once only or other our ours
+    ourselves out over own same she should so some such than that the their theirs them themselves
+    then there these they this those through to too under until up very was we were what when where
+    which while who whom why will with would you your yours yourself yourselves
+    """.split()
+)
+_INTERNAL_NAMES = frozenset({ACT_NOW, JOB_TASK, JOB_CHECK, JOB_GOAL, TEST_CHECK, CRAFT_REVIEW})
+
+_SUMMARY_SECTIONS = (
+    "Goal",
+    "Decisions & Constraints",
+    "Key Facts / Code State",
+    "Open / Next",
+)
+
+
+def compact_oversized_text(
+    raw_text: str,
+    *,
+    chunk_rel_path: str,
+    start_line: int,
+    end_line: int,
+    head_lines: int = 10,
+    tail_lines: int = 6,
+) -> str:
+    """Build a compact head + tail + archive line-range stub for an oversized message."""
+    scrubbed = SecretScrubber.scrub(raw_text or "")
+    all_lines = scrubbed.splitlines()
+    total_lines = len(all_lines)
+    est_tok = estimate_tokens(scrubbed)
+    non_empty = [ln.rstrip()[:180] for ln in all_lines if ln.strip()]
+
+    if len(non_empty) <= head_lines + tail_lines:
+        head = non_empty[:head_lines]
+        tail: list[str] = []
+    else:
+        head = non_empty[:head_lines]
+        tail = non_empty[-tail_lines:]
+
+    parts: list[str] = []
+    if head:
+        parts.extend(head)
+    parts.append(
+        f"\n[... Offloaded long message ({total_lines} lines, ~{est_tok:,} tokens) "
+        f"-> `{chunk_rel_path}` lines {start_line}-{end_line}; search/read or ask about any detail ...]\n"
+    )
+    if tail:
+        parts.extend(tail)
+    return "\n".join(parts).strip()
+
+
+def _collapse_code_blocks(text: str) -> str:
+    """Replace long fenced code blocks (>10 lines) with language + top symbol signatures."""
+
+    def _repl(match: re.Match[str]) -> str:
+        lang = (match.group(2) or "").strip().split()[0] if (match.group(2) or "").strip() else "code"
+        body = match.group(3) or ""
+        lines = body.splitlines()
+        if len(lines) <= 10:
+            return match.group(0)
+        sigs: list[str] = []
+        for ln in lines:
+            m = _SIG_LINE_RE.match(ln)
+            if m and m.group(1) not in sigs and len(sigs) < 8:
+                sigs.append(m.group(1))
+        sig_note = f"; symbols: {', '.join(sigs)}" if sigs else ""
+        preview = next((ln.strip()[:90] for ln in lines if ln.strip()), "")
+        return f"[{lang} block: {len(lines)} lines{sig_note}" + (f" | `{preview}`]" if preview else "]")
+
+    return _CODE_FENCE_RE.sub(_repl, text)
+
+
+def _norm_tokens(text: str) -> set[str]:
+    return {w.lower() for w in words_of(text) if len(w) > 2 and w.lower() not in _STOPWORDS}
+
+
+def _is_near_duplicate(candidate: str, existing: list[str], threshold: float = 0.62) -> bool:
+    cand_toks = _norm_tokens(candidate)
+    if not cand_toks:
+        return True
+    for item in existing:
+        it_toks = _norm_tokens(item)
+        if not it_toks:
+            continue
+        overlap = len(cand_toks & it_toks) / max(1, min(len(cand_toks), len(it_toks)))
+        if overlap >= threshold:
+            return True
+    return False
+
+
+def _parse_previous_summary(previous_summary: str) -> dict[str, list[str]]:
+    """Parse an existing 4-section summary card so rolling compressions merge cleanly."""
+    sections: dict[str, list[str]] = {name: [] for name in _SUMMARY_SECTIONS}
+    if not previous_summary.strip():
+        return sections
+    current = ""
+    for raw_ln in previous_summary.splitlines():
+        ln = raw_ln.strip()
+        if not ln:
+            continue
+        header_check = ln.lstrip("#*- ").rstrip(":").strip().lower()
+        matched_sec = ""
+        for sec in _SUMMARY_SECTIONS:
+            if header_check == sec.lower() or header_check.startswith(sec.lower() + ":"):
+                matched_sec = sec
+                rest = ln.split(":", 1)[1].strip() if ":" in ln else ""
+                if rest and not rest.startswith("#"):
+                    sections[sec].append(rest.lstrip("-* ").strip())
+                break
+        if matched_sec:
+            current = matched_sec
+            continue
+        if current:
+            item = ln.lstrip("-*• ").strip()
+            if item and item.lower() not in ("none", "none.", "n/a"):
+                sections[current].append(item)
+    return sections
+
+
+def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False) -> dict[str, Any]:
+    """Extract files, commands, error resolution state, user goals, decisions, and candidate sentences."""
+    first_goal = ""
+    latest_goal = ""
+    decisions: list[str] = []
+    edited_files: list[str] = []
+    read_files: list[str] = []
+    commands: list[tuple[str, bool, str]] = []  # (cmd, ok, detail)
+    unresolved_errors: dict[str, str] = {}  # target_key -> short error
+    resolved_count = 0
+    sentences: list[tuple[int, str, str]] = []  # (turn_idx, role, sentence)
+    last_open_question = ""
+
+    call_targets: dict[str, tuple[str, str]] = {}  # tool_call_id -> (tool_name, target)
+
+    for row in turns:
+        msg = row.message
+        if msg.name in _INTERNAL_NAMES:
+            continue
+        cleaned = SecretScrubber.scrub(msg.content or "").strip()
+        cleaned = _collapse_code_blocks(cleaned)
+
+        for tc in msg.tool_calls:
+            tname = tc.name or "tool"
+            args = tc.arguments or {}
+            path = str(args.get("path") or args.get("file_path") or "").strip()
+            cmd = str(args.get("command") or args.get("query") or "").strip()
+            target = path or cmd[:72] or tname
+            call_targets[tc.id] = (tname, target)
+            if path:
+                if tname in ("edit", "fs_edit", "write_file"):
+                    if path not in edited_files:
+                        edited_files.append(path)
+                elif path not in read_files and path not in edited_files:
+                    read_files.append(path)
+
+        if msg.role == "tool":
+            tname, target = call_targets.get(msg.tool_call_id or "", (msg.name or "tool", msg.name or "tool"))
+            is_err = cleaned.startswith("ERROR:") or "Traceback (most recent call last)" in cleaned or "FAILED" in cleaned[:240]
+            first_ln = next((ln.strip()[:140] for ln in cleaned.splitlines() if ln.strip()), "")
+            if tname in ("run", "pty_run", "run_command"):
+                commands.append((target[:72], not is_err, first_ln))
+            if is_err:
+                err_line = next(
+                    (
+                        ln.strip()[:140]
+                        for ln in reversed(cleaned.splitlines())
+                        if ln.strip() and any(k in ln for k in ("Error", "Exception", "ERROR", "FAILED", "error:"))
+                    ),
+                    first_ln,
+                )
+                unresolved_errors[target] = f"{tname} ({target[:48]}): {err_line}"
+            else:
+                if target in unresolved_errors:
+                    unresolved_errors.pop(target, None)
+                    resolved_count += 1
+                if tname in ("run", "pty_run", "run_command") and any(
+                    k in target.lower() for k in ("pytest", "vitest", "cargo test", "npm test", "go test")
+                ):
+                    if "passed" in cleaned.lower() or not is_err:
+                        resolved_count += len(unresolved_errors)
+                        unresolved_errors.clear()
+            if chat_only and cleaned and not is_err:
+                for ln in cleaned.splitlines()[:4]:
+                    s = ln.strip()
+                    if len(s) >= 20 and not s.startswith(("{", "[")):
+                        sentences.append((row.turn_index, "tool", s[:200]))
+            continue
+
+        if not cleaned:
+            continue
+
+        if msg.role == "user":
+            first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
+            if first_line:
+                if not first_goal:
+                    first_goal = first_line[:180]
+                if len(first_line) >= 12:
+                    latest_goal = first_line[:180]
+            if "?" in cleaned:
+                q_line = next((ln.strip() for ln in reversed(cleaned.splitlines()) if "?" in ln), "")
+                if q_line:
+                    last_open_question = q_line[:160]
+
+        for raw_ln in cleaned.splitlines():
+            s = raw_ln.strip().lstrip("-*•> ").strip()
+            if not s or len(s) < 10 or _FILLER_RE.match(s):
+                continue
+            if _DECISION_RE.search(s):
+                decisions.append(s[:180])
+            for part in re.split(r"(?<=[.!?])\s+", s):
+                p = part.strip()
+                if 14 <= len(p) <= 240 and not _FILLER_RE.match(p):
+                    sentences.append((row.turn_index, msg.role, p))
+
+        if msg.role == "assistant" and "?" in cleaned.splitlines()[-1]:
+            last_open_question = cleaned.splitlines()[-1].strip()[:160]
+        elif msg.role == "assistant" and cleaned:
+            # Earlier user question received an answer
+            last_open_question = ""
+
+    return {
+        "first_goal": first_goal,
+        "latest_goal": latest_goal,
+        "decisions": decisions,
+        "edited_files": edited_files,
+        "read_files": read_files,
+        "commands": commands,
+        "unresolved_errors": list(unresolved_errors.values()),
+        "resolved_count": resolved_count,
+        "sentences": sentences,
+        "last_open_question": last_open_question,
+    }
+
+
+def _rank_sentences_tfidf(
+    sentences: list[tuple[int, str, str]],
+    *,
+    focus: str = "",
+    max_turn: int = 1,
+    top_k: int = 8,
+) -> list[str]:
+    """Rank informative sentences with pure-stdlib TF-IDF + numeric/code/focus boosts."""
+    if not sentences:
+        return []
+    focus_words = _norm_tokens(focus)
+    doc_freq: Counter[str] = Counter()
+    tokenized: list[list[str]] = []
+    for _, _, text in sentences:
+        toks = [w.lower() for w in words_of(text) if len(w) > 2 and w.lower() not in _STOPWORDS]
+        tokenized.append(toks)
+        for u in set(toks):
+            doc_freq[u] += 1
+
+    n_docs = len(sentences)
+    scored: list[tuple[float, int, str]] = []
+    for idx, ((turn_idx, role, text), toks) in enumerate(zip(sentences, tokenized, strict=False)):
+        if not toks:
+            continue
+        tf = Counter(toks)
+        # Sublinear TF-IDF normalized by sqrt(length) so long rambling lines don't dominate
+        tfidf = sum(
+            (1.0 + math.log(cnt)) * (math.log((n_docs + 1.0) / (doc_freq[t] + 1.0)) + 1.0)
+            for t, cnt in tf.items()
+        ) / math.sqrt(len(toks) + 3.0)
+
+        boost = 1.0
+        if "`" in text or "/" in text or "_" in text:
+            boost += 0.25
+        if re.search(r"\b\d+(?:\.\d+)?%?\b", text):
+            boost += 0.20
+        if _DECISION_RE.search(text):
+            boost += 0.30
+        if role == "user":
+            boost += 0.10
+        if focus_words and ( set(toks) & focus_words ):
+            boost += 0.65 * (len(set(toks) & focus_words) / max(1, len(focus_words)))
+        # Mild recency preference
+        recency = 0.85 + 0.30 * (turn_idx / max(1, max_turn))
+        scored.append((tfidf * boost * recency, idx, text))
+
+    scored.sort(key=lambda item: -item[0])
+    chosen: list[tuple[int, str]] = []
+    chosen_texts: list[str] = []
+    for _, orig_idx, text in scored:
+        if len(chosen) >= top_k:
+            break
+        if _is_near_duplicate(text, chosen_texts):
+            continue
+        chosen.append((orig_idx, text))
+        chosen_texts.append(text)
+    chosen.sort(key=lambda item: item[0])
+    return [text for _, text in chosen]
+
+
+def build_pre_shrink_digest(
+    turns: list[StoredMessage],
+    *,
+    focus: str = "",
+    chat_only: bool = False,
+    max_tokens: int = 1_800,
+) -> str:
+    """Stage 1 pre-shrink: turn raw multi-turn history into ~1.5k-2k tokens of pure signal."""
+    if not turns:
+        return ""
+    focus_words = _norm_tokens(focus)
+    entries: list[tuple[int, bool, str]] = []  # (idx, high_priority, rendered_line)
+
+    call_map: dict[str, tuple[str, str]] = {}
+    for row in turns:
+        for tc in row.message.tool_calls:
+            args = tc.arguments or {}
+            target = str(args.get("path") or args.get("file_path") or args.get("command") or args.get("query") or "")
+            call_map[tc.id] = (tc.name, target[:80])
+
+    for idx, row in enumerate(turns):
+        msg = row.message
+        if msg.name in _INTERNAL_NAMES:
+            continue
+        cleaned = _collapse_code_blocks(SecretScrubber.scrub(msg.content or "").strip())
+        high = idx < 2 or idx >= len(turns) - 4
+
+        if msg.role == "tool":
+            tname, target = call_map.get(msg.tool_call_id or "", (msg.name or "tool", ""))
+            is_err = cleaned.startswith("ERROR:") or "Traceback" in cleaned or "FAILED" in cleaned[:240]
+            first_ln = next((ln.strip()[:140] for ln in cleaned.splitlines() if ln.strip()), "done")
+            status = "ERR" if is_err else "OK"
+            line = f"[t{row.turn_index} tool {tname} {target}] {status}: {first_ln}"
+            entries.append((idx, high or is_err, line))
+            continue
+
+        call_note = ""
+        if msg.tool_calls:
+            short_calls = [
+                f"{tc.name}({str((tc.arguments or {}).get('path') or (tc.arguments or {}).get('command') or '')[:48]})"
+                for tc in msg.tool_calls[:4]
+            ]
+            call_note = f" [calls: {', '.join(short_calls)}]"
+
+        if not cleaned and not call_note:
+            continue
+        # Trim very long single messages while preserving head, decision lines, and tail
+        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+        if len(lines) > 10:
+            mid_keep = [
+                ln[:160]
+                for ln in lines[4:-3]
+                if _DECISION_RE.search(ln) or (focus_words and (_norm_tokens(ln) & focus_words))
+            ][:4]
+            kept = [*(ln[:160] for ln in lines[:4]), *mid_keep, "...", *(ln[:160] for ln in lines[-3:])]
+            short_body = " / ".join(kept)
+        else:
+            short_body = " / ".join(ln[:180] for ln in lines)
+        is_important = bool(_DECISION_RE.search(cleaned)) or bool(
+            focus_words and (_norm_tokens(cleaned) & focus_words)
+        )
+        role_tag = "U" if msg.role == "user" else "A"
+        entries.append((idx, high or is_important, f"[t{row.turn_index} {role_tag}]{call_note} {short_body}".strip()))
+
+    full = "\n".join(line for _, _, line in entries)
+    if estimate_tokens(full) <= max_tokens:
+        return full
+
+    # Budget-aware selection: always keep high-priority + newest entries first, then fill chronologically
+    selected: dict[int, str] = {}
+    used_tokens = 0
+    # Pass 1: first 2 entries + newest entries + high-priority entries (from newest to oldest)
+    priority_order = [e for e in entries[:2]] + [e for e in reversed(entries[2:]) if e[1]]
+    for idx, _, line in priority_order:
+        if idx in selected:
+            continue
+        tok = estimate_tokens(line) + 1
+        if used_tokens + tok > max_tokens:
+            continue
+        selected[idx] = line
+        used_tokens += tok
+    # Pass 2: fill remaining budget from newest to oldest
+    for idx, _, line in reversed(entries):
+        if idx in selected:
+            continue
+        tok = estimate_tokens(line) + 1
+        if used_tokens + tok > max_tokens:
+            continue
+        selected[idx] = line
+        used_tokens += tok
+
+    return "\n".join(selected[i] for i in sorted(selected))
+
+
+def build_fast_summary(
+    turns: list[StoredMessage],
+    *,
+    previous_summary: str = "",
+    focus: str = "",
+    chat_only: bool = False,
+    token_budget: int = 500,
+) -> str:
+    """Option A (`/fast-compress`): build a deterministic 0-LLM 4-section State Card (<20 ms)."""
+    prev = _parse_previous_summary(previous_summary)
+    sig = _collect_turn_signals(turns, chat_only=chat_only) if turns else {
+        "first_goal": "",
+        "latest_goal": "",
+        "decisions": [],
+        "edited_files": [],
+        "read_files": [],
+        "commands": [],
+        "unresolved_errors": [],
+        "resolved_count": 0,
+        "sentences": [],
+        "last_open_question": "",
+    }
+
+    # 1. Goal (preserve original session goal + latest turn objective)
+    goals: list[str] = []
+    origin_goal = prev["Goal"][0] if prev["Goal"] else sig["first_goal"]
+    for g in (origin_goal, sig["latest_goal"] or sig["first_goal"]):
+        if g and not _is_near_duplicate(g, goals, threshold=0.55):
+            goals.append(g)
+    if focus.strip():
+        focus_clean = SecretScrubber.scrub(focus.strip())[:120]
+        if len(goals) >= 2:
+            goals[1] = f"{goals[1]} (focus: {focus_clean})"
+        else:
+            goals.append(f"Focus requested: {focus_clean}")
+    goals = goals[:2]
+
+    # 2. Decisions & Constraints (newer supersedes older on near-duplicate overlap)
+    decisions_rev: list[str] = []
+    for d in reversed([*prev["Decisions & Constraints"], *sig["decisions"]]):
+        if d and not _is_near_duplicate(d, decisions_rev, threshold=0.60) and len(decisions_rev) < 6:
+            decisions_rev.append(d)
+    decisions = list(reversed(decisions_rev))
+
+    # 3. Key Facts / Code State
+    facts: list[str] = []
+    if sig["edited_files"]:
+        facts.append(f"Edited files: {', '.join(sig['edited_files'][:8])}")
+    elif not chat_only and sig["read_files"]:
+        facts.append(f"Inspected files: {', '.join(sig['read_files'][:6])}")
+    if sig["commands"]:
+        latest_cmds: dict[str, str] = {}
+        for cmd, ok, _ in sig["commands"]:
+            latest_cmds[cmd] = "OK" if ok else "ERR"
+        cmd_items = [f"`{c}` ({st})" for c, st in list(latest_cmds.items())[-4:]]
+        facts.append(f"Commands run: {', '.join(cmd_items)}")
+    if sig["resolved_count"] > 0 and not sig["unresolved_errors"]:
+        facts.append(f"Resolved {sig['resolved_count']} earlier tool/test error(s).")
+
+    max_turn = max((r.turn_index for r in turns), default=1)
+    ranked = _rank_sentences_tfidf(sig["sentences"], focus=focus, max_turn=max_turn, top_k=6)
+    existing_pool = [*goals, *decisions, *facts]
+    for sent in [*ranked, *prev["Key Facts / Code State"]]:
+        if len(facts) >= 7:
+            break
+        if sent and not _is_near_duplicate(sent, [*existing_pool, *facts], threshold=0.58):
+            facts.append(sent)
+
+    # 4. Open / Next
+    open_items: list[str] = []
+    for err in sig["unresolved_errors"][:3]:
+        open_items.append(f"Unresolved error — {err}")
+    if sig["last_open_question"]:
+        open_items.append(f"Latest open question/prompt: {sig['last_open_question']}")
+    if not open_items and not turns and prev["Open / Next"]:
+        open_items.extend(prev["Open / Next"][:2])
+
+    def _render(max_facts: int, max_decisions: int) -> str:
+        blocks: list[str] = []
+        blocks.append("Goal:\n" + "\n".join(f"- {g}" for g in (goals[:2] or ["Ongoing conversation"])))
+        if decisions[:max_decisions]:
+            blocks.append("Decisions & Constraints:\n" + "\n".join(f"- {d}" for d in decisions[:max_decisions]))
+        if facts[:max_facts]:
+            blocks.append("Key Facts / Code State:\n" + "\n".join(f"- {f}" for f in facts[:max_facts]))
+        if open_items:
+            blocks.append("Open / Next:\n" + "\n".join(f"- {o}" for o in open_items[:3]))
+        else:
+            blocks.append("Open / Next:\n- Ready for next instruction.")
+        return "\n\n".join(blocks)
+
+    rendered = _render(max_facts=6, max_decisions=6)
+    for mf, md in ((5, 5), (4, 4), (3, 3), (2, 2)):
+        if estimate_tokens(rendered) <= token_budget:
+            break
+        rendered = _render(max_facts=mf, max_decisions=md)
+    return rendered
+
+
+def _clean_llm_summary(raw: str, *, max_tokens: int = 550) -> str:
+    cleaned = _THINK_TAG_RE.sub("", raw or "").strip()
+    cleaned = SecretScrubber.scrub(cleaned)
+    # Strip markdown code fence wrapper if the model wrapped its whole answer
+    if cleaned.startswith("```") and cleaned.endswith("```"):
+        inner = "\n".join(cleaned.splitlines()[1:-1]).strip()
+        if inner:
+            cleaned = inner
+    if not cleaned:
+        return ""
+    if estimate_tokens(cleaned) <= max_tokens:
+        return cleaned
+    out_lines: list[str] = []
+    used = 0
+    for ln in cleaned.splitlines():
+        t = estimate_tokens(ln) + 1
+        if used + t > max_tokens:
+            break
+        out_lines.append(ln)
+        used += t
+    return "\n".join(out_lines).strip()
+
+
+async def synthesize_summary_llm(
+    adapter: BaseProviderAdapter | None,
+    *,
+    model_id: str,
+    turns: list[StoredMessage],
+    previous_summary: str = "",
+    focus: str = "",
+    chat_only: bool = False,
+    token_budget: int = 500,
+    timeout_s: float = 45.0,
+) -> tuple[str, Literal["llm", "fast"], str]:
+    """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
+
+    Returns `(summary_text, mode_used, fallback_note)`. Never raises on provider failure.
+    """
+    fast_card = build_fast_summary(
+        turns,
+        previous_summary=previous_summary,
+        focus=focus,
+        chat_only=chat_only,
+        token_budget=token_budget,
+    )
+    if adapter is None or not model_id.strip():
+        return fast_card, "fast", "Used fast 0-LLM summary (no active model configured)."
+
+    # Built-in llama.cpp: never trigger a cold model load just to summarize an idle session
+    mgr = getattr(adapter, "manager", None)
+    effective_model_id = model_id
+    if mgr is not None and callable(getattr(mgr, "status", None)):
+        status = mgr.status()
+        if getattr(status, "state", "") != "ready":
+            return fast_card, "fast", "Used fast 0-LLM summary (no local model currently loaded)."
+        if getattr(status, "model_id", ""):
+            effective_model_id = status.model_id
+    else:
+        try:
+            healthy = await asyncio.wait_for(adapter.health_check(), timeout=3.0)
+        except Exception:
+            healthy = False
+        if not healthy:
+            return fast_card, "fast", "Used fast 0-LLM summary (model server unreachable)."
+
+    digest = build_pre_shrink_digest(turns, focus=focus, chat_only=chat_only, max_tokens=1_800)
+    if not digest.strip() and not previous_summary.strip():
+        return fast_card, "fast", ""
+
+    user_parts: list[str] = []
+    if previous_summary.strip():
+        user_parts.append(f"[PREVIOUS SUMMARY]\n{SecretScrubber.scrub(previous_summary.strip())}")
+    if digest.strip():
+        user_parts.append(f"[NEW TURNS DIGEST]\n{digest}")
+    if focus.strip():
+        user_parts.append(f"[USER FOCUS — MUST PRESERVE]\n{SecretScrubber.scrub(focus.strip())[:240]}")
+
+    sys_instruction = (
+        "Compress this session into a concise, accurate handoff card under 320 words using ONLY these 4 headings:\n"
+        "Goal:\nDecisions & Constraints:\nKey Facts / Code State:\nOpen / Next:\n"
+        "Rules: Use short bullet points. Newer decisions supersede conflicting older ones. "
+        "Preserve exact file paths, symbol names, ports, numbers, URLs, and unresolved errors. "
+        "Drop resolved errors and small talk. Output no preamble."
+    )
+    req = ProviderRequest(
+        model_id=effective_model_id,
+        messages=[
+            {"role": "system", "content": sys_instruction},
+            {"role": "user", "content": "\n\n".join(user_parts)},
+        ],
+        tools=[],
+        max_tokens=450,
+        temperature=0.1,
+        top_p=0.9,
+        reasoning_mode=ReasoningMode.FAST,
+        dialect=ModelDialectRegistry.detect(effective_model_id),
+        cache_prompt=False,
+    )
+
+    chunks: list[str] = []
+
+    async def _collect() -> None:
+        assert adapter is not None
+        async for piece in adapter.stream_chat(req):
+            if piece.content_delta:
+                chunks.append(piece.content_delta)
+
+    try:
+        await asyncio.wait_for(_collect(), timeout=timeout_s)
+    except (TimeoutError, ProviderError, OSError, RuntimeError) as exc:
+        short_reason = str(exc).splitlines()[0][:80] if str(exc) else exc.__class__.__name__
+        return fast_card, "fast", f"Used fast 0-LLM summary ({short_reason})."
+    except Exception:
+        return fast_card, "fast", "Used fast 0-LLM summary (model synthesis unavailable)."
+
+    cleaned = _clean_llm_summary("".join(chunks), max_tokens=max(token_budget + 60, 550))
+    if len(cleaned) < 24:
+        return fast_card, "fast", "Used fast 0-LLM summary (model returned empty summary)."
+    return cleaned, "llm", ""
