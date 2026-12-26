@@ -1,6 +1,6 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, ChevronDown, ChevronRight, FileText, GitBranch, Pencil, RefreshCw, Shapes, X } from "lucide-react";
-import type { ApprovalScope, Attachment, ChatCommandResponse, DocumentSource, SkillDocument } from "../../api/client";
+import { AlertTriangle, ArrowDown, Calculator, CheckCircle2, ChevronDown, ChevronRight, FileText, GitBranch, Globe, Pencil, RefreshCw, Shapes, X } from "lucide-react";
+import type { ApprovalScope, Attachment, ChatCommandResponse, ChatGroundingInfo, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
   type AssistantEntry,
@@ -30,6 +30,8 @@ export interface ConversationActions {
   undoEdit: (stepId: number) => void;
   /** Send an earlier message again, changed or as it was (optionally forcing skill, e.g. "none") */
   resend: (entry: UserEntry, text: string, skill?: string) => void;
+  /** Turn Web search ON and re-ask this Chat question */
+  checkOnWeb?: (entry: UserEntry) => void;
   /** Missing while a long job waits, which goes on from its list of tasks */
   continueAnswer?: () => void;
   /** Ask for the last answer as a picture. Only in Chat */
@@ -202,11 +204,91 @@ function askedFor(timeline: TimelineEntry[], before: number): string | undefined
   }
 }
 
+export function GroundingStrip({
+  grounding,
+  onCheckOnWeb,
+}: {
+  grounding?: ChatGroundingInfo;
+  onCheckOnWeb?: () => void;
+}) {
+  if (!grounding) return null;
+  const unverifiedUrls = grounding.unverified_urls ?? [];
+  const unverifiedQuotes = grounding.unverified_quotes ?? 0;
+  const hasCalc = Boolean(grounding.calc_note);
+  const showGrounded = grounding.status === "grounded";
+  const showCheck = unverifiedUrls.length > 0 || unverifiedQuotes > 0;
+  const showDocMiss = Boolean(grounding.doc_miss);
+  const showWebNudge = Boolean(grounding.freshness_nudge && onCheckOnWeb);
+
+  if (!hasCalc && !showGrounded && !showCheck && !showDocMiss && !showWebNudge) return null;
+
+  return (
+    <div className="v049-grounding-row" role="status" aria-label="Answer grounding">
+      {hasCalc && (
+        <span className="v049-grounding-pill math" title={grounding.calc_note}>
+          <Calculator size={12} />
+          <span>Verified math: {grounding.calc_note}</span>
+        </span>
+      )}
+      {showGrounded && (
+        <span
+          className="v049-grounding-pill ok"
+          title="Checked against the retrieved sources and web results in this turn"
+        >
+          <CheckCircle2 size={12} />
+          <span>Grounded in sources</span>
+        </span>
+      )}
+      {unverifiedUrls.length > 0 && (
+        <span
+          className="v049-grounding-pill warn"
+          title={`Not found in retrieved sources: ${unverifiedUrls.join(", ")}`}
+        >
+          <AlertTriangle size={12} />
+          <span>
+            {unverifiedUrls.length === 1
+              ? `Unverified link: ${unverifiedUrls[0]}`
+              : `${unverifiedUrls.length} unverified links`}
+          </span>
+        </span>
+      )}
+      {unverifiedQuotes > 0 && (
+        <span
+          className="v049-grounding-pill warn"
+          title="A quoted phrase in this answer did not match the retrieved source passages verbatim"
+        >
+          <AlertTriangle size={12} />
+          <span>
+            {unverifiedQuotes === 1 ? "1 quote not matched verbatim" : `${unverifiedQuotes} quotes not matched verbatim`}
+          </span>
+        </span>
+      )}
+      {showDocMiss && (
+        <span className="v049-grounding-pill muted">
+          <span>No exact keyword match in attached file</span>
+        </span>
+      )}
+      {showWebNudge && (
+        <button
+          type="button"
+          className="v049-grounding-btn"
+          onClick={onCheckOnWeb}
+          title="Enable Web search and check live sources for this question"
+        >
+          <Globe size={12} />
+          <span>Web was off · Check on Web</span>
+        </button>
+      )}
+    </div>
+  );
+}
+
 const Answer = memo(function Answer({
   entry,
   question,
   live,
   onRetry,
+  onCheckOnWeb,
   onDismissSkill,
   onContinue,
   onShow,
@@ -219,6 +301,7 @@ const Answer = memo(function Answer({
   question?: string;
   live?: boolean;
   onRetry?: () => void;
+  onCheckOnWeb?: () => void;
   onDismissSkill?: () => void;
   onContinue?: () => void;
   onShow?: () => void;
@@ -297,6 +380,7 @@ const Answer = memo(function Answer({
         </div>
       )}
       {entry.sources?.map((source) => <Source key={source.file} source={source} />)}
+      {!live && <GroundingStrip grounding={entry.grounding} onCheckOnWeb={onCheckOnWeb} />}
       {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
           {text && <CopyButton text={text} label="Copy answer" />}
@@ -467,6 +551,8 @@ export function Conversation({
             const question = timeline[idx - 1];
             const canRetry = isLast && editable && question?.kind === "user" && question.messageId !== undefined;
             const retry = canRetry ? () => actions.resend(question, question.text) : undefined;
+            const checkWeb =
+              canRetry && actions.checkOnWeb ? () => actions.checkOnWeb?.(question) : undefined;
             const dismissSkill =
               canRetry && entry.skill ? () => actions.resend(question, question.text, "none") : undefined;
             const asked = askedFor(timeline, idx);
@@ -481,6 +567,7 @@ export function Conversation({
                 question={asked}
                 skills={skills}
                 onRetry={retry}
+                onCheckOnWeb={checkWeb}
                 onDismissSkill={dismissSkill}
                 onContinue={isLast ? actions.continueAnswer : undefined}
                 onShow={canShow ? actions.showPicture : undefined}

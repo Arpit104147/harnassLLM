@@ -261,10 +261,21 @@ export type SseEvent =
         stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker";
         message?: string;
         cut_off?: boolean;
+        grounding?: ChatGroundingInfo;
       };
     }
   | { type: "aborted"; data: { reason: string } }
   | { type: "error"; data: { message: string } };
+
+export interface ChatGroundingInfo {
+  status: "none" | "grounded" | "check_sources" | "stale_risk";
+  calc_note?: string;
+  unverified_urls?: string[];
+  unverified_quotes?: number;
+  verified_quotes?: number;
+  freshness_nudge?: boolean;
+  doc_miss?: boolean;
+}
 
 /**
  * Parse raw SSE chunks cleanly even when JSON lines span multiple network reads.

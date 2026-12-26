@@ -1,6 +1,8 @@
 import type {
   AnswerTiming,
-  Attachment, DocumentSource,
+  Attachment,
+  ChatGroundingInfo,
+  DocumentSource,
   LoadedModelInfo,
   SessionInfo,
   StoredMessage,
@@ -55,6 +57,8 @@ export interface AssistantEntry {
   report?: boolean;
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
+  /** Zero-LLM Chat accuracy / grounding checks computed on the server */
+  grounding?: ChatGroundingInfo;
   createdAt?: string;
   archived?: boolean;
 }

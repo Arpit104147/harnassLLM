@@ -27,7 +27,10 @@ from harnass.storage import SessionStore
 from harnass.storage.transcript import words_of
 
 
-# If the engine does not say how much the model can hold
+DOC_MISS_NOTE = (
+    "[Note: No passage in the attached file(s) matched the exact terms of this question. "
+    "Only the beginning of the file is shown below — if the answer is not there, say it was not found in the file.]"
+)
 _USUAL_CONTEXT = 8_192
 _LOOKUP_TOKENS = 1_500
 # Said alone, these ask nothing of a file
@@ -272,4 +275,6 @@ async def look_up(
                 passages=[Passage(place=place, text=text) for place, text in taken],
             )
         )
-    return "\n\n".join([recall.FILES_HEAD, *blocks]), sources
+    missed = bool(words and not summary and not ranked)
+    head = [recall.FILES_HEAD, DOC_MISS_NOTE] if missed else [recall.FILES_HEAD]
+    return "\n\n".join([*head, *blocks]), sources

@@ -368,6 +368,7 @@ export function App() {
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
       resend: (entry, text, skill) => void h.resend(entry, text, skill),
+      checkOnWeb: mode === "chat" ? (entry) => void h.checkOnWeb(entry) : undefined,
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
       showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
       fork: (messageId) => void h.forkSession(messageId),
@@ -385,7 +386,7 @@ export function App() {
           : undefined,
       previewArtifact: (input) => setArtifact(input),
     }),
-    [h.undoEdit, h.resend, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
+    [h.undoEdit, h.resend, h.checkOnWeb, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
   );
 
   const research = mode === "research" && activeSession?.research ? h.research.current : null;

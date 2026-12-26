@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ArtifactPane, buildArtifactSrcDoc, transpileJsxForPreview } from "../features/artifacts/ArtifactPane";
+import { GroundingStrip } from "../features/conversation/Conversation";
 import { VoiceBar } from "../features/voice/VoiceBar";
 import type { VoiceState } from "../features/voice/useVoice";
 
@@ -99,5 +100,28 @@ describe("v0.4.9 VoiceBar", () => {
     expect(setCaptureMode).toHaveBeenCalledWith("push_to_talk");
     fireEvent.click(screen.getByRole("button", { name: "Turn off voice mode" }));
     expect(stop).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("v0.4.9 Chat GroundingStrip", () => {
+  it("renders verified math, grounded badge, unverified URL warning, and Check on Web button", () => {
+    const onCheckOnWeb = vi.fn();
+    render(
+      <GroundingStrip
+        grounding={{
+          status: "check_sources",
+          calc_note: "18.5% of 43,250 = 8,001.25",
+          unverified_urls: ["https://invented.example.io/doc"],
+          unverified_quotes: 1,
+          freshness_nudge: true,
+        }}
+        onCheckOnWeb={onCheckOnWeb}
+      />,
+    );
+    expect(screen.getByText(/Verified math: 18\.5% of 43,250 = 8,001\.25/)).toBeInTheDocument();
+    expect(screen.getByText(/Unverified link: https:\/\/invented\.example\.io\/doc/)).toBeInTheDocument();
+    expect(screen.getByText(/1 quote not matched verbatim/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Web was off · Check on Web/i }));
+    expect(onCheckOnWeb).toHaveBeenCalledTimes(1);
   });
 });

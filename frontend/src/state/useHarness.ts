@@ -546,7 +546,15 @@ export function useHarness() {
             ifViewed(id, setTelemetry)(ev.data);
             break;
           case "done":
-            finish(turn.job ? {} : { cutOff: ev.data.cut_off, stopped: ev.data.message });
+            finish(
+              turn.job
+                ? {}
+                : {
+                    cutOff: ev.data.cut_off,
+                    stopped: ev.data.message,
+                    grounding: ev.data.grounding,
+                  },
+            );
             void refreshSessions()
               .then((list) => {
                 const fresh = list.find((s) => s.id === id);
@@ -693,6 +701,27 @@ export function useHarness() {
       await send(text, { attachments: entry.attachments, ...(skill && { skill }) });
     },
     [send, setTimeline],
+  );
+
+  /** Enable Web search for this Chat session and re-run the question in one click. */
+  const checkOnWeb = useCallback(
+    async (entry: UserEntry) => {
+      const { client: api, activeSession: session } = now.current;
+      if (!api) return;
+      if (session && !session.web_enabled) {
+        try {
+          const updated = await api.updateSession(session.id, { web_enabled: true });
+          replaceSession(updated);
+        } catch (err) {
+          setBanner(message(err));
+          return;
+        }
+      } else {
+        setDrafts((d) => ({ ...d, web: true }));
+      }
+      await resend(entry, entry.text);
+    },
+    [replaceSession, resend],
   );
 
   /** Branch the active session from a message into a new chat and open it. */
@@ -994,7 +1023,7 @@ export function useHarness() {
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
     telemetry, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
-    send, stop, resend, resolvePermission, undoEdit, archive,
+    send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,
     refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,

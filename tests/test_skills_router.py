@@ -82,10 +82,10 @@ def test_most_messages_get_the_right_skill() -> None:
     report = benchmark_skill_router()
     wrong = [f"{m.message[:60]!r}: {m.chosen or 'none'}, not {m.right}" for m in report.mismatches]
     assert report.accuracy >= 0.95, wrong
-    assert report.accuracy_by_model >= 0.8, wrong
+    assert report.accuracy_by_model >= 0.9, wrong
     assert report.accuracy_coverage >= 0.95, wrong
     assert report.accuracy_everyday == 1, wrong
-    assert report.accuracy_left_out >= 0.75
+    assert report.accuracy_left_out >= 0.77
     assert report.avg_routed_skill_tokens <= 100
 
 
@@ -744,3 +744,22 @@ def test_a_chart_in_chat_is_a_picture(text: str) -> None:
 def test_a_long_stretch_without_spaces_is_cut() -> None:
     message = _read("draw " + "x=" * 20_000, [])
     assert max(map(len, message.plain.split())) == 80
+
+
+@pytest.mark.parametrize(
+    ("text", "chat", "expected"),
+    [
+        ("Student: Summarize the methodology section and extract the three main hypotheses from the attached PDF.", True, {"summarize"}),
+        ("Examen mañana! Pregúntame sobre las funciones básicas de Python como 'print', 'if', y 'for loop'.", True, {"quiz-me"}),
+        ("Please write a detailed commit message where I added sorting and fixed the index out of bounds bug.", False, {"commit-and-release"}),
+        ("Help me containerize my Python Flask app with a simple Dockerfile.", False, {"ship-it"}),
+        ("I need to add a new column 'user_id' to the 'messages' table.", False, {"database"}),
+        ("I think I finally fixed the indentation error. Can you verify the syntax?", False, {"review-changes"}),
+        ("I'm stuck on this data preprocessing step; why is my dataset dropping 30% of rows during normalization?", False, {"wrong-result"}),
+        ("Hey! I'm trying to add a filter by price range but the logic keeps failing. Can we debug this together?", False, {"debug-verify", "wrong-result"}),
+        ("Sorry about the typo in the loop earlier. The code works now, but my coffee addiction might be slowing down my debugging speed.", False, {""}),
+        ("recomend me a movie for tonight", True, {""}),
+    ],
+)
+def test_v049_skill_router_accuracy_improvements(text: str, chat: bool, expected: set[str]) -> None:
+    assert _chosen(text, chat_only=chat) in expected

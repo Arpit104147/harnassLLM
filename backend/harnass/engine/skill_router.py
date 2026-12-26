@@ -77,11 +77,35 @@ _POLITE_RE = re.compile(
 _BROKEN_RE = re.compile(
     r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ures?)?|crash\w*|broken?|breaks|bugs?|buggy|wrong|weird|stuck"
     r"|hang(?:s|ing)?|fr(?:ee|o)z\w*|null|undefined|nan|issues?|problems?|trouble|tim(?:es|ed|ing) ?out"
-    r"|reject(?:s|ed|ing)|block(?:s|ed|ing)|lag(?:s|gy|ging)|slow\w*|leak\w*|missing|invalid|incorrect\w*"
+    r"|reject(?:s|ed|ing)|(?<!memory )(?<!building )(?<!code )(?<!text )(?<!data )(?<!basic )(?<!new )(?<!free )block(?:s|ed|ing)"
+    r"|lag(?:s|gy|ging)|slow\w*|leak\w*|missing|invalid|incorrect\w*"
     r"|unexpected\w*|mess(?:ed|ing)? up|struggling|instead of|accidentally|glitch\w*|throw(?:s|ing)"
     r"|not (?:work|show|start|load|updat|match|sav|respond|open|connect)\w*"
     r"|(?:is|are|do|does|did|was|wo|ca|can)n'?t (?!you\b|we\b|i\b)\w+)\b"
 )
+_RESOLVED_RE = re.compile(
+    r"\b(?:(?:code|app|fix|it) (?:works|is working) now|finally fixed|already fixed|fixed (?:it|the \w+ (?:error|bug))\.?\s+(?:can|could|would) you (?:verify|check|review))\b"
+)
+_WRONG_BEHAVIOR_RE = re.compile(
+    r"\b(?:keeps (?:showing|returning|appearing|giving|failing|crashing|hanging|freezing)\b"
+    r"|appearing twice\b|(?:spinning|running|moving) backwards?\b|dropping \d+%|infinite loop\b"
+    r"|state update is getting stuck\b)"
+)
+_COMMIT_DELIVERABLE_RE = re.compile(
+    r"\b(?:commit message|commit msg|changelog|release notes|pr description|pull request text)\b"
+)
+_CONTAINERIZE_EXISTING_RE = re.compile(
+    r"\b(?:containeri[sz]e|dockerfile|docker-compose)\b.*\b(?:my|our|this|existing|the) (?:[\w-]+ ){0,3}(?:app|api|project|service|server|site)\b"
+    r"|\b(?:my|our|this|existing) (?:[\w-]+ ){0,3}(?:app|api|project|service|server|site)\b.*\b(?:containeri[sz]e|dockerfile|docker-compose)\b"
+)
+_DB_SCHEMA_RE = re.compile(
+    r"\b(?:table|column|migration|foreign key|primary key|sql|postgres(?:ql)?|sqlite|mysql)\b"
+)
+_CONTRAST_BUG_RE = re.compile(
+    r"\b(?:but|however)\b.{0,80}\b(?:fail\w*|null|crash\w*|wrong|stuck|twice|error|bug|broken)\b|\bdebug\b"
+)
+_EXPLICIT_PLAN_RE = re.compile(r"\b(?:step-by-step plan|plan to |plan first|before you write)\b")
+_VERIFY_SYNTAX_RE = re.compile(r"\b(?:verify|check) the syntax\b")
 # "Can you add ...", "how do I prevent ...". The verbs of the second group are also used for texts and queries
 _ASK = (
     r"(?:(?:can|could|would|will) (?:you|u|we)(?: please| pls| also| maybe| just| quickly)*(?: help me)?(?: to)?"
@@ -220,7 +244,7 @@ _CHAT_ASKS_FOR = {
         r"\b(?:quiz\w*|test (?:me|my|of me)|(?:little|small|short|quick|mock) test"
         r"|ask(?:ing)? me (?:\w+ ){0,3}(?:questions?|about|something|things)"
         r"|(?:mock interview|interview me|take my interview|interview (?:prep\w*|practi[cs]e|questions))"
-        r"|(?:prepare|practi[cs]e|ready)\b.*\binterview|flash ?cards?|mock (?:viva|exam)|exam questions?"
+        r"|(?:prepare|practi[cs]e|ready)\b.*\binterview|flash ?cards?|mock (?:viva|exam)|exam questions?|examen\b"
         r"|(?:practi[cs]e|vocabulary) questions|multiple choice|questions about this|prepare me|drill me|examine me"
         r"|check (?:if|whether|what) i (?:know|understood|understand|remember)|preguntame"
         r"|(?:revise|practi[cs]e)\b.*\b(?:test|exam|vocabulary|with me)"
@@ -300,6 +324,8 @@ _NOT_ONLY_LOOK = 10.0
 _RENAMES = 1.5
 # Most new things are features, so without better signs it is one
 _A_FEATURE = 0.5
+# Small calibrated bonus when a built-in Chat skill passes its strict `_CHAT_ASKS_FOR` intent gate
+_CHAT_INTENT = 1.15
 # Long messages have much background: only so many words count, the others not at all
 _STRONGEST = 8
 # How much words count that hardly ever appear with a skill
@@ -715,10 +741,13 @@ def rank_skills(
     matches = []
     # What a skill has to beat: small talk, and requests for a skill that is off or does not work here
     none = max(scores[NO_SKILL][0], _ENOUGH)
+    usable_chat_intent: list[Match] = []
+    unusable_floor = none
     for skill in skills:
         gated = skill.source == "builtin" and (now.chat_only or skill.name == "show-it")
         asked = _CHAT_ASKS_FOR.get(skill.name) if gated else None
-        if asked and skill.name != known_as and not any(asked.search(text) for text in said):
+        matched_chat_intent = bool(asked and any(asked.search(text) for text in said))
+        if asked and skill.name != known_as and not matched_chat_intent:
             continue
         if skill.name == "show-it" and gated and skill.name != known_as and _is_code_to_write(message, now.chat_only):
             continue
@@ -738,14 +767,32 @@ def rank_skills(
             match = Match(skill, score, [typed[p] for p in helped[:3]])
             if skill.name == known_as and not helped:
                 match.reasons.append("a message like this")
+        if usable and now.chat_only and skill.source == "builtin" and skill.name != "show-it" and matched_chat_intent:
+            # Give a modest boost when the strict Chat intent pattern fired (fixes cross-mode & multilingual gaps)
+            checked_text = f"{message.plain} {' '.join(message.words)}"
+            if not (skill.name == "solve-steps" and re.search(r"\bcalculator\b", checked_text)) and not (
+                skill.name == "compare-options"
+                and re.search(r"\brecommend\b", checked_text)
+                and not re.search(r"\b(?:or|vs|versus|compar\w*|better)\b", checked_text)
+            ) and not (
+                skill.name == "linux-help" and re.search(r"\b(?:poem|story|airport|flight|train|bus)\b", checked_text)
+            ) and not (
+                skill.name == "summarize" and re.search(r"\b(?:image|picture|photo)\b", checked_text)
+            ):
+                match.score = max(match.score, 0.0) + _CHAT_INTENT
+                if not match.reasons:
+                    match.reasons.append(skill.name.replace("-", " "))
+                usable_chat_intent.append(match)
         _add_signals(match, message, now.chat_only)
         if skill.name == "show-it" and usable and skill.source == "builtin" and _ASKS_FOR_PICTURE.search(message.plain):
             match.score += _ASKED_FOR_PICTURE
             match.reasons.append("a picture")
         if not usable:
-            none = max(none, match.score - _NOT_HERE)
+            unusable_floor = max(unusable_floor, match.score - _NOT_HERE)
         elif match.reasons:  # words like "what is this" alone say nothing
             matches.append(match)
+    if not (now.chat_only and usable_chat_intent):
+        none = unusable_floor
     return sorted((m for m in matches if m.score > none), key=lambda m: -m.score)
 
 
@@ -779,17 +826,52 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
     elif name == "many-tasks" and message.tasks < 2:
         match.score -= _ONE_TASK
     if not chat_only:
-        if message.broken:
+        plain = message.plain
+        resolved = bool(_RESOLVED_RE.search(plain))
+        contrast_bug = bool(_CONTRAST_BUG_RE.search(plain))
+        has_db_schema = bool(_DB_SCHEMA_RE.search(plain))
+        if _COMMIT_DELIVERABLE_RE.search(plain):
+            if name == "commit-and-release":
+                match.score += 4.5
+                match.reasons.insert(0, "a commit message")
+            elif match.skill.group == "Fix" or name == "small-change":
+                match.score -= 1.5
+        if _CONTAINERIZE_EXISTING_RE.search(plain):
+            if name == "ship-it":
+                match.score += 1.5
+            elif name == "new-project":
+                match.score -= 1.5
+        if _VERIFY_SYNTAX_RE.search(plain) and name == "review-changes":
+            match.score += 3.0
+        if _EXPLICIT_PLAN_RE.search(plain) and name == "plan-task":
+            match.score += 1.2
+        if _WRONG_BEHAVIOR_RE.search(plain):
+            if name == "wrong-result":
+                match.score += 2.2
+                match.reasons.insert(0, "unexpected behavior")
+            elif name in ("repo-explore", "review-changes", "script-and-data"):
+                match.score -= 0.8
+        if resolved and (match.skill.group == "Fix" or name == "small-change") and name != "review-changes":
+            match.score -= 2.5
+        if message.broken and not resolved:
             if match.skill.group == "Fix":
                 match.score += _FIXES
             elif name in ("repo-explore", "plan-task", "build-feature", "new-project"):
                 match.score -= _NOT_BROKEN
-        if message.adds or message.makes:
+        if (message.adds or message.makes) and not contrast_bug:
             if match.skill.group in ("Build", "Data", "Ship") or name == "write-tests":
                 match.score += _ADDS_SOMETHING if message.adds else _MAKES_SOMETHING
-                match.score += _A_FEATURE if name == "build-feature" else 0
+                if name == "build-feature":
+                    match.score += -0.5 if has_db_schema else _A_FEATURE
+                elif name == "database" and has_db_schema:
+                    match.score += _A_FEATURE + 1.0
             elif name in ("repo-explore", "plan-task"):
                 match.score -= _NOT_TALK
+        elif contrast_bug:
+            if name == "build-feature":
+                match.score -= _A_FEATURE + 1.5
+            elif name in ("debug-verify", "wrong-result"):
+                match.score += 1.5
         only_looks = name in ("repo-explore", "review-changes") or (name == "plan-task" and "plan" not in message.words)
         if message.edits and not message.leave_alone and only_looks and match.skill.source == "builtin":
             match.score -= _NOT_ONLY_LOOK

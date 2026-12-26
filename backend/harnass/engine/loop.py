@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
-from harnass.engine import doc_lookup, memory as mem, token_scale
+from harnass.engine import chat_grounding, doc_lookup, doc_text, memory as mem, token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -654,6 +654,20 @@ class AgentLoop:
             )
 
         from_files, sources = await _look_in_files(rows_before)
+        in_plain_chat = bool(session.chat_only and not session.research and not in_job)
+        calc_check = chat_grounding.try_calculate(user_text) if in_plain_chat else None
+        freshness_nudge, web_turn_note = (
+            chat_grounding.check_freshness(user_text, web_enabled=session.web_enabled)
+            if in_plain_chat
+            else (False, "")
+        )
+        if sources or any(a.kind != "image" for a in attached):
+            # User explicitly attached or Space-shared documents for this question; don't nag about web
+            freshness_nudge = False
+        grounding_turn_note = "\n\n".join(
+            part for part in (calc_check.turn_note if calc_check else "", web_turn_note) if part
+        )
+        turn_web_outputs: list[str] = []
         routed = choose_skill(
             about or user_text,
             SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
@@ -694,7 +708,9 @@ class AgentLoop:
             name=name,
             model_id=session.active_model_id,
             skill_note="\n\n".join(
-                part for part in (persisted_skill_note, matched_memory_block, from_files, earlier) if part
+                part
+                for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier)
+                if part
             ),
             attachments=attached,
             sources=sources,
@@ -761,7 +777,11 @@ class AgentLoop:
                 # A file that was whole in an older message may be out of sight now
                 rows_now = await self.store.get_all_messages(session.id, include_archived=True)
                 from_files, sources = await _look_in_files([r for r in rows_now if r.id != user_message_id])
-                note = "\n\n".join(part for part in (persisted_skill_note, matched_memory_block, from_files, earlier) if part)
+                note = "\n\n".join(
+                    part
+                    for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier)
+                    if part
+                )
                 await self.store.set_note(user_message_id, note, sources)
             if loop_idx == 1 and (sources or attached):
                 # Also the files, because only now is it settled how the model gets them
@@ -889,7 +909,21 @@ class AgentLoop:
                 chat_id=session.id,
             )
             if session.chat_only:
-                request.temperature = request.top_p = None
+                grounded_chat_turn = bool(
+                    in_plain_chat
+                    and (
+                        calc_check is not None
+                        or sources
+                        or any(a.kind != "image" for a in attached)
+                        or turn_web_outputs
+                        or (session.web_enabled and web_turn_note)
+                    )
+                )
+                if grounded_chat_turn:
+                    request.temperature = 0.2
+                    request.top_p = 0.9
+                else:
+                    request.temperature = request.top_p = None
 
             exact_size = await self.adapter.count_tokens(request)
             if exact_size is not None:
@@ -1251,15 +1285,31 @@ class AgentLoop:
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                     continue
             if not parsed.tool_calls:
-                yield StreamEvent(
-                    type="done",
-                    data={
-                        "content": parsed.content,
-                        "thinking": parsed.thinking,
-                        "steps_executed": loop_idx - 1,
-                        "cut_off": cut_off,
-                    },
-                )
+                done_data: dict[str, Any] = {
+                    "content": parsed.content,
+                    "thinking": parsed.thinking,
+                    "steps_executed": loop_idx - 1,
+                    "cut_off": cut_off,
+                }
+                if in_plain_chat:
+                    inline_docs = [
+                        doc_text.in_message(a)
+                        for a in attached
+                        if a.kind != "image" and a.use == "whole"
+                    ]
+                    grounding = chat_grounding.verify_chat_answer(
+                        parsed.content,
+                        user_text=user_text,
+                        sources=sources,
+                        inline_doc_texts=inline_docs,
+                        web_outputs=turn_web_outputs,
+                        calc_note=calc_check.formatted if calc_check else "",
+                        freshness_nudge=freshness_nudge,
+                        doc_miss=doc_lookup.DOC_MISS_NOTE in from_files,
+                    )
+                    if grounding is not None:
+                        done_data["grounding"] = grounding.model_dump()
+                yield StreamEvent(type="done", data=done_data)
                 return
 
             # Emit parsed tool_calls and execute with parallel read / sequential write
@@ -1362,6 +1412,8 @@ class AgentLoop:
             steps_so_far.add_step(parsed.tool_calls, [results_by_id[tc.id] for tc in parsed.tool_calls])
             for tc in parsed.tool_calls:
                 res = results_by_id[tc.id]
+                if in_plain_chat and res.ok and tool_name(tc.name) == "web" and res.output:
+                    turn_web_outputs.append(res.output)
                 yield StreamEvent(type="tool_result", data=res.model_dump())
 
                 sig = call_signature(tc)
