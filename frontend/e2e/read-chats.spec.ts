@@ -35,4 +35,6 @@ test("read chats on the disk: the switch, the limit and deleting them all", asyn
   await most.fill("4");
   await settings.getByRole("button", { name: "Save" }).click();
   await expect(settings.getByText("Saved")).toBeVisible();
+  await expect(settings.getByText("In use now: 0 MB of at most 4.0 GB")).toBeVisible();
+  await page.unroute("**/engine/read-chats");
 });
