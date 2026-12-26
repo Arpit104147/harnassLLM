@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import sys
 from pathlib import Path
 
@@ -19,6 +20,9 @@ def command(folder: Path, *, incremental: bool, force: bool) -> list[str]:
 
 def main(arguments: list[str]) -> int:
     """Build the map as `command` asks for it, and return the exit code."""
+    if sys.platform == "win32":
+        # Avoid Windows ProcessPoolExecutor spawn deadlocks under PyInstaller (graphify #2173)
+        os.environ.setdefault("GRAPHIFY_MAX_WORKERS", "1")
     from graphify.watch import _rebuild_code
 
     folder, *options = arguments

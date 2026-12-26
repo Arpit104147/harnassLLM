@@ -273,6 +273,8 @@ def _only_new(now: list[Problem], before: Counter[str]) -> list[Problem]:
 
 def _by_python_format(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
     """Flag newly unformatted Python files when ruff or black is installed in the project venv."""
+    if old is not None and old.rstrip() == new.rstrip():
+        return []
     ruff = _own_tool(path, root, ".venv/bin/ruff", ".venv/Scripts/ruff.exe")
     black = _own_tool(path, root, ".venv/bin/black", ".venv/Scripts/black.exe")
     if ruff is not None:
@@ -360,6 +362,8 @@ def _by_eslint(path: Path, root: Path, old: str | None, new: str) -> list[Proble
 
 
 def _by_gofmt(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
+    if old is not None and old.rstrip() == new.rstrip():
+        return []
     gofmt = shutil.which("gofmt")
     if not gofmt:
         return []
