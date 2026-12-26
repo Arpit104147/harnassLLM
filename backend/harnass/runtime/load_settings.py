@@ -70,7 +70,7 @@ class LoadSettings(BaseModel):
     experts_used: int | None = Field(default=None, ge=1)
     cpu_expert_layers: int | None = Field(default=None, ge=0)
     expert_cache_mib: int | None = Field(default=None, ge=0)
-    speculation: Speculation = "engram"
+    speculation: Speculation = "auto"
     draft_model: str = ""  # ID or path of the model that guesses ahead
     chat_template: str = Field(default="", max_length=400_000)
     flash_attention: OnOffAuto = "auto"
@@ -154,9 +154,8 @@ def _subject(flag: str) -> str:
 def _speculation_arguments(
     model: LibraryModel, settings: LoadSettings, engine: Engine, tables_dir: Path, draft_path: str
 ) -> list[LaunchArgument]:
-    choice = settings.speculation
-    if choice == "auto":  # the model's own extra layers guess best, if it has any
-        choice = "mtp" if model.mtp else "engram"
+    is_auto = settings.speculation == "auto"
+    choice = ("mtp" if model.mtp else "off") if is_auto else settings.speculation
     if choice == "off":
         return []
     if choice.startswith("mtp") and not model.mtp:
@@ -166,8 +165,8 @@ def _speculation_arguments(
     wanted = _SPECULATION[choice]
     kinds = [kind for kind in wanted if kind in engine.speculation_kinds]
     if not kinds:
-        if choice == "engram":
-            return []  # the standard choice must never keep a model from loading
+        if is_auto:
+            return []  # the standard choice must never keep a model from loading on older engines
         raise SettingsProblem(f"This engine version cannot use {', '.join(wanted)}.")
     arguments = [LaunchArgument("--spec-type", ",".join(kinds))]
     if draft_path:

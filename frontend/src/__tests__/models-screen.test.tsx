@@ -18,7 +18,7 @@ const STANDARD: ModelSettings = {
     cpu_threads: null, batch_size: null, ubatch_size: null, parallel: 1, unified_cache: null,
     context_checkpoints: null, thinking_budget: null, thinking_budget_message: "", rope_base: null,
     rope_scale: null, cache_on_gpu: null, load_mode: "auto", lazy_mode: "auto", seed: null,
-    experts_used: null, cpu_expert_layers: null, expert_cache_mib: null, speculation: "engram",
+    experts_used: null, cpu_expert_layers: null, expert_cache_mib: null, speculation: "auto",
     draft_model: "", chat_template: "", flash_attention: "auto", cache_type_k: null,
     cache_type_v: null, use_vision: true, arguments: [],
   } as LoadSettings,

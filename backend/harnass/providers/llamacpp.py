@@ -23,7 +23,6 @@ from harnass.providers.base import (
     ProviderStreamChunk,
 )
 from harnass.runtime.engines import EngineError
-from harnass.runtime.engram import GuessSwitch
 from harnass.runtime.library import LibraryModel, ModelKind
 from harnass.runtime.manager import EngineManager
 
@@ -37,7 +36,6 @@ class LlamaCppAdapter(BaseProviderAdapter):
     def __init__(self, config: HarnessConfig, manager: EngineManager | None = None) -> None:
         self._owns_manager = manager is None
         self.manager = manager or EngineManager(config)
-        self._guessing = GuessSwitch()
         self._client = httpx.AsyncClient(timeout=build_stream_timeout(config.stream_read_timeout_s))
 
     async def close(self) -> None:
@@ -111,8 +109,6 @@ class LlamaCppAdapter(BaseProviderAdapter):
         model = self.manager.library.find(request.model_id)
         if model is not None:
             extra |= self.manager.settings.get(model.key).answer.given()
-        if self.manager.uses_engram and not self._guessing.should_guess(request.chat_id, request.messages):
-            extra["speculative.n_max"] = 0
         answer: list[str] = []
         finished = False
         try:
@@ -136,4 +132,3 @@ class LlamaCppAdapter(BaseProviderAdapter):
         # A crash can look like a normal end of the stream, only without a reason for ending
         if not finished and not stopped and await process.ended(_CRASH_NOTICE_S):
             raise ProviderError(await process.failure())
-        self._guessing.learn(request.chat_id, request.messages, "".join(answer))

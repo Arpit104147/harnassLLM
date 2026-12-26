@@ -90,7 +90,6 @@ async def measure(client: httpx.AsyncClient, process: EngineProcess) -> tuple[fl
         "ignore_eos": True,
         "cache_prompt": False,
         "temperature": 0,
-        "speculative.n_max": 0,
     }
     try:
         response = await client.post(

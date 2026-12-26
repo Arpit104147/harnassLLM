@@ -2,6 +2,15 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**v0.6.3 — Fix `engram` speculation speed regression & accurate speed tuning.**
+
+- **Fixed `auto` speculative decoding default (`load_settings.py`)**: live testing on `llama-server` (`b13368` and `b13712`) showed that every per-request disable field (`speculative.n_max: 0`, `speculative.types: "none"`, `speculative: false`) is ignored once `--spec-type` is passed at launch time (matching upstream `ggml-org/llama.cpp#23052`). Previously, `auto` and default settings forced `ngram-mod,ngram-cache` ON even for plain chats like `"hi"` / `"how are you ?"`, rejecting 80–88% of guesses and halving decode speed on dense models. Default is now **`auto`**, which enables built-in MTP when a model supports it and leaves speculation **off** otherwise — while **`App Engram (code & edits)`** and **`Ngram`** remain explicit opt-ins.
+- **Removed dead `"speculative.n_max": 0` payloads**: stopped sending the ignored field from `LlamaCppAdapter.stream_chat()` and `tuning.py:measure()`, and updated `manager.py:_tune()` to force `speculation="off"` at **launch time** during speed benchmarks while preserving the user's saved `speculation` choice.
+- **Honest Load settings UI (`LoadRows.tsx`)**: updated `Speculative Decoding` option labels/descriptions and added subtle non-blocking hints when `cpu_threads` is set to `1` on a multi-core CPU or when `App Engram` / `Ngram` is selected.
+- **Accurate test fake (`tests/fakes/llama_server.py`)**: drafts now depend strictly on launch-time `--spec-type`, preventing regression of per-request assumptions.
+
+Earlier highlights:
+
 **v0.6.2 — Universal `/archive` + dedicated `/fast-compress` (0-LLM) & `/compress` (2-stage hybrid).**
 
 - **Three distinct long-chat commands (`/archive`, `/fast-compress`, `/compress`)**:

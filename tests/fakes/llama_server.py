@@ -133,8 +133,11 @@ class Handler(BaseHTTPRequestHandler):
         kwargs = json.dumps(body.get("chat_template_kwargs"))
         if "temperature" in body:
             kwargs += json.dumps({"temperature": body["temperature"]})
+        if "speculative.n_max" in body:
+            kwargs += json.dumps({"speculative.n_max": body["speculative.n_max"]})
         self._event({"choices": [{"delta": {"content": f" {kwargs}"}, "finish_reason": "stop"}]})
-        guessed = 0 if body.get("speculative.n_max") == 0 else 3
+        # Real llama-server (b13368/b13712) ignores per-request speculative.n_max; drafting is launch-time only.
+        guessed = 3 if ARGS.get("--spec-type") else 0
         self._event(
             {
                 "choices": [],

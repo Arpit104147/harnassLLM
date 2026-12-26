@@ -142,8 +142,6 @@ class EngineManager:
         # The settings the engine was last started with
         self._used = LoadSettings()
         self._changed = asyncio.Event()
-        # The loaded model guesses ahead with App Engram, which can be switched per answer
-        self.uses_engram = False
 
     # ------------------------------------------------------------ models and engines
 
@@ -279,9 +277,6 @@ class EngineManager:
             self._once, self._used = once, settings
             process = EngineProcess(engine, plan.command_line(), self.data_dir / "engine.log")
             self._process = process
-            self.uses_engram = any(
-                a.flag == "--lookup-cache-dynamic" and not a.by_hand for a in plan.arguments
-            )
             raw_kind = KIND_NAMES.get(engine.kind, "")
             engine_kind = "CPU" if settings.gpu_layers == 0 or engine.kind == "cpu" else raw_kind
             self._set(
@@ -513,7 +508,9 @@ class EngineManager:
             async with self._lock:  # nothing else may load meanwhile
                 for index, trial in enumerate(status.trials):
                     status.current = index
-                    settings = saved.load.model_copy(update=trial.settings)
+                    # Measure clean baseline throughput without speculative decoding noise;
+                    # `best` below still preserves `saved.load.speculation`.
+                    settings = saved.load.model_copy(update={**trial.settings, "speculation": "off"})
                     plan = self.plan(model, settings, keep_chats=False)
                     process = EngineProcess(
                         self.engine_for(settings), plan.command_line(), self.data_dir / "tuning.log"

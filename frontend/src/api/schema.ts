@@ -4157,7 +4157,7 @@ export interface components {
             expert_cache_mib?: number | null;
             /**
              * Speculation
-             * @default engram
+             * @default auto
              * @enum {string}
              */
             speculation: "engram" | "auto" | "mtp" | "dspark" | "dflash" | "ngram" | "mtp+ngram" | "draft" | "off";

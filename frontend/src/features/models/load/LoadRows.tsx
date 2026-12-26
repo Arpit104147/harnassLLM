@@ -23,8 +23,8 @@ const AUTO_ON_OFF: Option<LoadSettings["lazy_mode"]>[] = [
   ["off", "Off"],
 ];
 const SPECULATION: Option<LoadSettings["speculation"]>[] = [
-  ["engram", "App Engram"],
-  ["auto", "Auto"],
+  ["auto", "Auto (MTP if supported, else off)"],
+  ["engram", "App Engram (code & edits)"],
   ["mtp", "MTP, built into the model"],
   ["dspark", "DSpark, with a helper model"],
   ["dflash", "DFlash, with a helper model"],
@@ -250,6 +250,11 @@ export function LoadRows(props: LoadRowsProps) {
         max={threads}
         scale={even(1, threads)}
         unit=" threads"
+        text={
+          load.cpu_threads === 1 && threads >= 4
+            ? "Using 1 CPU thread can slow down prompt reading and token handling; Auto or about half your cores is usually faster."
+            : undefined
+        }
         row={{
           ...row("cpu_threads"),
           help: "How many processor threads do the work. Auto leaves it to the engine. --threads",
@@ -403,7 +408,12 @@ export function LoadRows(props: LoadRowsProps) {
           <Row
             {...row("speculation", "draft_model")}
             name="Speculative Decoding"
-            help="Guesses the next words and checks them, which saves time where text repeats. --spec-type"
+            help="Guesses repeated text to speed up code edits and tool calls. Auto uses built-in MTP when available and stays off otherwise, because n-gram guessing can slow down free-form chat and cannot be toggled off per request in llama-server. --spec-type"
+            text={
+              load.speculation === "engram" || load.speculation === "ngram"
+                ? "Best for repetitive code edits and structured tool output; can slow down free-form chat."
+                : undefined
+            }
             right={
               <Select label="Speculative Decoding" value={load.speculation} options={SPECULATION} onChange={(v) => set("speculation", v)} />
             }

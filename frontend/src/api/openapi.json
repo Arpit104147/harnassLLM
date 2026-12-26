@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.6.2"
+    "version": "0.6.3"
   },
   "paths": {
     "/health": {
@@ -9753,7 +9753,7 @@
               "off"
             ],
             "title": "Speculation",
-            "default": "engram"
+            "default": "auto"
           },
           "draft_model": {
             "type": "string",

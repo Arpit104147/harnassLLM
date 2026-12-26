@@ -158,6 +158,7 @@ def _arguments(model: LibraryModel, engine: Engine, tmp_path: Path, **settings: 
         ({"cache_type_v": "q4_0"}, "--cache-type-v", "q4_0"),
         ({"speculation": "mtp+ngram"}, "--spec-type", "draft-mtp,ngram-mod"),
         ({"speculation": "auto"}, "--spec-type", "draft-mtp"),
+        ({"speculation": "engram"}, "--spec-type", "ngram-mod,ngram-cache"),
         ({"speculation": "off"}, "--spec-type", None),
         ({"draft_model": "x", "speculation": "off"}, "--spec-draft-model", None),
     ],
@@ -185,7 +186,15 @@ def test_standard_settings_are_safe_for_a_laptop(model: LibraryModel, engine: En
     standard = _arguments(model, engine, tmp_path)
     assert standard["--model"] == "/models/tiny.gguf"
     assert (standard["--ctx-size"], standard["--parallel"], standard["--n-gpu-layers"]) == ("16384", "1", "auto")
-    assert standard["--lookup-cache-dynamic"].endswith("engram/abc.bin")
+    # Default `auto` uses MTP when available and stays off on non-MTP models (never silently enables n-gram)
+    assert standard["--spec-type"] == "draft-mtp"
+    assert "--lookup-cache-dynamic" not in standard
+    no_mtp = model.model_copy(update={"mtp": False})
+    no_mtp_args = _arguments(no_mtp, engine, tmp_path)
+    assert "--spec-type" not in no_mtp_args and "--lookup-cache-dynamic" not in no_mtp_args
+    engram_args = _arguments(no_mtp, engine, tmp_path, speculation="engram")
+    assert engram_args["--spec-type"] == "ngram-mod,ngram-cache"
+    assert engram_args["--lookup-cache-dynamic"].endswith("engram/abc.bin")
     small = model.model_copy(update={"context_length": 4096})
     assert _arguments(small, engine, tmp_path)["--ctx-size"] == "4096"
 
@@ -306,26 +315,34 @@ async def test_a_question_loads_the_model_first(manager: EngineManager, config: 
     await adapter.close()
 
 
-async def test_app_engram_guesses_only_where_text_repeats(manager: EngineManager, config: HarnessConfig) -> None:
+async def test_speculation_is_launch_time_only_and_never_sends_dead_n_max(
+    manager: EngineManager, config: HarnessConfig
+) -> None:
     adapter = LlamaCppAdapter(config, manager)
 
-    async def guessed(chat: str, *messages: tuple[str, str]) -> bool:
-        request = ProviderRequest(
-            model_id="maker/tiny", messages=[{"role": r, "content": c} for r, c in messages], chat_id=chat
-        )
-        timings = [c.timing async for c in adapter.stream_chat(request) if c.timing]
-        return timings[0].guessed_tokens > 0
+    async def ask(model_id: str, prompt: str) -> tuple[int, str]:
+        request = ProviderRequest(model_id=model_id, messages=[{"role": "user", "content": prompt}], chat_id="c1")
+        chunks = [c async for c in adapter.stream_chat(request)]
+        timing = next(c.timing for c in chunks if c.timing)
+        return timing.guessed_tokens, "".join(c.content_delta for c in chunks)
 
-    code = ("user", "Rename x in this file:\n```python\nx = 1\n```")
-    assert not await guessed("a", ("user", "Tell me a story"))
-    assert await guessed("b", code)
-    # The answer did not repeat any code, so the next try in this chat saves the effort
-    assert not await guessed("b", code)
-    assert await guessed("c", code)
+    # Default `auto` on non-MTP model launches without `--spec-type` (zero drafts) and never sends `speculative.n_max`
+    guessed_default, text_default = await ask("maker/tiny", "Tell me a story")
+    assert guessed_default == 0
+    assert "speculative.n_max" not in text_default
+
+    # Explicit opt-in to `engram` launches with `--spec-type` and still never sends dead `speculative.n_max`
+    key = "maker/Tiny-GGUF/Tiny-Q4_0"
+    manager.settings.save(key, ModelSettings(load=LoadSettings(speculation="engram")))
+    await manager.load("maker/tiny")
+    guessed_engram, text_engram = await ask("maker/tiny", "Tell me a story")
+    assert guessed_engram > 0
+    assert "speculative.n_max" not in text_engram
     await adapter.close()
 
 
 async def test_another_model_replaces_the_loaded_one(manager: EngineManager) -> None:
+    manager.settings.save("maker/Tiny-GGUF/Tiny-Q4_0", ModelSettings(load=LoadSettings(speculation="engram")))
     await manager.load("maker/tiny")
     async for _ in manager.prepare("maker/tiny"):
         pass
@@ -336,7 +353,7 @@ async def test_another_model_replaces_the_loaded_one(manager: EngineManager) -> 
         pass
     assert not _alive(pid)
     assert manager.status().model_id == "maker/other"
-    # The engine saves what it learned when it stops
+    # The engine saves what it learned when it stops (when engram was explicitly enabled)
     tables = list((manager.data_dir / "engram").glob("*.bin"))
     assert len(tables) == 1 and tables[0].read_bytes() == b"x"
     await manager.unload()
@@ -418,6 +435,31 @@ async def test_finds_the_fastest_settings_by_trying(manager: EngineManager, monk
     assert result.best == 1 and "6 threads" in result.trials[1].label
     found = manager.settings.get(key).load
     assert (found.gpu_layers, found.cpu_threads, found.context_length) == (0, 6, 4096)
+
+
+async def test_tuning_disables_speculation_at_launch_and_preserves_saved_choice(
+    manager: EngineManager, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("harnass.runtime.tuning.os.cpu_count", lambda: 12)
+    await manager.scanned()
+    key = "maker/Tiny-GGUF/Tiny-Q4_0"
+    manager.settings.save(key, ModelSettings(load=LoadSettings(context_length=4096, speculation="engram")))
+    manager.registry.engines[0].gpu = True
+    seen_plans: list[list[str]] = []
+    real_init = EngineProcess.__init__
+
+    def spy_init(self, engine, arguments, log_path):
+        if Path(log_path).name == "tuning.log":
+            seen_plans.append(list(arguments))
+        return real_init(self, engine, arguments, log_path)
+
+    monkeypatch.setattr(EngineProcess, "__init__", spy_init)
+    await manager.start_tuning("maker/tiny")
+    async with asyncio.timeout(10):
+        while manager.tuning.running:
+            await asyncio.sleep(0.02)
+    assert len(seen_plans) == 3 and all("--spec-type" not in line for line in seen_plans)
+    assert manager.settings.get(key).load.speculation == "engram"
 
 
 async def test_does_not_start_what_would_fill_the_memory(

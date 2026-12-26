@@ -2,9 +2,13 @@
 
 The engine keeps a table on disk of which words followed which, shared by all chats, and uses it
 to write several words at once. That makes repeated text, such as code that is being edited, two
-to three times as fast. Free writing gets slower, because the guesses are wrong. So the app
-measures how much of each answer could have been guessed, and switches guessing on or off for the
-next one.
+to three times as fast. Free writing gets slower, because the guesses are wrong.
+
+Note: `llama-server` (verified on b13368 and b13712, upstream ggml-org/llama.cpp#23052) ignores
+per-request disable keys (`speculative.n_max`, `speculative.types`, etc.) once started with
+`--spec-type`, so `GuessSwitch` is not used to send ignored fields on live requests until
+`llama-server` supports true per-request toggling. `speculation = "auto"` enables built-in MTP
+when available and stays off otherwise; users can opt into `"engram"` explicitly for code edits.
 """
 
 from __future__ import annotations
