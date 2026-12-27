@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.7.1 shows the real limit of a chat.**
+
+- The panel **Context** showed 10,000 tokens in every new session, whatever you had set. Now it shows the limit that really counts, also before the model is loaded, and says when the model sets it.
+- **Change** stands beside both limits: your own (Settings, Long chats) and what the model can hold (Context Length in its load window).
+- The large brackets of the start page only show where there is room. With an open side panel, they ran behind the message box.
+
+Earlier highlights:
+
 **0.7.0 gives the app a new look, and you choose which one.**
 
 ![The page Design in the settings, with a small drawing of each design](https://raw.githubusercontent.com/Arpit104147/harnassLLM/v0.7.0/docs/pictures/designs.png)
