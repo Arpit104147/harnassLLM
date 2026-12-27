@@ -10,7 +10,7 @@
   "install": {
     "release": {
       "url": "https://github.com/Arpit104147/harnassLLM/releases/download/v<version>/harnassllm-cli-<version>-linux-x86_64.tar.gz",
-      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "sha256": "b6e59d5926e73cb03127b5e25ded68c6c0dfe215fa75e91130b378addfecf1ad",
       "unpack": "all"
     },
     "system_packages": ["curl", "coreutils", "tar"]

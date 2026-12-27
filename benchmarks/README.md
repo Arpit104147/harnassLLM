@@ -9,7 +9,7 @@ harnassllm run --full-access --benchmark-mode --no-graph \
   --prompt-file task.md --atif trajectory.json
 ```
 
-It ends with 0 when it is done, 1 after an error and 2 when it was stopped. The key of the server comes from `OPENAI_API_KEY`. Every release has the command line as a file of its own, `harnassllm-cli-VERSION-linux-x86_64.tar.gz`. It brings its own Python and is tried in empty Debian and Ubuntu systems before the release.
+It ends with 0 when it is done, 1 after an error and 2 when it was stopped. The key of the server comes from `OPENAI_API_KEY`. Every release has the command line as a file of its own, `harnassllm-cli-VERSION-linux-x86_64.tar.gz`. It brings its own Python and is tried in empty systems before the release: it works on Debian 12, Ubuntu 22.04 and newer, but not on Debian 11, whose C library is too old.
 
 | Option | What it does |
 |---|---|
