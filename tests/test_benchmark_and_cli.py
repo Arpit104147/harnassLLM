@@ -10,7 +10,6 @@ from unittest.mock import patch
 
 import pytest
 
-from benchmarks.harbor_agent import build_run_command, trajectory_to_atif, write_atif_jsonl
 from harnass import cli
 from harnass.config import (
     BENCHMARK_MAX_STEPS,
@@ -296,60 +295,3 @@ async def test_cli_run_returns_nonzero_on_provider_error(tmp_path: Path) -> None
     data = json.loads(traj_path.read_text(encoding="utf-8"))
     assert data["status"] == "error"
     assert "Simulated provider failure" in data["error"]
-
-
-def test_harbor_adapter_helpers(tmp_path: Path) -> None:
-    cmd = build_run_command(
-        "Fix bug in foo.py",
-        model_name="openai/qwen-coder",
-        workspace="/testbed",
-        logs_dir="/logs/agent",
-        benchmark_mode=True,
-    )
-    assert "--full-access" in cmd
-    assert "--benchmark-mode" in cmd
-    assert "--no-graph" not in cmd
-    assert "--model qwen-coder" in cmd
-    assert "--workspace /testbed" in cmd
-    assert "--prompt 'Fix bug in foo.py'" in cmd
-
-    no_graph_cmd = build_run_command("Check", no_graph=True)
-    assert "--no-graph" in no_graph_cmd
-
-    traj = {
-        "prompt": "Fix bug",
-        "model": "qwen-coder",
-        "benchmark_mode": True,
-        "events": [
-            {"type": "tool_call", "id": "c1", "name": "read", "arguments": {"path": "foo.py"}},
-            {"type": "tool_result", "tool_call_id": "c1", "tool_name": "read", "ok": True, "output": "x = 1"},
-            {"type": "test_check", "good": False, "for_user": "1 test fails"},
-            {"type": "verify_nudge", "files": ["foo.py"]},
-        ],
-        "final_response": "Fixed.",
-        "prompt_tokens": 500,
-        "completion_tokens": 40,
-        "thinking_tokens": 10,
-        "steps": 1,
-        "status": "completed",
-        "exit_code": 0,
-    }
-    atif = trajectory_to_atif(traj)
-    assert [r["source"] for r in atif] == [
-        "user",
-        "agent",
-        "observation",
-        "observation",
-        "observation",
-        "agent",
-    ]
-    assert atif[3]["event"] == "test_check"
-    assert atif[4]["event"] == "verify_nudge"
-    assert atif[-1]["metrics"]["prompt_tokens"] == 500
-
-    traj_path = tmp_path / "trajectory.json"
-    out_path = tmp_path / "trajectory.atif.jsonl"
-    traj_path.write_text(json.dumps(traj), encoding="utf-8")
-    write_atif_jsonl(traj_path, out_path)
-    lines = [json.loads(ln) for ln in out_path.read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == 6

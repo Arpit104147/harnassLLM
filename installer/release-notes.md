@@ -2,6 +2,16 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.6.6 makes the command line ready for coding benchmarks.** Nothing changes in the app window.
+
+- `harnassllm run` has settings for the context window, the longest reply, the thinking effort and the temperature. Before, every reply was cut at 3,072 tokens, and other servers were told not to think.
+- A server that is busy is asked again.
+- `--atif` writes the steps of a run in the format of Harbor. The file of the versions before was not valid.
+- With `--benchmark-mode`, a run leaves none of the app's notes in the project.
+- New file `harnassllm-cli-VERSION-linux-x86_64.tar.gz`: the command line by itself, for servers and containers.
+
+Earlier highlights:
+
 **0.6.5 repairs what came too fast.**
 
 - **Python for your tables is really locked in now.** In the versions 0.4.9 to 0.6.4, the Python that a model writes for an attached CSV, Excel or JSON file could read, change and delete your other files, without a question. On Linux 6.2 or newer, the system itself now locks it in. On Mac, Windows and older Linux, the app shows you the code and asks before each run. **Please update if you use such files in Code mode.**
@@ -190,6 +200,7 @@ CUDA and ROCm have not been tried on real cards yet. [Tell us](https://github.co
 | `harnassLLM_VERSION_amd64.AppImage` | Other Linux systems. Nothing gets installed |
 | `harnassLLM_VERSION_aarch64.dmg` | macOS on Apple Silicon (M1 or newer). Uses Metal |
 | `harnassLLM_VERSION_x64-setup.exe` | Windows 10/11 (64-bit). CUDA, Vulkan, ROCm, or CPU |
+| `harnassllm-cli-VERSION-linux-x86_64.tar.gz` | The command line without the window, for servers and containers |
 | `SHA256SUMS.txt` | To check that a file arrived undamaged |
 
 You need a 64-bit Linux PC, Apple Silicon Mac, or 64-bit Windows PC, and enough memory for your model: roughly the size of its file, plus some room for the chat. A separate graphics card is not needed.

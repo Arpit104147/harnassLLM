@@ -1,0 +1,108 @@
+{
+  "schema": 1,
+  "id": "harnassllm",
+  "display": "harnassLLM",
+  "vendor": "Arpit104147",
+  "homepage": "https://github.com/Arpit104147/harnassLLM",
+  "license": "MIT",
+  "logo": "logo.svg",
+  "version": "0.6.6",
+  "install": {
+    "release": {
+      "url": "https://github.com/Arpit104147/harnassLLM/releases/download/v<version>/harnassllm-cli-<version>-linux-x86_64.tar.gz",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "unpack": "all"
+    },
+    "system_packages": ["curl", "coreutils", "tar"]
+  },
+  "version_command": "<install>/harnassllm/harnassllm --version",
+  "wire_api": "openai-chat",
+  "key_env": "OPENAI_API_KEY",
+  "env": {
+    "HARNASS_CONFIG_DIR": "/tmp/hlb-harnassllm",
+    "NO_COLOR": "1"
+  },
+  "run": "<install>/harnassllm/harnassllm run --full-access --benchmark-mode --no-graph --no-explore --base-url <base_url> --model <model> --effort <effort> --context-window <context_window> --max-output <max_output_tokens> --prompt-file <task_file> --atif <logs>/trajectory.json </dev/null > <logs>/harnassllm.txt 2>&1",
+  "trajectory": "atif",
+  "settings": {
+    "context_window": {
+      "given": true,
+      "path": ["run"],
+      "assumes": "older turns leave the prompt once it is longer than 40,000 tokens or three quarters of the window, whichever is less",
+      "source": "v0.6.6 backend/harnass/engine/archive.py chat_limits, backend/harnass/config.py BENCHMARK_SOFT_TOKEN_CAP"
+    },
+    "output_limit": {
+      "given": true,
+      "path": ["run"],
+      "sends": "max_tokens = the longest reply, lowered to the room that is left in the window by the harness's own estimate",
+      "source": "v0.6.6 backend/harnass/engine/loop.py run_turn (headroom)"
+    },
+    "input_modalities": {
+      "given": false,
+      "assumes": "text only: the headless run has no way to show the model a picture",
+      "source": "v0.6.6 backend/harnass/engine/tool_schemas.py, the read tool returns text"
+    },
+    "compaction": {
+      "trigger": "a prompt of more than 40,000 tokens, or three quarters of the window if that is less",
+      "method": "no model call: whole older turns go into files, the prompt keeps a list of headlines, and passages that share words with the current step come back",
+      "source": "v0.6.6 backend/harnass/engine/archive.py ChunkArchiver, backend/harnass/engine/recall.py"
+    },
+    "effort": {
+      "path": ["run"],
+      "sends": "reasoning_effort = --effort, unchanged",
+      "source": "v0.6.6 backend/harnass/providers/openai_compat.py stream_chat (plain_server)"
+    },
+    "sampling": {
+      "sends": "no temperature or top_p; stream true with stream_options include_usage; earlier reasoning is not sent back",
+      "source": "v0.6.6 backend/harnass/providers/openai_compat.py stream_chat (plain_server)"
+    },
+    "disabled": [
+      {
+        "feature": "questions before edits and commands",
+        "path": ["run"],
+        "value": "--full-access",
+        "why": "nobody is there to answer; the task's container is the boundary. Commands that could destroy a system stay blocked"
+      },
+      {
+        "feature": "map of the code, built before the first request",
+        "path": ["run"],
+        "value": "--no-graph",
+        "why": "it writes a folder into the project while it works"
+      },
+      {
+        "feature": "read-only helper that searches in a context of its own",
+        "path": ["run"],
+        "value": "--no-explore",
+        "why": "every model call then stands in the one trajectory"
+      },
+      {
+        "feature": "memory across chats and limit of 60 steps",
+        "path": ["run"],
+        "value": "--benchmark-mode",
+        "why": "no task learns from another one, and the task's time limit ends a run. The same option runs the project's own tests before the first and after the last change, with one repair, and removes the harness's notes from the project"
+      }
+    ],
+    "tools": {
+      "default": "read, edit, search and run; the web tool is off (--web)",
+      "source": "v0.6.6 backend/harnass/engine/tool_schemas.py"
+    },
+    "instructions": {
+      "files": "the start of AGENTS.md or CLAUDE.md in the project, and one built-in skill of about 100 tokens that fits the task",
+      "source": "v0.6.6 backend/harnass/engine/session_start.py, backend/harnass/engine/skill_router.py"
+    },
+    "permissions": {
+      "mode": "full access: every command and edit without a question",
+      "source": "v0.6.6 backend/harnass/permissions/policy.py"
+    },
+    "loop": {
+      "limit": "1,000 steps; it ends earlier if the last steps brought nothing new or the same error keeps coming back",
+      "ends": "the first reply without a tool call, after one request to check the changed code and one to repair failing tests",
+      "source": "v0.6.6 backend/harnass/engine/loop.py run_turn, backend/harnass/engine/progress.py"
+    }
+  },
+  "board": {
+    "command": "harnassllm run --full-access --benchmark-mode --model <model> --effort <effort> --prompt-file <task>",
+    "wire_api": "OpenAI Chat Completions",
+    "deviations": "Runs with its benchmark mode, which raises the step limit, turns on the project's own tests after changes and switches memory off. Its map of the code and its search helper are off."
+  }
+}

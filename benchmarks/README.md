@@ -1,69 +1,45 @@
-# Running harnassLLM on Harbor & Hugging Face Harness Leaderboard
+# harnassLLM on coding benchmarks
 
-This directory contains the headless [Harbor](https://github.com/harbor-framework/harbor) adapter for evaluating **harnassLLM** inside isolated Linux Docker containers (e.g., **Terminal-Bench 2.1** and **DeepSWE v1.1**).
-
-## Files
-
-- `install_harnass.sh.j2` — installs `harnassLLM` headlessly via `uv` inside a minimal Ubuntu/Debian container (no X11, GTK, Tauri, or desktop libraries required).
-- `harbor_agent.py` — `HarnassLLMAgent(BaseInstalledAgent)` wrapper that runs `harnassllm run --full-access --benchmark-mode`, captures `trajectory.json`, emits ATIF-compatible `trajectory.atif.jsonl`, and populates Harbor `AgentContext` token/metadata metrics.
-
-## Environment Variables
-
-| Variable | Purpose |
-| --- | --- |
-| `OPENAI_BASE_URL` | OpenAI-compatible inference server URL (trailing `/v1` optional) |
-| `OPENAI_API_KEY` | Bearer API key for the inference server |
-| `OPENAI_MODEL` | Default model ID when `--model` is omitted |
-| `HARNASS_CONFIG_DIR` | Isolated config/DB directory (adapter defaults to `/tmp/harnass-config`) |
-| `HARNASS_BENCHMARK_MODE` | Set to `1` to enable benchmark overrides automatically |
-| `HARNASS_NO_GRAPH` | Set to `1` to disable the 10s-bounded AST `map` startup index |
-| `HARNASS_REPO_URL` / `HARNASS_REF` | Override git URL / branch/tag installed inside containers |
-
-## What `--benchmark-mode` Changes (Normal Desktop Defaults Untouched)
-
-| Setting | Normal Desktop Mode | `--benchmark-mode` / `HARNASS_BENCHMARK_MODE=1` |
-| --- | --- | --- |
-| Max steps per task | `60` | `150` (still overridable with `--max-steps`) |
-| Long-chat compaction threshold | `10,000` tokens | `40,000` tokens (still capped at 75% of model context length and overridable with `--soft-token-cap`) |
-| `AnswerTests` (baseline → retest → 1 fix pass) | Off (opt-in in Settings) | **On** (180s timeout; cold `cargo test` allowed; override with `--no-test-after-answer`) |
-| `verify_after_edit` nudge (when no test suite ran) | On | On (override with `--no-verify-after-edit`) |
-| Read-only `explore` sub-agent | On (6 steps) | On (8 steps; override with `--no-explore`) |
-| AST `map` startup index | On (auto-indexed) | On (10s cap + cleaned up after run; override with `--no-graph` / `HARNASS_NO_GRAPH=1`) |
-| Large overwrite guardrail (`edit` with empty `old`) | Hard block every time | One-time soft warning per file; retrying that file proceeds |
-
-## Local 5-Task Smoke Test
-
-1. Install Harbor:
-   ```bash
-   pip install harbor
-   ```
-2. Export your OpenAI-compatible endpoint and model:
-   ```bash
-   export OPENAI_BASE_URL="http://127.0.0.1:8000/v1"
-   export OPENAI_API_KEY="sk-..."
-   export HARNASS_REF="v0.6.4"
-   ```
-3. Run 5 tasks headlessly:
-   ```bash
-   harbor run \
-     --agent-import-path benchmarks.harbor_agent:HarnassLLMAgent \
-     --model "openai/<model-name>" \
-     --dataset terminal-bench/terminal-bench-2.1 \
-     --n-tasks 5 \
-     --n-concurrent 1
-   ```
-4. Inspect each trial's `logs/agent/trajectory.json`, `logs/agent/trajectory.atif.jsonl`, and `logs/agent/stdout.log`.
-
-## Direct Headless CLI Usage (Without Harbor)
+The headless run does one task without a window and without questions:
 
 ```bash
-harnassllm run \
-  --workspace /path/to/repo \
-  --full-access \
-  --benchmark-mode \
-  --model "<model-name>" \
-  --prompt-file /path/to/instruction.md \
-  --trajectory-out /tmp/trajectory.json
+harnassllm run --full-access --benchmark-mode --no-graph \
+  --base-url http://127.0.0.1:8000/v1 --model <model> \
+  --effort high --context-window 200000 --max-output 64000 \
+  --prompt-file task.md --atif trajectory.json
 ```
 
-Exit codes: `0` on clean completion, `1` on error/missing model or prompt, `2` on abort (`SIGINT`/`SIGTERM`).
+It ends with 0 when it is done, 1 after an error and 2 when it was stopped. The key of the server comes from `OPENAI_API_KEY`. Every release has the command line as a file of its own, `harnassllm-cli-VERSION-linux-x86_64.tar.gz`. It brings its own Python and is tried in empty Debian and Ubuntu systems before the release.
+
+| Option | What it does |
+|---|---|
+| `--context-window` | How much the model can hold. Without it, the server is asked |
+| `--max-output` | The longest reply, with the thinking. Without it, 3,072 tokens, which is too little for a model that thinks |
+| `--effort` | Sent as `reasoning_effort` |
+| `--temperature` | Without it, the server uses its own |
+| `--atif` | The steps of the run in [Harbor's format](https://docs.harborframework.com/agents/atif), also when the run is stopped |
+
+A server that is busy or has a hiccup is asked again, up to five times.
+
+`--benchmark-mode` changes this: up to 1,000 steps instead of 60, older messages are put away from 40,000 tokens on instead of 10,000, the project's own tests run before and after the change with one repair, a large overwrite is refused only once, there is no memory from other runs, and the app's notes are removed from the project at the end.
+
+## Harness Leaderboard
+
+[`leaderboard/harnassllm/`](leaderboard/harnassllm/manifest.json) describes harnassLLM for the [Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard), which runs harnesses from such a description and not from an adapter. After a release, this writes its version and checksum into it:
+
+```bash
+python3 benchmarks/leaderboard/pin_release.py 0.6.6
+```
+
+## Harbor
+
+[`harbor_agent.py`](harbor_agent.py) runs harnassLLM on the tasks of [Harbor](https://github.com/harbor-framework/harbor) 0.31 or newer, on your own computer with Docker:
+
+```bash
+export OPENAI_BASE_URL="http://127.0.0.1:8000/v1" OPENAI_API_KEY="..."
+export HARNASS_ARGS="--effort high --context-window 200000 --max-output 64000"
+harbor run --agent-import-path benchmarks.harbor_agent:HarnassLLMAgent \
+  --model "openai/<model>" --dataset terminal-bench/terminal-bench-2-1 --n-tasks 5
+```
+
+The tests check it against a stand-in for Harbor. Nobody has run it with the real one yet.
