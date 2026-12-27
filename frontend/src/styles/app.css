@@ -1196,10 +1196,19 @@ textarea.input-line {
   max-width: 100%;
 }
 .composer-row .model-button > .model-label {
+  display: flex;
   flex: 0 1 auto;
   min-width: 0; /* the name gives way, whatever sign stands in front of it */
   overflow: hidden;
+}
+.model-label > span:first-child {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+.model-label > .end {
+  flex: none; /* 1017 or 1214, 4B or 9B: the end tells two models apart */
+  white-space: pre;
 }
 .composer-row .model-button > svg {
   flex: none;
@@ -1992,8 +2001,6 @@ div.task-title {
   }
   .model-button > .model-label {
     max-width: 92px;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .model-menu,
 .permission-menu {

@@ -270,6 +270,9 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await page.getByLabel("Folder").fill(`${first}_two`);
   await page.getByRole("button", { name: "Open", exact: true }).click();
   await expect(page.getByRole("heading", { name: "What should we do in workspace_two?" })).toBeVisible();
+  const second = page.getByRole("region", { name: "Project workspace_two" });
+  await expect(second.locator("[aria-current=page]")).toHaveText("New session");
+  await expect(page.locator(".project-row.here")).toHaveText("workspace_two");
 
   await page.getByRole("button", { name: "Settings" }).click();
   await settings.getByRole("tab", { name: "This project" }).click();
@@ -280,8 +283,8 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
 
   await ask(page, "hello from the second project");
   await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
-  const second = page.getByRole("region", { name: "Project workspace_two" });
   await expect(second.getByRole("button", { name: "From the second project", exact: true })).toBeVisible();
+  await expect(second.locator("[aria-current=page]")).toHaveText("From the second project");
 
   await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
   await page.getByRole("button", { name: "Settings" }).click();
@@ -339,7 +342,7 @@ test("the message box holds its buttons in every window size and design", async 
         await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
         await expect(modelButton).toHaveAccessibleName(/on the internet/);
         await modelButton.click();
-        await page.getByRole("menuitemradio", { name: /^DeepSeek V4.1 Flash 1214 Interactive/ }).click();
+        await page.getByRole("menuitemradio", { name: /^DeepSeek V4.1 Flash Interactive 1214/ }).click();
         await expect(modelButton).toContainText("High");
       } else await page.getByRole("menuitemradio", { name: /^Inkling 2 Mini/ }).click();
       for (const [width, height] of [[960, 640], [1100, 700], [1280, 720], [1366, 768], [1600, 900]]) {
@@ -352,6 +355,10 @@ test("the message box holds its buttons in every window size and design", async 
         const voice = (await page.getByRole("button", { name: "Start voice mode" }).boundingBox())!;
         expect(model.x + model.width, `${at}: the model beside the microphone`).toBeLessThanOrEqual(voice.x + 1);
         expect(await modelButton.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}: words over the edge`).toBeLessThanOrEqual(1);
+        if (look === "rooms") {
+          const cut = await modelButton.locator(".end").evaluate((el) => el.getBoundingClientRect().right - el.parentElement!.getBoundingClientRect().right);
+          expect(cut, `${at}: 1214 can be read`).toBeLessThanOrEqual(0.5);
+        }
         expect(send.y + send.height, at).toBeLessThanOrEqual(height);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), at).toBeLessThanOrEqual(width);
       }

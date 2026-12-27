@@ -318,7 +318,8 @@
   color: var(--text-secondary);
 }
 .session-row:hover,
-.session-row.active {
+.session-row.active,
+.project-row.active {
   background: var(--bg-hover);
   color: var(--text-primary);
 }
@@ -375,6 +376,12 @@
 }
 .project-open svg:first-child {
   color: var(--text-muted);
+}
+.project-open svg.empty {
+  visibility: hidden; /* nothing in it to open, but the names stay in one line */
+}
+.project-row.here .project-open {
+  color: var(--accent-text);
 }
 .project-open span {
   line-height: 1.6; /* or the line under _ is cut off */

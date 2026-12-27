@@ -854,6 +854,34 @@ describe("sidebar", () => {
     expect(screen.queryByText("Trip ideas")).toBeNull();
   });
 
+  it("shows in which project the new session is", () => {
+    const props = setup({ activeSessionId: null, projects: ["/w/shop", "/w/site", "/w/tests"], project: "/w/tests" });
+    const part = (name: string) => within(screen.getByRole("region", { name: `Project ${name}` }));
+    const folder = (name: string) => part(name).getByRole("button", { name });
+    const started = () => part("tests").queryByText("New session");
+    expect(started()?.closest("[aria-current=page]")).toHaveClass("active");
+    expect(folder("tests")).toHaveAttribute("aria-current", "true");
+    expect(folder("shop")).not.toHaveAttribute("aria-current");
+
+    // Closed, the folder itself is marked. Whoever starts something in it sees it again
+    fireEvent.click(folder("tests"));
+    expect(started()).toBeNull();
+    expect(folder("tests").parentElement).toHaveClass("active");
+    fireEvent.click(part("tests").getByRole("button", { name: "New session in tests" }));
+    expect(started()).toBeInTheDocument();
+    expect(folder("tests").parentElement).not.toHaveClass("active");
+    expect(props.onNew).toHaveBeenLastCalledWith("/w/tests");
+  });
+
+  it("goes to an empty project with one click, and does not show it as open", () => {
+    const props = setup({ projects: ["/w/shop", "/w/tests"] });
+    const empty = within(screen.getByRole("region", { name: "Project tests" })).getByRole("button", { name: "tests" });
+    expect(empty).not.toHaveAttribute("aria-expanded");
+    fireEvent.click(empty);
+    expect(props.onNew).toHaveBeenLastCalledWith("/w/tests");
+    expect(screen.queryByText("New session", { selector: ".session-title" })).toBeNull(); // another session is open
+  });
+
   it("shows how far a long job came", () => {
     setup();
     const site = screen.getByRole("region", { name: "Project site" });

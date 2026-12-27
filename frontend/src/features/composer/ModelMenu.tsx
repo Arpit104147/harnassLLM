@@ -175,6 +175,8 @@ export function ModelMenu({
     : offline
       ? "No model server"
       : "Choose a model";
+  // In a narrow window the start of a long name gives way, not the word that tells two versions apart
+  const end = label.match(/ \S{1,7}$/)?.[0] ?? "";
 
   return (
     <div className="model-menu" ref={rootRef} onKeyDown={onKeyDown}>
@@ -195,7 +197,8 @@ export function ModelMenu({
           <i className={`core ${active?.is_loaded ? "running" : "off"}`} aria-hidden="true" />
         )}
         <span className="model-label" title={label}>
-          {label}
+          <span>{end ? label.slice(0, -end.length) : label}</span>
+          {end && <span className="end">{end}</span>}
         </span>
         {effortLabel && <span className="muted">{effortLabel}</span>}
         <ChevronDown size={14} />

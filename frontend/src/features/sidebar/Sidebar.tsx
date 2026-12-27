@@ -110,11 +110,12 @@ function ChatList({
   );
 }
 
-/** Code sessions under the project they belong to. */
+/** Code sessions under the project they belong to. The project that is worked in is marked. */
 function ProjectList({
   projects,
   project,
   sessions,
+  starting,
   query,
   row,
   onNew,
@@ -124,6 +125,8 @@ function ProjectList({
   projects: string[];
   project: string;
   sessions: SessionInfo[];
+  /** A new session is open that is not in the list yet, because nothing was sent */
+  starting: boolean;
   query: string;
   row: (session: SessionInfo) => ReactNode;
   onNew: (project: string) => void;
@@ -138,6 +141,9 @@ function ProjectList({
       .filter((p) => p && p !== ".");
     return [...new Set(paths)];
   }, [projects, project, sessions]);
+  const show = (path: string) => setClosed((prev) => (prev[path] ? { ...prev, [path]: false } : prev));
+  // Whoever goes to a project wants to see it, also when it was closed before
+  useEffect(() => show(normalizeWorkspacePath(project)), [project]);
 
   return (
     <>
@@ -148,18 +154,21 @@ function ProjectList({
           ? mine.filter((s) => s.title.toLowerCase().includes(q))
           : mine;
         if (q && shown.length === 0 && !name.toLowerCase().includes(q)) return null;
-        const open = q ? true : !closed[path];
+        const here = sameWorkspace(path, project);
+        const empty = mine.length === 0 && !(here && starting); // nothing to open or close
+        const open = !empty && (q ? true : !closed[path]);
         return (
           <section key={path} aria-label={`Project ${name}`}>
-            <div className="project-row">
+            <div className={`project-row ${here ? "here" : ""} ${here && !open ? "active" : ""}`}>
               <button
                 type="button"
                 className="project-open"
-                aria-expanded={open}
-                title={path}
-                onClick={() => setClosed((prev) => ({ ...prev, [path]: !prev[path] }))}
+                aria-expanded={empty ? undefined : open}
+                aria-current={here ? "true" : undefined}
+                title={here ? `${path}\nYou are working in this project` : path}
+                onClick={() => (empty ? onNew(path) : setClosed((prev) => ({ ...prev, [path]: !prev[path] })))}
               >
-                {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+                {open ? <ChevronDown size={13} /> : <ChevronRight size={13} className={empty ? "empty" : undefined} />}
                 {open ? <FolderOpen size={15} /> : <Folder size={15} />}
                 <span>{name}</span>
               </button>
@@ -168,7 +177,10 @@ function ProjectList({
                 className="row-action"
                 aria-label={`New session in ${name}`}
                 title={`New session in ${name}`}
-                onClick={() => onNew(path)}
+                onClick={() => {
+                  show(path);
+                  onNew(path);
+                }}
               >
                 <Plus size={14} />
               </button>
@@ -179,6 +191,13 @@ function ProjectList({
                 />
               )}
             </div>
+            {open && here && starting && !q && (
+              <div className="session-row active" aria-current="page">
+                <span className="session-open">
+                  <span className="session-title">New session</span>
+                </span>
+              </div>
+            )}
             {open && shown.map((s) => row(s))}
           </section>
         );
@@ -355,6 +374,7 @@ export function Sidebar(props: SidebarProps) {
                   projects={props.projects}
                   project={props.project}
                   sessions={mine}
+                  starting={!props.activeSessionId}
                   query={trimmed}
                   row={row}
                   onNew={(path) => props.onNew(path)}
