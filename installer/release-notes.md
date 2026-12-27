@@ -2,6 +2,21 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.7.0 gives the app a new look, and you choose which one.**
+
+![The page Design in the settings, with a small drawing of each design](https://raw.githubusercontent.com/Arpit104147/harnassLLM/v0.7.0/docs/pictures/designs.png)
+
+- **Four designs** under Settings, Design: Rooms (every screen has a colour of its own), Graphite, Glass, and Paper with the colours of before. Each in light and dark, and high contrast works with all of them.
+- **More room:** the five screens are on a bar at the left edge, the tools of Code mode on a bar at the right edge. Before, both were squeezed into two rows.
+- **New start page:** a greeting, the message box in the middle, and four ways to begin.
+- **The box of the model shows the memory:** what the model takes, also on the graphics chip, what other programs take, and what is free. The square in the sign of the app shows whether a model is loaded, loads or works.
+- **The list of models** shows for each one how much of the free memory it would take.
+- Steps with tools stand in a box of their own, with the number of changed lines. The list of commands (`Ctrl+K`) has groups and pictures. `Ctrl+1` to `Ctrl+5` change the screen, `Ctrl+B` hides the list, `Ctrl+N` starts a new chat.
+- **Less work for your processor:** the ring that turned while an answer was written took about a third of a core. Its successor takes 4 percent of one.
+- The app brings its own typefaces, so it looks the same on Linux, Mac and Windows.
+
+Earlier highlights:
+
 **0.6.6 makes the command line ready for coding benchmarks.** Nothing changes in the app window.
 
 - `harnassllm run` has settings for the context window, the longest reply, the thinking effort and the temperature. Before, every reply was cut at 3,072 tokens, and other servers were told not to think.
