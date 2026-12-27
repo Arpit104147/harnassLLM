@@ -128,7 +128,7 @@ afterEach(() => {
 describe("a list that is ready", () => {
   it("says how a long job begins while there is none, and is the first tab in Code only", () => {
     const h = {
-      ...screenProps, activeSession: null, live: null, snapshots: [], telemetry: null, settings: null,
+      ...screenProps, activeSession: null, live: null, snapshots: [], telemetry: null, modelContext: 0, longFrom: 10_000, settings: null,
       job: { current: null },
     } as unknown as Harness;
     render(<DetailsPanel h={h} tab="tasks" onSelectTab={() => {}} onClose={() => {}} />);
@@ -136,6 +136,7 @@ describe("a list that is ready", () => {
     expect(screen.getByText(/^For a big piece of work, switch on Long job/)).toBeInTheDocument();
     cleanup();
     render(<DetailsPanel h={{ ...h, mode: "chat" }} tab="tasks" onSelectTab={() => {}} onClose={() => {}} />);
+    expect(screen.getByText("0 of 10,000 tokens")).toBeInTheDocument(); // the panel that is there instead
     expect(screen.queryByRole("tab", { name: "Tasks" })).toBeNull();
   });
 
