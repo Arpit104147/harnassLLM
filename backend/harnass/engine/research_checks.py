@@ -64,8 +64,9 @@ _NAMED = re.compile(
 )
 # A name with a number behind it, such as RTX 4060 or Ubuntu 24.04
 _MODEL_NUMBER = re.compile(r"\b(?!In\b|Is\b|Of\b|On\b|The\b)[A-Z][A-Za-z]+[- ]\d[\d.]*[a-z]*\b|\b[A-Z]{2,}\d+\b")
+# "When do I use a tuple in Python" asks for no date
 _NUMBER_OR_DATE = re.compile(
-    rf"\d|\b({_MONTH})\b|\b(when|what year|which year|date|born|died|founded|how (many|much|old|tall|long))\b",
+    rf"\d|\b({_MONTH})\b|\b(when(?! (?:do|should|can|would|to) (?:i|we|you)\b)|what year|which year|date|born|died|founded|how (many|much|old|tall|long))\b",
     re.IGNORECASE,
 )
 

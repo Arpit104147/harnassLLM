@@ -45,6 +45,8 @@ NEVER = [
 ]
 NEITHER = [
     "What is the capital of Australia?",
+    "List or tuple in Python: when do I use which?",
+    "When should I use a dict in Python",
     "Why is the sky blue?",
     "How does a vaccine work?",
     "What is Ohm's law?",

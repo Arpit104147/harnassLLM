@@ -27,6 +27,7 @@ Fixes go into the newest version on the `main` branch.
 - **Extra tools (MCP servers)** that you add are asked about before each use, except with Full access or after you chose Always allow. They are programs with your own rights.
 - **Web search** is off until you switch it on, and pages on your own computer or home network are refused.
 - **Model files** are only read. Their chat templates run in a sandbox.
+- **Python that a model writes for your tables** is locked in by Linux itself (Landlock and seccomp, from Linux 6.2 on Intel and AMD): it sees a copy of the table, has no network, and cannot start programs or change files. Other systems cannot do that, so the app shows the code and asks before each run. Versions 0.4.9 to 0.6.4 did neither.
 - **Updates** are only installed when you press the button, and only if the file is exactly the one published in this repository. For the `.deb`, your system asks for your password every time, and the small program that then runs as root ([`installer/install-update`](installer/install-update)) checks the file once more against the checksums on GitHub.
 
 ## Verifying release provenance
@@ -34,7 +35,7 @@ Fixes go into the newest version on the `main` branch.
 Official `.deb` and `.AppImage` builds created on `main` include GitHub Sigstore build provenance attestations. With the GitHub CLI installed, you can verify a downloaded installer before installing it:
 
 ```bash
-gh attestation verify harnassLLM_0.4.8_amd64.deb --owner Arpit104147
+gh attestation verify harnassLLM_0.6.5_amd64.deb --owner Arpit104147
 ```
 
 ## What to keep in mind

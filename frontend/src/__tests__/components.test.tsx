@@ -440,6 +440,22 @@ describe("approvals", () => {
     expect(screen.getByText("reads a protected file")).toBeInTheDocument();
   });
 
+  it("shows Python that cannot be locked in, and asks about it every time", () => {
+    const code = "import csv\nprint(4 + 7)";
+    render(
+      <PermissionCard
+        prompt={{ ...prompt, action: "cmd_exec", target: code, diff_preview: null, risk_level: "unwalled" }}
+        project="/p"
+        onResolve={vi.fn()}
+      />,
+    );
+    expect(screen.getByText("Run this Python code?")).toBeInTheDocument();
+    expect(screen.getByText(/print\(4 \+ 7\)/)).toHaveTextContent("import csv print(4 + 7)");
+    expect(screen.getByText(/could also read or change your other files/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Approve once" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /in session|Always allow/ })).toBeNull();
+  });
+
   it("shows the server, the tool and everything an extra tool gets", () => {
     const onResolve = vi.fn();
     render(
