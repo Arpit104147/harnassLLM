@@ -2,6 +2,19 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.4 no longer believes a model that says "finished". The app looks for itself.** This helps weaker models most.
+
+- **Your task is compared with the result.** If your message has three or more points, the app keeps them as rules. At the end it asks the model for the line of code that does each one, looks whether that line is really there, and gives back what is missing, a few rules at a time. What is still open is told to you, with a button to go on.
+- **A web page the model has built is opened once,** in a hidden Chrome, Chromium, Edge or Brave without internet. Scripts that fail, files that are missing and a canvas that stays empty go back to the model. The model does not control this browser.
+- **Names that exist nowhere** are found in JavaScript, web pages and Python: functions nobody wrote, and imports that the other file does not have.
+- **Files written with a command** (`cat > game.js`) are checked like those written with the edit tool.
+- **A search that finds nothing** is no longer an error. Before, three of them could stop the model.
+- **A step that a model writes into its thinking** is carried out. If a model only thinks and says nothing, the app asks once more, and then tells you.
+- **No more "404" lines** in the terminal of your own small web server on port 8080.
+- Both new checks can be switched off under Settings, General.
+
+Earlier highlights:
+
 **0.8.3 repairs long chats: your rules stay, and a service no longer refuses them.**
 
 - **/compress, /fast-compress and /archive keep what you wrote, word for word.** Before, a summary could lose exact numbers and rules, and the model then broke them. Your last answer stays as well, so "continue" means something.
