@@ -2,6 +2,15 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.5 makes the new checks go on after "continue".**
+
+- **After "continue", the app looks at the whole task again,** also when the model changes nothing and only writes a report. In 0.8.4, a message that stopped after its last step was not followed by any check. What is still open is told to the model right at the start.
+- **In a small project, the model sees all files** when the app asks where each rule is done, and not only the last ones that were changed.
+- **Two scripts of a web page that declare the same name** are found. A browser does not run the second one at all.
+- **The map** shows web pages with the scripts they load, and what plain scripts take from each other. A function that its own file calls is no longer shown as "not used".
+
+Earlier highlights:
+
 **0.8.4 no longer believes a model that says "finished". The app looks for itself.** This helps weaker models most.
 
 - **Your task is compared with the result.** If your message has three or more points, the app keeps them as rules. At the end it asks the model for the line of code that does each one, looks whether that line is really there, and gives back what is missing, a few rules at a time. What is still open is told to you, with a button to go on.
