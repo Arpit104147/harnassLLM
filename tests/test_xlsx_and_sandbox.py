@@ -144,16 +144,19 @@ async def test_the_walls_hold(tmp_path: Path) -> None:
         "network below Python": "check(libc.socket(2, 1, 0))",
         "network through io_uring": "check(libc.syscall(425, 8, bytes(120)))",
         "stop another program": f"os.kill({os.getpid()}, 0)",
+        "limit another program": f"resource.prlimit({os.getpid()}, resource.RLIMIT_CPU, (1, 1))",
+        "shared memory": "check(libc.shmget(0, 4096, 0o1600))",
         "take the walls off": "check(libc.syscall(446, 0, 0))",
     }
     code = (
-        "import _socket, ctypes, os, pathlib\n"
+        "import _socket, ctypes, os, pathlib, resource\n"
         "libc = ctypes.CDLL(None)\n"
         "def check(result):\n    if result < 0: raise OSError('refused')\n"
         f"for name, way in {ways!r}.items():\n"
         "    try: eval(way)\n"
         "    except OSError: continue\n"
         "    print('WAY OUT:', name)\n"
+        "resource.getrlimit(resource.RLIMIT_NOFILE)\n"  # its own limits it may see
         "print('all tried')\n"
     )
     res = await data_sandbox.run_analysis(code, save_dir=tmp_path / "charts")

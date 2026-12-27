@@ -35,6 +35,7 @@ _EPERM, _ENOSYS = 1, 38
 _X86_64 = 0xC000003E
 _OTHER_NUMBERS_FROM = 0x40000000
 _CLONE, _CLONE3, _THREAD = 56, 435, 0x10000
+_LIMITS = 302
 
 # System calls that Landlock says nothing about. The numbers are those of Intel and AMD processors
 _FORBIDDEN = (
@@ -42,6 +43,8 @@ _FORBIDDEN = (
     *(41, 42, 43, 44, 45, 46, 47, 49, 50, 53, 288, 299, 307, 425, 426, 427),
     # other programs: start them, stop them, look into them
     *(57, 58, 59, 322, 62, 129, 200, 234, 297, 424, 434, 438, 101, 310, 311),
+    # memory and messages that programs share, and how much of the computer another one gets
+    *(29, 30, 31, 64, 65, 66, 67, 68, 69, 70, 71, 220, 240, 141, 142, 144, 203, 251, 314),
     # who owns a file and who may open it, its times and attributes
     *(90, 91, 92, 93, 94, 132, 188, 189, 190, 197, 198, 199, 235, 260, 261, 268, 280, 452),
     # the system itself
@@ -122,12 +125,16 @@ def _filter_program() -> bytes:
         (at_least, "refuse", "", _OTHER_NUMBERS_FROM),
         *((equal, "refuse", "", number) for number in _FORBIDDEN),
         (equal, "unknown", "", _CLONE3),  # its flags cannot be read here, and the libraries then use the older one
+        (equal, "limits", "", _LIMITS),
         (equal, "", "allow", _CLONE),
         (load, "", "", 16),
-        (has_bits, "allow", "refuse", _THREAD),
+        (has_bits, "allow", "refuse", _THREAD),  # a thread, but no second process
+        (load, "", "", 16),
+        (equal, "allow", "refuse", 0),  # its own limits, but not those of another program
     ]
     ends = {"allow": _ALLOW, "refuse": _FAIL | _EPERM, "unknown": _FAIL | _ENOSYS, "kill": _KILL}
     places = {name: len(checks) + i for i, name in enumerate(ends)}
+    places["limits"] = len(checks) - 2
 
     def far(name: str, here: int) -> int:
         return places[name] - here - 1 if name else 0
