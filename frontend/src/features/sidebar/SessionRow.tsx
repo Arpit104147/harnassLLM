@@ -11,6 +11,16 @@ const STATUS_LABELS: Record<LiveStatus, string> = {
   approval: "Waiting for your approval",
 };
 
+const CLOCK = new Intl.DateTimeFormat([], { hour: "2-digit", minute: "2-digit", hour12: false });
+const TWO_DAYS_MS = 48 * 3600 * 1000;
+
+/** The time of the last message. Older chats stand under their day, which says enough. */
+function timeOf(session: SessionInfo): string {
+  const at = new Date(session.updated_at ?? session.created_at ?? "");
+  const age = Date.now() - at.getTime();
+  return age >= 0 && age < TWO_DAYS_MS ? CLOCK.format(at) : "";
+}
+
 /** Delete button that asks once more before it acts. The focus follows the question. */
 export function DeleteButton({
   what,
@@ -115,6 +125,7 @@ export function SessionRow({
 }) {
   const [renaming, setRenaming] = useState<boolean | null>(null); // null: not renamed yet
   const title = session.title || "Untitled";
+  const time = session.chat_only && !progress && !snippet ? timeOf(session) : "";
   if (renaming) {
     return (
       <div className="session-row active">
@@ -148,6 +159,11 @@ export function SessionRow({
         <span className="job-progress" title={`${progress} tasks are finished`}>
           {progress}
         </span>
+      )}
+      {time && !status && (
+        <time className="row-time" aria-hidden="true">
+          {time}
+        </time>
       )}
       {status && (
         <span

@@ -2,7 +2,7 @@
   margin: 12px 0;
   padding: 12px;
   border: 1px solid var(--border-hairline);
-  border-radius: 8px;
+  border-radius: var(--r-control);
   background: var(--bg-elevated);
   color: var(--text-primary);
 }

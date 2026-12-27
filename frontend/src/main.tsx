@@ -1,7 +1,10 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import "./styles/fonts.css";
 import "./styles/theme.css";
+import "./styles/looks.css";
 import "./styles/app.css";
+import "./styles/frame.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { App } from "./App";
 import { applyAppearance } from "./utils/appearance";
@@ -11,14 +14,7 @@ import { watchForProblems } from "./utils/problems";
 watchForProblems();
 openLinksOutside();
 
-// Apply saved text size and contrast mode before first render
-const savedSize = window.localStorage.getItem("harnass_text_size");
-if (savedSize === "small" || savedSize === "default" || savedSize === "large") {
-  document.documentElement.setAttribute("data-size", savedSize);
-}
-if (window.localStorage.getItem("harnass_contrast") === "high") {
-  document.documentElement.setAttribute("data-contrast", "high");
-}
+// Before the first paint, so nothing flickers
 applyAppearance();
 
 // A new link typed into an open tab only changes what is after the "#", which loads nothing

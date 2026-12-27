@@ -146,6 +146,7 @@ export function ModelMenu({
         aria-label={`Model: ${label}${effort ? `, ${effortTitle}: ${effortName(effort.current)}` : ""}`}
         onClick={() => (open ? close() : setOpen(true))}
       >
+        <i className={`core ${models.find((m) => m.model_id === activeId)?.is_loaded ? "running" : "off"}`} aria-hidden="true" />
         <span>{label}</span>
         {effortLabel && <span className="muted">{effortLabel}</span>}
         <ChevronDown size={14} />

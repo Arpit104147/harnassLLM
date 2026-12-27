@@ -1,15 +1,14 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatTitle } from "../features/conversation/ChatTitle";
 import { CommandRunnerContext, Markdown } from "../features/conversation/Markdown";
-import { Welcome } from "../features/conversation/Welcome";
 import { ContextPopover } from "../features/details/ContextPopover";
-import { GeneralPage } from "../features/settings/GeneralPage";
-import { Sidebar } from "../features/sidebar/Sidebar";
+import { DesignPage } from "../features/settings/DesignPage";
 import {
   applyAppearance,
   getReadingWidth,
   getVisualEffects,
+  LOOK_KEY,
   setReadingWidth,
   setVisualEffects,
 } from "../utils/appearance";
@@ -37,99 +36,35 @@ describe("v0.4.6 appearance controls", () => {
     expect(window.localStorage.getItem("harnass_reading_width")).toBe("wide");
   });
 
-  it("syncs Visual effects and Reading width between GeneralPage and Sidebar", () => {
-    const draft = {
-      max_output_tokens: 2048,
-      max_steps_per_turn: 40,
-      second_look: true,
-      test_after_answer: false,
-      check_app_updates: false,
-    } as never;
-    const updates = {
-      update: null,
-      read: vi.fn(),
-      check: vi.fn(),
-      install: vi.fn(),
-      later: vi.fn(),
-    } as never;
-    render(
-      <>
-        <Sidebar
-          mode="chat"
-          screen="chat"
-          onChangeScreen={vi.fn()}
-          modelsNav={null}
-          sessions={[]}
-          activeSessionId={null}
-          liveStatus={{}}
-          jobProgress={{}}
-          projects={[]}
-          project=""
-          engineCard={null}
-          theme="light"
-          onSearch={vi.fn(async () => [])}
-          onOpen={vi.fn()}
-          onNew={vi.fn()}
-          onLabel={vi.fn()}
-          onDelete={vi.fn()}
-          onOpenProject={vi.fn()}
-          onDeleteProject={vi.fn()}
-          skillsOpen={false}
-          onOpenSkills={vi.fn()}
-          onOpenSettings={vi.fn()}
-          user={null}
-          onOpenProfile={vi.fn()}
-          onToggleTheme={vi.fn()}
-          onHide={vi.fn()}
-        />
-        <GeneralPage draft={draft} set={vi.fn()} updates={updates} />
-      </>,
-    );
-    const sidebarBtn = screen.getByRole("button", { name: "Disable visual effects" });
-    expect(sidebarBtn).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(sidebarBtn);
-    expect(document.documentElement.getAttribute("data-visuals")).toBe("calm");
-    expect(screen.getByRole("button", { name: "Enable visual effects" })).toHaveAttribute("aria-pressed", "false");
-    expect(screen.getByRole("switch", { name: "Visual effects" })).toHaveAttribute("aria-checked", "false");
+  it("changes the design, the theme and the rest at once, and keeps them", () => {
+    const page = document.documentElement;
+    render(<DesignPage />);
+    expect(screen.getByRole("radio", { name: "Rooms" })).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "Glass" }));
+    expect(page).toHaveAttribute("data-look", "glass");
+    expect(window.localStorage.getItem(LOOK_KEY)).toBe("glass");
 
-    const widthSelect = screen.getByLabelText("Reading width");
-    fireEvent.change(widthSelect, { target: { value: "wide" } });
-    expect(document.documentElement.getAttribute("data-width")).toBe("wide");
+    fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
+    expect(page).toHaveAttribute("data-theme", "dark");
+    fireEvent.click(screen.getByRole("radio", { name: "Like the computer" }));
+    expect(page).toHaveAttribute("data-theme", "light"); // what the test computer says
+
+    fireEvent.change(screen.getByLabelText("Text size"), { target: { value: "large" } });
+    expect(page).toHaveAttribute("data-size", "large");
+    fireEvent.change(screen.getByLabelText("Reading width"), { target: { value: "wide" } });
+    expect(page).toHaveAttribute("data-width", "wide");
+    fireEvent.click(screen.getByRole("switch", { name: "Animations" }));
+    expect(page).toHaveAttribute("data-visuals", "calm");
+    fireEvent.click(screen.getByRole("switch", { name: "High contrast" }));
+    expect(page).toHaveAttribute("data-contrast", "high");
+    fireEvent.click(screen.getByRole("switch", { name: "High contrast" }));
+    expect(page).not.toHaveAttribute("data-contrast");
   });
 
-  it("shows Welcome dashboard cards only when visual effects are enabled", () => {
-    setVisualEffects(true);
-    const openSession = vi.fn();
-    render(
-      <Welcome
-        mode="chat"
-        project=""
-        notes={null}
-        missing={null}
-        firstSetup={null}
-        dashboard={{
-          modelName: "Gemma 4 26B",
-          engineKind: "Vulkan",
-          ramText: "RAM 12.0 of 33 GB",
-          cpuPercent: 14,
-          recentSessions: [{ id: "s1", title: "Linux tips" } as never],
-          onOpenSession: openSession,
-          onOpenModels: vi.fn(),
-        }}
-        onIdea={vi.fn()}
-        onOpenProject={vi.fn()}
-        onSetUp={vi.fn()}
-        onShowNotes={vi.fn()}
-      />,
-    );
-    expect(screen.getByLabelText("Workspace overview")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Linux tips" }));
-    expect(openSession).toHaveBeenCalledWith(expect.objectContaining({ id: "s1" }));
-
-    act(() => {
-      setVisualEffects(false);
-    });
-    expect(screen.queryByLabelText("Workspace overview")).toBeNull();
+  it("falls back to Rooms when the saved design is not known", () => {
+    window.localStorage.setItem(LOOK_KEY, "disco");
+    applyAppearance();
+    expect(document.documentElement).toHaveAttribute("data-look", "rooms");
   });
 });
 

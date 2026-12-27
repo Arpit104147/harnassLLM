@@ -1,6 +1,5 @@
-/* Colours and basics. The look: warm paper and charcoal, thin lines, one orange accent.
- * Visual effects (frosted blur, gentle animations, dashboard cards) are gated under
- * data-visuals="rich" and auto-suppressed under high-contrast mode and reduced motion. */
+/* Colours and basics. The colours here are the design "Paper": warm paper and charcoal, thin lines, one orange accent.
+ * The other designs are in looks.css and replace these values. High contrast overrules every design. */
 
 :root,
 [data-theme="light"] {
@@ -35,6 +34,14 @@
   --diff-del-bg: rgba(179, 56, 48, 0.1);
   --diff-del-fg: #912922;
   --shadow-subtle: 0 1px 2px rgba(26, 25, 23, 0.05);
+  /* The bar with the modes at the left edge, the sign for the model, and the bubble of the person */
+  --rail: #2b2a27;
+  --rail-ink: #ffffff;
+  --rail-ink-2: #c4bfb4;
+  --core: #c96a42;
+  --on-accent: #ffffff;
+  --bubble: #eae6dd;
+  --mark: #f1eee7;
 }
 
 [data-theme="dark"] {
@@ -69,6 +76,13 @@
   --diff-del-bg: rgba(216, 101, 93, 0.14);
   --diff-del-fg: #f09790;
   --shadow-subtle: 0 1px 3px rgba(0, 0, 0, 0.25);
+  --rail: #0f0f0e;
+  --rail-ink: #ffffff;
+  --rail-ink-2: #aba69c;
+  --core: #d9774d;
+  --on-accent: #ffffff;
+  --bubble: #282824;
+  --mark: #1f1f1c;
 }
 
 /* High-contrast themes (WCAG 2.2 level AAA, >= 7:1 across surfaces) */
@@ -102,6 +116,13 @@
   --diff-add-fg: #0b3b1b;
   --diff-del-bg: rgba(122, 18, 18, 0.12);
   --diff-del-fg: #6b0d0d;
+  --rail: #000000;
+  --rail-ink: #ffffff;
+  --rail-ink-2: #e5e5e5;
+  --core: #7c2d12;
+  --on-accent: #ffffff;
+  --bubble: #eaeaea;
+  --mark: #ededed;
 }
 
 [data-theme="dark"][data-contrast="high"] {
@@ -134,6 +155,13 @@
   --diff-add-fg: #9ef5b7;
   --diff-del-bg: rgba(255, 179, 173, 0.16);
   --diff-del-fg: #ffb3ad;
+  --rail: #000000;
+  --rail-ink: #ffffff;
+  --rail-ink-2: #e5e5e5;
+  --core: #ffbfa3;
+  --on-accent: #ffffff;
+  --bubble: #1f1f1f;
+  --mark: #1a1a1a;
 }
 
 :root[data-size="small"] {
@@ -158,19 +186,44 @@
   --reading-max-width: 1040px;
 }
 
-/* Optional rich visual effects (glassmorphism/blur). Always suppressed in high-contrast AAA mode. */
-:root[data-theme="light"][data-visuals="rich"]:not([data-contrast="high"]) {
-  --bg-glass: rgba(250, 249, 246, 0.78);
-  --bg-glass-strong: rgba(255, 255, 255, 0.86);
-  --glass-blur: blur(12px) saturate(1.15);
-  --shadow-rich: 0 8px 28px rgba(26, 25, 23, 0.08);
+/* The large areas. Only the design "Glass" makes them see-through.
+ * They stand on every element with a theme, so that the small previews in Settings do not take over those of the page. */
+:root,
+[data-theme] {
+  --frame: none;
+  --panel: var(--bg-canvas);
+  --panel-list: var(--bg-surface);
+  --panel-rail: var(--rail);
+  --track: var(--border-strong); /* the empty part of a small display */
+}
+[data-theme="light"][data-contrast="high"] {
+  --track: #cfcfcf;
+}
+[data-theme="dark"][data-contrast="high"] {
+  --track: #4a4a4a;
 }
 
-:root[data-theme="dark"][data-visuals="rich"]:not([data-contrast="high"]) {
-  --bg-glass: rgba(22, 22, 20, 0.76);
-  --bg-glass-strong: rgba(34, 34, 31, 0.84);
-  --glass-blur: blur(12px) saturate(1.18);
-  --shadow-rich: 0 10px 30px rgba(0, 0, 0, 0.34);
+/* Corners and the room between the large areas. A design can change them */
+:root,
+[data-look] {
+  --r-card: 12px;
+  --r-control: 8px;
+  --r-small: 6px;
+  --r-panel: 0px;
+  --frame-gap: 0px;
+}
+:root {
+  --rail-width: 74px;
+  --list-width: 268px;
+  --tools-width: 64px;
+  --font-ui: "Inter", "Ubuntu Sans", "Ubuntu", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "Ubuntu Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --shadow-pop: 0 10px 30px -8px rgba(12, 16, 30, 0.28), 0 2px 6px rgba(12, 16, 30, 0.08);
+  --shadow-box: 0 12px 28px -20px rgba(12, 16, 30, 0.4);
+}
+[data-theme="dark"] {
+  --shadow-pop: 0 14px 34px -8px rgba(0, 0, 0, 0.62), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --shadow-box: none;
 }
 
 * {
@@ -180,8 +233,8 @@
 }
 
 *::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+  width: 8px;
+  height: 8px;
 }
 
 *::-webkit-scrollbar-thumb {
@@ -201,7 +254,8 @@ body,
   padding: 0;
   background: var(--bg-canvas);
   color: var(--text-primary);
-  font-family: "Inter", "Ubuntu", system-ui, -apple-system, sans-serif;
+  font-family: var(--font-ui);
+  font-optical-sizing: auto;
   font-size: var(--base-font-size, 14.5px);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
@@ -210,7 +264,8 @@ body,
 code,
 pre,
 .mono {
-  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
+  font-variant-ligatures: none; /* code shows the characters that are really there */
 }
 
 button,

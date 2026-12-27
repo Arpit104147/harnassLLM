@@ -10,7 +10,7 @@
 }
 .report textarea {
   height: 270px;
-  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, monospace;
+  font-family: var(--font-mono);
   line-height: 1.55;
   white-space: pre;
 }

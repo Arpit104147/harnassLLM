@@ -57,7 +57,7 @@ function Pick<T extends string>({
       >
         {icon}
         <span>
-          {before}
+          <span className="before">{before}</span>
           {label}
         </span>
         <ChevronDown size={13} />

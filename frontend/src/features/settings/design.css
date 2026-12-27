@@ -1,0 +1,180 @@
+/* The page "Design" in the settings: four small drawings of the app to choose from */
+.looks {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px 16px;
+  min-width: 0;
+  border: 0;
+}
+.looks legend {
+  margin-bottom: 10px;
+  padding: 0;
+  font-size: 13.5px;
+}
+.look {
+  position: relative;
+  display: grid;
+  gap: 1px;
+  cursor: pointer;
+}
+.look input {
+  position: absolute;
+  opacity: 0;
+}
+.look-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-top: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.look-name svg {
+  color: var(--accent-text);
+}
+.look small {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.look-preview {
+  position: relative;
+  display: flex;
+  gap: calc(var(--frame-gap) * 0.45);
+  height: 124px;
+  padding: calc(var(--frame-gap) * 0.45);
+  outline: 1px solid var(--border-strong);
+  border-radius: 10px;
+  background: var(--frame);
+  overflow: hidden;
+}
+.look:hover .look-preview {
+  outline: 2px solid var(--border-strong);
+}
+.look input:checked + .look-preview {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.look input:focus-visible + .look-preview {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.look-preview i {
+  display: block;
+}
+.pv-rail {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  width: 22px;
+  padding-top: 8px;
+  background: var(--panel-rail);
+}
+.pv-core {
+  width: 8px;
+  height: 8px;
+  margin-bottom: 4px;
+  background: var(--core);
+}
+.pv-dot {
+  width: 9px;
+  height: 5px;
+  border-radius: 2px;
+  background: var(--rail-ink-2);
+  opacity: 0.75;
+}
+.pv-list {
+  display: grid;
+  flex: none;
+  align-content: start;
+  gap: 7px;
+  width: 26%;
+  padding: 9px 8px;
+  border-right: 1px solid var(--border-hairline);
+  background: var(--panel-list);
+}
+.pv-list i {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--border-strong);
+}
+.pv-list .pv-new {
+  height: 12px;
+  margin-bottom: 3px;
+  border-radius: calc(var(--r-control) * 0.45);
+  background: var(--accent-fill);
+}
+.pv-main {
+  position: relative;
+  display: grid;
+  flex: 1;
+  place-items: center;
+  background: var(--panel);
+}
+/* The brackets of the start page */
+.pv-main::before,
+.pv-main::after {
+  content: "";
+  position: absolute;
+  top: 21px;
+  bottom: 21px;
+  width: 18px;
+  border: 7px solid var(--mark);
+}
+.pv-main::before {
+  left: 10px;
+  border-right: 0;
+}
+.pv-main::after {
+  right: 10px;
+  border-left: 0;
+}
+.pv-box {
+  position: relative;
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  width: 62%;
+  height: 32px;
+  padding: 5px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-card) * 0.5);
+  background: var(--bg-elevated);
+}
+.pv-line {
+  align-self: flex-start;
+  width: 55%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--border-strong);
+}
+.pv-send {
+  width: 11px;
+  height: 11px;
+  border-radius: calc(var(--r-control) * 0.4);
+  background: var(--accent-fill);
+}
+.pv-rooms {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  display: flex;
+  gap: 3px;
+}
+.pv-rooms i {
+  width: 11px;
+  height: 7px;
+  border-radius: 2px;
+  background: var(--accent-fill);
+}
+[data-look="glass"].look-preview :is(.pv-rail, .pv-list, .pv-main) {
+  border: 1px solid var(--border-hairline);
+  border-radius: 7px;
+}
+@media (max-width: 640px) {
+  .looks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

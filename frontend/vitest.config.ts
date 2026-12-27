@@ -9,7 +9,7 @@ export default defineConfig({
     environment: "jsdom",
     testTimeout: 20_000,
     // Style files are empty in tests unless they are named here
-    css: { include: [/theme\.css/] },
+    css: { include: [/theme\.css/, /looks\.css/] },
     setupFiles: ["./src/__tests__/setup.ts"],
     include: ["src/__tests__/**/*.test.{ts,tsx}"],
   },

@@ -22,10 +22,22 @@ const TAGS: Partial<Record<EngineStatus["state"], string>> = {
   sleeping: "Asleep",
 };
 
+/** How much of the free memory a model would take. It also needs some for the text, so "just fits" is tight. */
+function Fit({ size, free }: { size: number; free: number }) {
+  const share = size / free;
+  const [level, words] = share > 1 ? ["no", "More than the memory that is free right now"] : share > 0.85 ? ["tight", "Just fits into the free memory"] : ["yes", "Fits into the free memory"];
+  return (
+    <span className={`fit ${level}`} role="img" aria-label={words} title={`${words} (${formatBytes(free)})`}>
+      <span style={{ width: `${Math.min(100, share * 100).toFixed(0)}%` }} />
+    </span>
+  );
+}
+
 export function LibraryTable({
   models,
   selectedId,
   status,
+  free = 0,
   onSelect,
   onSettings,
   actions,
@@ -34,6 +46,8 @@ export function LibraryTable({
   selectedId: string | null;
   /** Tells which model is loaded, or on its way */
   status: EngineStatus | null;
+  /** Memory that is free right now, in bytes. Zero when it is not known */
+  free?: number;
   onSelect: (id: string) => void;
   /** Opens the side panel with the load settings */
   onSettings: (id: string) => void;
@@ -100,7 +114,10 @@ export function LibraryTable({
               <td className="col-publisher">{m.publisher}</td>
               <td className="col-quantization">{m.quantization}</td>
               <td className="col-modified_at">{new Date(m.modified_at).toLocaleDateString()}</td>
-              <td className="col-size_bytes">{formatBytes(m.size_bytes)}</td>
+              <td className="col-size_bytes">
+                {formatBytes(m.size_bytes)}
+                {free > 0 && <Fit size={m.size_bytes} free={free} />}
+              </td>
               <td className="col-actions" onClick={(e) => e.stopPropagation()}>
                 <div>
                   <RowMenu label={`More for ${m.name}`} icon={<Ellipsis size={15} />} actions={actions(m)} />

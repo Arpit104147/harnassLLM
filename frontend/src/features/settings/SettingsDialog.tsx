@@ -1,10 +1,24 @@
 import { type ReactNode, useEffect, useState } from "react";
+import {
+  Brain,
+  Folder,
+  LifeBuoy,
+  Mic,
+  Palette,
+  Plug,
+  ScrollText,
+  Server,
+  ShieldCheck,
+  SlidersHorizontal,
+  UserRound,
+} from "lucide-react";
 import type { ProviderType, UpdateSettingsRequest } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import type { Harness } from "../../state/useHarness";
 import { ReportProblem } from "../help/ReportProblem";
 import { McpPage } from "../mcp/McpPage";
 import type { AppUpdates } from "../updates/useAppUpdate";
+import { DesignPage } from "./DesignPage";
 import { type Draft, editable } from "./draft";
 import { GeneralPage } from "./GeneralPage";
 import { LengthPage } from "./LengthPage";
@@ -16,19 +30,20 @@ import { ServersPage } from "./ServersPage";
 import { VoicePage } from "./VoicePage";
 
 export type SettingsSection =
-  | "profile" | "general" | "memory" | "voice" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
+  | "profile" | "design" | "general" | "memory" | "voice" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
 
-const SECTIONS: [SettingsSection, string][] = [
-  ["profile", "Profile"],
-  ["general", "General"],
-  ["memory", "Memory"],
-  ["voice", "Voice"],
-  ["servers", "Model source"],
-  ["tools", "Extra tools (MCP)"],
-  ["project", "This project"],
-  ["length", "Long chats"],
-  ["permissions", "Permissions"],
-  ["help", "Help"],
+const SECTIONS: [SettingsSection, string, typeof Palette][] = [
+  ["profile", "Profile", UserRound],
+  ["design", "Design", Palette],
+  ["general", "General", SlidersHorizontal],
+  ["memory", "Memory", Brain],
+  ["voice", "Voice", Mic],
+  ["servers", "Model source", Server],
+  ["tools", "Extra tools (MCP)", Plug],
+  ["project", "This project", Folder],
+  ["length", "Long chats", ScrollText],
+  ["permissions", "Permissions", ShieldCheck],
+  ["help", "Help", LifeBuoy],
 ];
 
 export function SettingsDialog({
@@ -120,7 +135,7 @@ export function SettingsDialog({
   };
 
   const page = { draft, set };
-  const pages: Record<Exclude<SettingsSection, "tools" | "help">, ReactNode> = {
+  const pages: Record<Exclude<SettingsSection, "design" | "tools" | "help">, ReactNode> = {
     profile: <ProfilePage {...page} tokens={h.settings?.profile_tokens ?? 0} />,
     general: <GeneralPage {...page} updates={updates} />,
     memory: <MemoryPage {...page} h={h} />,
@@ -147,7 +162,7 @@ export function SettingsDialog({
     <Dialog title="Settings" size="large" onClose={onClose}>
       <div className="settings">
         <nav className="settings-nav" role="tablist" aria-label="Settings">
-          {SECTIONS.map(([id, label]) => (
+          {SECTIONS.map(([id, label, Icon]) => (
             <button
               key={id}
               type="button"
@@ -155,15 +170,18 @@ export function SettingsDialog({
               aria-selected={section === id}
               onClick={() => setSection(id)}
             >
+              <Icon size={16} strokeWidth={1.8} />
               {label}
             </button>
           ))}
         </nav>
-        {section === "tools" || section === "help" ? (
+        {section === "design" || section === "tools" || section === "help" ? (
           // Every change here counts at once, so there is nothing to save
           <div className="settings-page" role="tabpanel">
-            <div className="settings-fields">
-              {section === "help" ? (
+            <div className={`settings-fields ${section === "design" ? "rows" : ""}`}>
+              {section === "design" ? (
+                <DesignPage />
+              ) : section === "help" ? (
                 <ReportProblem client={h.client} />
               ) : (
                 h.client && <McpPage client={h.client} onRulesChanged={() => void h.refreshRules()} />

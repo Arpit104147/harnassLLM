@@ -156,7 +156,7 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
   return (
     <div className="turn-status" role="status" aria-label="Model processing status">
       <div className="turn-status-line">
-        <span className="spinner" aria-hidden="true" />
+        <span className="core busy" aria-hidden="true" />
         {turn.step > 1 && turn.stage !== "app" && (
           <span className="tag step-pill">Step {turn.step}</span>
         )}

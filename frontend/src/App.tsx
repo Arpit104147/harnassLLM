@@ -1,5 +1,5 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Download, FilePen, Folder, Gauge, GitBranch, Layers, PanelLeft, PanelRight, Upload, X } from "lucide-react";
+import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Download, FilePen, Folder, GitBranch, Layers, PanelLeft, PanelRight, Upload, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import type { ChatSpace } from "./api/v049";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -10,7 +10,7 @@ import { Composer } from "./features/composer/Composer";
 import { ModelMenu } from "./features/composer/ModelMenu";
 import { ChatTitle } from "./features/conversation/ChatTitle";
 import { Conversation, type ConversationActions } from "./features/conversation/Conversation";
-import { Welcome } from "./features/conversation/Welcome";
+import { Ideas, Welcome } from "./features/conversation/Welcome";
 import { ContextPopover } from "./features/details/ContextPopover";
 import { DetailsPanel } from "./features/details/DetailsPanel";
 import { DownloadsButton } from "./features/models/DownloadsButton";
@@ -20,14 +20,16 @@ import { type ModelsPage, ModelsScreen } from "./features/models/ModelsScreen";
 import { useEngineOverview, useOfficialEngines } from "./features/models/useModels";
 import { useDownloads, useModelSearch } from "./features/models/useModelSearch";
 import { SHOW_IT } from "./features/pictures/copied";
+import { LOOKS } from "./features/settings/DesignPage";
 import { SettingsDialog, type SettingsSection } from "./features/settings/SettingsDialog";
 import { FirstSetup } from "./features/setup/FirstSetup";
 import { useFirstSetup } from "./features/setup/useFirstSetup";
-import { EngineCard, useCanStepIn } from "./features/sidebar/EngineCard";
+import { EngineCard, modelSentence, modelState, useCanStepIn } from "./features/sidebar/EngineCard";
 import { UpdateCover, UpdateNotice } from "./features/updates/UpdateNotice";
 import { useAppUpdate } from "./features/updates/useAppUpdate";
 import { OpenProjectDialog } from "./features/sidebar/OpenProjectDialog";
-import { Sidebar } from "./features/sidebar/Sidebar";
+import { SCREENS } from "./features/sidebar/Rail";
+import { type Screen, Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
 import { SpaceDialog } from "./features/spaces/SpaceDialog";
 import { VoiceBar } from "./features/voice/VoiceBar";
@@ -40,7 +42,7 @@ import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
 import { ResearchView } from "./features/research/ResearchView";
 import { followUps, isWorking } from "./features/research/report";
-import { useReadingWidth, useVisualEffects } from "./utils/appearance";
+import { setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } from "./utils/appearance";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
@@ -49,7 +51,6 @@ import { userNames } from "./utils/profile";
 import { workspaceDisplayName } from "./utils/workspace";
 
 type OpenDialog = { kind: "palette" | "project" | "editor-project" | "find-file" } | { kind: "settings"; section: SettingsSection };
-type Theme = "light" | "dark";
 
 // The editor is only fetched when it is opened
 const EditorScreen = lazy(() => import("./features/editor/EditorScreen").then((m) => ({ default: m.EditorScreen })));
@@ -62,31 +63,12 @@ const UNSENT_KEY = "harnass_unsent";
 const NARROW = "(max-width: 860px)";
 const isNarrow = () => window.matchMedia?.(NARROW).matches ?? false;
 
-function useTheme(): [Theme, () => void] {
-  const [theme, setTheme] = useState<Theme>(() => {
-    const saved = window.localStorage.getItem("harnass_theme");
-    if (saved === "light" || saved === "dark") return saved;
-    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-  });
-  useEffect(() => {
-    document.documentElement.setAttribute("data-theme", theme);
-  }, [theme]);
-  const toggle = useCallback(
-    () =>
-      setTheme((before) => {
-        const next = before === "light" ? "dark" : "light";
-        window.localStorage.setItem("harnass_theme", next);
-        return next;
-      }),
-    [],
-  );
-  return [theme, toggle];
-}
-
 export function App() {
   const h = useHarness();
   const canStepIn = useCanStepIn(h);
-  const [theme, toggleTheme] = useTheme();
+  const theme = useTheme();
+  const toggleTheme = () => setThemeChoice(theme === "light" ? "dark" : "light");
+  const [look, setLook] = useLook();
   const [visualEffects, setVisualEffects] = useVisualEffects();
   const [readingWidth, setReadingWidth] = useReadingWidth();
   const [dialog, setDialog] = useState<OpenDialog | null>(null);
@@ -109,6 +91,9 @@ export function App() {
   );
   const modelsPage = page === "skills" || page === "editor" ? null : page;
   const inEditor = page === "editor";
+  const screen: Screen = inEditor ? "editor" : modelsPage ? "models" : h.mode;
+  // The design "Rooms" gives each screen a colour of its own
+  useLayoutEffect(() => document.documentElement.setAttribute("data-room", screen), [screen]);
   const [overview, askEngine] = useEngineOverview(h.client);
   const official = useOfficialEngines(h.client, modelsPage !== null);
   const search = useModelSearch(h.client, page === "search");
@@ -281,22 +266,20 @@ export function App() {
     };
   }, []);
 
-  const recentForWelcome = useMemo(
-    () =>
-      h.sessions
-        .filter((s) => s.chat_only && Boolean(s.research) === (mode === "research"))
-        .slice(0, 3),
-    [h.sessions, mode],
-  );
-  const welcomeRam = overview?.system.memory_total
-    ? `RAM ${(overview.system.memory_used / 1e9).toFixed(1)} of ${(overview.system.memory_total / 1e9).toFixed(0)} GB`
-    : undefined;
-
   /** On a small window the sidebar covers the chat, so it closes after a choice. */
   const thenShowChat = <A extends unknown[]>(run: (...args: A) => void) => (...args: A) => {
     run(...args);
     setPage(null);
     if (isNarrow()) setSidebarOpen(false);
+  };
+
+  const changeScreen = (next: Screen) => {
+    if (next === "models") setPage(modelsPage ?? "all");
+    else if (next === "editor") setPage("editor");
+    else {
+      setPage(null);
+      h.changeMode(next);
+    }
   };
 
   const openProject = useCallback(async () => {
@@ -382,11 +365,21 @@ export function App() {
     void h.job.make(goal);
   };
 
+  // A browser keeps Ctrl+N and the digits for itself, so there these only work in the app's own window
+  const shortcuts = useRef<Record<string, () => void>>({});
+  shortcuts.current = {
+    b: () => setSidebarOpen((open) => !open),
+    ...(page === null || page === "skills" ? { n: thenShowChat(() => h.newConversation()) } : {}),
+    ...Object.fromEntries(SCREENS.map(([id], at) => [String(at + 1), () => changeScreen(id)])),
+  };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         setDialog((open) => (open?.kind === "palette" ? null : { kind: "palette" }));
+      } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && !dialog && shortcuts.current[e.key.toLowerCase()]) {
+        e.preventDefault();
+        shortcuts.current[e.key.toLowerCase()]();
       } else if (e.key === "Escape" && !e.defaultPrevented && !dialog && !inEditor && live) {
         void h.stop();
       }
@@ -454,6 +447,10 @@ export function App() {
     setAskNext("");
     void startResearch(askNext);
   }, [askNext, startsResearch, startResearch]);
+
+  const missing = h.modelsError ? "server" : withoutModel || setup.running ? "model" : null;
+  /** Nothing was said yet: the message box stands in the middle, between the greeting and some ideas */
+  const atStart = timeline.length === 0 && !live && !research && !missing && !activeSession?.parent_session_id;
 
   const actions: PaletteAction[] = [
     { id: "new", label: startWord, hint: "/clear", run: () => h.newConversation() },
@@ -542,7 +539,7 @@ export function App() {
     { id: "report", label: "Report a problem", run: report },
     {
       id: "visual-fx",
-      label: `Turn visual effects ${visualEffects ? "off" : "on"}`,
+      label: `Turn animations ${visualEffects ? "off" : "on"}`,
       run: () => setVisualEffects(!visualEffects),
     },
     {
@@ -551,6 +548,11 @@ export function App() {
       run: () => setReadingWidth(readingWidth === "standard" ? "wide" : "standard"),
     },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
+    ...LOOKS.filter(([id]) => id !== look).map(([id, name]) => ({
+      id: `look-${id}`,
+      label: `Change the design to ${name}`,
+      run: () => setLook(id),
+    })),
   ];
 
   if (h.bootError) {
@@ -607,18 +609,12 @@ export function App() {
         artifact && !page ? "with-preview" : ""
       }`}
     >
-      {sidebarOpen && (
-        <Sidebar
+      <Sidebar
           mode={mode}
-          screen={inEditor ? "editor" : modelsPage ? "models" : mode}
-          onChangeScreen={(screen) => {
-            if (screen === "models") setPage(modelsPage ?? "all");
-            else if (screen === "editor") setPage("editor");
-            else {
-              setPage(null);
-              h.changeMode(screen);
-            }
-          }}
+          screen={screen}
+          open={sidebarOpen}
+          model={modelState(h, overview)}
+          onChangeScreen={changeScreen}
           editorNav={
             inEditor && (
               <Suspense fallback={<div className="grow" />}>
@@ -691,7 +687,6 @@ export function App() {
           onToggleTheme={toggleTheme}
           onHide={() => setSidebarOpen(false)}
         />
-      )}
 
       {editorSeen.current && (
         <main className="main" hidden={!inEditor}>
@@ -733,7 +728,7 @@ export function App() {
         </main>
       ) : (
           <main
-            className={`main ${draggingFiles ? "file-drop-active" : ""}`}
+            className={`main ${draggingFiles ? "file-drop-active" : ""} ${atStart ? "start" : ""}`}
             onDragEnter={(e) => {
               if (!e.dataTransfer.types.includes("Files")) return;
               e.preventDefault();
@@ -835,7 +830,8 @@ export function App() {
               {mode === "code" && changedFiles > 0 && (
                 <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
                   <FilePen size={15} />
-                  {changedFiles === 1 ? "1 changed file" : `${changedFiles} changed files`}
+                  {changedFiles}
+                  <span className="words">{changedFiles === 1 ? " changed file" : " changed files"}</span>
                 </button>
               )}
               {use.used > 0 && (
@@ -848,8 +844,8 @@ export function App() {
                   title={`${use.used.toLocaleString()} of ${use.limit.toLocaleString()} tokens`}
                   onClick={() => setContextOpen((open) => !open)}
                 >
-                  <Gauge size={15} />
-                  {use.percent}% of context
+                  <span className="ring" style={{ "--share": `${use.percent}%` } as CSSProperties} aria-hidden="true" />
+                  {use.percent}%<span className="words"> of context</span>
                 </button>
               )}
               <ContextPopover
@@ -870,16 +866,19 @@ export function App() {
                   <Download size={16} />
                 </button>
               )}
-              <button
-                type="button"
-                className="ghost-btn"
-                aria-label="Details"
-                aria-pressed={panel !== null}
-                title={panel ? "Hide details" : "Show details"}
-                onClick={() => setPanel((open) => (open ? null : job ? "tasks" : "context"))}
-              >
-                <PanelRight size={16} />
-              </button>
+              {/* In Code mode, the bar at the right edge does this */}
+              {mode !== "code" && (
+                <button
+                  type="button"
+                  className="ghost-btn"
+                  aria-label="Details"
+                  aria-pressed={panel !== null}
+                  title={panel ? "Hide details" : "Show details"}
+                  onClick={() => setPanel((open) => (open ? null : "context"))}
+                >
+                  <PanelRight size={17} />
+                </button>
+              )}
             </header>
 
             {banner}
@@ -926,21 +925,9 @@ export function App() {
                     project={h.project}
                     name={user?.greeting}
                     notes={h.notes}
-                    missing={h.modelsError ? "server" : withoutModel || setup.running ? "model" : null}
+                    missing={missing}
+                    model={modelSentence(h, overview)}
                     firstSetup={<FirstSetup setup={setup} onChoose={() => setPage("search")} />}
-                    dashboard={{
-                      modelName:
-                        overview?.status.model_name ||
-                        h.model?.display_name ||
-                        (h.activeModelId ? modelName(h.activeModelId) : undefined),
-                      engineKind: overview?.status.engine_kind || undefined,
-                      ramText: welcomeRam,
-                      cpuPercent: overview?.system.memory_total ? overview.system.cpu_percent : undefined,
-                      recentSessions: recentForWelcome,
-                      onOpenSession: thenShowChat((s) => void h.openSession(s)),
-                      onOpenModels: () => setPage("all"),
-                    }}
-                    onIdea={(text) => setDraft({ id: Date.now(), text })}
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
                     onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
@@ -1006,6 +993,7 @@ export function App() {
               onStop={() => void h.stop()}
               onSlash={runCommand}
             />
+            {atStart && <Ideas mode={mode} onIdea={(text) => setDraft({ id: Date.now(), text })} />}
           </main>
       )}
 
@@ -1019,7 +1007,7 @@ export function App() {
         />
       )}
 
-      {panel && !page && (
+      {(panel || mode === "code") && !page && (
         <DetailsPanel
           h={h}
           tab={panel}

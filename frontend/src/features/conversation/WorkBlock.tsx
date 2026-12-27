@@ -66,10 +66,10 @@ export function Charts({ parts, load }: { parts: WorkPart[]; load: (item: Attach
   return <AttachmentList items={items} load={load} large />;
 }
 
-function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
+function Fold({ head, className = "", children }: { head: ReactNode; className?: string; children: ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
-    <div className="fold">
+    <div className={`fold ${className}`}>
       <button
         type="button"
         className="fold-head"
@@ -81,6 +81,17 @@ function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
       </button>
       {open && <div className="fold-body">{children}</div>}
     </div>
+  );
+}
+
+/** How many lines came and went */
+function Lines({ added, removed }: { added: number; removed: number }) {
+  if (added + removed === 0) return null;
+  return (
+    <span className="delta-chips" aria-hidden="true" title={`${added} added, ${removed} removed`}>
+      {added > 0 && <span className="delta-add">+{added}</span>}
+      {removed > 0 && <span className="delta-del">−{removed}</span>}
+    </span>
   );
 }
 
@@ -121,12 +132,7 @@ function ToolRow({
           <>
             <Icon size={14} />
             <span className="tool-label">{describeTool(item)}</span>
-            {name === "edit" && result?.ok && (added > 0 || removed > 0) && (
-              <span className="delta-chips" aria-hidden="true" title={`${added} added, ${removed} removed`}>
-                {added > 0 && <span className="delta-add">+{added}</span>}
-                {removed > 0 && <span className="delta-del">−{removed}</span>}
-              </span>
-            )}
+            {name === "edit" && result?.ok && <Lines added={added} removed={removed} />}
             {editCount && editCount > 1 && <span className="tag">{editCount} edits</span>}
             {explore?.summary && <span className="tag">{explore.summary}</span>}
             {result && !result.ok && <span className="tag err">failed</span>}
@@ -194,8 +200,10 @@ export const WorkBlock = memo(function WorkBlock({
   const failed = items.filter((i) => i.result && !i.result.ok).length;
   // Only what really happened: not steps that failed, still run or wait for approval
   const done = items.filter((i) => i.result?.ok);
+  const edits = done.filter((i) => toolName(i) === "edit").map(editOf);
   return (
     <Fold
+      className={items.length > 0 ? "work" : ""}
       head={
         <>
           {items.length > 0 ? null : <Brain size={14} />}
@@ -212,6 +220,11 @@ export const WorkBlock = memo(function WorkBlock({
             <span className="muted">{formatSeconds(seconds)}</span>
           )}
           {failed > 0 && <span className="tag err">{failed} failed</span>}
+          <span className="grow" />
+          <Lines
+            added={edits.reduce((sum, e) => sum + e.added, 0)}
+            removed={edits.reduce((sum, e) => sum + e.removed, 0)}
+          />
         </>
       }
     >

@@ -186,7 +186,7 @@ describe("TurnStatus and EngineCard telemetry", () => {
     act(() => setLiveTokenSpeed(false));
   });
 
-  it("shows engine_kind badge and amber/red RAM bar", () => {
+  it("shows the kind of the engine, and how the memory is shared", () => {
     const h = {
       provider: "llamacpp",
       models: [],
@@ -209,7 +209,8 @@ describe("TurnStatus and EngineCard telemetry", () => {
         engine_kind: "Vulkan",
         ignored: [],
       },
-      system: { memory_used: 9.6e9, memory_total: 10e9, cpu_percent: 25, engine_memory: 4e9 },
+      // 1.5 GB of the model only mirror its file, which `memory_used` leaves out
+      system: { memory_used: 8.1e9, memory_total: 10e9, cpu_percent: 25, engine_memory: 4e9, engine_mapped: 1.5e9 },
     } as never;
     const { container } = render(
       <EngineCard
@@ -222,8 +223,11 @@ describe("TurnStatus and EngineCard telemetry", () => {
       />,
     );
     expect(screen.getByText(/Vulkan/)).toBeInTheDocument();
-    expect(container.querySelector(".ram-bar.critical")).not.toBeNull();
-    expect(screen.getByText(/proc 4\.0 GB/)).toBeInTheDocument();
+    const memory = container.querySelector(".memory")!;
+    expect(memory).toHaveClass("critical");
+    expect(memory.querySelector(".memory-words")).toHaveTextContent("Model 4.0Other 5.6Free 0.4 GB");
+    expect([...memory.querySelectorAll(".memory-bar > span")].map((s) => (s as HTMLElement).style.width)).toEqual(["40%", "56%"]);
+    expect(screen.getByText("CPU 25%")).toBeInTheDocument();
   });
 });
 

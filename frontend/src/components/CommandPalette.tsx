@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { Dialog } from "./Dialog";
+import { GROUPS, signOf } from "./paletteSigns";
 
 export interface PaletteAction {
   id: string;
@@ -19,9 +20,10 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [picked, setPicked] = useState(0);
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const found = actions.filter((a) =>
-    words.every((w) => `${a.label} ${a.hint ?? ""}`.toLowerCase().includes(w)),
-  );
+  const rank = (a: PaletteAction) => GROUPS.indexOf(signOf(a.id).group);
+  const found = actions
+    .filter((a) => words.every((w) => `${a.label} ${a.hint ?? ""}`.toLowerCase().includes(w)))
+    .sort((a, b) => rank(a) - rank(b));
   const run = (action: PaletteAction | undefined) => {
     if (!action) return;
     onClose();
@@ -50,20 +52,33 @@ export function CommandPalette({
         }}
       />
       <div className="palette-list" role="listbox" aria-label="Commands">
-        {found.map((action, idx) => (
-          <button
-            key={action.id}
-            type="button"
-            role="option"
-            aria-selected={idx === picked}
-            className="menu-item"
-            onPointerEnter={() => setPicked(idx)}
-            onClick={() => run(action)}
-          >
-            <span className="menu-label">{action.label}</span>
-            {action.hint && <span className="menu-hint">{action.hint}</span>}
-          </button>
-        ))}
+        {found.map((action, idx) => {
+          const { group, Icon } = signOf(action.id);
+          const first = idx === 0 || signOf(found[idx - 1].id).group !== group;
+          return (
+            <Fragment key={action.id}>
+              {first && (
+                <div className="palette-group" role="presentation">
+                  {group}
+                </div>
+              )}
+              <button
+                type="button"
+                role="option"
+                aria-selected={idx === picked}
+                // With the arrow keys, the picked one stays in view
+                ref={idx === picked ? (el) => el?.scrollIntoView?.({ block: "nearest" }) : undefined}
+                className="menu-item"
+                onPointerMove={() => idx !== picked && setPicked(idx)}
+                onClick={() => run(action)}
+              >
+                <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
+                <span className="menu-label">{action.label}</span>
+                {action.hint && <span className="menu-hint">{action.hint}</span>}
+              </button>
+            </Fragment>
+          );
+        })}
         {found.length === 0 && <p className="menu-text">Nothing found.</p>}
       </div>
     </Dialog>

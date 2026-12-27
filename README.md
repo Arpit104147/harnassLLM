@@ -156,6 +156,21 @@ A skill is a short set of instructions for one kind of work, such as finding the
 
 MCP servers are programs, often made by others, that give the model more tools, such as looking into a calendar or a database. Add them in **Settings**. You are asked before the model uses one, unless you chose Full access or Always allow.
 
+### Four designs
+
+In **Settings**, then **Design**, you choose how the app looks:
+
+- **Rooms:** every screen has a colour of its own, so you always see where you are.
+- **Graphite:** black and white, with orange signs.
+- **Glass:** floating panels on coloured light.
+- **Paper:** warm and quiet, with the colours of the versions before 0.7.
+
+Each one comes in light and dark, and **High contrast** works with all of them. The text size and the width of the text are there too.
+
+![The page Design in the settings, with a small drawing of each design](docs/pictures/designs.png)
+
+The screens are on the bar at the left edge (`Ctrl+1` to `Ctrl+5`), and `Ctrl+B` hides the list beside it. In Code mode, the bar at the right edge opens the tasks, the changed files, Git, the terminal and more. The orange square in the sign of the app is the model: it is empty without one, fills up while one loads and beats while it works. The box at the bottom of the list shows how much memory the model takes, how much other programs take and what is free.
+
 ### Your profile
 
 In **Settings**, then **Profile**, you can say your name, what you do and how you like answers. It stays on your computer and is only sent to the model server you chose.

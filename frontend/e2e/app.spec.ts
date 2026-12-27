@@ -294,6 +294,54 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
 });
 
+test("the design can be changed, and the app keeps it", async ({ page }) => {
+  await start(page, "Chat");
+  const html = page.locator("html");
+  await expect(html).toHaveAttribute("data-look", "rooms");
+  await expect(html).toHaveAttribute("data-room", "chat");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Design" }).click();
+  await settings.getByText("Floating panels on coloured light").click();
+  await expect(settings.getByRole("radio", { name: "Glass" })).toBeChecked();
+  await expect(html).toHaveAttribute("data-look", "glass");
+  await page.reload();
+  await expect(html).toHaveAttribute("data-look", "glass");
+  await page.keyboard.press("Control+k");
+  await page.getByRole("option", { name: "Change the design to Rooms" }).click();
+  await expect(html).toHaveAttribute("data-look", "rooms");
+  await page.keyboard.press("Control+b");
+  await expect(page.getByRole("complementary", { name: "Sidebar" })).toBeHidden();
+  await page.getByRole("tab", { name: "Research" }).click(); // the bar with the screens stays
+  await expect(html).toHaveAttribute("data-room", "research");
+});
+
+test("the message box holds its buttons in every window size and design", async ({ page }) => {
+  const { details } = parts(page);
+  for (const look of ["rooms", "glass"]) {
+    await page.goto("/");
+    await page.evaluate((id) => localStorage.setItem("harnass_look", id), look);
+    await page.reload();
+    for (const mode of ["Code", "Research", "Chat"]) {
+      await page.getByRole("tab", { name: mode }).click();
+      await page.getByRole("button", { name: /^New (chat|research|session)$/ }).click();
+      if (mode === "Code") await details.getByRole("tab", { name: "Changes" }).click();
+      // The longest words beside the name of a model
+      await page.getByRole("button", { name: /^Model:/ }).click();
+      await page.getByRole("menuitemradio", { name: /^Inkling 2 Mini/ }).click();
+      for (const [width, height] of [[960, 640], [1100, 700], [1280, 720], [1366, 768], [1600, 900]]) {
+        await page.setViewportSize({ width, height });
+        const box = (await page.locator(".composer").boundingBox())!;
+        const send = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
+        const at = `${look}, ${mode}, ${width} wide`;
+        expect(send.x + send.width, at).toBeLessThanOrEqual(box.x + box.width - 4);
+        expect(send.y + send.height, at).toBeLessThanOrEqual(height);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth), at).toBeLessThanOrEqual(width);
+      }
+    }
+  }
+});
+
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   const { box, chat } = parts(page);
   await start(page, "Code"); // without a session of its own it would write into one of another test
@@ -965,14 +1013,14 @@ test("a profile is saved with the keyboard, and the app then greets by name", as
   await settings.getByLabel("Full name").press("Enter");
   await expect(settings.getByText(/adds about \d+ tokens to every new chat/)).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "What can I do for you, Sam?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Good (morning|afternoon|evening), Sam$/ })).toBeVisible();
   await page.getByRole("button", { name: "Sam Rivera" }).press("Enter");
   // Other tests share this server, so the name goes again
   await settings.getByLabel("Full name").fill("");
   await settings.getByLabel("Full name").press("Enter");
   await expect(settings.getByText("An empty profile adds no tokens.")).toBeVisible();
   await page.keyboard.press("Escape");
-  await expect(page.getByRole("heading", { name: "What can I help with?" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: /^Good (morning|afternoon|evening)$/ })).toBeVisible();
 });
 
 test("a long job is planned, changed, run, paused, taken back and finished", async ({ page }) => {
@@ -1022,7 +1070,7 @@ test("a long job is planned, changed, run, paused, taken back and finished", asy
   await page.keyboard.press("Tab");
   await saved;
   await page.reload();
-  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await details.getByRole("tab", { name: "Tasks" }).click();
   await expect(titles.nth(3)).toHaveValue("Write a short help text");
   await expect(session).toContainText("0 of 4");
 
@@ -1065,7 +1113,7 @@ test("a long job is planned, changed, run, paused, taken back and finished", asy
     "Task 3 of 4: Tick off a note Try 3 of 3", // it starts over, with the files as before the task
     "Task 4 of 4: Write a short help text",
   ]);
-  await page.getByRole("button", { name: "Details", exact: true }).click();
+  await details.getByRole("tab", { name: "Tasks" }).click();
   await press("Remove the list");
   await press("Remove");
   await expect(details.getByText(/^For a big piece of work/)).toBeVisible();

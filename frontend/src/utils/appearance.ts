@@ -1,113 +1,105 @@
 import { useEffect, useState } from "react";
 
+/** How the app looks. All of it is kept in this window's storage and set as attributes on the page. */
+export type Look = "rooms" | "graphite" | "glass" | "paper";
+export type ThemeChoice = "light" | "dark" | "system";
+export type TextSize = "small" | "default" | "large";
 export type ReadingWidth = "standard" | "wide";
 
+export const LOOK_KEY = "harnass_look";
+export const THEME_KEY = "harnass_theme";
+export const TEXT_SIZE_KEY = "harnass_text_size";
+export const CONTRAST_KEY = "harnass_contrast";
 export const VISUAL_FX_KEY = "harnass_visual_fx";
 export const READING_WIDTH_KEY = "harnass_reading_width";
 export const LIVE_TOK_SPEED_KEY = "harnass_live_tok_speed";
 const EVENT_NAME = "harnass:appearance";
+const DARK = "(prefers-color-scheme: dark)";
 
-function notify(): void {
+function read<T extends string>(key: string, known: readonly T[], otherwise: T): T {
+  try {
+    const saved = window.localStorage.getItem(key) as T;
+    return known.includes(saved) ? saved : otherwise;
+  } catch {
+    return otherwise;
+  }
+}
+
+function write(key: string, value: string): void {
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Without storage (private window, no room) the choice only counts until the app closes
+  }
+  applyAppearance();
   window.dispatchEvent(new Event(EVENT_NAME));
 }
 
-export function getVisualEffects(): boolean {
-  try {
-    return window.localStorage.getItem(VISUAL_FX_KEY) !== "off";
-  } catch {
-    return true;
-  }
+/** The value of `get`, read again whenever the look changes here or in another window. */
+function useAppearance<T>(get: () => T): T {
+  const [value, setValue] = useState<T>(get);
+  useEffect(() => {
+    const sync = () => {
+      applyAppearance();
+      setValue(get());
+    };
+    const dark = window.matchMedia?.(DARK);
+    window.addEventListener(EVENT_NAME, sync);
+    window.addEventListener("storage", sync);
+    dark?.addEventListener?.("change", sync);
+    return () => {
+      window.removeEventListener(EVENT_NAME, sync);
+      window.removeEventListener("storage", sync);
+      dark?.removeEventListener?.("change", sync);
+    };
+  }, [get]);
+  return value;
 }
 
-export function setVisualEffects(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(VISUAL_FX_KEY, enabled ? "on" : "off");
-  } catch {
-    // Ignore storage errors (private mode / quota).
-  }
-  document.documentElement.setAttribute("data-visuals", enabled ? "rich" : "calm");
-  notify();
+export const getLook = (): Look => read(LOOK_KEY, ["rooms", "graphite", "glass", "paper"], "rooms");
+export const setLook = (look: Look): void => write(LOOK_KEY, look);
+
+export const getThemeChoice = (): ThemeChoice => read(THEME_KEY, ["light", "dark", "system"], "system");
+export const setThemeChoice = (theme: ThemeChoice): void => write(THEME_KEY, theme);
+/** What is really shown */
+export function getTheme(): "light" | "dark" {
+  const choice = getThemeChoice();
+  if (choice !== "system") return choice;
+  return window.matchMedia?.(DARK).matches ? "dark" : "light";
 }
 
-export function getReadingWidth(): ReadingWidth {
-  try {
-    return window.localStorage.getItem(READING_WIDTH_KEY) === "wide" ? "wide" : "standard";
-  } catch {
-    return "standard";
-  }
-}
+export const getTextSize = (): TextSize => read(TEXT_SIZE_KEY, ["small", "default", "large"], "default");
+export const setTextSize = (size: TextSize): void => write(TEXT_SIZE_KEY, size);
 
-export function setReadingWidth(width: ReadingWidth): void {
-  try {
-    window.localStorage.setItem(READING_WIDTH_KEY, width);
-  } catch {
-    // Ignore storage errors.
-  }
-  document.documentElement.setAttribute("data-width", width);
-  notify();
-}
+export const getHighContrast = (): boolean => read(CONTRAST_KEY, ["high", "normal"], "normal") === "high";
+export const setHighContrast = (on: boolean): void => write(CONTRAST_KEY, on ? "high" : "normal");
 
-/** Apply persisted appearance attributes before first React paint to avoid flicker. */
+export const getVisualEffects = (): boolean => read(VISUAL_FX_KEY, ["on", "off"], "on") === "on";
+export const setVisualEffects = (on: boolean): void => write(VISUAL_FX_KEY, on ? "on" : "off");
+
+export const getReadingWidth = (): ReadingWidth => read(READING_WIDTH_KEY, ["standard", "wide"], "standard");
+export const setReadingWidth = (width: ReadingWidth): void => write(READING_WIDTH_KEY, width);
+
+export const getLiveTokenSpeed = (): boolean => read(LIVE_TOK_SPEED_KEY, ["on", "off"], "off") === "on";
+export const setLiveTokenSpeed = (on: boolean): void => write(LIVE_TOK_SPEED_KEY, on ? "on" : "off");
+
+/** Sets the attributes the styles listen to. Also runs before the first paint, so nothing flickers. */
 export function applyAppearance(): void {
-  document.documentElement.setAttribute("data-visuals", getVisualEffects() ? "rich" : "calm");
-  document.documentElement.setAttribute("data-width", getReadingWidth());
+  const page = document.documentElement;
+  page.setAttribute("data-look", getLook());
+  page.setAttribute("data-theme", getTheme());
+  page.setAttribute("data-size", getTextSize());
+  page.setAttribute("data-visuals", getVisualEffects() ? "rich" : "calm");
+  page.setAttribute("data-width", getReadingWidth());
+  if (getHighContrast()) page.setAttribute("data-contrast", "high");
+  else page.removeAttribute("data-contrast");
 }
 
-export function useVisualEffects(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabled] = useState<boolean>(getVisualEffects);
-  useEffect(() => {
-    const sync = () => setEnabled(getVisualEffects());
-    window.addEventListener(EVENT_NAME, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(EVENT_NAME, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-  return [enabled, setVisualEffects];
-}
-
-export function getLiveTokenSpeed(): boolean {
-  try {
-    return window.localStorage.getItem(LIVE_TOK_SPEED_KEY) === "on";
-  } catch {
-    return false;
-  }
-}
-
-export function setLiveTokenSpeed(enabled: boolean): void {
-  try {
-    window.localStorage.setItem(LIVE_TOK_SPEED_KEY, enabled ? "on" : "off");
-  } catch {
-    // Ignore storage errors.
-  }
-  notify();
-}
-
-export function useLiveTokenSpeed(): [boolean, (enabled: boolean) => void] {
-  const [enabled, setEnabled] = useState<boolean>(getLiveTokenSpeed);
-  useEffect(() => {
-    const sync = () => setEnabled(getLiveTokenSpeed());
-    window.addEventListener(EVENT_NAME, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(EVENT_NAME, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-  return [enabled, setLiveTokenSpeed];
-}
-
-export function useReadingWidth(): [ReadingWidth, (width: ReadingWidth) => void] {
-  const [width, setWidth] = useState<ReadingWidth>(getReadingWidth);
-  useEffect(() => {
-    const sync = () => setWidth(getReadingWidth());
-    window.addEventListener(EVENT_NAME, sync);
-    window.addEventListener("storage", sync);
-    return () => {
-      window.removeEventListener(EVENT_NAME, sync);
-      window.removeEventListener("storage", sync);
-    };
-  }, []);
-  return [width, setReadingWidth];
-}
+export const useLook = () => [useAppearance(getLook), setLook] as const;
+export const useTheme = () => useAppearance(getTheme);
+export const useThemeChoice = () => [useAppearance(getThemeChoice), setThemeChoice] as const;
+export const useTextSize = () => [useAppearance(getTextSize), setTextSize] as const;
+export const useHighContrast = () => [useAppearance(getHighContrast), setHighContrast] as const;
+export const useVisualEffects = () => [useAppearance(getVisualEffects), setVisualEffects] as const;
+export const useReadingWidth = () => [useAppearance(getReadingWidth), setReadingWidth] as const;
+export const useLiveTokenSpeed = () => [useAppearance(getLiveTokenSpeed), setLiveTokenSpeed] as const;

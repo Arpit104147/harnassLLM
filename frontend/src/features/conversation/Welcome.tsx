@@ -1,52 +1,74 @@
 import type { ReactNode } from "react";
-import { ArrowRight, Cpu, FolderOpen, MessageCircle } from "lucide-react";
-import type { SessionInfo } from "../../api/client";
+import {
+  Bug,
+  FileText,
+  FlaskConical,
+  FolderOpen,
+  GraduationCap,
+  Lightbulb,
+  Newspaper,
+  PencilLine,
+  PlusSquare,
+  Route,
+  Scale,
+  ScanSearch,
+  Waypoints,
+} from "lucide-react";
 import type { AppMode } from "../../state/useHarness";
-import { useVisualEffects } from "../../utils/appearance";
 import { workspaceDisplayName } from "../../utils/workspace";
 
-/** What the button says, and the start of the message it puts in the box */
-const IDEAS: Record<AppMode, [string, string][]> = {
+/** What the card says, a word about it, and the start of the message it puts in the box */
+const IDEAS: Record<AppMode, [typeof Bug, string, string, string][]> = {
   chat: [
-    ["Explain something simply", "Explain this in simple words: "],
-    ["Write a message", "Help me write a short message to "],
-    ["Summarize a text", "Summarize this text in a few lines:\n\n"],
-    ["Quiz me", "Ask me five questions, one by one, about "],
+    [Lightbulb, "Explain it simply", "Any subject", "Explain this in simple words: "],
+    [PencilLine, "Write a message", "Mail, letter or post", "Help me write a short message to "],
+    [FileText, "Summarize a text", "Paste or drop a file", "Summarize this text in a few lines:\n\n"],
+    [GraduationCap, "Quiz me", "Five questions", "Ask me five questions, one by one, about "],
   ],
   research: [
-    ["Compare two things", "Compare these two, with their strengths and weaknesses: "],
-    ["How something works", "How does it work, and where is it used: "],
-    ["What is new", "What is new in "],
-    ["Help me decide", "What should I think about before choosing "],
+    [Scale, "Compare two things", "Good and bad sides", "Compare these two, with their strengths and weaknesses: "],
+    [Waypoints, "How it works", "And where it is used", "How does it work, and where is it used: "],
+    [Newspaper, "What is new", "The latest on a subject", "What is new in "],
+    [Route, "Help me decide", "What to think about", "What should I think about before choosing "],
   ],
   code: [
-    ["Explain this project", "Explain how this project is organised"],
-    ["Fix a bug", "Find the cause of this bug and fix it: "],
-    ["Add a feature", "Add this feature: "],
-    ["Write tests", "Write tests for "],
+    [ScanSearch, "Explain this project", "How it is built", "Explain how this project is organised"],
+    [Bug, "Fix a bug", "Cause first, then repair", "Find the cause of this bug and fix it: "],
+    [PlusSquare, "Add a feature", "Say what it should do", "Add this feature: "],
+    [FlaskConical, "Write tests", "For a file or a function", "Write tests for "],
   ],
 };
 
-export interface WelcomeDashboard {
-  modelName?: string;
-  engineKind?: string;
-  ramText?: string;
-  cpuPercent?: number;
-  recentSessions?: SessionInfo[];
-  onOpenSession?: (session: SessionInfo) => void;
-  onOpenModels?: () => void;
+/** A greeting that fits the time of the day. */
+export function greeting(name: string | undefined, hour = new Date().getHours()): string {
+  const words = hour < 5 || hour >= 18 ? "Good evening" : hour < 12 ? "Good morning" : "Good afternoon";
+  return name ? `${words}, ${name}` : words;
 }
 
-/** Shown while a conversation has no messages yet. */
+/** Four ways to begin, below the message box. */
+export function Ideas({ mode, onIdea }: { mode: AppMode; onIdea: (text: string) => void }) {
+  return (
+    <div className="start-ideas" role="group" aria-label="Ways to begin">
+      {IDEAS[mode].map(([Icon, label, hint, text]) => (
+        <button key={label} type="button" className="idea" onClick={() => onIdea(text)}>
+          <Icon size={19} strokeWidth={1.8} />
+          <span className="idea-name">{label}</span>
+          <small aria-hidden="true">{hint}</small>
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** Shown above the message box while a conversation has no messages yet. */
 export function Welcome({
   mode,
   project,
   name,
+  model,
   notes,
   missing,
   firstSetup,
-  dashboard,
-  onIdea,
   onOpenProject,
   onSetUp,
   onUseOwnEngine,
@@ -56,23 +78,20 @@ export function Welcome({
   project: string;
   /** What to call the user, if they said */
   name?: string;
+  /** What the model that will answer does right now */
+  model?: string;
   /** The project's own AGENTS.md or CLAUDE.md, if the model gets it */
   notes: { file: string; tokens: number } | null;
   /** What is missing before anything can be asked */
   missing: "server" | "model" | null;
   /** Shown when the model is missing */
   firstSetup: ReactNode;
-  /** Live snapshot data rendered as lightweight dashboard cards when Visual effects are enabled */
-  dashboard?: WelcomeDashboard;
-  onIdea: (text: string) => void;
   onOpenProject: () => void;
   onSetUp: () => void;
   /** Given when the app's own engine is there and could step in */
   onUseOwnEngine?: () => void;
   onShowNotes: () => void;
 }) {
-  const [visualEffects] = useVisualEffects();
-
   if (missing === "model") return firstSetup;
   if (missing === "server") {
     return (
@@ -83,7 +102,7 @@ export function Welcome({
             ? "The program you chose for your models does not answer. Start it and turn on its local server, or let this app run the models itself."
             : "Open LM Studio or Unsloth Studio and turn on its local server. This page notices it by itself."}
         </p>
-        <div className="ideas">
+        <div className="welcome-buttons">
           {onUseOwnEngine && (
             <button type="button" className="btn primary" onClick={onUseOwnEngine}>
               Use the app's own engine
@@ -97,9 +116,6 @@ export function Welcome({
     );
   }
 
-  const showDashboard = visualEffects && Boolean(dashboard);
-  const recent = (dashboard?.recentSessions ?? []).slice(0, 3);
-
   return (
     <div className="welcome">
       <h2>
@@ -107,98 +123,31 @@ export function Welcome({
           ? `What should we do in ${workspaceDisplayName(project)}?`
           : mode === "research"
             ? "What should I look into?"
-            : name
-              ? `What can I do for you, ${name}?`
-              : "What can I help with?"}
+            : greeting(name)}
       </h2>
-      {mode === "research" && (
+      {mode === "research" ? (
         <p className="welcome-text">
           It splits your question into parts, finds out about each and shows its sources. The web only gets
           short search words, never your files or chats.
         </p>
-      )}
-      {showDashboard && dashboard && (
-        <div className="welcome-dashboard" aria-label="Workspace overview">
-          <button
-            type="button"
-            className="dash-card"
-            onClick={() => dashboard.onOpenModels?.()}
-          >
-            <span className="dash-card-head">
-              <Cpu size={14} />
-              <span>Model &amp; Memory</span>
-              {dashboard.engineKind && <span className="engine-badge">{dashboard.engineKind}</span>}
-            </span>
-            <strong className="dash-card-value">{dashboard.modelName || "No model loaded"}</strong>
-            <span className="dash-card-meta">
-              {[
-                dashboard.ramText,
-                dashboard.cpuPercent != null ? `CPU ${Math.round(dashboard.cpuPercent)}%` : "",
-              ]
-                .filter(Boolean)
-                .join(" · ") || "Local engine ready"}
-            </span>
-          </button>
-          {mode === "code" ? (
-            <button type="button" className="dash-card" onClick={onOpenProject}>
-              <span className="dash-card-head">
-                <FolderOpen size={14} />
-                <span>Active Project</span>
-              </span>
-              <strong className="dash-card-value">{workspaceDisplayName(project)}</strong>
-              <span className="dash-card-meta">
-                {notes ? `${notes.file} (~${notes.tokens} tokens)` : "Switch project folder"}
-              </span>
-            </button>
-          ) : (
-            <div className="dash-card dash-recent">
-              <span className="dash-card-head">
-                <MessageCircle size={14} />
-                <span>{mode === "research" ? "Recent Research" : "Recent Chats"}</span>
-              </span>
-              {recent.length > 0 ? (
-                <ul className="dash-recent-list">
-                  {recent.map((s) => (
-                    <li key={s.id}>
-                      <button
-                        type="button"
-                        className="dash-recent-item"
-                        onClick={() => dashboard.onOpenSession?.(s)}
-                      >
-                        <span>{s.title || "Untitled"}</span>
-                        <ArrowRight size={12} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <span className="dash-card-meta">Your latest conversations will show up here.</span>
-              )}
-            </div>
+      ) : mode === "chat" ? (
+        <p className="welcome-text">{model || "What can I help with?"}</p>
+      ) : (
+        <p className="welcome-text">
+          {notes && (
+            <>
+              The model starts with this project's{" "}
+              <button type="button" onClick={onShowNotes}>
+                {notes.file}
+              </button>
+              , about {notes.tokens} tokens.{" "}
+            </>
           )}
-        </div>
-      )}
-      <div className="ideas">
-        {IDEAS[mode].map(([label, text]) => (
-          <button key={label} type="button" className="idea" onClick={() => onIdea(text)}>
-            {label}
+          <button type="button" onClick={onOpenProject}>
+            <FolderOpen size={14} />
+            Work on another project
           </button>
-        ))}
-      </div>
-      {mode === "code" && notes && (
-        <p className="welcome-note">
-          The model starts with this project's{" "}
-          <button type="button" onClick={onShowNotes}>
-            {notes.file}
-          </button>
-          , about {notes.tokens} tokens.
         </p>
-      )}
-      {mode === "code" && !showDashboard && (
-        <button type="button" className="btn plain" onClick={onOpenProject}>
-          <FolderOpen size={15} />
-          Work on another project
-        </button>
       )}
     </div>
   );

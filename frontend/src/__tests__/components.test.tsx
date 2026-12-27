@@ -10,7 +10,7 @@ import { PermissionCard } from "../features/conversation/PermissionCard";
 import { TurnStatus } from "../features/conversation/TurnStatus";
 import type { RuntimeSettingsResponse } from "../api/client";
 import { userNames } from "../utils/profile";
-import { Welcome } from "../features/conversation/Welcome";
+import { greeting, Ideas, Welcome } from "../features/conversation/Welcome";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import type { AppUpdates } from "../features/updates/useAppUpdate";
 import { Sidebar } from "../features/sidebar/Sidebar";
@@ -708,7 +708,6 @@ describe("first screen", () => {
     mode: "chat" as const,
     project: "/p",
     notes: null,
-    onIdea: vi.fn(),
     onOpenProject: vi.fn(),
     onSetUp: vi.fn(),
     onShowNotes: vi.fn(),
@@ -729,8 +728,41 @@ describe("first screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "Use the app's own engine" }));
     expect(onUseOwnEngine).toHaveBeenCalledOnce();
 
-    rerender(<Welcome {...props} missing={null} />);
-    expect(screen.getByRole("heading", { name: "What can I help with?" })).toBeDefined();
+    rerender(<Welcome {...props} missing={null} name="Sam" model="Tiny Talker is ready on this computer." />);
+    expect(screen.getByRole("heading", { name: /^Good (morning|afternoon|evening), Sam$/ })).toBeInTheDocument();
+    expect(screen.getByText("Tiny Talker is ready on this computer.")).toBeInTheDocument();
+  });
+
+  it("greets by the time of the day, with the name if there is one", () => {
+    expect([4, 9, 14, 20].map((hour) => greeting(undefined, hour))).toEqual([
+      "Good evening",
+      "Good morning",
+      "Good afternoon",
+      "Good evening",
+    ]);
+    expect(greeting("Sam", 9)).toBe("Good morning, Sam");
+  });
+
+  it("offers ways to begin that fit the mode", () => {
+    const onIdea = vi.fn();
+    const { rerender } = render(<Ideas mode="chat" onIdea={onIdea} />);
+    fireEvent.click(screen.getByRole("button", { name: "Quiz me" }));
+    expect(onIdea).toHaveBeenCalledWith("Ask me five questions, one by one, about ");
+    rerender(<Ideas mode="code" onIdea={onIdea} />);
+    expect(screen.getAllByRole("button").map((b) => b.querySelector(".idea-name")?.textContent)).toEqual([
+      "Explain this project",
+      "Fix a bug",
+      "Add a feature",
+      "Write tests",
+    ]);
+  });
+
+  it("shows the notes of the project in Code mode, and the way to another one", () => {
+    render(<Welcome {...props} mode="code" notes={{ file: "AGENTS.md", tokens: 41 }} missing={null} />);
+    fireEvent.click(screen.getByRole("button", { name: "AGENTS.md" }));
+    expect(props.onShowNotes).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Work on another project" }));
+    expect(props.onOpenProject).toHaveBeenCalledOnce();
   });
 });
 
@@ -783,6 +815,20 @@ describe("sidebar", () => {
     const props = setup({ user: { full: "Sam Rivera", initials: "SR" } });
     fireEvent.click(screen.getByRole("button", { name: "Sam Rivera" }));
     expect(props.onOpenProfile).toHaveBeenCalled();
+  });
+
+  it("keeps the bar with the screens when the list is hidden", () => {
+    const props = setup({ open: false, model: { state: "loading", share: 0.4, title: "Tiny Talker: Loading 40%" } });
+    expect(screen.queryByRole("complementary", { name: "Sidebar" })).toBeNull();
+    expect(screen.getByRole("img", { name: "Tiny Talker: Loading 40%" })).toHaveClass("loading");
+    const code = screen.getByRole("tab", { name: "Code" });
+    expect(code).toHaveAttribute("aria-selected", "true");
+    fireEvent.keyDown(code, { key: "ArrowDown" });
+    expect(props.onChangeScreen).toHaveBeenLastCalledWith("models");
+    fireEvent.keyDown(code, { key: "ArrowUp" });
+    expect(props.onChangeScreen).toHaveBeenLastCalledWith("research");
+    fireEvent.click(screen.getByRole("button", { name: "Settings" }));
+    expect(props.onOpenSettings).toHaveBeenCalledOnce();
   });
 
   it("keeps chats out of the project list and puts sessions under their project", () => {

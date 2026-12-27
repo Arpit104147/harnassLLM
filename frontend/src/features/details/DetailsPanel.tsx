@@ -1,5 +1,22 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, ExternalLink, FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
+import {
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  FileDiff,
+  FilePen,
+  Gauge,
+  GitBranch,
+  ListChecks,
+  Map as MapIcon,
+  NotebookPen,
+  RefreshCw,
+  RotateCcw,
+  Server,
+  SquareTerminal,
+  X,
+} from "lucide-react";
 import type { RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
@@ -14,16 +31,17 @@ import { ProjectMap } from "./ProjectMap";
 import { ServersTab } from "./ServersTab";
 import { Terminal } from "./Terminal";
 
-const TABS: [InspectorTab, string, AppMode[]][] = [
-  ["tasks", "Tasks", ["code"]],
-  ["context", "Context", ["chat", "code"]],
-  ["changes", "Changes", ["code"]],
-  ["git", "Git", ["code"]],
-  ["servers", "Servers", ["code"]],
-  ["archive", "Archive", ["chat", "code"]],
-  ["notes", "Notes", ["code"]],
-  ["map", "Map", ["code"]],
-  ["terminal", "Terminal", ["code"]],
+/** What the work needs first, then what the app keeps about the conversation */
+const TABS: [InspectorTab, string, AppMode[], typeof Gauge][] = [
+  ["tasks", "Tasks", ["code"], ListChecks],
+  ["changes", "Changes", ["code"], FileDiff],
+  ["git", "Git", ["code"], GitBranch],
+  ["terminal", "Terminal", ["code"], SquareTerminal],
+  ["servers", "Servers", ["code"], Server],
+  ["context", "Context", ["chat", "code"], Gauge],
+  ["notes", "Notes", ["code"], NotebookPen],
+  ["archive", "Archive", ["chat", "code"], Archive],
+  ["map", "Map", ["code"], MapIcon],
 ];
 
 const CACHE_WORDS = {
@@ -512,7 +530,7 @@ function MapTab({ h }: { h: Harness }) {
   );
 }
 
-/** Extra facts and tools for the open conversation. */
+/** Extra facts and tools for the open conversation: a bar at the right edge, and beside it the one that is open. */
 export function DetailsPanel({
   h,
   tab,
@@ -522,21 +540,22 @@ export function DetailsPanel({
   onOpenFile,
 }: {
   h: Harness;
-  tab: InspectorTab;
+  /** Nothing is open: only the bar is shown */
+  tab: InspectorTab | null;
   onSelectTab: (tab: InspectorTab) => void;
   onClose: () => void;
   onPreviewUrl?: (url: string, title: string) => void;
   onOpenFile?: (path: string) => void;
 }) {
   const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode === "code" ? "code" : "chat"));
-  const shown = tabs.some(([id]) => id === tab) ? tab : "context";
+  const shown = tab === null ? null : tabs.some(([id]) => id === tab) ? tab : "context";
   const sessionId = h.activeSession?.id;
   const { refreshInspector } = h;
   useEffect(() => {
-    if (sessionId) void refreshInspector(shown);
+    if (sessionId && shown) void refreshInspector(shown);
   }, [shown, sessionId, refreshInspector]);
 
-  const body = {
+  const body = shown && {
     tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
     context: <ContextTab h={h} />,
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
@@ -549,42 +568,51 @@ export function DetailsPanel({
   }[shown];
 
   return (
-    <aside className="details" aria-label="Details">
+    <aside className={`details ${shown ? "open" : ""}`} aria-label="Details">
+      {shown && (
+        <div className="details-panel">
+          <div className="details-head">
+            <h2>{tabs.find(([id]) => id === shown)?.[1]}</h2>
+            <button type="button" className="ghost-btn" aria-label="Close details" title="Close" onClick={onClose}>
+              <X size={16} />
+            </button>
+          </div>
+          <div className="details-body" role="tabpanel">
+            <ErrorBoundary key={shown} title="This panel">
+              {body}
+            </ErrorBoundary>
+          </div>
+        </div>
+      )}
       <div
-        className="details-head"
+        className="tool-rail"
         role="tablist"
         aria-label="Details"
+        aria-orientation="vertical"
         onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          const idx = tabs.findIndex(([id]) => id === shown);
-          if (idx < 0) return;
+          const step = { ArrowUp: -1, ArrowLeft: -1, ArrowDown: 1, ArrowRight: 1 }[e.key];
+          if (!step) return;
           e.preventDefault();
-          const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length;
-          onSelectTab(tabs[nextIdx][0]);
-          const buttons = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-          buttons[nextIdx]?.focus();
+          const buttons = [...e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
+          const next = (buttons.indexOf(document.activeElement as HTMLButtonElement) + step + tabs.length) % tabs.length;
+          onSelectTab(tabs[next][0]);
+          buttons[next]?.focus();
         }}
       >
-        {tabs.map(([id, label]) => (
+        {tabs.map(([id, label, , Icon]) => (
           <button
             key={id}
             type="button"
             role="tab"
+            className={`tool-item ${id === "context" && tabs.length > 2 ? "apart" : ""}`}
             aria-selected={shown === id}
-            onClick={() => onSelectTab(id)}
+            // One more click on the open one closes it
+            onClick={() => (shown === id ? onClose() : onSelectTab(id))}
           >
+            <Icon size={18} strokeWidth={1.8} />
             {label}
           </button>
         ))}
-        <span className="grow" />
-        <button type="button" className="ghost-btn" aria-label="Close details" onClick={onClose}>
-          <X size={15} />
-        </button>
-      </div>
-      <div className="details-body" role="tabpanel">
-        <ErrorBoundary key={shown} title="This panel">
-          {body}
-        </ErrorBoundary>
       </div>
     </aside>
   );

@@ -43,7 +43,7 @@
 .tree-row {
   display: flex;
   align-items: center;
-  border-radius: 7px;
+  border-radius: var(--r-control);
   color: var(--text-secondary);
 }
 .tree-row:hover,
@@ -150,7 +150,7 @@
   display: inline-flex;
   margin-right: 4px;
   padding: 3px;
-  border-radius: 5px;
+  border-radius: var(--r-small);
   color: var(--text-muted);
 }
 .tab-close:hover {
@@ -172,7 +172,32 @@
   flex: 1;
   min-width: 200px;
 }
+/* The brackets of the sign, as on the start pages */
+.editor-empty::before,
+.editor-empty::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  box-sizing: border-box;
+  width: 84px;
+  height: min(300px, 60%);
+  border: 28px solid var(--mark);
+}
+.editor-empty::before {
+  left: max(24px, calc(50% - 330px));
+  border-right: 0;
+}
+.editor-empty::after {
+  right: max(24px, calc(50% - 330px));
+  border-left: 0;
+}
+.editor-empty:has(img)::before,
+.editor-empty:has(img)::after {
+  display: none;
+}
 .editor-empty {
+  position: relative;
+  isolation: isolate;
   display: flex;
   flex: 1;
   flex-direction: column;
@@ -254,7 +279,7 @@
 .code-body,
 .code-colours,
 .code-body textarea {
-  font-family: "JetBrains Mono", "Ubuntu Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 13px;
   font-weight: 400;
   font-style: normal;
@@ -324,7 +349,7 @@
   outline: none;
 }
 .code-body textarea::selection {
-  background: rgba(201, 106, 66, 0.28);
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
   color: transparent;
 }
 .code-marks {
@@ -339,7 +364,7 @@
   background: var(--accent-subtle);
 }
 .code-marks span.current {
-  background: rgba(201, 106, 66, 0.3);
+  background: color-mix(in srgb, var(--accent) 34%, transparent);
   outline: 1px solid var(--accent);
 }
 .code-marks.brackets span {

@@ -1,47 +1,26 @@
 import { type ReactNode, useEffect, useMemo, useState } from "react";
-import {
-  BookOpen,
-  Boxes,
-  ChevronDown,
-  ChevronRight,
-  Code2,
-  FilePen,
-  Folder,
-  FolderPlus,
-  Layers,
-  MessageCircle,
-  Microscope,
-  Moon,
-  PanelLeft,
-  Plus,
-  Search,
-  Settings,
-  Sparkles,
-  Sun,
-  X,
-} from "lucide-react";
+import { ChevronDown, ChevronRight, Folder, FolderOpen, FolderPlus, Layers, PanelLeft, Plus, Search, Settings, X } from "lucide-react";
 import type { ChatSearchHit, SessionInfo } from "../../api/client";
 import type { ChatSpace } from "../../api/v049";
 import type { AppMode } from "../../state/useHarness";
-import { useVisualEffects } from "../../utils/appearance";
 import { dayGroup } from "../../utils/describe";
 import { normalizeWorkspacePath, sameWorkspace, workspaceDisplayName } from "../../utils/workspace";
+import { Rail, type RailProps } from "./Rail";
 import { DeleteButton, type LiveStatus, SessionRow } from "./SessionRow";
 
 export type Screen = AppMode | "models" | "editor";
 
-/** The three ways of working in one row, the other screens below them */
-const SCREENS: [Screen, string, typeof Code2][][] = [
-  [
-    ["chat", "Chat", MessageCircle],
-    ["research", "Research", Microscope],
-    ["code", "Code", Code2],
-  ],
-  [
-    ["models", "Models", Boxes],
-    ["editor", "Editor", FilePen],
-  ],
-];
+/** In a browser, Ctrl+N opens a new window */
+const IN_THE_APP = "__TAURI_INTERNALS__" in window;
+
+/** What the list beside the bar is about */
+const TITLES: Record<Screen, string> = {
+  chat: "Chats",
+  research: "Research",
+  code: "Projects",
+  models: "Models",
+  editor: "Files",
+};
 const WORDS: Record<AppMode, { start: string; search: string; list: string; empty: string }> = {
   chat: { start: "New chat", search: "Search chats", list: "Chats", empty: "Your chats will appear here." },
   research: {
@@ -53,10 +32,10 @@ const WORDS: Record<AppMode, { start: string; search: string; list: string; empt
   code: { start: "New session", search: "Search sessions", list: "Projects", empty: "" },
 };
 
-export interface SidebarProps {
+export interface SidebarProps extends RailProps {
   mode: AppMode;
-  screen: Screen;
-  onChangeScreen: (screen: Screen) => void;
+  /** Whether the list is shown. The bar with the screens always is */
+  open?: boolean;
   /** Takes the place of the conversations on the Models screen */
   modelsNav: ReactNode;
   /** Takes their place in the editor */
@@ -71,7 +50,6 @@ export interface SidebarProps {
   engineCard: ReactNode;
   /** Says that there is a newer version of the app */
   updateNotice?: ReactNode;
-  theme: "light" | "dark";
   onSearch: (query: string) => Promise<ChatSearchHit[]>;
   onOpen: (session: SessionInfo) => void;
   onNew: (project?: string) => void;
@@ -85,13 +63,6 @@ export interface SidebarProps {
   onNewSpace?: () => void;
   onOpenSpace?: (space: ChatSpace) => void;
   onNewChatInSpace?: (spaceId: string) => void;
-  skillsOpen: boolean;
-  onOpenSkills: () => void;
-  onOpenSettings: () => void;
-  /** Set when the user gave a name */
-  user: { full: string; initials: string } | null;
-  onOpenProfile: () => void;
-  onToggleTheme: () => void;
   onHide: () => void;
 }
 
@@ -189,7 +160,7 @@ function ProjectList({
                 onClick={() => setClosed((prev) => ({ ...prev, [path]: !prev[path] }))}
               >
                 {open ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <Folder size={13} />
+                {open ? <FolderOpen size={15} /> : <Folder size={15} />}
                 <span>{name}</span>
               </button>
               <button
@@ -222,7 +193,6 @@ function ProjectList({
 
 export function Sidebar(props: SidebarProps) {
   const { mode, sessions, onSearch } = props;
-  const [visualEffects, setVisualEffects] = useVisualEffects();
   const [query, setQuery] = useState("");
   const [hits, setHits] = useState<ChatSearchHit[]>([]);
   const trimmed = query.trim();
@@ -262,54 +232,23 @@ export function Sidebar(props: SidebarProps) {
     .filter((s) => (mode === "code" ? !s.chat_only : s.chat_only && Boolean(s.research) === (mode === "research")))
     .sort((a, b) => Number(b.pinned) - Number(a.pinned));
 
+  const rail = <Rail {...props} />;
+  if (props.open === false) return rail;
   return (
+    <>
+    {rail}
     <aside className="sidebar" aria-label="Sidebar">
-      <div className="brand">
-        <img className="brand-mark" src="/icon.svg" alt="" />
-        harnassLLM
-        <span className="grow" />
+      <div className="list-head">
+        <h2>{TITLES[props.screen]}</h2>
         <button
           type="button"
           className="ghost-btn"
           aria-label="Hide the sidebar"
-          title="Hide the sidebar"
+          title="Hide the sidebar (Ctrl+B)"
           onClick={props.onHide}
         >
-          <PanelLeft size={16} />
+          <PanelLeft size={17} />
         </button>
-      </div>
-      <div
-        className="mode-switch mode-rows"
-        role="tablist"
-        aria-label="Mode"
-        onKeyDown={(e) => {
-          if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-          const flat = SCREENS.flat();
-          const idx = flat.findIndex(([v]) => v === props.screen);
-          if (idx < 0) return;
-          e.preventDefault();
-          const nextIdx = (idx + (e.key === "ArrowRight" ? 1 : -1) + flat.length) % flat.length;
-          props.onChangeScreen(flat[nextIdx][0]);
-          const tabs = e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]');
-          tabs[nextIdx]?.focus();
-        }}
-      >
-        {SCREENS.map((screens, row) => (
-          <div key={row} role="presentation">
-            {screens.map(([value, label, Icon]) => (
-              <button
-                key={value}
-                type="button"
-                role="tab"
-                aria-selected={props.screen === value}
-                onClick={() => props.onChangeScreen(value)}
-              >
-                <Icon size={13} />
-                {label}
-              </button>
-            ))}
-          </div>
-        ))}
       </div>
       {props.screen === "models" ? (
         props.modelsNav
@@ -317,9 +256,10 @@ export function Sidebar(props: SidebarProps) {
         props.editorNav
       ) : (
         <>
-          <button type="button" className="btn new-button" onClick={() => props.onNew()}>
-            <Plus size={15} />
+          <button type="button" className="btn primary new-button" onClick={() => props.onNew()}>
+            <Plus size={17} strokeWidth={2.2} />
             {WORDS[mode].start}
+            {IN_THE_APP && <kbd aria-hidden="true">Ctrl N</kbd>}
           </button>
           <label className="search-box">
             <Search size={14} />
@@ -427,52 +367,7 @@ export function Sidebar(props: SidebarProps) {
       )}
       {props.updateNotice}
       {props.screen === "editor" ? null : props.engineCard}
-      <div className="sidebar-foot">
-        <button
-          type="button"
-          className="btn plain"
-          aria-current={props.skillsOpen ? "page" : undefined}
-          onClick={props.onOpenSkills}
-        >
-          <BookOpen size={15} />
-          Skills
-        </button>
-        <button type="button" className="btn plain" onClick={props.onOpenSettings}>
-          <Settings size={15} />
-          Settings
-        </button>
-        <button
-          type="button"
-          className={`btn plain visual-fx-toggle ${visualEffects ? "on" : "off"}`}
-          aria-pressed={visualEffects}
-          aria-label={visualEffects ? "Disable visual effects" : "Enable visual effects"}
-          title={
-            visualEffects
-              ? "Visual effects on (blur, animations, dashboard cards) — click to disable"
-              : "Visual effects off — click to enable"
-          }
-          onClick={() => setVisualEffects(!visualEffects)}
-        >
-          <Sparkles size={15} />
-        </button>
-        <button
-          type="button"
-          className="btn plain"
-          aria-label={`Switch to ${props.theme === "light" ? "dark" : "light"} theme`}
-          title={`Switch to ${props.theme === "light" ? "dark" : "light"} theme`}
-          onClick={props.onToggleTheme}
-        >
-          {props.theme === "light" ? <Moon size={15} /> : <Sun size={15} />}
-        </button>
-      </div>
-      {props.user && (
-        <button type="button" className="btn plain sidebar-user" title="Open your profile" onClick={props.onOpenProfile}>
-          <span className="initials" aria-hidden="true">
-            {props.user.initials}
-          </span>
-          <span className="name">{props.user.full}</span>
-        </button>
-      )}
     </aside>
+    </>
   );
 }

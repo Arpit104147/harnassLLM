@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { CircleStop } from "lucide-react";
+import { Power } from "lucide-react";
 import type { EngineOverview, ProviderType } from "../../api/client";
+import type { ModelState } from "../../components/BrandMark";
 import type { Harness } from "../../state/useHarness";
 import { modelName } from "../../utils/describe";
 import { formatContext } from "../../utils/models";
@@ -84,6 +85,70 @@ function external(h: Harness, onSetUp: () => void): CardState {
   };
 }
 
+/** What the logo and the start page say about the model that answers. */
+export function modelState(h: Harness, overview: EngineOverview | null): { state: ModelState; share?: number; title: string } {
+  const card = overview && h.provider === "llamacpp" ? builtIn(h, overview, () => {}) : external(h, () => {});
+  const title = [card.title, card.text].filter(Boolean).join(": ");
+  if (card.dot === "approval") return { state: "loading", share: overview?.status.progress ?? 0.3, title };
+  if (Object.values(h.liveStatus).includes("running")) return { state: "busy", title };
+  return { state: card.dot === "running" ? "ready" : "off", title };
+}
+
+/** The same in a sentence, for the start page. Empty when there is nothing to say. */
+export function modelSentence(h: Harness, overview: EngineOverview | null): string {
+  const { state } = modelState(h, overview);
+  const name = (h.provider === "llamacpp" && overview?.status.model_name) || h.model?.display_name || modelName(h.activeModelId);
+  if (!name) return "";
+  return {
+    ready: `${name} is ready on this computer.`,
+    busy: `${name} is busy with another answer.`,
+    loading: `${name} is loading.`,
+    off: `${name} loads with your first message.`,
+  }[state];
+}
+
+const GB = 1e9;
+const inGb = (bytes: number) => (bytes / GB).toFixed(1);
+
+/** The memory of the computer: what the model takes, what everything else takes, and what is free. */
+function MemoryBar({ system }: { system: EngineOverview["system"] }) {
+  const total = system.memory_total;
+  // The part that mirrors the model's file is not in `memory_used`, because the system could take it back
+  const mapped = Math.min(system.engine_mapped ?? 0, system.engine_memory ?? 0);
+  const used = Math.min(total, system.memory_used + mapped);
+  const model = Math.min(used, system.engine_memory ?? 0);
+  const rest = used - model;
+  const share = used / total;
+  const level = share >= 0.95 ? "critical" : share >= 0.85 ? "high" : "normal";
+  const width = (bytes: number) => ({ width: `${((bytes / total) * 100).toFixed(1)}%` });
+  return (
+    <div
+      className={`memory ${level}`}
+      title={`Memory of this computer: ${inGb(total)} GB. ${
+        model > 0 ? `The model takes ${inGb(model)} GB, other programs ` : "Programs take "
+      }${inGb(rest)} GB, ${inGb(total - used)} GB are free.`}
+    >
+      <div className="memory-bar" role="presentation">
+        {model > 0 && <span className="model" style={width(model)} />}
+        <span className="rest" style={width(rest)} />
+      </div>
+      <div className="memory-words">
+        {model > 0 && (
+          <span>
+            Model <b>{inGb(model)}</b>
+          </span>
+        )}
+        <span>
+          {model > 0 ? "Other" : "Used"} <b>{inGb(rest)}</b>
+        </span>
+        <span className="free">
+          Free <b>{inGb(total - used)} GB</b>
+        </span>
+      </div>
+    </div>
+  );
+}
+
 const OTHER_PROGRAMS: ProviderType[] = ["lmstudio", "unsloth"];
 
 /** Whether LM Studio or Unsloth does not answer while the app's own engine could step in. */
@@ -104,7 +169,7 @@ export function useCanStepIn(h: Harness): boolean {
   return down && installed;
 }
 
-/** The model in use and how busy the computer is, at the bottom of the sidebar. */
+/** The model in use and the memory of the computer, at the bottom of the list. */
 export function EngineCard({
   h,
   overview,
@@ -128,13 +193,20 @@ export function EngineCard({
     overview && (showBuiltIn || h.provider === "llamacpp") ? builtIn(h, overview, run) : external(h, onSetUp);
   const system = overview?.system;
   return (
-    <>
-      <div className="engine-card">
-        <span className={`live-dot ${card.dot}`} />
+    <div className="engine-card">
+      <div className="engine-row">
+        <span className={`core ${card.dot}`} aria-hidden="true" />
         <div className="engine-text">
           <strong title={card.title}>{card.title}</strong>
-          <span className="muted" title={card.detail}>
-            {card.text}
+          <span className="engine-state">
+            <span className="muted" title={card.detail ?? card.text}>
+              {card.text}
+            </span>
+            {system && system.memory_total > 0 && card.dot !== "off" && (
+              <span className="engine-cpu" title="How busy the processor of this computer is">
+                CPU {Math.round(system.cpu_percent)}%
+              </span>
+            )}
           </span>
         </div>
         {card.action &&
@@ -146,45 +218,23 @@ export function EngineCard({
               title="Unload the model and free its memory"
               onClick={card.action.run}
             >
-              <CircleStop size={16} />
+              <Power size={16} />
             </button>
           ) : (
             <button type="button" className="btn small" onClick={card.action.run}>
               {card.action.label}
             </button>
           ))}
-        {canStepIn && !showBuiltIn && (
-          <div className="engine-offer">
-            <button type="button" className="btn small" onClick={() => run(h.useOwnEngine())}>
-              Use the app's own engine
-            </button>
-            <span className="muted">For this chat and new ones. Settings can change it back.</span>
-          </div>
-        )}
       </div>
-      {system && system.memory_total > 0 && (() => {
-        const ratio = Math.min(1, Math.max(0, system.memory_used / system.memory_total));
-        const pct = ratio * 100;
-        const level = pct >= 95 ? "critical" : pct >= 85 ? "high" : "normal";
-        const modelGb = system.engine_memory ? (system.engine_memory / 1e9).toFixed(1) : "";
-        return (
-          <div
-            className="system-use"
-            title="Total system RAM used. Process memory (proc) omits memory-mapped model files and GPU/Metal/Vulkan memory."
-          >
-            <div className="system-use-row">
-              <span>
-                RAM {(system.memory_used / 1e9).toFixed(1)}/{(system.memory_total / 1e9).toFixed(0)} GB
-                {modelGb ? ` (proc ${modelGb} GB)` : ""}
-              </span>
-              <span>CPU {Math.round(system.cpu_percent)}%</span>
-            </div>
-            <div className={`ram-bar ${level}`} role="presentation">
-              <div className="ram-bar-fill" style={{ width: `${pct.toFixed(1)}%` }} />
-            </div>
-          </div>
-        );
-      })()}
-    </>
+      {canStepIn && !showBuiltIn && (
+        <div className="engine-offer">
+          <button type="button" className="btn small" onClick={() => run(h.useOwnEngine())}>
+            Use the app's own engine
+          </button>
+          <span className="muted">For this chat and new ones. Settings can change it back.</span>
+        </div>
+      )}
+      {system && system.memory_total > 0 && <MemoryBar system={system} />}
+    </div>
   );
 }

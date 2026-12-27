@@ -72,7 +72,7 @@ test("code asks before it changes a file", async ({ page }) => {
   await picture(page, "code");
   await page.getByRole("button", { name: "Switch to dark theme" }).click();
   await page.getByRole("button", { name: "Allow once" }).click();
-  await page.getByRole("button", { name: "1 changed file" }).click();
+  await page.getByRole("tab", { name: "Changes" }).click();
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
   await picture(page, "code-dark");
   await page.getByRole("button", { name: "Switch to light theme" }).click();
@@ -125,6 +125,13 @@ test("skills", async ({ page }) => {
   await page.getByLabel("Message to try").fill("plz fix teh login bug");
   await page.getByRole("button", { name: /^Fix an error/ }).last().click();
   await picture(page, "skills");
+});
+
+test("designs", async ({ page }) => {
+  await open(page, "Chat");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("dialog", { name: "Settings" }).getByRole("tab", { name: "Design" }).click();
+  await picture(page, "designs");
 });
 
 test("profile", async ({ page }) => {

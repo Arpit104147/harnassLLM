@@ -53,8 +53,8 @@ describe("v0.6.4 Code-mode UI upgrades", () => {
       />,
     );
     fireEvent.click(screen.getByRole("button", { name: /Edited 1 file \(3 edits\), explored the codebase/i }));
-    expect(screen.getByText("+12")).toBeInTheDocument();
-    expect(screen.getByText("−4")).toBeInTheDocument();
+    expect(screen.getAllByText("+12")).toHaveLength(2); // the sum in the line, and the step itself
+    expect(screen.getAllByText("−4")).toHaveLength(2);
     expect(screen.getByText("3 edits")).toBeInTheDocument();
     expect(screen.getByText("2 reads, 1 search")).toBeInTheDocument();
 

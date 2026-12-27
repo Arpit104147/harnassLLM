@@ -255,6 +255,7 @@ export function ModelsScreen({
             models={shown}
             selectedId={selectedId}
             status={status}
+            free={overview ? overview.system.memory_total - overview.system.memory_used : 0}
             onSelect={setSelectedId}
             onSettings={(id) => {
               setSelectedId(id);

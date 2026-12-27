@@ -10,7 +10,7 @@
   width: 100%;
   margin-left: 0;
   border: 1px solid var(--border-strong);
-  border-radius: 8px;
+  border-radius: var(--r-control);
   padding: 10px 14px;
   margin-bottom: 10px;
 }
