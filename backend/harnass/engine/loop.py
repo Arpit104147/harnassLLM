@@ -70,6 +70,7 @@ from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
 if TYPE_CHECKING:  # it needs the tools, which need this module
     from harnass.engine.answer_tests import AnswerTests
+    from harnass.engine.finish_checks import FinishChecks
 
 _T = TypeVar("_T")
 
@@ -81,12 +82,13 @@ _STOP_REASONS = {
     "max_steps_per_turn": "Stopped after {steps} steps.",
     "circling": "Stopped, because it was going in circles.",
     "doom_loop_breaker": "Stopped, because the same error kept coming back.",
+    "only_thought": "Stopped, because the model only thought and gave no answer.",
 }
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
 _TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
-_PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
+_PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_|glm_)?\d+")
 
 
 def _with_unique_ids(
@@ -147,6 +149,7 @@ _ACT_NOW_TEXT = (
     "[If you have not made this change yet, make it now with edit. A description does not reach the files. "
     "If it is made or nothing has to change, say so in one sentence.]"
 )
+_ONLY_THOUGHT_TEXT = "You only thought, and gave no answer and made no call. Make the next call now, or give the answer."
 _VERIFY_EDIT_TEXT = (
     "[Verify changes] You edited code files without running a check after your last edit. "
     "Use `run` once to verify they compile, import, or execute cleanly before finishing."
@@ -274,6 +277,7 @@ class AgentLoop:
         self.tool_handlers: dict[str, ToolHandler] = dict(tool_handlers or {})
         self.archiver = ChunkArchiver(config=config, store=store)
         self.answer_tests: AnswerTests | None = None  # set where the tests run after an answer
+        self.finish_checks: FinishChecks | None = None  # set where the app looks at finished work itself
         # Tells whether a session has a dev server, which the user can also start by hand
         self.has_server: Callable[[str], bool] = lambda _: False
 
@@ -302,9 +306,10 @@ class AgentLoop:
         stopped_by: str,
         steps: int,
         content: str = "",
+        reason: str = "",
     ) -> StreamEvent:
         """Save why the app ended this message, and return the event that says so."""
-        reason = _STOP_REASONS[stopped_by].format(steps=steps)
+        reason = reason or _STOP_REASONS[stopped_by].format(steps=steps)
         stop_msg = ChatMessage(
             role="assistant",
             name="stream_stopped",
@@ -320,6 +325,15 @@ class AgentLoop:
                 "message": reason,
                 "steps_executed": steps,
             },
+        )
+
+    async def _give_back(self, session: SessionInfo, paths: Any, turn_index: int, found: Any) -> StreamEvent:
+        """Tell the model what the app found in its work, and return the event that says so."""
+        content = f"{found.for_user}\n\n{found.for_model}"
+        note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
+        await self._persist_message(paths.transcript_path, session.id, note, turn_index)
+        return StreamEvent(
+            type="test_check", data={"good": False, "for_user": found.for_user, "detail": SecretScrubber.scrub(found.for_model)}
         )
 
     async def _record_stream_error(
@@ -802,7 +816,11 @@ class AgentLoop:
 
         max_steps = self.config.max_steps_per_turn
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
+        finishing = None if in_job or plan_mode or session.chat_only else self.finish_checks
+        if finishing:
+            finishing.begin(user_text, turn_idx, cancel_event)
         repair_asked = False
+        only_thought = False
         verify_nudged = False
         unverified_code_files: set[str] = set()
         craft_reviewed = False
@@ -1353,6 +1371,18 @@ class AgentLoop:
             )
             yield StreamEvent(type="telemetry", data=telemetry.model_dump())
 
+            if parsed.thinking.strip() and not (parsed.tool_calls or parsed.content.strip() or cut_off):
+                # Otherwise the message would just end, and the user would not know why
+                if not only_thought and loop_idx < max_steps:
+                    only_thought = True
+                    note = ChatMessage(role="user", name=ACT_NOW, content=_ONLY_THOUGHT_TEXT, model_id=session.active_model_id)
+                    await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                    continue
+                if not in_job and not steps_so_far.changed_files:
+                    yield await self._record_stop(
+                        session=session, paths=paths, turn_index=turn_idx, stopped_by="only_thought", steps=loop_idx
+                    )
+                    return
             if not parsed.tool_calls and must_act and not steps_so_far.changed_files and "```" in parsed.content:
                 # Small models often explain the right change and stop there, or say "I will do it now"
                 must_act = False
@@ -1373,6 +1403,21 @@ class AgentLoop:
                     content = f"{verdict.for_user}\n\n{verdict.for_model}"
                     note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                    continue
+            if not parsed.tool_calls and finishing and loop_idx < max_steps:
+                found = None
+                async with aclosing(finishing.look()) as looks:
+                    async for seen_now in looks:
+                        if isinstance(seen_now, StreamEvent):
+                            yield seen_now
+                        else:
+                            found = seen_now
+                if cancel_event is not None and cancel_event.is_set():
+                    yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+                    return
+                unverified_code_files -= finishing.good_files
+                if found:
+                    yield await self._give_back(session, paths, turn_idx, found)
                     continue
             if (
                 not parsed.tool_calls
@@ -1421,6 +1466,31 @@ class AgentLoop:
                 await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                 yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
                 continue
+            if not parsed.tool_calls and finishing and finishing.compares and loop_idx < max_steps:
+                found = None
+                async with aclosing(finishing.compare(self.adapter, session, engine_context_length)) as looks:
+                    async for seen_now in looks:
+                        if isinstance(seen_now, StreamEvent):
+                            yield seen_now
+                        else:
+                            found = seen_now
+                if cancel_event is not None and cancel_event.is_set():
+                    yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
+                    return
+                if found:
+                    yield await self._give_back(session, paths, turn_idx, found)
+                    continue
+                if left_over := finishing.left_over:
+                    yield await self._record_stop(
+                        session=session,
+                        paths=paths,
+                        turn_index=turn_idx,
+                        stopped_by="rules_left",
+                        steps=loop_idx,
+                        content=parsed.content,
+                        reason=left_over,
+                    )
+                    return
             if not parsed.tool_calls:
                 done_data: dict[str, Any] = {
                     "content": parsed.content,
@@ -1541,6 +1611,8 @@ class AgentLoop:
                         is_mutating=True,
                     )
                     continue
+                if finishing and tc.name in _EDIT_TOOLS:
+                    finishing.before_edit(str(tc.argument("path", "file_path") or ""))
                 res = await self._run_tool(tc, session, cancel_event, extra)
                 results_by_id[tc.id] = res
                 if not res.ok:
@@ -1554,9 +1626,13 @@ class AgentLoop:
                 res = results_by_id[tc.id]
                 canon_tool = tool_name(tc.name)
                 if changed_a_file(res):
-                    edited_path = str(tc.argument("path", "file_path") or "").strip()
-                    if edited_path and _is_verifiable_code_path(edited_path):
-                        unverified_code_files.add(edited_path)
+                    written = res.files or [str(tc.argument("path", "file_path") or "").strip()]
+                    if finishing:
+                        finishing.after_change(written)
+                    if res.files and not res.output.startswith("(command exited with code 0"):
+                        unverified_code_files.clear()  # it wrote something and ran it too
+                    else:
+                        unverified_code_files |= {name for name in written if name and _is_verifiable_code_path(name)}
                 elif canon_tool in ("run", "inspect_page") and tc.id not in blocked_calls:
                     unverified_code_files.clear()
                 if res.ok and res.diff:

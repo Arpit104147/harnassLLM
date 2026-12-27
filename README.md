@@ -82,6 +82,14 @@ If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of i
 
 Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. After every change it reads the file again, in more than 20 programming languages, and names a new mistake with its line, so that the model repairs it at once. If the project has its own `ruff` or `tsc`, it asks them too. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
 
+**When the model says that it is finished, the app looks for itself:**
+
+- **Names.** Functions, files and imports that exist nowhere, in JavaScript, web pages and Python. Such code looks right, but the program does not start.
+- **The page.** If the model built a web page, the app opens it once in a hidden Chrome, Chromium, Edge or Brave of your computer, clicks and presses a few keys. That browser has no internet and an empty profile, and the model does not control it. Scripts that fail and a picture that stays empty go back to the model.
+- **Your task.** If your message has three or more points, the app keeps them as a list of rules. It asks the model for the line of code that does each of them, looks whether that line is really there, and gives back what is missing, a few rules at a time. What is still open at the end is told to you.
+
+Every finding stands in the chat, and a click unfolds it. Long jobs have checks of their own.
+
 Two tabs in the panel at the side are for work around the code. **Git** shows what changed, takes changes back, makes commits and branches, and a session can have a copy of the project of its own (a Git worktree) that you join later or throw away. **Servers** starts up to three servers of your project, such as `npm run dev`, and opens the page beside the chat. The model can start one as well when you talk about running the app, and look at its page and its messages.
 
 ### Editor
@@ -284,6 +292,7 @@ Open **Settings**, then **Help**. The app puts together a text with your system,
 - **Keep read chats on the disk** (Settings, Long chats): on at the start, with at most 4 GB. After a model was unloaded, it does not have to read your chats again. It needs an engine that can do this, and llama.cpp calls it experimental.
 - **Longest answer** (Settings, General): raise it if answers stop too early.
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
+- **Compare finished work with your task** and **Open a finished web page once** (Settings, General): on at the start. The first one asks the model a few more questions at the end of a bigger task.
 - **Look over finished tasks again** (Settings, General): after each task of a long job whose tests pass, the model looks at its changes once more. A mistake only counts if a small test proves it.
 - **Run the project's tests after an answer** (Settings, General): off at first. In Code mode, the app then runs your tests before and after an answer that changes files, and the model repairs once what it broke.
 - **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full: a quarter of it stays free for the answer. To let chats grow longer, also raise **Context Length** in the load settings of the model. The panel **Context** beside a chat shows which of the two sets the limit, with a way to change both.

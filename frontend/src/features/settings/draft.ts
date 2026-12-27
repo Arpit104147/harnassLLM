@@ -13,6 +13,8 @@ export function editable(s: RuntimeSettingsResponse) {
     verify_after_edit: s.verify_after_edit ?? true,
     explore_tool: s.explore_tool ?? true,
     code_craft_review: s.code_craft_review ?? false,
+    page_check: s.page_check ?? true,
+    rule_check: s.rule_check ?? true,
     lmstudio_url: s.lmstudio_url,
     unsloth_url: s.unsloth_url,
     unsloth_api_key: "",

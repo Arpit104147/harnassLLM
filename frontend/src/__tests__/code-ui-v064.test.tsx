@@ -82,6 +82,19 @@ describe("v0.6.4 Code-mode UI upgrades", () => {
     expect(screen.queryByText("[Verify changes] ...")).not.toBeInTheDocument();
   });
 
+  it("unfolds what the app told the model", () => {
+    const note = "Compared with your task: 1 of 3 rules are done, 2 missing\n\n- The bag holds 100 litres";
+    const msgs = [
+      { id: 1, turn_index: 1, is_archived: false, message: { role: "user", name: "test_check", content: note, created_at: "" } },
+    ] as unknown as StoredMessage[];
+    render(<Conversation timeline={buildTimeline(msgs)} live={null} project="/w" canRewrite={false} actions={noopActions} empty={null} />);
+    const line = screen.getByText("Compared with your task: 1 of 3 rules are done, 2 missing");
+    const fold = line.closest("details") as HTMLDetailsElement;
+    expect(fold.open).toBe(false);
+    fireEvent.click(line.closest("summary") as HTMLElement);
+    expect(fold).toHaveTextContent("- The bag holds 100 litres");
+  });
+
   it("updates live explore counters and verify_nudge divider from SSE events", () => {
     let turn = newTurn(new AbortController(), [], 0);
     turn = applyTurnEvent(

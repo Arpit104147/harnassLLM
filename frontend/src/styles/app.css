@@ -5811,6 +5811,31 @@ button.row-button:hover {
   color: var(--warn);
   border-color: var(--warn);
 }
+.check-line > summary {
+  cursor: pointer;
+  list-style: none;
+}
+.check-line > summary::-webkit-details-marker {
+  display: none;
+}
+.check-line .chevron {
+  transition: transform 0.15s;
+}
+.check-line[open] .chevron {
+  transform: rotate(180deg);
+}
+.check-detail {
+  margin-top: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-control);
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .explore-body {
   padding: 6px 10px;
   border-radius: var(--r-control);

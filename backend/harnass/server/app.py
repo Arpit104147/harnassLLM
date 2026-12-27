@@ -359,6 +359,8 @@ class RuntimeSettingsResponse(BaseModel):
     verify_after_edit: bool = True
     explore_tool: bool = True
     code_craft_review: bool = False
+    page_check: bool = True
+    rule_check: bool = True
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
     voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
@@ -404,6 +406,8 @@ class UpdateSettingsRequest(BaseModel):
     verify_after_edit: bool | None = None
     explore_tool: bool | None = None
     code_craft_review: bool | None = None
+    page_check: bool | None = None
+    rule_check: bool | None = None
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
     voice_preset: Literal["fast", "studio", "multilingual"] | None = None

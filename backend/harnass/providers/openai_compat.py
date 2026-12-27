@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import time
 from collections.abc import AsyncIterator
 from dataclasses import replace
 import ipaddress
@@ -95,6 +96,11 @@ class _Seen:
         return (sum(letters(m.get("content")) for m in asked.messages) + len(json.dumps([asked.tools, calls]))) // 4
 
 
+#: The address the app starts with. As long as it is this one, the user has typed none
+NO_SERVER: str = HarnessConfig.model_fields["custom_url"].default
+_QUIET_SECONDS = 300.0
+
+
 class OpenAICompatAdapter(BaseProviderAdapter):
     """Talks to the address the user entered and to every connected service, each with its own key."""
 
@@ -102,6 +108,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         self.base_url = normalize_openai_base_url(config.custom_url)
         self._key = config.custom_api_key
         self._config = config
+        self._ask_again_at = 0.0
         self._can_count = not config.plain_server  # your own llama-server can, most others cannot
         self._owns_client = client is None
         self._client = client or httpx.AsyncClient(
@@ -145,6 +152,10 @@ class OpenAICompatAdapter(BaseProviderAdapter):
     async def _own_models(self) -> list[LoadedModelInfo]:
         if self._same:
             return []
+        if self._config.custom_url == NO_SERVER and self._services():
+            return []  # nobody typed this address, and on it can be the user's own web server
+        if time.monotonic() < self._ask_again_at:
+            raise ProviderError(f"The server at {self.base_url} is not a model server.")
         if self._own_away:
             start = f"{PREFIX}own/"
             return [m.model_copy(update={"model_id": m.model_id.removeprefix(start)}) for m in await self._own_away.list_models()]
@@ -155,6 +166,10 @@ class OpenAICompatAdapter(BaseProviderAdapter):
             raise ProviderError(f"No server answers at {self.base_url}. Is it running?") from exc
         if response.status_code in (401, 403):
             raise ProviderError("The server wants a key, or does not accept yours.")
+        if response.status_code in (404, 405, 501):
+            # Some other server. Asking it all the time only fills the user's terminal with errors
+            self._ask_again_at = time.monotonic() + _QUIET_SECONDS
+            raise ProviderError(f"The server at {self.base_url} is not a model server.")
         if response.status_code >= 400:
             raise ProviderError(f"The server at {self.base_url} answered with error {response.status_code}.")
         try:

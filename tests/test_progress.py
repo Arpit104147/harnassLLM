@@ -254,10 +254,11 @@ async def test_a_call_written_as_code_is_made_and_ends_the_answer(project: Proje
     assert (result["role"], result["content"]) == ("tool", "Edited `f0.txt` (+1 -1, snapshot=step_1).")
 
 
-CHECK = ("run", {"command": "grep -q 'text 3' f0.txt"})  # stands for a test that fails until the third edit
+CHECK = ("run", {"command": "awk '/text 3/ {found=1} END {exit !found}' f0.txt"})  # stands for a test that fails until the third edit
 
 
 async def test_a_failing_test_may_run_again_after_every_edit(project: Project) -> None:
+    project.session = await project.store.update_session_settings(project.session.id, terminal_mode=TerminalMode.BYPASS)
     edits = [_edit(f"text {n}", f"text {n + 1}") for n in range(3)]
     _, events = await _say(project, _read(0), CHECK, edits[0], CHECK, edits[1], CHECK, edits[2], CHECK)
     checks = [e.data["ok"] for e in events if e.type == "tool_result" and e.data["tool_name"] == "run"]

@@ -1,0 +1,321 @@
+"""Keeps the rules of the user's task, and has the finished work compared with them, one by one.
+
+A weak model plans every rule, builds half of them and then ticks off its files. So the app keeps the
+list. When the model says that it is finished, a fresh question shows it only the code and a few
+rules, and asks for the line that does each of them. The app looks whether that line is really there.
+What is still open goes back to the model in small portions.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
+from contextlib import suppress
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import NamedTuple
+
+from harnass.scrubber import SecretScrubber
+
+#: A message with fewer rules than this needs no list. Without any points it can also be a story
+MIN_RULES = 3
+MIN_SENTENCES = 6
+_MAX_SENTENCES = 40  # a longer text without points is something to read, and no list of wishes
+_MAX_RULES = 90
+_GROUP = 8  # rules in one question
+_PORTION = 5  # open rules in one note to the model
+_MAX_TRIES = 2  # how often a rule goes back to the model
+_LETTERS_PER_TOKEN = 3.2
+_MIN_QUOTE = 6
+_SMALL_TALK = frozenset(
+    "ok okay yes yep no hi hello hey thanks thank you please pls and now just go on continue exactly where stopped "
+    "ahead keep going carry next proceed do it the rest again resume finish".split()
+)
+_BULLET_RE = re.compile(r"^\s*(?:[-*•–+]|\(?\d{1,3}[.)]|\[[ xX]?\]|[a-z][.)])\s+")
+_SENTENCE_END_RE = re.compile(r"(?<=[.!?;])\s+(?=[\"'(\[]?[^\W\d_a-zß-ÿ]|[\"'(\[]?\d)|(?<=[。！？।])\s*")
+_SHORT_FORM_RE = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no|nr|max|min|ca|dr|mr|mrs|fig|incl|resp)\.)$", re.I)
+_VERDICT_RE = re.compile(
+    r"^[\W_]*(\d{1,3})[\W_]*\|[\s*`]*(DONE|MISSING|SKIP)\b[\s*`]*[|:–-]*\s*(.*)$", re.IGNORECASE | re.MULTILINE
+)
+_ASKS_FOR_RULES_RE = re.compile(r"\b(?:rules?|requirements?|task|missing|everything|finish|complete)\b", re.I)
+
+Ask = Callable[[str], Awaitable[str]]
+
+
+@dataclass
+class Rule:
+    """One sentence of the task."""
+
+    text: str
+    about: str = ""  # the heading above it
+    state: str = "open"  # open, done, or unclear when no code can show it
+    why: str = ""  # what is missing, or why it cannot be told
+    file: str = ""
+    line: str = ""  # the code that does it
+    tries: int = 0
+    given: bool = False  # it is with the model right now
+    seen: bool = False  # it was compared at least once
+    turn: int = 0  # the message it came with
+
+
+class Note(NamedTuple):
+    for_user: str
+    for_model: str
+
+
+def is_small_talk(text: str) -> bool:
+    """Return whether a message only says that the work goes on."""
+    return not set(re.findall(r"\w+", text.lower())) - _SMALL_TALK
+
+
+def split_rules(text: str) -> list[Rule]:
+    """Cut a message into its single rules: every point of a list, and in it every sentence."""
+    text = re.sub(r"(?ms)^\s*```.*?^\s*```\s*$", "", text)
+    rules: list[Rule] = []
+    about = ""
+    for block in _blocks(text):
+        plain = _BULLET_RE.sub("", block).strip()
+        if plain == block.strip() and len(plain) <= 60 and (plain.isupper() or plain.endswith(":")):
+            about = plain.rstrip(":").strip()
+            continue
+        for sentence in _sentences(plain):
+            words = re.findall(r"[^\W\d_]{2,}", sentence)
+            enough = len(words) >= 3 or len(re.findall(r"[^\W\d_a-zA-Z]", sentence)) >= 6  # Chinese has no gaps
+            if enough and len(sentence) <= 420 and not is_small_talk(sentence):
+                rules.append(Rule(sentence, about))
+    return rules[:_MAX_RULES]
+
+
+def _blocks(text: str) -> list[str]:
+    """The points and paragraphs of a text. Lines that only wrap belong together."""
+    blocks: list[str] = []
+    fresh = True
+    for line in text.splitlines():
+        if not line.strip():
+            fresh = True
+            continue
+        heading = len(line.strip()) <= 60 and (line.strip().isupper() or line.strip().endswith(":"))
+        if fresh or heading or _BULLET_RE.match(line) or not blocks:
+            blocks.append(line.strip())
+        else:
+            blocks[-1] += " " + line.strip()
+        fresh = heading
+    return blocks
+
+
+def _sentences(text: str) -> list[str]:
+    parts: list[str] = []
+    for piece in _SENTENCE_END_RE.split(text):
+        if parts and _SHORT_FORM_RE.search(parts[-1]):
+            parts[-1] += " " + piece
+        else:
+            parts.append(piece)
+    return [part.strip() for part in parts if part.strip()]
+
+
+@dataclass
+class RuleBook:
+    """The rules of one chat, on disk, so that they are still there after "continue" and a restart."""
+
+    path: Path
+    rules: list[Rule] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)  # what was changed since the task began
+    later: list[str] = field(default_factory=list)  # shorter messages, which can change a rule
+
+    @classmethod
+    def load(cls, path: Path) -> RuleBook:
+        with suppress(OSError, ValueError, TypeError, KeyError):
+            data = json.loads(path.read_text("utf-8"))
+            return cls(path, [Rule(**rule) for rule in data["rules"]], data["files"], data["later"])
+        return cls(path)
+
+    def save(self) -> None:
+        with suppress(OSError):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            data = {"rules": [asdict(rule) for rule in self.rules], "files": self.files, "later": self.later}
+            self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+
+    def take(self, message: str, turn: int = 0) -> None:
+        """Read a new message of the user: a task brings rules, and "continue" gives the open ones new tries."""
+        if turn:  # a message that was changed and sent again takes the place of the old one
+            self.rules = [rule for rule in self.rules if rule.turn < turn]
+        found = split_rules(message)
+        known = {rule.text for rule in self.rules}
+        points = sum(bool(_BULLET_RE.match(line)) for line in message.splitlines())
+        if len(found) >= MIN_RULES if points >= 2 else MIN_SENTENCES <= len(found) <= _MAX_SENTENCES:
+            if not self.open:  # the task before is finished, so this one stands for itself
+                self.rules, self.files, self.later = [], [], []
+                known = set()
+            for rule in found:
+                rule.turn = turn
+            self.rules += [rule for rule in found if rule.text not in known]
+        elif self.rules:
+            if self.goes_on(message):
+                for rule in self.open:
+                    rule.tries = 0
+            if not is_small_talk(message):
+                self.later = [*self.later, SecretScrubber.scrub(message.strip())[:500]][-8:]
+        else:
+            return
+        self.save()
+
+    @staticmethod
+    def goes_on(message: str) -> bool:
+        """Return whether the user wants the task to be finished, and nothing new."""
+        return is_small_talk(message) or bool(_ASKS_FOR_RULES_RE.search(message))
+
+    @property
+    def open(self) -> list[Rule]:
+        return [rule for rule in self.rules if rule.state == "open"]
+
+    @property
+    def active(self) -> bool:
+        """Return whether there is still something the model may try."""
+        return any(rule.tries < _MAX_TRIES for rule in self.open)
+
+    @property
+    def waiting(self) -> bool:
+        """Return whether the model has rules that were not compared since."""
+        return any(rule.given for rule in self.open)
+
+    def note_files(self, names: Iterable[str]) -> None:
+        self.files = sorted({*self.files, *names})
+
+    # ------------------------------------------------------------------ comparing
+
+    def due(self, root: Path) -> list[Rule]:
+        """Everything that was never compared, what the model just worked on, and done rules whose line is gone."""
+        texts = {name: _squeeze(_read(root / name)) for name in self.files}
+        for rule in self.rules:
+            if rule.state == "done" and _squeeze(rule.line)[:60] not in "\0".join(texts.values()):
+                rule.state, rule.seen = "open", False
+        return [rule for rule in self.open if rule.given or not rule.seen]
+
+    async def compare(self, root: Path, ask: Ask, tokens: int) -> AsyncIterator[int]:
+        """Ask about all rules that are due, a few at a time. Yields how many are through."""
+        due = self.due(root)
+        shown, code = self._code(root, int(tokens * _LETTERS_PER_TOKEN))
+        texts = {name: _squeeze(text) for name, text in shown.items()}
+        for start in range(0, len(due), _GROUP):
+            group = due[start : start + _GROUP]
+            answer = await ask(self._question(code, group))
+            verdicts = {int(m[1]): (m[2].upper(), m[3].strip()) for m in _VERDICT_RE.finditer(answer)}
+            if not verdicts and start == 0:
+                return  # this model does not understand the question, so better say nothing
+            for number, rule in enumerate(group, 1):
+                self._read_verdict(rule, *verdicts.get(number, ("SKIP", "no answer")), texts)
+            self.save()
+            yield start + len(group)
+
+    @staticmethod
+    def _read_verdict(rule: Rule, verdict: str, said: str, texts: dict[str, str]) -> None:
+        rule.seen, rule.given = True, False
+        said = said.strip(" |")
+        if verdict == "MISSING":
+            rule.state, rule.why = "open", said[:240]
+        elif verdict == "SKIP":
+            rule.state, rule.why = "unclear", said[:160]
+        else:
+            file, _, line = said.partition("|")
+            if not line:
+                file, line = "", said
+            quote = _squeeze(line.strip().strip("`"))
+            home = next((name for name, text in texts.items() if len(quote) >= _MIN_QUOTE and quote[:60] in text), "")
+            if home:
+                rule.state, rule.why, rule.file, rule.line = "done", "", home, line.strip().strip("`")[:300]
+            else:
+                rule.state, rule.why = "open", "no line was found that does it"
+
+    def _question(self, code: str, group: list[Rule]) -> str:
+        lines: list[str] = []
+        about = ""
+        for number, rule in enumerate(group, 1):
+            if rule.about and rule.about != about:
+                about = rule.about
+                lines.append(f"({about})")
+            lines.append(f"{number}. {rule.text}")
+        later = "".join(f"\n- {text}" for text in self.later)
+        changed = f"\n\nLater the user also wrote this. It counts more than the rules:{later}" if later else ""
+        return (
+            "You check finished work against the task. Somebody else wrote this code. Do not trust names and "
+            "comments, look at what the code really does.\n\n"
+            f"{code}{changed}\n\nRules of the task:\n" + "\n".join(lines) + "\n\n"
+            "Write one line for each rule, and nothing else:\n"
+            "number | DONE | file | the line of code that does it, copied exactly\n"
+            "number | MISSING | what is missing or wrong, in a few words\n"
+            "number | SKIP | for a sentence that asks for nothing, or that no code can show, such as how fast it runs\n"
+            "A rule is only DONE if the code does all of it. If you cannot find the line, it is MISSING."
+        )
+
+    def _code(self, root: Path, room: int) -> tuple[dict[str, str], str]:
+        """The files that were changed, whole, as far as there is room. The same text for every question."""
+        shown: dict[str, str] = {}
+        left_out: list[str] = []
+        for name in sorted(self.files, key=lambda n: (_is_test(n), n)):
+            text = SecretScrubber.scrub(_read(root / name))
+            if not text.strip():
+                continue
+            if len(text) > room:
+                left_out.append(name)
+                continue
+            room -= len(text)
+            shown[name] = text
+        parts = [f"=== {name}\n{text.rstrip()}" for name, text in shown.items()]
+        if left_out:
+            parts.append(f"Not shown: {', '.join(left_out)}. If a rule can be done there, write SKIP.")
+        return shown, "\n\n".join(parts)
+
+    # ------------------------------------------------------------------ what comes out of it
+
+    def next_note(self) -> Note | None:
+        """Give the model the next open rules, or nothing when none is left that it may still try."""
+        left = sorted((rule for rule in self.open if rule.tries < _MAX_TRIES), key=lambda rule: rule.tries)
+        portion = left[:_PORTION]
+        if not portion:
+            return None
+        for rule in portion:
+            rule.tries += 1
+            rule.given = True
+        self.save()
+        lines = [f"- {rule.text}" + (f" ({rule.why})" if rule.why else "") for rule in portion]
+        rest = len(left) - len(portion)
+        more = f" {rest} more follow after these." if rest else ""
+        return Note(
+            self.for_user,
+            "The app compared your work with the task, rule by rule. These rules are missing or wrong:\n"
+            + "\n".join(lines)
+            + f"\n\nDo them now, one after the other, and change the code.{more} "
+            "If one of them is done already, name the file and the line.",
+        )
+
+    @property
+    def for_user(self) -> str:
+        done, open_ones = sum(r.state == "done" for r in self.rules), len(self.open)
+        unclear = len(self.rules) - done - open_ones
+        text = f"Compared with your task: {done} of {len(self.rules)} rules are done"
+        if open_ones:
+            text += f", {open_ones} missing"
+        return text + (f", {unclear} cannot be seen in the code" if unclear else "")
+
+    @property
+    def still_open(self) -> str:
+        """The last word to the user when the model could not do all of them."""
+        names = [rule.text if len(rule.text) <= 90 else rule.text[:88].rsplit(" ", 1)[0] + " …" for rule in self.open]
+        more = f" And {len(names) - 5} more." if len(names) > 5 else ""
+        return f"{len(names)} of {len(self.rules)} rules of your task are still open: {' '.join(names[:5])}{more}"
+
+
+def _squeeze(text: str) -> str:
+    return re.sub(r"\s+", "", text)
+
+
+def _read(path: Path) -> str:
+    try:
+        return path.read_text("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def _is_test(name: str) -> bool:
+    return bool(re.search(r"(?:^|[/._-])tests?(?:[/._-]|$)|\.spec\.", name))

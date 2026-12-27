@@ -88,6 +88,15 @@ def note_for(path: Path, root: Path, old: str | None, new: str, session_id: str 
         return ""
 
 
+def first_mistake(path: Path, text: str) -> str:
+    """Name the first mistake in the syntax of a whole file, without asking the tools of the project."""
+    try:
+        found = _syntax(path, None, text) if len(text) <= _MAX_BYTES and "\0" not in text else None
+    except Exception:  # the check must never get in the way of the work
+        return ""
+    return f"line {found[0].line} {found[0].what} ({found[0].text})" if found else ""
+
+
 def _say(found: list[Problem] | None) -> str:
     if not found:
         return ""

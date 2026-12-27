@@ -11,6 +11,7 @@ from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.answer_tests import BENCHMARK_SECONDS, AnswerTests
 from harnass.engine.explore import ExploreStepCallback, run_explore
 from harnass.engine.extra_tools import EXTRA_TOOLS
+from harnass.engine.finish_checks import FinishChecks
 from harnass.engine.loop import AgentLoop
 from harnass.engine.session_start import SessionStart
 from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
@@ -18,12 +19,15 @@ from harnass.permissions.broker import ApprovalCallback, PermissionManager
 from harnass.runtime.dev_servers import DevServerManager
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.data_sandbox import run_analysis
+from harnass.tools.exit_codes import said_no
 from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphManager
 from harnass.tools.mcp_servers import McpServers
 from harnass.tools.pty_runner import PtyTerminalRunner
 from harnass.tools.snapshots import SnapshotManager
+from harnass.tools import written_files
 from harnass.tools.web import WebTools
+from harnass.tools.written_files import FileWatch
 
 
 @dataclass
@@ -125,6 +129,14 @@ def build_phase2_bundle(
     return bundle
 
 
+def _look_at_written_files(watch: FileWatch, res: ToolExecutionResult) -> None:
+    """Note the code files a command wrote, and add to its result what is wrong with them."""
+    written = watch.written()
+    res.files = [path.relative_to(watch.root).as_posix() for path in written]
+    if note := written_files.note_for(written, watch.root):
+        res.output = f"{res.output}\n{note}".strip()
+
+
 async def files_of(store: SessionStore, session: SessionInfo) -> list[Attachment]:
     """Return the files of a chat: those sent with its messages, and those of its space."""
     rows = await store.get_all_messages(session.id, include_archived=True)
@@ -206,12 +218,21 @@ def attach_phase2_tools(
     async def _exec_cmd(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
-        return await tools.pty_runner.exec_cmd(
+        watch = None if sess.chat_only or sess.terminal_mode == TerminalMode.BASIC else FileWatch(tools.layout.workspace_root)
+        res = await tools.pty_runner.exec_cmd(
             sess,
             tc,
             cancel_event=cancel_event,
             on_output=on_terminal_output,
         )
+        # Only for the model: in the tests of a long job, `grep` that finds nothing is a test that failed
+        if not res.ok and (meaning := said_no(str(tc.argument("command") or ""), res.exit_code or 0, res.output)):
+            res.ok, res.error, res.output = True, None, f"{res.output}\n{meaning}".strip()
+        if watch and res.exit_code is not None:
+            await asyncio.to_thread(_look_at_written_files, watch, res)
+            if res.files:
+                bundle.graph_manager.invalidate(watch.root)
+        return res
 
     async def _graph_query(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
@@ -336,6 +357,8 @@ def wire_code_loop(
     if not attach_tests:
         return
     session = session_or_getter() if callable(session_or_getter) else session_or_getter
+    if not session.chat_only and session.terminal_mode != TerminalMode.BASIC:
+        loop.finish_checks = FinishChecks(loop.config, bundle.for_workspace(session.workspace_root).layout, session, cancel_event)
     if loop.config.test_after_answer and not session.chat_only:
         runner = bundle.for_workspace(session.workspace_root).pty_runner
         effective_session = (

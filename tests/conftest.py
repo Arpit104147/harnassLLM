@@ -24,6 +24,12 @@ def keys_stay_in_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test starts the browser of the person who runs it, unless it says so."""
+    monkeypatch.setenv("HARNASS_BROWSER", "off")
+
+
+@pytest.fixture(autouse=True)
 def the_code_of_this_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """A program that a test starts uses the code that the test belongs to, also when another copy is installed."""
     backend = str(Path(harnass.__file__).resolve().parents[1])

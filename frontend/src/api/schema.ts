@@ -5466,6 +5466,16 @@ export interface components {
              */
             code_craft_review: boolean;
             /**
+             * Page Check
+             * @default true
+             */
+            page_check: boolean;
+            /**
+             * Rule Check
+             * @default true
+             */
+            rule_check: boolean;
+            /**
              * Memory Enabled
              * @default true
              */
@@ -6444,6 +6454,10 @@ export interface components {
             explore_tool?: boolean | null;
             /** Code Craft Review */
             code_craft_review?: boolean | null;
+            /** Page Check */
+            page_check?: boolean | null;
+            /** Rule Check */
+            rule_check?: boolean | null;
             /** Memory Enabled */
             memory_enabled?: boolean | null;
             /** Data Analysis Enabled */

@@ -101,6 +101,8 @@ USER_SETTINGS = (
     "verify_after_edit",
     "explore_tool",
     "code_craft_review",
+    "page_check",
+    "rule_check",
     "terminal_mode",
     "saved_workspaces",
     "memory_enabled",
@@ -266,6 +268,8 @@ class HarnessConfig(BaseModel):
     verify_after_edit: bool = True  # prompt once to verify code edits with `run` when no tests ran
     explore_tool: bool = True  # expose the isolated read-only `explore` sub-agent in Code mode
     code_craft_review: bool = False  # opt-in one-pass craft self-review on multi-file/large edits
+    page_check: bool = True  # open a web page the model has built once, in a hidden browser without internet
+    rule_check: bool = True  # compare finished work with the rules of the task
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
@@ -346,6 +350,8 @@ class HarnessConfig(BaseModel):
                 cfg.verify_after_edit = True
             if overrides.get("explore_tool") is None:
                 cfg.explore_tool = True
+            # Not measured with a benchmark yet, and a false alarm costs more there than it helps
+            cfg.page_check = cfg.rule_check = False
         return cfg
 
     def with_benchmark_overrides(

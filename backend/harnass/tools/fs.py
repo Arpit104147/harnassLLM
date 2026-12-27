@@ -169,7 +169,7 @@ def _with_real_lines(path: Path, text: str, old: str, new: str) -> tuple[str, st
     if old and old not in text:
         return _unescape(old), _unescape(new)
     as_sent, repaired = ((text.replace(old, part, 1) if old else part) for part in (new, _unescape(new)))
-    if _validate_syntax(path, as_sent) and not _validate_syntax(path, repaired):
+    if check_syntax(path, as_sent) and not check_syntax(path, repaired):
         return old, _unescape(new)
     return old, new
 
@@ -316,9 +316,10 @@ def _list_folder(folder: Path, shown_as: str) -> str:
 
 # Usually it takes 50 ms, but the first start of node on a busy computer can take several seconds
 _NODE_CHECK_SECONDS = 15
+_MODULE_RE = re.compile(r"^\s*(?:import\b\s*[\w{*\"']|export\b\s*[\w{*])", re.MULTILINE)
 
 
-def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
+def check_syntax(abs_path: Path, new_text: str) -> str | None:
     """Check the syntax of Python, JSON and JavaScript before anything is written to disk."""
     suffix = abs_path.suffix.lower()
     if suffix == ".py":
@@ -336,9 +337,9 @@ def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
         return None
 
     if suffix in (".js", ".mjs", ".cjs") and shutil.which("node"):
-        with tempfile.NamedTemporaryFile(
-            mode="w", suffix=suffix, encoding="utf-8", delete=True
-        ) as tf:
+        # An older Node takes `import` in a .js file outside of its project for a mistake
+        kind = ".mjs" if suffix == ".js" and _MODULE_RE.search(new_text) else suffix
+        with tempfile.NamedTemporaryFile(mode="w", suffix=kind, encoding="utf-8", delete=True) as tf:
             tf.write(new_text)
             tf.flush()
             try:
@@ -351,9 +352,17 @@ def _validate_syntax(abs_path: Path, new_text: str) -> str | None:
             except subprocess.TimeoutExpired:
                 return None  # a computer that is too busy to check is no reason to refuse the edit
             if proc.returncode != 0:
-                err = (proc.stderr or proc.stdout).strip().splitlines()
-                return f"JS syntax error: {' '.join(err[:3])}"
+                return _js_mistake((proc.stderr or proc.stdout).strip().splitlines())
     return None
+
+
+def _js_mistake(said: list[str]) -> str:
+    """Say in one line what Node found: which line, what is wrong, and the line itself."""
+    reason = next((line.split(": ", 1)[1] for line in said if re.match(r"\w*Error: ", line)), "")
+    at = re.search(r":(\d+)$", said[0]) if said else None
+    if not reason or not at:
+        return f"JS syntax error: {' '.join(said[:3])}"
+    return f"JS syntax error at line {at[1]}: {reason} ({said[1].strip()[:160]})"
 
 
 def _remaining_symbols(abs_path: Path, text: str, lines: list[str], *, after_line: int) -> str:
@@ -881,11 +890,11 @@ class FileSystemTools:
             )
 
         # Before asking the user or writing anything. In a thread, so that a slow check does not stop the whole app
-        syntax_err = await asyncio.to_thread(_validate_syntax, abs_path, new_text)
+        syntax_err = await asyncio.to_thread(check_syntax, abs_path, new_text)
         still_broken = (
             syntax_err is not None
             and exists
-            and await asyncio.to_thread(_validate_syntax, abs_path, old_text) is not None
+            and await asyncio.to_thread(check_syntax, abs_path, old_text) is not None
         )
         if syntax_err is not None and not still_broken:
             return _failure(tc, f"Pre-commit syntax check rejected edit: {syntax_err}", is_mutating=True)

@@ -319,6 +319,7 @@ class ToolExecutionResult(BaseModel):
     is_mutating: bool = False
     diff: str = ""  # only shown to the user
     wrote: str = ""  # of an edit: what `task_changes.digest` says about the file it saved
+    files: list[str] = Field(default_factory=list, exclude=True)  # of a command: the code files it wrote
 
 
 class ContextBreakdown(BaseModel):

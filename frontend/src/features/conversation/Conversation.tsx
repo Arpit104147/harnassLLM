@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, Calculator, CheckCircle2, ChevronDown, ChevronRight, FileText, GitBranch, Globe, Pencil, RefreshCw, Shapes, ShieldCheck, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, Calculator, CheckCircle2, ChevronDown, ChevronRight, FileText, GitBranch, Globe, Pencil, RefreshCw, Shapes, X } from "lucide-react";
 import type { ApprovalScope, Attachment, ChatCommandResponse, ChatGroundingInfo, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
@@ -23,6 +23,7 @@ import { SkillName } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
 import { Charts, WorkBlock, type WorkPart } from "./WorkBlock";
+import { CheckLine } from "./CheckLine";
 
 const PASTE_COLLAPSE_LINES = 10;
 const PASTE_COLLAPSE_CHARS = 700;
@@ -544,24 +545,7 @@ export function Conversation({
               </Fragment>
             );
             if (entry.kind === "divider") {
-              if (entry.tone) {
-                const ToneIcon =
-                  entry.tone === "pass"
-                    ? CheckCircle2
-                    : entry.tone === "fail"
-                      ? AlertTriangle
-                      : entry.tone === "craft"
-                        ? Sparkles
-                        : ShieldCheck;
-                return (
-                  <div key={entry.id} className={`divider verify-divider`}>
-                    <span className={`verify-pill ${entry.tone}`}>
-                      <ToneIcon size={12} aria-hidden="true" />
-                      <span>{entry.text}</span>
-                    </span>
-                  </div>
-                );
-              }
+              if (entry.tone) return <CheckLine key={entry.id} entry={entry} />;
               return (
                 <div key={entry.id} className="divider">
                   {entry.text}

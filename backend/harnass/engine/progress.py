@@ -35,7 +35,9 @@ def call_signature(tc: ToolCall) -> str:
 
 
 def changed_a_file(res: ToolExecutionResult) -> bool:
-    """Tell whether this was an edit that worked and really changed something."""
+    """Tell whether this was an edit that worked and really changed something, or a command that wrote code."""
+    if res.files:
+        return True
     if not res.ok or res.tool_name not in _EDIT_TOOLS:
         return False
     # Replacing a text with the same text works too, but changes nothing

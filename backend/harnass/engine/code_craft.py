@@ -19,6 +19,7 @@ MAX_NOTES = 2
 MAX_FUNC_LINES = 80
 MAX_NESTING = 5
 MIN_DUP_LINES = 6
+MAX_LINE = 200
 
 CODE_SUFFIXES = frozenset(
     {
@@ -208,6 +209,23 @@ def _check_duplicates(lines: list[str], added: set[int]) -> str | None:
     return None
 
 
+def long_lines(path: Path, old: str | None, new: str) -> str:
+    """Say so if new code is squeezed into lines that the model cannot read or change later."""
+    if os.environ.get(OFF_ENV) or path.suffix.lower() not in CODE_SUFFIXES or ".min." in path.name:
+        return ""
+    lines = new.splitlines()
+    added = _added_line_numbers(old, new)
+    # Long texts and tables are fine, several statements in one line are not
+    squeezed = [n for n in sorted(added) if len(lines[n - 1]) > MAX_LINE and lines[n - 1].count(";") >= 6]
+    if len(squeezed) < 3:
+        return ""
+    longest = max(len(lines[n - 1]) for n in squeezed)
+    return (
+        f"{len(squeezed)} lines hold many statements each, the longest has {longest} letters. Write one statement "
+        "per line, because you have to read and change this again. If a file gets too long, split it"
+    )
+
+
 def note_for(path: Path, old: str | None, new: str) -> str:
     """Return a concise advisory string for newly introduced code-craft issues, or empty string."""
     if os.environ.get(OFF_ENV):
@@ -246,6 +264,8 @@ def note_for(path: Path, old: str | None, new: str) -> str:
 
     if dup := _check_duplicates(lines, added):
         notes.append(dup)
+    if squeezed := long_lines(path, old, new):
+        notes.insert(0, squeezed)
 
     if not notes:
         return ""

@@ -260,6 +260,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
             text: ev.data.for_user,
             failedCheck: !ev.data.good,
             tone: ev.data.good ? "pass" : "fail",
+            detail: ev.data.detail,
           })
         : turn;
     case "verify_nudge": {

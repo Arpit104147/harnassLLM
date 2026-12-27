@@ -71,6 +71,8 @@ export interface DividerEntry {
   failedCheck?: boolean;
   /** Visual variant for runtime verification banners */
   tone?: "pass" | "fail" | "verify" | "craft";
+  /** What the app told the model about it */
+  detail?: string;
 }
 
 /** The part of a message in a long job that is for the user. The rest is for the model. */
@@ -205,8 +207,9 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       sources = msg.sources ?? [];
       if (msg.name === "test_check") {
         const line = firstLine(msg.content ?? "");
-        const failed = /\bfail/i.test(line);
-        entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass" });
+        const failed = /\bfail|\bmissing\b|\d mistakes?$/i.test(line);
+        const detail = (msg.content ?? "").slice(line.length).trim();
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass", detail });
         continue;
       }
       if (msg.name === "verify_edit") {

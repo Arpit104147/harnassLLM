@@ -290,6 +290,27 @@ async def test_a_service_that_is_down_does_not_hide_the_others() -> None:
         await adapter.list_models()
 
 
+async def test_a_web_server_of_the_user_is_left_in_peace() -> None:
+    """On port 8080 often runs `python3 -m http.server 8080`, whose terminal then filled up with 404 lines."""
+    asked: list[str] = []
+
+    def world(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        return httpx.Response(200, json={"data": [{"id": "fast"}]}) if request.url.host == "api.groq.com" else httpx.Response(404)
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(world))
+    connected = OpenAICompatAdapter(HarnessConfig(cloud_keys={"groq": KEY}), client)
+    assert [m.model_id for m in await connected.list_models()] == ["cloud/groq/fast"]
+    assert asked == ["api.groq.com"]  # nobody typed the other address
+    asked.clear()
+    for config in (HarnessConfig(), HarnessConfig(custom_url="http://127.0.0.1:9000")):
+        own = OpenAICompatAdapter(config, client)
+        for _ in range(3):
+            with pytest.raises(ProviderError, match="is not a model server"):
+                await own.list_models()
+    assert asked == ["127.0.0.1"] * 2  # each one is asked once, and then left alone for a while
+
+
 def test_the_own_server_nearby_is_still_asked_as_before(tmp_path: Path) -> None:
     assert openai_compat.OpenAICompatAdapter(HarnessConfig(custom_url="http://127.0.0.1:9"))._own_away is None
     assert openai_compat.OpenAICompatAdapter(HarnessConfig(custom_url="https://x.example", plain_server=True))._own_away is None

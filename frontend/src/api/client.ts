@@ -258,7 +258,7 @@ export type SseEvent =
   | { type: "research"; data: Research }
   | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
   | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
-  | { type: "test_check"; data: { good: boolean; for_user: string } }
+  | { type: "test_check"; data: { good: boolean; for_user: string; detail?: string } }
   | { type: "verify_nudge"; data: { files: string[] } }
   | {
       type: "explore_step";
@@ -282,7 +282,7 @@ export type SseEvent =
         content?: string;
         thinking?: string;
         /** Why the app ended the answer: a word for programs, and a sentence for people */
-        stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker";
+        stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker" | "only_thought" | "rules_left";
         message?: string;
         cut_off?: boolean;
         grounding?: ChatGroundingInfo;

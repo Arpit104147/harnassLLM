@@ -341,6 +341,22 @@ describe("wording", () => {
   });
 });
 
+describe("what the app finds in finished work", () => {
+  it.each([
+    ["Checked the names: 1 name is missing", "fail"],
+    ["Opened index.html: 2 mistakes", "fail"],
+    ["Opened index.html: 1 mistake", "fail"],
+    ["Compared with your task: 9 of 25 rules are done, 16 missing", "fail"],
+    ["Opened index.html: it runs without a mistake", "pass"],
+    ["Compared with your task: 25 of 25 rules are done", "pass"],
+  ])("%s", (line, tone) => {
+    const [saved] = buildTimeline([row(1, { role: "user", name: "test_check", content: `${line}\n\n- a.js line 1` })]);
+    expect(saved).toMatchObject({ kind: "divider", text: line, tone, detail: "- a.js line 1" });
+    const live = applyTurnEvent(newTurn(new AbortController(), [], 0), { type: "test_check", data: { good: tone === "pass", for_user: line, detail: "- a.js line 1" } }, 1);
+    expect(live.timeline.at(-1)).toMatchObject({ text: line, tone, detail: "- a.js line 1" });
+  });
+});
+
 describe("tests after an answer", () => {
   it("shows what they said, live and after a reload", () => {
     const start = { ...newTurn(new AbortController(), [], 0) };
@@ -348,6 +364,8 @@ describe("tests after an answer", () => {
     expect(turn.timeline.at(-1)).toMatchObject({ kind: "divider", text: "1 test fails: a.", failedCheck: true });
 
     const saved = buildTimeline([row(1, { role: "user", name: "test_check", content: "1 test fails: a.\n\nFix it." })]);
-    expect(saved).toEqual([{ kind: "divider", id: "m_1", text: "1 test fails: a.", failedCheck: true, tone: "fail" }]);
+    expect(saved).toEqual([
+      { kind: "divider", id: "m_1", text: "1 test fails: a.", failedCheck: true, tone: "fail", detail: "Fix it." },
+    ]);
   });
 });

@@ -455,6 +455,24 @@ test("the screen says which file a model is writing", async ({ page, request }) 
   await expect(page.getByRole("button", { name: /^This chat has cost ₹0\.\d\d$/ })).toBeVisible();
 });
 
+test("the app looks at finished work and sends back what is missing", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await start(page, "Code");
+  await page.getByRole("button", { name: /^Permissions/ }).click();
+  await page.getByRole("menuitemradio", { name: /^Accept edits/ }).click();
+  await box.fill("Build a counter:\n- it starts at zero\n- a click adds one\n- it never goes below zero");
+  await box.press("Enter");
+  await expect(chat.getByText("Compared with your task: 3 of 3 rules are done")).toBeVisible();
+  const names = chat.getByText("Checked the names: 1 name is missing");
+  await names.click();
+  await expect(chat.getByText(/counter\.js line 2 uses `shwo`, which exists nowhere/)).toBeVisible();
+  await expect(chat.getByText("Compared with your task: 2 of 3 rules are done, 1 missing")).toBeVisible();
+  // It is still there after a reload
+  await page.reload();
+  await chat.getByText("Compared with your task: 2 of 3 rules are done, 1 missing").click();
+  await expect(chat.getByText(/- it never goes below zero \(nothing goes back\)/)).toBeVisible();
+});
+
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   const { box, chat } = parts(page);
   await start(page, "Code"); // without a session of its own it would write into one of another test

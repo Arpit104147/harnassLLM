@@ -49,6 +49,14 @@ _QWEN_PARAM_TAG_RE = re.compile(
     r"<parameter=([A-Za-z0-9_.\-]+)>(.*?)</parameter>",
     re.DOTALL,
 )
+# GLM models write `<tool_call>run<arg_key>command</arg_key><arg_value>ls</arg_value></tool_call>`
+_GLM_CALL_RE = re.compile(r"([A-Za-z_][\w.\-]*)\s*(<arg_key>.*)?", re.DOTALL)
+_GLM_ARG_RE = re.compile(r"<arg_key>(.*?)</arg_key>\s*<arg_value>(.*?)</arg_value>", re.DOTALL)
+# Whole calls at the very end of the thinking
+_CALLS_AT_THE_END_RE = re.compile(
+    r"(?:(?:<tool_call>(?:(?!</?tool_call>).)*</tool_call>|<\|tool_call>(?:(?!<tool_call\|>).)*<tool_call\|>)\s*)+\Z",
+    re.DOTALL,
+)
 _GEMMA_STR_TOKEN_RE = re.compile(r'<\|"\|>(.*?)<\|"\|>', re.DOTALL)
 _IFM_TOOL_RE = re.compile(
     r"<ifm\|tool_calls>\s*(.*?)\s*</ifm\|tool_calls>",
@@ -570,6 +578,23 @@ def extract_intent_and_diagnosis(visible_text: str) -> tuple[str | None, str | N
     return intent, diagnosis
 
 
+def _call_of_glm(name: str, body: str, number: int, raw: str) -> ToolCall:
+    """Read one call the way GLM models write it. Only what is not text is JSON."""
+    arguments: dict[str, Any] = {}
+    for found in _GLM_ARG_RE.finditer(body):
+        key, value = found[1].strip(), found[2]
+        if key in TEXT_ARGUMENTS:
+            arguments[key] = value
+            continue
+        try:
+            arguments[key] = json.loads(value)
+        except json.JSONDecodeError:
+            arguments[key] = value.strip()
+    return ToolCall(
+        id=f"call_glm_{number}", name=name, arguments=arguments, raw_text=raw, repaired=True, repair_reason="glm_tool_call"
+    )
+
+
 def parse_model_output(
     raw_content: str,
     api_thinking: str = "",
@@ -656,6 +681,9 @@ def parse_model_output(
                     )
                 )
                 continue
+            if glm := _GLM_CALL_RE.fullmatch(inner):
+                tool_calls.append(_call_of_glm(glm[1], glm[2] or "", idx, m.group(0)))
+                continue
             raw_obj, _, _ = repair_json_args(inner)
             if "name" in raw_obj or "function" in raw_obj:
                 tc = _normalize_tool_dict(raw_obj, idx)
@@ -694,6 +722,11 @@ def parse_model_output(
     if calls_as_code and not tool_calls:
         tool_calls, cleaned_visible = take_written_calls(cleaned_visible)
         cleaned_visible = cleaned_visible.strip()
+    if not tool_calls and not cleaned_visible and (found := _CALLS_AT_THE_END_RE.search(combined_think)):
+        # The model wrote its next step into the thinking, and nothing after it. It means that step
+        tool_calls = parse_model_output(found[0], dialect=dialect).tool_calls
+        if tool_calls:
+            combined_think = combined_think[: found.start()].rstrip()
     intent, diagnosis = extract_intent_and_diagnosis(cleaned_visible)
 
     return ParsedModelOutput(

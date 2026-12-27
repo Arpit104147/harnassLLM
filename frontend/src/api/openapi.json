@@ -12186,6 +12186,16 @@
             "title": "Code Craft Review",
             "default": false
           },
+          "page_check": {
+            "type": "boolean",
+            "title": "Page Check",
+            "default": true
+          },
+          "rule_check": {
+            "type": "boolean",
+            "title": "Rule Check",
+            "default": true
+          },
           "memory_enabled": {
             "type": "boolean",
             "title": "Memory Enabled",
@@ -14330,6 +14340,28 @@
               }
             ],
             "title": "Code Craft Review"
+          },
+          "page_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Page Check"
+          },
+          "rule_check": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rule Check"
           },
           "memory_enabled": {
             "anyOf": [

@@ -242,6 +242,31 @@ def _use(tool: str, **arguments: str) -> ProviderStreamChunk:
     )
 
 
+_COUNTER = "Build a counter:\n- it starts at zero\n- a click adds one\n- it never goes below zero"
+_COUNTER_STEPS = {  # what the app said last: the file that the model writes then, and its last words
+    "Build a counter": ("let count = 0;\nexport const click = () => shwo(count + 1);\n", "The counter is finished."),
+    "Checked the names": ("let count = 0;\nexport const click = () => { count += 1; };\n", "Repaired. Now it is finished."),
+    "Compared with your task": (
+        "let count = 0;\nexport const click = () => { count += 1; };\nexport const back = () => { count = Math.max(0, count - 1); };\n",
+        "Now it never goes below zero.",
+    ),
+}
+
+
+def _build_a_counter(asked: str, used_tool: bool) -> ProviderStreamChunk | None:
+    """A model that writes a name wrong, forgets a rule, and repairs both when the app tells it."""
+    if asked.startswith("You check finished work"):
+        forgotten = "3 | DONE | counter.js | count = Math.max(0, count - 1)" if "Math.max" in asked else "3 | MISSING | nothing goes back"
+        if "1. it never goes below zero" in asked:
+            forgotten = forgotten.replace("3 |", "1 |")
+        said = f"1 | DONE | counter.js | let count = 0;\n2 | DONE | counter.js | count += 1;\n{forgotten}"
+        return ProviderStreamChunk(content_delta=forgotten if forgotten.startswith("1 |") else said, finish_reason="stop")
+    for begin, (text, words) in _COUNTER_STEPS.items():
+        if asked.startswith(begin):
+            return ProviderStreamChunk(content_delta=words, finish_reason="stop") if used_tool else _use("edit", path="counter.js", new=text)
+    return ProviderStreamChunk(content_delta="It runs.", finish_reason="stop") if asked.startswith("[Verify changes]") else None
+
+
 async def _work_on_job(asked: str, used_tool: bool) -> AsyncIterator[ProviderStreamChunk]:
     """Answer the messages of a long job. Sends nothing for any other message."""
     if asked.startswith("Turn a plan into a list"):
@@ -349,6 +374,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
             return
 
         asked, _ = _question(request.messages)
+        if counter := _build_a_counter(asked, used_tool=role == "tool"):
+            await asyncio.sleep(0.05)
+            yield counter
+            return
         worked = False
         async for chunk in _work_on_job(asked, used_tool=role == "tool"):
             if cancel_event is not None and cancel_event.is_set():
@@ -581,6 +610,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
 
 
 def main() -> None:
+    os.environ["HARNASS_BROWSER"] = "off"  # the pages of these tests need no look in the browser of the person who runs them
     from harnass.runtime import hardware, official
     from harnass.runtime.process import EngineProcess
 
