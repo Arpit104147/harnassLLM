@@ -163,7 +163,7 @@ Everything runs on your own computer, unless you want something else. In **Setti
 ![The page Model source, with two connected services](docs/pictures/model-source.png)
 
 - The models are in the menu at the message box, with their prices where the service says them. **Models from** in the same menu changes between your own models and those of the services.
-- A key is only tried at the service you confirm. It is kept on your computer, in a file that only you can read.
+- A key is only tried at the service you confirm. It is kept in the encrypted password store of your computer (GNOME Keyring or KWallet, the Keychain on a Mac, the Credential Manager on Windows). Without one, it stays in a file that only you can read, and the page does not say "encrypted". A model cannot read the keys, also not with **Full access**: every command that names them is refused. A script that a model writes and you let run could still try, so do not combine Full access with things you do not trust.
 - With such a model, your chats and the files it reads are sent to that company, and it can cost money. A small cloud beside the name of the model shows it.
 - Every service leaves out something else of the OpenAI format. The app sends what all of them know, and when one refuses a setting, it changes that and remembers it.
 

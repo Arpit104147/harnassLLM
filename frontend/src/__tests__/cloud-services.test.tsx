@@ -8,7 +8,7 @@ import type { Harness } from "../state/useHarness";
 import { bareKey, priceWords, whoseKey } from "../utils/cloudKeys";
 
 const service = (id: string, name: string, starts: string[] = [], more: Partial<CloudService> = {}): CloudService => ({
-  id, name, starts, note: `Models of ${name}`, keys_at: `https://${id}.example/keys`, connected: false, key_preview: "", models: 0, problem: "", ...more,
+  id, name, starts, note: `Models of ${name}`, keys_at: `https://${id}.example/keys`, connected: false, key_preview: "", models: 0, problem: "", encrypted: false, ...more,
 });
 const ALL = [
   service("sarvam", "Sarvam", ["sk_"]),
@@ -55,7 +55,7 @@ describe("connecting a service", () => {
   const setup = async (services = ALL, over: Partial<HarnassClient> = {}) => {
     const client = {
       cloudServices: vi.fn(async () => services),
-      connectCloud: vi.fn(async (id: string) => ({ ...services.find((s) => s.id === id)!, connected: true, models: 9, key_preview: "gsk_...1234" })),
+      connectCloud: vi.fn(async (id: string) => ({ ...services.find((s) => s.id === id)!, connected: true, models: 9, key_preview: "gsk_...1234", encrypted: true })),
       removeCloud: vi.fn(async (id: string) => ({ ...services.find((s) => s.id === id)!, connected: false })),
       ...over,
     } as unknown as HarnassClient;
@@ -76,7 +76,7 @@ describe("connecting a service", () => {
     expect(client.connectCloud).toHaveBeenCalledExactlyOnceWith("groq", "gsk_abcdefgh1234");
     expect(onChanged).toHaveBeenCalledWith(1);
     const connected = within(screen.getByRole("region", { name: "Connected services" }));
-    expect(connected.getByText("9 models · gsk_...1234")).toBeInTheDocument();
+    expect(connected.getByText("9 models · gsk_...1234 · key encrypted")).toBeInTheDocument();
     expect(document.getElementById("cloud-key")).toHaveValue("");
   });
 

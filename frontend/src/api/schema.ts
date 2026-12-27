@@ -2909,6 +2909,11 @@ export interface components {
              * @default
              */
             problem: string;
+            /**
+             * Encrypted
+             * @default false
+             */
+            encrypted: boolean;
         };
         /**
          * CompressRequest

@@ -7460,6 +7460,11 @@
             "type": "string",
             "title": "Problem",
             "default": ""
+          },
+          "encrypted": {
+            "type": "boolean",
+            "title": "Encrypted",
+            "default": false
           }
         },
         "type": "object",

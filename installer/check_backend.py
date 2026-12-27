@@ -108,6 +108,17 @@ def check_analysis(program: list[str], folder: Path, environment: dict[str, str]
     assert "The mean is 5.5" in done.stdout, f"the analysis ended with {done.returncode}: {done.stderr}"
 
 
+def look_at_key_store(program: list[str]) -> None:
+    """Say whether the packed app reaches the password store here. Servers have none, and the app does without it."""
+    answers = []
+    for action in ("put", "get", "delete"):
+        asked = json.dumps({"action": action, "items": {"self-test": "made-up-key"}})
+        done = subprocess.run([*program, "key-store"], input=asked, capture_output=True, text=True, timeout=60)
+        assert done.returncode == 0, f"the key store ended with {done.returncode}: {done.stderr}"
+        answers.append(json.loads(done.stdout.strip().splitlines()[-1])["self-test"])
+    print("password store:", "works" if answers == [True, "made-up-key", True] else f"not available here {answers}")
+
+
 def main(program: list[str]) -> None:
     """Start the backend, use it, and stop it the way the app does."""
     model = ThreadingHTTPServer(("127.0.0.1", 0), StandInModel)
@@ -129,6 +140,7 @@ def main(program: list[str]) -> None:
         else:
             environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
         check_analysis(program, Path(folder), environment)
+        look_at_key_store(program)
         backend = subprocess.Popen(
             [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
             stdin=subprocess.PIPE,

@@ -5,7 +5,7 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 **0.8.0 also talks to models on the internet, with your own key.**
 
 - Paste a key under Settings, Model source, **Cloud services**. The app recognises whose it is: Sarvam, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Cerebras, NVIDIA, Hugging Face and nine more. Several can be connected at the same time.
-- A key is only tried at the service you confirm, and is kept on your computer in a file that only you can read.
+- A key is only tried at the service you confirm. It is kept **encrypted in the password store of your computer**, and keys you saved before move there by themselves. Commands that would read them are refused in every mode, also with Full access.
 - The model menu says who runs a model and what it costs, finds a model by its name, and changes between your own models and those of the services.
 - Every service leaves out something else of the OpenAI format. The app learns from the first refusal and remembers it. The thinking of a step goes back to those that want it (Anthropic, Google, DeepSeek).
 - Any other address works too, also with a version such as `/v2` in it.
