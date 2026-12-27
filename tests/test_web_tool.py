@@ -254,7 +254,7 @@ async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
         # Turn 1: web OFF -> omits `web` & blocks unauthorized web call
         ev1 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff")]
         offline_names = [t["function"]["name"] for t in adapter.requests[0].tools]
-        assert offline_names == ["read", "edit", "search", "run"]
+        assert offline_names == ["read", "edit", "search", "run", "explore"]
         tr1 = next(e for e in ev1 if e.type == "tool_result")
         assert tr1.data["ok"] is False and "currently OFF" in tr1.data["error"]
 
@@ -262,7 +262,7 @@ async def test_agent_loop_web_schema_gating_on_vs_off(tmp_path: Path) -> None:
         sess = await store.update_session_settings(sess.id, web_enabled=True)
         ev2 = [ev async for ev in loop.run_turn(session=sess, user_text="Search ruff now")]
         online_names = [t["function"]["name"] for t in adapter.requests[2].tools]
-        assert online_names == ["read", "edit", "search", "run", "web"]
+        assert online_names == ["read", "edit", "search", "run", "explore", "web"]
         tr2 = next(e for e in ev2 if e.type == "tool_result")
         assert tr2.data["ok"] is True and "Found ruff flags" in tr2.data["output"]
     finally:

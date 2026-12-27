@@ -92,12 +92,12 @@ async def test_the_start_of_the_prompt_stays_the_same_during_a_session(project: 
         (project / "graphify-out").mkdir()
         (project / "graphify-out" / "graph.json").write_text('{"nodes": [], "links": []}')
         assert await app.ask(session, "and now?") == first
-        assert first[1] == ["read", "edit", "search", "run"]
+        assert first[1] == ["read", "edit", "search", "run", "explore"]
         # A new session sees both. So does this one after archiving, when all is read again anyway
         assert "make check" in (await app.ask(await app.new_session()))[0]
         await app.http.post(f"/sessions/{session}/checkpoint", json={})
         prompt, tools = await app.ask(session)
-        assert "make check" in prompt and tools == ["read", "edit", "search", "run", "map"]
+        assert "make check" in prompt and tools == ["read", "edit", "search", "run", "map", "explore"]
 
 
 def test_long_notes_are_cut_at_a_line_and_say_so(project: Path) -> None:

@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.6.3"
+    "version": "0.6.4"
   },
   "paths": {
     "/health": {
@@ -11632,6 +11632,16 @@
             "title": "Test After Answer",
             "default": false
           },
+          "verify_after_edit": {
+            "type": "boolean",
+            "title": "Verify After Edit",
+            "default": true
+          },
+          "explore_tool": {
+            "type": "boolean",
+            "title": "Explore Tool",
+            "default": true
+          },
           "code_craft_review": {
             "type": "boolean",
             "title": "Code Craft Review",
@@ -13743,6 +13753,28 @@
               }
             ],
             "title": "Test After Answer"
+          },
+          "verify_after_edit": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verify After Edit"
+          },
+          "explore_tool": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Explore Tool"
           },
           "code_craft_review": {
             "anyOf": [

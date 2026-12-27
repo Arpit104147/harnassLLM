@@ -12,15 +12,26 @@ from harnass.permissions.policy import TerminalPolicyEngine
 from harnass.tools.pty_runner import PtyTerminalRunner
 
 _SECONDS = 300
+BENCHMARK_SECONDS = 180
 
 
 class AnswerTests:
     """The tests of one answer: a run before its first change, to compare the later ones with."""
 
-    def __init__(self, terminal: PtyTerminalRunner, session: SessionInfo, cancel: asyncio.Event) -> None:
+    def __init__(
+        self,
+        terminal: PtyTerminalRunner,
+        session: SessionInfo,
+        cancel: asyncio.Event,
+        *,
+        timeout_s: int = _SECONDS,
+        allow_cold_cargo: bool = False,
+    ) -> None:
         self.terminal = terminal
         self.session = session
         self.cancel = cancel
+        self.timeout_s = timeout_s
+        self.allow_cold_cargo = allow_cold_cargo
         self.command: str | None = None  # None until it was looked for
         self._before: CheckResult | None = None
 
@@ -33,7 +44,7 @@ class AnswerTests:
         if self.command is not None:
             return
         root = Path(self.session.workspace_root)
-        found = await asyncio.to_thread(find_test_command, root)
+        found = await asyncio.to_thread(find_test_command, root, allow_cold_cargo=self.allow_cold_cargo)
         rules = TerminalPolicyEngine.evaluate(found, root, root, self.session.terminal_mode) if found else None
         self.command = found if rules and rules.allowed and not rules.requires_approval else ""
         if self.command:
@@ -50,5 +61,5 @@ class AnswerTests:
 
     async def _run(self) -> CheckResult:
         return await run_check(
-            self.terminal, self.session, self.command or "", timeout_s=_SECONDS, cancel_event=self.cancel
+            self.terminal, self.session, self.command or "", timeout_s=self.timeout_s, cancel_event=self.cancel
         )

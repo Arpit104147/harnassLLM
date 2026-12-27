@@ -32,7 +32,7 @@ _PYTHON_TEST_RE = re.compile(r"test_.*\.py|.*_test\.py")
 _JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.\w+")
 
 
-def find_test_command(root: Path) -> str:
+def find_test_command(root: Path, *, allow_cold_cargo: bool = False) -> str:
     """Return the command that runs the tests, or nothing if none is sure to start.
 
     It is for the language with the most code files. A second language that clearly has tests of
@@ -49,7 +49,14 @@ def find_test_command(root: Path) -> str:
 
     chosen: list[tuple[str, str]] = []  # folder and command
     for rank, (language, _) in enumerate(counts.most_common()):
-        if found := _command_for(language, root, places, files, needs_tests=bool(chosen)):
+        if found := _command_for(
+            language,
+            root,
+            places,
+            files,
+            needs_tests=bool(chosen),
+            allow_cold_cargo=allow_cold_cargo,
+        ):
             chosen.append(found)
         elif rank == 0 and _has_make_test(root / "Makefile") and shutil.which("make"):
             return "make test"  # the project's own way, when the app knows no other
@@ -66,7 +73,13 @@ def find_test_command(root: Path) -> str:
 
 
 def _command_for(
-    language: str, root: Path, places: list[str], files: list[Path], *, needs_tests: bool
+    language: str,
+    root: Path,
+    places: list[str],
+    files: list[Path],
+    *,
+    needs_tests: bool,
+    allow_cold_cargo: bool = False,
 ) -> tuple[str, str] | None:
     for folder in places:
         place = root / folder
@@ -81,9 +94,11 @@ def _command_for(
             if not needs_tests or any(_JS_TEST_RE.fullmatch(f.name) or "__tests__" in f.parts for f in here):
                 command = _npm_tests(root, place)
         elif language == "Rust":
-            # A `target` folder means that it was built here before, so nothing has to be downloaded
-            has_tests = not needs_tests or any("#[test]" in _text(place / f) for f in here[:200])
-            if (place / "Cargo.toml").is_file() and (place / "target").is_dir() and has_tests:
+            # A `target` folder means that it was built here before, so nothing has to be downloaded.
+            # In benchmark mode we also allow a cold `cargo test` when test files/annotations exist.
+            has_tests = any("#[test]" in _text(place / f) for f in here[:200]) or (place / "tests").is_dir()
+            cargo_ready = (place / "target").is_dir() or (allow_cold_cargo and has_tests)
+            if (place / "Cargo.toml").is_file() and cargo_ready and (not needs_tests or has_tests):
                 command = "cargo test -q" if shutil.which("cargo") else ""
         elif language == "Go" and any(f.name.endswith("_test.go") for f in here):
             command = "go test ./..." if (place / "go.mod").is_file() and shutil.which("go") else ""
@@ -143,8 +158,11 @@ def _python_tests(root: Path, place: Path, files: list[Path]) -> str:
 
 
 def _names_pytest(place: Path) -> bool:
-    return any((place / name).exists() for name in ("pytest.ini", "conftest.py")) or (
-        "pytest" in _text(place / "pyproject.toml")
+    return (
+        any((place / name).exists() for name in ("pytest.ini", "conftest.py"))
+        or "pytest" in _text(place / "pyproject.toml")
+        or "pytest" in _text(place / "setup.cfg")
+        or "pytest" in _text(place / "tox.ini")
     )
 
 

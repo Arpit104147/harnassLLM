@@ -358,6 +358,7 @@ class PromptAssembler:
         rules, brief = layout.read_project_prompts()
         return same | {
             "has_map": start.has_map,
+            "explore_enabled": config.explore_tool,
             "project_notes": "\n\n".join(p for p in (start.notes, start.style_hint) if p),
             "project_rules": rules,
             "project_brief": brief,
@@ -373,6 +374,7 @@ class PromptAssembler:
         shell_enabled: bool = False,
         chat_only: bool = False,
         has_map: bool = False,
+        explore_enabled: bool = False,
         extra_tools: Sequence[ExtraTool] = (),
         compressed_summary: str = "",
         archive_manifest: str = "",
@@ -397,6 +399,7 @@ class PromptAssembler:
             web_enabled=web_enabled,
             chat_only=chat_only,
             has_map=has_map,
+            explore_enabled=explore_enabled,
             extra=[t.definition for t in extra_tools],
             shell_enabled=shell_enabled,
             data_enabled=data_enabled,

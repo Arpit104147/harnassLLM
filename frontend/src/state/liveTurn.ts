@@ -48,6 +48,13 @@ export interface LiveTurn {
   reads?: "the task" | "the results";
   /** What the app does while the stage is "app" */
   label?: string;
+  /** Live progress of an active read-only `explore` sub-call */
+  explore?: {
+    reads: number;
+    searches: number;
+    maps: number;
+    action: string;
+  };
   /** KV cache status reported at prefill ("Warm", "Re-prefilled", "Cold") */
   kvStatus?: string;
   /** When the first thinking or answer token arrived for live tok/s estimation */
@@ -178,6 +185,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       return {
         ...enter(turn, "working", now),
         permissionPrompt: null,
+        explore: ev.data.tool_name === "explore" ? undefined : turn.explore,
         answer: { ...answer, parts: setToolResult(answer.parts, ev.data) },
       };
     case "permission_request":
@@ -236,7 +244,35 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       // Tests that pass show up in the list of tasks, and need no line here
       return ev.data.good ? turn : nextAnswer(turn, { text: firstLine(ev.data.for_user), failedCheck: true });
     case "test_check":
-      return ev.data.for_user ? nextAnswer(turn, { text: ev.data.for_user, failedCheck: !ev.data.good }) : turn;
+      return ev.data.for_user
+        ? nextAnswer(turn, {
+            text: ev.data.for_user,
+            failedCheck: !ev.data.good,
+            tone: ev.data.good ? "pass" : "fail",
+          })
+        : turn;
+    case "verify_nudge": {
+      const files = ev.data.files ?? [];
+      const text =
+        files.length === 1
+          ? `Checking ${files[0]} with a command`
+          : files.length > 1
+            ? `Checking ${files.length} edited files with a command`
+            : "Checking edited code with a command";
+      return nextAnswer(turn, { text, tone: "verify" });
+    }
+    case "explore_step":
+      return {
+        ...enter(turn, "working", now),
+        explore: ev.data.done
+          ? undefined
+          : {
+              reads: ev.data.reads,
+              searches: ev.data.searches,
+              maps: ev.data.maps,
+              action: ev.data.current_action,
+            },
+      };
     case "done": {
       if (!turn.job || !ev.data.message) return turn;
       const last = turn.timeline[turn.timeline.length - 1];

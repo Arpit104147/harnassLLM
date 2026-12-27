@@ -30,6 +30,7 @@ def build_run_command(
     workspace: str = "",
     logs_dir: str = DEFAULT_LOGS_DIR,
     benchmark_mode: bool = True,
+    no_graph: bool = False,
     extra_args: list[str] | None = None,
 ) -> str:
     """Build the shell command executed inside the task container for one instruction."""
@@ -37,10 +38,11 @@ def build_run_command(
         "harnassllm",
         "run",
         "--full-access",
-        "--no-graph",
         "--trajectory-out",
         shlex.quote(f"{logs_dir}/trajectory.json"),
     ]
+    if no_graph or os.environ.get("HARNASS_NO_GRAPH", "").strip().lower() in ("1", "true", "yes", "on"):
+        parts.append("--no-graph")
     if benchmark_mode:
         parts.append("--benchmark-mode")
     if workspace:
@@ -94,6 +96,27 @@ def trajectory_to_atif(trajectory: dict[str, Any]) -> list[dict[str, Any]]:
                     "function_name": ev.get("tool_name", ""),
                     "ok": bool(ev.get("ok")),
                     "content": str(ev.get("output", "") or ev.get("error", "")),
+                }
+            )
+            step_id += 1
+        elif ev_type == "test_check":
+            records.append(
+                {
+                    "step_id": step_id,
+                    "source": "observation",
+                    "event": "test_check",
+                    "good": bool(ev.get("good")),
+                    "content": str(ev.get("for_user", "")),
+                }
+            )
+            step_id += 1
+        elif ev_type == "verify_nudge":
+            records.append(
+                {
+                    "step_id": step_id,
+                    "source": "observation",
+                    "event": "verify_nudge",
+                    "files": list(ev.get("files") or []),
                 }
             )
             step_id += 1
@@ -168,7 +191,14 @@ class HarnassLLMAgent(BaseInstalledAgent):
             "HARNASS_CONFIG_DIR": DEFAULT_CONFIG_DIR,
             "HARNASS_BENCHMARK_MODE": "1",
         }
-        for key in ("OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL", "HARNASS_REPO_URL", "HARNASS_REF"):
+        for key in (
+            "OPENAI_BASE_URL",
+            "OPENAI_API_KEY",
+            "OPENAI_MODEL",
+            "HARNASS_REPO_URL",
+            "HARNASS_REF",
+            "HARNASS_NO_GRAPH",
+        ):
             val = os.environ.get(key, "").strip()
             if val:
                 env[key] = val
@@ -228,4 +258,9 @@ class HarnassLLMAgent(BaseInstalledAgent):
             "exit_code": data.get("exit_code"),
             "benchmark_mode": data.get("benchmark_mode"),
             "thinking_tokens": data.get("thinking_tokens", 0),
+            "test_checks": data.get("test_checks", 0),
+            "verify_nudges": data.get("verify_nudges", 0),
+            "explore_calls": data.get("explore_calls", 0),
+            "explore_prompt_tokens": data.get("explore_prompt_tokens", 0),
+            "explore_completion_tokens": data.get("explore_completion_tokens", 0),
         }

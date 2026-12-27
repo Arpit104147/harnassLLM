@@ -25,6 +25,7 @@ from harnass.models import (
     JOB_GOAL,
     JOB_TASK,
     TEST_CHECK,
+    VERIFY_EDIT,
     ArchiveChunkRecord,
     ChatMessage,
     RolloverOutcome,
@@ -77,7 +78,7 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
                 s = line.strip()
                 if s and _CONSTRAINT_RE.search(s) and len(pins) < 5 and s[:120] not in pins:
                     pins.append(s[:120])
-        elif msg.role == "assistant" and cleaned and msg.name not in (JOB_TASK, JOB_CHECK, TEST_CHECK, CRAFT_REVIEW):
+        elif msg.role == "assistant" and cleaned and msg.name not in (JOB_TASK, JOB_CHECK, TEST_CHECK, VERIFY_EDIT, CRAFT_REVIEW):
             lines_a = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
             for line in lines_a:
                 s = line.lstrip("#*-• ").strip()
@@ -172,7 +173,7 @@ def format_turns_markdown(
             lines.append(role_hdr)
             # Remarks between two steps, such as "Let me look", are no answers. In a long job, the app
             # writes the tasks, and the user may have changed the list since the plan
-            of_app = msg.name in (JOB_TASK, JOB_CHECK, TEST_CHECK, CRAFT_REVIEW, ACT_NOW) or (
+            of_app = msg.name in (JOB_TASK, JOB_CHECK, TEST_CHECK, VERIFY_EDIT, CRAFT_REVIEW, ACT_NOW) or (
                 msg.role == "assistant" and items[0].message.name == JOB_GOAL
             )
             role = "step" if msg.tool_calls or of_app else msg.role

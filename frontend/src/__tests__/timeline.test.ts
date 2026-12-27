@@ -348,6 +348,6 @@ describe("tests after an answer", () => {
     expect(turn.timeline.at(-1)).toMatchObject({ kind: "divider", text: "1 test fails: a.", failedCheck: true });
 
     const saved = buildTimeline([row(1, { role: "user", name: "test_check", content: "1 test fails: a.\n\nFix it." })]);
-    expect(saved).toEqual([{ kind: "divider", id: "m_1", text: "1 test fails: a." }]);
+    expect(saved).toEqual([{ kind: "divider", id: "m_1", text: "1 test fails: a.", failedCheck: true, tone: "fail" }]);
   });
 });

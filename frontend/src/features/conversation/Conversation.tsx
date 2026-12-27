@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useRef, useState } from "react";
-import { AlertTriangle, ArrowDown, Calculator, CheckCircle2, ChevronDown, ChevronRight, FileText, GitBranch, Globe, Pencil, RefreshCw, Shapes, X } from "lucide-react";
+import { AlertTriangle, ArrowDown, Calculator, CheckCircle2, ChevronDown, ChevronRight, FileText, GitBranch, Globe, Pencil, RefreshCw, Shapes, ShieldCheck, Sparkles, X } from "lucide-react";
 import type { ApprovalScope, Attachment, ChatCommandResponse, ChatGroundingInfo, DocumentSource, SkillDocument } from "../../api/client";
 import type { LiveTurn } from "../../state/liveTurn";
 import {
@@ -28,6 +28,8 @@ const PASTE_COLLAPSE_CHARS = 700;
 
 export interface ConversationActions {
   undoEdit: (stepId: number) => void;
+  /** Open a file in the built-in Editor */
+  openFile?: (path: string) => void;
   /** Send an earlier message again, changed or as it was (optionally forcing skill, e.g. "none") */
   resend: (entry: UserEntry, text: string, skill?: string) => void;
   /** Turn Web search ON and re-ask this Chat question */
@@ -347,7 +349,7 @@ const Answer = memo(function Answer({
               block.kind === "text" ? (
                 <Markdown key={idx} text={block.text} writing={live} />
               ) : (
-                <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} />
+                <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} onOpenFile={actions.openFile} />
               ),
             )}
           </CommandRunnerContext.Provider>
@@ -538,6 +540,24 @@ export function Conversation({
               </Fragment>
             );
             if (entry.kind === "divider") {
+              if (entry.tone) {
+                const ToneIcon =
+                  entry.tone === "pass"
+                    ? CheckCircle2
+                    : entry.tone === "fail"
+                      ? AlertTriangle
+                      : entry.tone === "craft"
+                        ? Sparkles
+                        : ShieldCheck;
+                return (
+                  <div key={entry.id} className={`divider verify-divider`}>
+                    <span className={`verify-pill ${entry.tone}`}>
+                      <ToneIcon size={12} aria-hidden="true" />
+                      <span>{entry.text}</span>
+                    </span>
+                  </div>
+                );
+              }
               return (
                 <div key={entry.id} className="divider">
                   {entry.text}

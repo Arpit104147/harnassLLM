@@ -14,9 +14,11 @@ const NUMBERS = [
 ] as const;
 
 const CHECKS = [
-  ["second_look", "Look over finished tasks again (long jobs)"],
-  ["test_after_answer", "Run the project's tests after an answer that changed files"],
-  ["code_craft_review", "Run a one-pass code craft review on larger edits"],
+  ["second_look", "Look over finished tasks again (long jobs)", "Runs a fresh diff check after passing tests; only test-proven bugs trigger a repair."],
+  ["test_after_answer", "Run the project's tests after an answer that changed files", "Baselines tests before editing and re-runs once after; on by default in --benchmark-mode."],
+  ["verify_after_edit", "Prompt to verify code edits with a command", "Reminds the model once to run a check when no auto-detected test suite ran."],
+  ["explore_tool", "Allow read-only Explore sub-agent", "Lets Code mode search large repos in an isolated context without bloating the main chat."],
+  ["code_craft_review", "Run a one-pass code craft review on larger edits", "Optional self-review after editing 2+ files or 40+ lines."],
 ] as const;
 
 export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppUpdates }) {
@@ -110,8 +112,9 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
           )}
         </SettingRow>
       ))}
-      {CHECKS.map(([key, name]) => (
-        <SettingRow key={key} name={name}>
+      <div className="settings-group-title">Code verification &amp; accuracy</div>
+      {CHECKS.map(([key, name, hint]) => (
+        <SettingRow key={key} name={name} hint={hint}>
           <Switch label={name} on={draft[key]} onChange={(on) => set({ [key]: on })} />
         </SettingRow>
       ))}

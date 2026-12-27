@@ -252,6 +252,23 @@ export type SseEvent =
   | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
   | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
   | { type: "test_check"; data: { good: boolean; for_user: string } }
+  | { type: "verify_nudge"; data: { files: string[] } }
+  | {
+      type: "explore_step";
+      data: {
+        tool_call_id: string;
+        question: string;
+        step: number;
+        reads: number;
+        searches: number;
+        maps: number;
+        current_action: string;
+        done: boolean;
+        prompt_tokens?: number;
+        completion_tokens?: number;
+        thinking_tokens?: number;
+      };
+    }
   | {
       type: "done";
       data: {

@@ -15,7 +15,21 @@ function useNow(active: boolean): number {
   return now;
 }
 
+function exploreStatusLabel(turn: LiveTurn): string | null {
+  if (!turn.explore) return null;
+  const { reads, searches, maps, action } = turn.explore;
+  const parts = [
+    reads > 0 ? `${reads} read${reads === 1 ? "" : "s"}` : "",
+    searches > 0 ? `${searches} search${searches === 1 ? "" : "es"}` : "",
+    maps > 0 ? `${maps} map${maps === 1 ? "" : "s"}` : "",
+  ].filter(Boolean);
+  const counts = parts.length ? ` (${parts.join(", ")})` : "";
+  return `Exploring${counts}${action && action !== "Done" ? ` · ${action}` : ""}`;
+}
+
 function runningLabel(turn: LiveTurn): string {
+  const explore = exploreStatusLabel(turn);
+  if (explore) return explore;
   const last = turn.answer.parts[turn.answer.parts.length - 1];
   const running = last?.kind === "tools" ? last.items.find((i) => !i.result) : undefined;
   return running ? describeTool(running) : "Working";
@@ -143,6 +157,9 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
     <div className="turn-status" role="status" aria-label="Model processing status">
       <div className="turn-status-line">
         <span className="spinner" aria-hidden="true" />
+        {turn.step > 1 && turn.stage !== "app" && (
+          <span className="tag step-pill">Step {turn.step}</span>
+        )}
         <span className="turn-status-label">{label}</span>
         <span className="muted">{meta}</span>
       </div>

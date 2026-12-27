@@ -8,6 +8,7 @@ from harnass.tools.registry import (
     attach_phase2_tools,
     attach_workspace_tools,
     build_phase2_bundle,
+    wire_code_loop,
 )
 from harnass.tools.snapshots import SnapshotEntry, SnapshotManager
 from harnass.tools.web import WebTools
@@ -28,4 +29,5 @@ __all__ = [
     "format_hashline",
     "line_hash",
     "parse_anchor",
+    "wire_code_loop",
 ]

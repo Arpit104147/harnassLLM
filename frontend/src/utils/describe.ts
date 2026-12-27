@@ -17,13 +17,35 @@ export function toolName(item: ToolItem): string {
   return EARLIER_NAMES[item.call.name] ?? item.call.name;
 }
 
-/** What an edit changed, and the step that takes it back. */
-export function editOf(item: ToolItem): { diff: string; step?: number } {
+/** What an edit changed, how many hunks/lines it touched, and the step that takes it back. */
+export function editOf(item: ToolItem): {
+  diff: string;
+  step?: number;
+  editCount?: number;
+  added: number;
+  removed: number;
+} {
   const edited = toolName(item) === "edit" && item.result?.ok ? item.result.output : "";
   const step = edited.match(/snapshot=step_(\d+)/);
+  const count = edited.match(/\((\d+)\s+edits,/);
+  const counts = edited.match(/\+(\d+)\s+-(\d+)/);
   // Earlier versions put the change into the text for the model
   const inText = edited.includes("\n@@ ") ? edited.split("\nFresh anchors:")[0].trimEnd() : "";
-  return { diff: item.result?.diff || inText, step: step ? Number(step[1]) : undefined };
+  const diff = item.result?.diff || inText;
+  let added = counts ? Number(counts[1]) : 0;
+  let removed = counts ? Number(counts[2]) : 0;
+  if (!counts && diff) {
+    const parsed = readDiff(diff);
+    added = parsed.added;
+    removed = parsed.removed;
+  }
+  return {
+    diff,
+    step: step ? Number(step[1]) : undefined,
+    editCount: count ? Number(count[1]) : undefined,
+    added,
+    removed,
+  };
 }
 
 /** The file, command or search a tool call is about. */
@@ -35,6 +57,7 @@ export function toolTarget(item: ToolItem): string {
     return all.join(", ").slice(0, 200);
   }
   if (toolName(item) === "search") return [text(args.pattern), text(args.path)].filter(Boolean).join(" in ");
+  if (toolName(item) === "explore") return text(args.question);
   return text(args.path) || text(args.command) || text(args.query) || text(args.target);
 }
 
@@ -44,6 +67,7 @@ const ROW_VERBS: Record<string, string> = {
   search: "Search",
   run: "Run",
   map: "Look at the project map",
+  explore: "Explore",
   recall: "Look up earlier messages",
   web: "Web",
 };
@@ -69,8 +93,12 @@ export function describeTools(items: ToolItem[]): string {
     switch (name) {
       case "read":
         return `read ${things(files(list), "file")}`;
-      case "edit":
-        return `edited ${things(files(list), "file")}`;
+      case "edit": {
+        const totalEdits = list.reduce((sum, item) => sum + (editOf(item).editCount ?? 1), 0);
+        const fileCount = files(list);
+        const suffix = totalEdits > list.length ? ` (${totalEdits} edits)` : "";
+        return `edited ${things(fileCount, "file")}${suffix}`;
+      }
       case "search":
         return `searched ${times(list.length)}`;
       case "run":
@@ -79,6 +107,8 @@ export function describeTools(items: ToolItem[]): string {
         return `used the web ${times(list.length)}`;
       case "map":
         return "looked at the project map";
+      case "explore":
+        return list.length === 1 ? "explored the codebase" : `explored the codebase ${times(list.length)}`;
       case "recall":
         return "looked up earlier messages";
       default:

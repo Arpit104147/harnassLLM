@@ -82,6 +82,9 @@ def test_normal_vs_benchmark_mode_config_defaults(tmp_path: Path, monkeypatch: p
     assert normal.benchmark_mode is False
     assert normal.max_steps_per_turn == 60
     assert normal.soft_token_cap == 10_000
+    assert normal.test_after_answer is False
+    assert normal.verify_after_edit is True
+    assert normal.explore_tool is True
 
     # HARNASS_BENCHMARK_MODE=1 enables overrides without touching settings.json
     monkeypatch.setenv("HARNASS_BENCHMARK_MODE", "1")
@@ -89,11 +92,24 @@ def test_normal_vs_benchmark_mode_config_defaults(tmp_path: Path, monkeypatch: p
     assert bench.benchmark_mode is True
     assert bench.max_steps_per_turn == BENCHMARK_MAX_STEPS == 150
     assert bench.soft_token_cap == BENCHMARK_SOFT_TOKEN_CAP == 40_000
+    assert bench.test_after_answer is True
+    assert bench.verify_after_edit is True
+    assert bench.explore_tool is True
 
     # Explicit overrides take precedence over benchmark defaults
-    custom = bench.with_benchmark_overrides(benchmark_mode=True, max_steps=95, soft_token_cap=32_000)
+    custom = bench.with_benchmark_overrides(
+        benchmark_mode=True,
+        max_steps=95,
+        soft_token_cap=32_000,
+        test_after_answer=False,
+        verify_after_edit=False,
+        explore_tool=False,
+    )
     assert custom.max_steps_per_turn == 95
     assert custom.soft_token_cap == 32_000
+    assert custom.test_after_answer is False
+    assert custom.verify_after_edit is False
+    assert custom.explore_tool is False
 
     # Persisting user settings must NOT save benchmark_mode
     saved_path = bench.save_user_settings()
@@ -292,9 +308,13 @@ def test_harbor_adapter_helpers(tmp_path: Path) -> None:
     )
     assert "--full-access" in cmd
     assert "--benchmark-mode" in cmd
+    assert "--no-graph" not in cmd
     assert "--model qwen-coder" in cmd
     assert "--workspace /testbed" in cmd
     assert "--prompt 'Fix bug in foo.py'" in cmd
+
+    no_graph_cmd = build_run_command("Check", no_graph=True)
+    assert "--no-graph" in no_graph_cmd
 
     traj = {
         "prompt": "Fix bug",
@@ -303,6 +323,8 @@ def test_harbor_adapter_helpers(tmp_path: Path) -> None:
         "events": [
             {"type": "tool_call", "id": "c1", "name": "read", "arguments": {"path": "foo.py"}},
             {"type": "tool_result", "tool_call_id": "c1", "tool_name": "read", "ok": True, "output": "x = 1"},
+            {"type": "test_check", "good": False, "for_user": "1 test fails"},
+            {"type": "verify_nudge", "files": ["foo.py"]},
         ],
         "final_response": "Fixed.",
         "prompt_tokens": 500,
@@ -313,7 +335,16 @@ def test_harbor_adapter_helpers(tmp_path: Path) -> None:
         "exit_code": 0,
     }
     atif = trajectory_to_atif(traj)
-    assert [r["source"] for r in atif] == ["user", "agent", "observation", "agent"]
+    assert [r["source"] for r in atif] == [
+        "user",
+        "agent",
+        "observation",
+        "observation",
+        "observation",
+        "agent",
+    ]
+    assert atif[3]["event"] == "test_check"
+    assert atif[4]["event"] == "verify_nudge"
     assert atif[-1]["metrics"]["prompt_tokens"] == 500
 
     traj_path = tmp_path / "trajectory.json"
@@ -321,4 +352,4 @@ def test_harbor_adapter_helpers(tmp_path: Path) -> None:
     traj_path.write_text(json.dumps(traj), encoding="utf-8")
     write_atif_jsonl(traj_path, out_path)
     lines = [json.loads(ln) for ln in out_path.read_text(encoding="utf-8").splitlines()]
-    assert len(lines) == 4
+    assert len(lines) == 6

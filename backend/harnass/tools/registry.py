@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harnass.config import HarnessConfig, TerminalMode
+from harnass.engine.answer_tests import BENCHMARK_SECONDS, AnswerTests
+from harnass.engine.explore import ExploreStepCallback, run_explore
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.loop import AgentLoop
 from harnass.engine.session_start import SessionStart
@@ -131,6 +133,7 @@ def attach_phase2_tools(
     *,
     cancel_event: asyncio.Event | None = None,
     on_terminal_output: Callable[[str], Awaitable[None]] | None = None,
+    on_explore_step: ExploreStepCallback | None = None,
     terminal_mode: TerminalMode | None = None,
 ) -> None:
     """Register all Phase 2 & Phase 3 workspace tools cleanly on an AgentLoop.
@@ -244,11 +247,37 @@ def attach_phase2_tools(
         save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
         return await bundle.dev_servers.tool_inspect(tc, save_dir=save_dir)
 
+    async def _explore(tc: ToolCall) -> ToolExecutionResult:
+        sess = await get_session()
+        tools = bundle.for_workspace(sess.workspace_root)
+        has_map = SessionStart.of(tools.layout, sess.id).has_map
+        res = await run_explore(
+            loop.adapter,
+            sess,
+            question=str(tc.argument("question") or ""),
+            scope_path=str(tc.argument("path") or ""),
+            fs_tools=tools.fs_tools,
+            graph_manager=bundle.graph_manager,
+            has_map=has_map,
+            config=loop.config,
+            cancel_event=cancel_event,
+            call_id=tc.id,
+            on_step=on_explore_step,
+        )
+        return ToolExecutionResult(
+            tool_call_id=tc.id,
+            tool_name=tc.name,
+            ok=res.ok,
+            output=res.output,
+            error=res.error,
+        )
+
     loop.register_tool("read", _fs_read)
     loop.register_tool("search", _fs_search)
     loop.register_tool("edit", _fs_edit)
     loop.register_tool("run", _exec_cmd)
     loop.register_tool("map", _graph_query)
+    loop.register_tool("explore", _explore)
     loop.register_tool("web", _web)
     loop.register_tool("analyze", _analyze)
     loop.register_tool("server_start", _server_start)
@@ -256,6 +285,48 @@ def attach_phase2_tools(
     loop.register_tool("server_stop", _server_stop)
     loop.register_tool("inspect_page", _inspect_page)
     loop.register_tool(EXTRA_TOOLS, _extra)
+
+
+def wire_code_loop(
+    loop: AgentLoop,
+    session_or_getter: SessionInfo | Callable[[], SessionInfo],
+    bundle: Phase2ToolBundle,
+    store: SessionStore,
+    *,
+    cancel_event: asyncio.Event | None = None,
+    on_terminal_output: Callable[[str], Awaitable[None]] | None = None,
+    on_explore_step: ExploreStepCallback | None = None,
+    terminal_mode: TerminalMode | None = None,
+    attach_tests: bool = True,
+) -> None:
+    """Attach all tools and optional AnswerTests through one shared Desktop/CLI wiring path."""
+    attach_phase2_tools(
+        loop,
+        session_or_getter,
+        bundle,
+        store,
+        cancel_event=cancel_event,
+        on_terminal_output=on_terminal_output,
+        on_explore_step=on_explore_step,
+        terminal_mode=terminal_mode,
+    )
+    if not attach_tests:
+        return
+    session = session_or_getter() if callable(session_or_getter) else session_or_getter
+    if loop.config.test_after_answer and not session.chat_only:
+        runner = bundle.for_workspace(session.workspace_root).pty_runner
+        effective_session = (
+            session.model_copy(update={"terminal_mode": terminal_mode})
+            if terminal_mode is not None
+            else session
+        )
+        loop.answer_tests = AnswerTests(
+            runner,
+            effective_session,
+            cancel_event or asyncio.Event(),
+            timeout_s=BENCHMARK_SECONDS if loop.config.benchmark_mode else 300,
+            allow_cold_cargo=loop.config.benchmark_mode,
+        )
 
 
 attach_workspace_tools = attach_phase2_tools

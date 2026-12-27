@@ -22,13 +22,15 @@ def test_the_prompt_stays_small(tmp_path: Path) -> None:
     tools = build_tool_schemas()
     assert _names(tools) == ["read", "edit", "search", "run"]
     assert _names(build_tool_schemas(web_enabled=True, has_map=True)) == [*_names(tools), "map", "web"]
+    assert _names(build_tool_schemas(has_map=True, explore_enabled=True)) == [*_names(tools), "map", "explore"]
     assert _names(build_tool_schemas(web_enabled=True, chat_only=True)) == ["web"]
 
     def size(value: object) -> int:
         return len(json.dumps(value, separators=(",", ":")))
 
-    assert size(tools) <= 960
+    assert size(tools) <= 1_160
     assert size(build_tool_schemas(has_map=True)) - size(tools) <= 200
+    assert size(build_tool_schemas(explore_enabled=True)) - size(tools) <= 270
 
     last_prompt = tmp_path / "last_prompt.json"
     assembled = PromptAssembler.assemble(
@@ -36,7 +38,7 @@ def test_the_prompt_stays_small(tmp_path: Path) -> None:
         active_messages=[],
         last_prompt_path=last_prompt,
     )
-    assert assembled.estimated_tokens <= 350
+    assert assembled.estimated_tokens <= 400
     assert last_prompt.exists()
     raw_dumped = last_prompt.read_text(encoding="utf-8")
     assert "\n" not in raw_dumped  # Compact single-line serialization avoids disk bloat

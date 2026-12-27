@@ -16,6 +16,7 @@ This directory contains the headless [Harbor](https://github.com/harbor-framewor
 | `OPENAI_MODEL` | Default model ID when `--model` is omitted |
 | `HARNASS_CONFIG_DIR` | Isolated config/DB directory (adapter defaults to `/tmp/harnass-config`) |
 | `HARNASS_BENCHMARK_MODE` | Set to `1` to enable benchmark overrides automatically |
+| `HARNASS_NO_GRAPH` | Set to `1` to disable the 10s-bounded AST `map` startup index |
 | `HARNASS_REPO_URL` / `HARNASS_REF` | Override git URL / branch/tag installed inside containers |
 
 ## What `--benchmark-mode` Changes (Normal Desktop Defaults Untouched)
@@ -24,6 +25,10 @@ This directory contains the headless [Harbor](https://github.com/harbor-framewor
 | --- | --- | --- |
 | Max steps per task | `60` | `150` (still overridable with `--max-steps`) |
 | Long-chat compaction threshold | `10,000` tokens | `40,000` tokens (still capped at 75% of model context length and overridable with `--soft-token-cap`) |
+| `AnswerTests` (baseline → retest → 1 fix pass) | Off (opt-in in Settings) | **On** (180s timeout; cold `cargo test` allowed; override with `--no-test-after-answer`) |
+| `verify_after_edit` nudge (when no test suite ran) | On | On (override with `--no-verify-after-edit`) |
+| Read-only `explore` sub-agent | On (6 steps) | On (8 steps; override with `--no-explore`) |
+| AST `map` startup index | On (auto-indexed) | On (10s cap + cleaned up after run; override with `--no-graph` / `HARNASS_NO_GRAPH=1`) |
 | Large overwrite guardrail (`edit` with empty `old`) | Hard block every time | One-time soft warning per file; retrying that file proceeds |
 
 ## Local 5-Task Smoke Test
@@ -36,7 +41,7 @@ This directory contains the headless [Harbor](https://github.com/harbor-framewor
    ```bash
    export OPENAI_BASE_URL="http://127.0.0.1:8000/v1"
    export OPENAI_API_KEY="sk-..."
-   export HARNASS_REF="v0.6.3"
+   export HARNASS_REF="v0.6.4"
    ```
 3. Run 5 tasks headlessly:
    ```bash

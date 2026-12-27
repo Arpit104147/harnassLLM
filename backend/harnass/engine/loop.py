@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
-from harnass.engine import chat_grounding, doc_lookup, doc_text, memory as mem, token_scale
+from harnass.engine import chat_grounding, code_craft, doc_lookup, doc_text, memory as mem, token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -45,6 +45,7 @@ from harnass.models import (
     JOB_CHECK,
     JOB_TASK,
     TEST_CHECK,
+    VERIFY_EDIT,
     AnswerTiming,
     Attachment,
     DocumentSource,
@@ -145,6 +146,27 @@ _ACT_NOW_TEXT = (
     "[If you have not made this change yet, make it now with edit. A description does not reach the files. "
     "If it is made or nothing has to change, say so in one sentence.]"
 )
+_VERIFY_EDIT_TEXT = (
+    "[Verify changes] You edited code files without running a check after your last edit. "
+    "Use `run` once to verify they compile, import, or execute cleanly before finishing."
+)
+_VERIFY_EDIT_SUFFIXES = code_craft.CODE_SUFFIXES | {
+    ".sh",
+    ".bash",
+    ".sql",
+    ".html",
+    ".css",
+    ".json",
+    ".toml",
+    ".yaml",
+    ".yml",
+}
+_VERIFY_EDIT_FILENAMES = frozenset({"Dockerfile", "Makefile"})
+
+
+def _is_verifiable_code_path(raw_path: str) -> bool:
+    name = Path(raw_path.strip())
+    return name.name in _VERIFY_EDIT_FILENAMES or name.suffix.lower() in _VERIFY_EDIT_SUFFIXES
 _CRAFT_REVIEW_TEXT = (
     "[Code craft review] Look over the files you just changed once for: "
     "(1) duplicated logic or missed helper reuse, (2) oversized functions or deep nesting, "
@@ -754,6 +776,8 @@ class AgentLoop:
         max_steps = self.config.max_steps_per_turn
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
         repair_asked = False
+        verify_nudged = False
+        unverified_code_files: set[str] = set()
         craft_reviewed = False
         craft_changed_lines = 0
         long_from, shorten_to = chat_limits(self.config, engine_context_length)
@@ -1292,6 +1316,7 @@ class AgentLoop:
             if not parsed.tool_calls and checking and checking.ready and steps_so_far.changed_files:
                 yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the tests"})
                 verdict = await checking.after()
+                unverified_code_files.clear()
                 if cancel_event is not None and cancel_event.is_set():
                     yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                     return
@@ -1302,6 +1327,30 @@ class AgentLoop:
                     note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                     continue
+            if (
+                not parsed.tool_calls
+                and self.config.verify_after_edit
+                and not in_job
+                and not plan_mode
+                and not session.chat_only
+                and session.terminal_mode != TerminalMode.BASIC
+                and unverified_code_files
+                and not (checking and checking.ready)
+                and not verify_nudged
+                and loop_idx < max_steps
+            ):
+                verify_nudged = True
+                files_list = sorted(unverified_code_files)
+                yield StreamEvent(type="verify_nudge", data={"files": files_list})
+                note = ChatMessage(
+                    role="user",
+                    name=VERIFY_EDIT,
+                    content=_VERIFY_EDIT_TEXT,
+                    model_id=session.active_model_id,
+                )
+                await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
+                continue
             if (
                 not parsed.tool_calls
                 and self.config.code_craft_review
@@ -1453,6 +1502,13 @@ class AgentLoop:
             steps_so_far.add_step(parsed.tool_calls, [results_by_id[tc.id] for tc in parsed.tool_calls])
             for tc in parsed.tool_calls:
                 res = results_by_id[tc.id]
+                canon_tool = tool_name(tc.name)
+                if changed_a_file(res):
+                    edited_path = str(tc.argument("path", "file_path") or "").strip()
+                    if edited_path and _is_verifiable_code_path(edited_path):
+                        unverified_code_files.add(edited_path)
+                elif canon_tool in ("run", "inspect_page") and tc.id not in blocked_calls:
+                    unverified_code_files.clear()
                 if res.ok and res.diff:
                     craft_changed_lines += sum(
                         1
@@ -1483,6 +1539,7 @@ class AgentLoop:
                     or tc.arguments.get("target")
                     or tc.arguments.get("pattern")
                     or tc.arguments.get("query")
+                    or tc.arguments.get("question")
                     or ""
                 )[:160]
                 if tc.id in blocked_calls:

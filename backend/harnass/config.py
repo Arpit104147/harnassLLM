@@ -95,6 +95,8 @@ USER_SETTINGS = (
     "auto_index_graph",
     "second_look",
     "test_after_answer",
+    "verify_after_edit",
+    "explore_tool",
     "code_craft_review",
     "terminal_mode",
     "saved_workspaces",
@@ -217,6 +219,8 @@ class HarnessConfig(BaseModel):
     profile_in_code: bool = True
     second_look: bool = True  # look over finished tasks of a long job again
     test_after_answer: bool = False  # run the project's tests after an answer that changed files
+    verify_after_edit: bool = True  # prompt once to verify code edits with `run` when no tests ran
+    explore_tool: bool = True  # expose the isolated read-only `explore` sub-agent in Code mode
     code_craft_review: bool = False  # opt-in one-pass craft self-review on multi-file/large edits
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
@@ -290,6 +294,12 @@ class HarnessConfig(BaseModel):
                 cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
             if overrides.get("soft_token_cap") is None:
                 cfg.soft_token_cap = BENCHMARK_SOFT_TOKEN_CAP
+            if overrides.get("test_after_answer") is None:
+                cfg.test_after_answer = True
+            if overrides.get("verify_after_edit") is None:
+                cfg.verify_after_edit = True
+            if overrides.get("explore_tool") is None:
+                cfg.explore_tool = True
         return cfg
 
     def with_benchmark_overrides(
@@ -298,6 +308,9 @@ class HarnessConfig(BaseModel):
         benchmark_mode: bool | None = None,
         max_steps: int | None = None,
         soft_token_cap: int | None = None,
+        test_after_answer: bool | None = None,
+        verify_after_edit: bool | None = None,
+        explore_tool: bool | None = None,
     ) -> HarnessConfig:
         """Return a copy with benchmark-mode overrides applied without touching persisted settings."""
         active = self.benchmark_mode if benchmark_mode is None else benchmark_mode
@@ -310,6 +323,18 @@ class HarnessConfig(BaseModel):
             updates["soft_token_cap"] = soft_token_cap
         elif active:
             updates["soft_token_cap"] = BENCHMARK_SOFT_TOKEN_CAP
+        if test_after_answer is not None:
+            updates["test_after_answer"] = test_after_answer
+        elif active:
+            updates["test_after_answer"] = True
+        if verify_after_edit is not None:
+            updates["verify_after_edit"] = verify_after_edit
+        elif active:
+            updates["verify_after_edit"] = True
+        if explore_tool is not None:
+            updates["explore_tool"] = explore_tool
+        elif active:
+            updates["explore_tool"] = True
         return self.model_copy(update=updates)
 
     def with_openai_env(

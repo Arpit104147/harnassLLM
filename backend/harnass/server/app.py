@@ -31,7 +31,6 @@ from harnass.config import (
     TerminalMode,
 )
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
-from harnass.engine.answer_tests import AnswerTests
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import profile_text, read_project_notes
@@ -84,9 +83,9 @@ from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
     SnapshotEntry,
-    attach_phase2_tools,
     build_phase2_bundle,
     git_ops,
+    wire_code_loop,
 )
 from harnass.tools.save_points import SavePointError, SavePoints
 
@@ -360,6 +359,8 @@ class RuntimeSettingsResponse(BaseModel):
     profile_in_code: bool = True
     second_look: bool = True
     test_after_answer: bool = False
+    verify_after_edit: bool = True
+    explore_tool: bool = True
     code_craft_review: bool = False
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
@@ -403,6 +404,8 @@ class UpdateSettingsRequest(BaseModel):
     profile_in_code: bool | None = None
     second_look: bool | None = None
     test_after_answer: bool | None = None
+    verify_after_edit: bool | None = None
+    explore_tool: bool | None = None
     code_craft_review: bool | None = None
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
@@ -1587,7 +1590,11 @@ def create_app(
         )
 
     def _new_loop(
-        turn: _LiveTurn, session: SessionInfo, terminal_mode: TerminalMode | None = None
+        turn: _LiveTurn,
+        session: SessionInfo,
+        terminal_mode: TerminalMode | None = None,
+        *,
+        attach_tests: bool = False,
     ) -> AgentLoop:
         """Create the loop for a message, with all tools. A mode given here overrides the session's."""
         loop = AgentLoop(
@@ -1602,14 +1609,19 @@ def create_app(
                 StreamEvent(type="terminal_delta", data={"delta": delta})
             )
 
-        attach_phase2_tools(
+        async def _on_explore_step(payload: dict[str, Any]) -> None:
+            await turn.events.put(StreamEvent(type="explore_step", data=payload))
+
+        wire_code_loop(
             loop,
             lambda: session,
             bundle,
             store,
             cancel_event=turn.cancel,
             on_terminal_output=_on_terminal_output,
+            on_explore_step=_on_explore_step,
             terminal_mode=terminal_mode,
+            attach_tests=attach_tests,
         )
         return loop
 
@@ -1650,10 +1662,7 @@ def create_app(
                 chat_only=body.chat_only,
             )
 
-        loop = _new_loop(turn, session)
-        if cfg.test_after_answer and not session.chat_only:
-            runner = bundle.for_workspace(session.workspace_root).pty_runner
-            loop.answer_tests = AnswerTests(runner, session, turn.cancel)
+        loop = _new_loop(turn, session, attach_tests=True)
         return loop.run_turn(
             session=session,
             attachments=attachments,

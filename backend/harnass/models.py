@@ -192,6 +192,7 @@ JOB_GOAL = "job_goal"  # what the user wants, sent to get a plan
 JOB_TASK = "job_task"  # one task, written by the app
 JOB_CHECK = "job_check"  # what the tests said about it, written by the app
 TEST_CHECK = "test_check"  # what the tests said after an answer, written by the app
+VERIFY_EDIT = "verify_edit"  # one-time nudge to verify edited code with `run` when no tests ran
 CRAFT_REVIEW = "craft_review"  # opt-in one-pass code craft self-review, written by the app
 # The name of a user message in which the app asks the model to do what it only described
 ACT_NOW = "act_now"
@@ -347,6 +348,8 @@ class StreamEvent(BaseModel):
         "job_check",
         "research",
         "test_check",
+        "verify_nudge",
+        "explore_step",
         "done",
         "aborted",
         "error",

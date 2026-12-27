@@ -10,6 +10,8 @@ export function editable(s: RuntimeSettingsResponse) {
     profile_in_code: s.profile_in_code ?? true,
     second_look: s.second_look ?? true,
     test_after_answer: s.test_after_answer ?? false,
+    verify_after_edit: s.verify_after_edit ?? true,
+    explore_tool: s.explore_tool ?? true,
     code_craft_review: s.code_craft_review ?? false,
     lmstudio_url: s.lmstudio_url,
     unsloth_url: s.unsloth_url,

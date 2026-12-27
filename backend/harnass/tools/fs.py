@@ -494,7 +494,9 @@ class FileSystemTools:
             chosen = list(range(1, min(len(new_lines), 5) + 1))
         return "\n".join(format_hashline(ln, new_lines[ln - 1]) for ln in chosen)
 
-    async def fs_read(self, session: SessionInfo, tc: ToolCall) -> ToolExecutionResult:
+    async def fs_read(
+        self, session: SessionInfo, tc: ToolCall, *, record_state: bool = True
+    ) -> ToolExecutionResult:
         """Read a file or a part of it. A long file comes as an outline first."""
         ws_root = Path(session.workspace_root).resolve()
         raw_path = str(tc.argument("path", "file_path") or "").strip()
@@ -531,7 +533,8 @@ class FileSystemTools:
         lines = split_lines(text)
         total = len(lines)
         if total == 0:
-            self._record_file_state(session.id, abs_path, text, set())
+            if record_state:
+                self._record_file_state(session.id, abs_path, text, set())
             return _success(tc, f"[File `{rel_display}` is empty (0 lines)]")
 
         is_archive = _is_archive_path(abs_path)
@@ -540,7 +543,8 @@ class FileSystemTools:
         end = total if last is None else max(start, min(last, total))
         if tc.name == "fs_read":
             end = min(end, start + cap - 1)
-            self._record_file_state(session.id, abs_path, text, set(range(start, end + 1)))
+            if record_state:
+                self._record_file_state(session.id, abs_path, text, set(range(start, end + 1)))
             return _success(tc, self._anchored_part(abs_path, rel_display, text, lines, start, end, cap))
 
         asked = end
@@ -562,7 +566,8 @@ class FileSystemTools:
             room -= len(line) + 1
         end = start + len(body) - 1
         seen = {n for n in range(start, end + 1) if len(lines[n - 1]) <= _MAX_READ_CHARS}
-        self._record_file_state(session.id, abs_path, text, seen)
+        if record_state:
+            self._record_file_state(session.id, abs_path, text, seen)
         everything = f"{total} line{'s' if total > 1 else ''}"
         part = everything if end - start + 1 == total else f"lines {start}-{end} of {total}"
         footer = f"\n[More: start={end + 1}]" if end < asked else ""
@@ -709,18 +714,47 @@ class FileSystemTools:
         abs_path = self._resolve_path(raw_path, ws_root)
         shown_path = _display_path(abs_path, ws_root)
         edits = tc.argument("edits")
+        if isinstance(edits, str):
+            try:
+                parsed_edits = json.loads(edits)
+            except ValueError:
+                return _failure(
+                    tc,
+                    "Invalid `edits` argument: expected an array of `{old, new}` objects.",
+                    is_mutating=True,
+                )
+            if not isinstance(parsed_edits, list):
+                return _failure(
+                    tc,
+                    "Invalid `edits` argument: expected an array of `{old, new}` objects.",
+                    is_mutating=True,
+                )
+            edits = parsed_edits
+        elif edits is not None and not isinstance(edits, list):
+            return _failure(
+                tc,
+                "Invalid `edits` argument: expected an array of `{old, new}` objects.",
+                is_mutating=True,
+            )
         content = tc.argument("new", "content", "new_string", "new_str")
         old = tc.argument("old", "old_string", "old_str")
         exists = abs_path.exists()
         raw_bytes = b""
         old_text = ""
         encoding = "utf-8"
-        if old and content is None:
+        edit_count = 0
+        if edits and old:
+            return _failure(
+                tc,
+                "Pass either `old`/`new` or `edits: [{old, new}]`, not both.",
+                is_mutating=True,
+            )
+        if not edits and old and content is None:
             return _failure(tc, "Give new, the text to put there. It may be empty.", is_mutating=True)
-        if isinstance(content, str) and "\\n" in content and isinstance(old or "", str):
+        if not edits and isinstance(content, str) and "\\n" in content and isinstance(old or "", str):
             now = decode_text(abs_path.read_bytes())[0] if abs_path.is_file() else ""
             old, content = await asyncio.to_thread(_with_real_lines, abs_path, now, old or "", content)
-        if old:
+        if not edits and old:
             edits = [{"old": old, "new": content, "all": tc.argument("all", "replace_all")}]
 
         if not exists:
@@ -741,8 +775,17 @@ class FileSystemTools:
                 read_rec = ReadRecord(file_sha256="")  # what the model saw is no longer there
             # Errors quote the file, which must not get around the question before reading it
             may_quote = await self.permissions.can_read_without_prompt(session.id, ws_root, abs_path)
+            if isinstance(edits, list) and edits:
+                for idx, entry in enumerate(edits, start=1):
+                    if not isinstance(entry, dict):
+                        return _failure(
+                            tc,
+                            f"Edit {idx}/{len(edits)} must be an object with `old` and `new`.",
+                            is_mutating=True,
+                        )
             specs = [e for e in edits if isinstance(e, dict)] if isinstance(edits, list) else []
-            by_text = bool(specs) and not any(e.get("start_anchor") or e.get("anchor") for e in specs)
+            has_anchors = any(e.get("start_anchor") or e.get("anchor") for e in specs)
+            by_text = bool(specs) and not has_anchors
             if problem := self._unread(tc, read_rec, old_text, shown_path, by_text=by_text, may_quote=may_quote):
                 return _failure(tc, problem, is_mutating=True)
 
@@ -755,16 +798,32 @@ class FileSystemTools:
                     except ValueError:
                         return 0
 
-                for spec in sorted(specs, key=_from_the_end):
+                ordered = sorted(specs, key=_from_the_end) if has_anchors else specs
+                edit_count = len(ordered)
+                for idx, spec in enumerate(ordered, start=1):
+                    hunk = spec
+                    if not has_anchors:
+                        hunk_old = spec.get("target", spec.get("old"))
+                        hunk_new = spec.get("replacement", spec.get("new"))
+                        if isinstance(hunk_new, str) and "\\n" in hunk_new and isinstance(hunk_old, str):
+                            cur_text = "".join(raw_lines)
+                            fixed_old, fixed_new = await asyncio.to_thread(
+                                _with_real_lines, abs_path, cur_text, hunk_old, hunk_new
+                            )
+                            if fixed_old != hunk_old or fixed_new != hunk_new:
+                                hunk = {**spec, "old": fixed_old, "new": fixed_new}
+                                hunk.pop("target", None)
+                                hunk.pop("replacement", None)
                     raw_lines, err = self._apply_single_edit(
                         raw_lines,
-                        spec,
+                        hunk,
                         read_rec or ReadRecord(file_sha256=""),
                         default_eol=default_eol,
                         may_quote=may_quote,
                     )
                     if err is not None:
-                        return _failure(tc, err, is_mutating=True)
+                        msg = f"Edit {idx}/{edit_count} failed: {err}" if edit_count > 1 else err
+                        return _failure(tc, msg, is_mutating=True)
                 new_text = "".join(raw_lines)
             elif content is not None and not edits:
                 new_text = _as_text(content)
@@ -860,7 +919,8 @@ class FileSystemTools:
         added = sum(1 for ln in diff_lines if ln.startswith("+") and not ln.startswith("+++"))
         removed = sum(1 for ln in diff_lines if ln.startswith("-") and not ln.startswith("---"))
         action_word = "Created" if snap.created_new else "Edited"
-        out_parts = [f"{action_word} `{shown_path}` (+{added} -{removed}, snapshot=step_{snap.step_id})."]
+        count_note = f"{edit_count} edits, " if edit_count > 1 else ""
+        out_parts = [f"{action_word} `{shown_path}` ({count_note}+{added} -{removed}, snapshot=step_{snap.step_id})."]
         if still_broken:
             out_parts.append(f"The file still has an error: {syntax_err}")
         if tc.name == "fs_edit":  # the earlier format repeats the change and gives new anchors

@@ -25,6 +25,11 @@ describe("the Changes tab", () => {
       refreshInspector: () => {},
     } as unknown as Harness;
     render(<DetailsPanel h={h} tab="changes" onSelectTab={() => {}} onClose={() => {}} />);
+    // Default "By file" groups both edits under one card with total +32 -0
+    expect(screen.getByText("1 file changed")).toBeInTheDocument();
+    expect(screen.getByText("2×")).toBeInTheDocument();
+    // Timeline view shows every edit's diff individually, folding long ones
+    fireEvent.click(screen.getByRole("button", { name: "Timeline" }));
     expect(screen.getByText("step 1 line 1")).toBeInTheDocument();
     expect(screen.queryByText("step 2 line 29")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: /Show the changes \(\+30 -0\)/ }));

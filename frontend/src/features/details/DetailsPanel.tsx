@@ -1,5 +1,5 @@
 import { type ReactNode, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, FilePen, RefreshCw, RotateCcw, X } from "lucide-react";
 import type { RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
@@ -167,7 +167,8 @@ function ChangedLines({ diff }: { diff?: string }) {
   );
 }
 
-function ChangesTab({ h }: { h: Harness }) {
+function ChangesTab({ h, onOpenFile }: { h: Harness; onOpenFile?: (path: string) => void }) {
+  const [view, setView] = useState<"file" | "timeline">("file");
   if (h.snapshots.length === 0) {
     return <p className="hint">Files the model edits in this session appear here, with an Undo button.</p>;
   }
@@ -175,38 +176,160 @@ function ChangesTab({ h }: { h: Harness }) {
   // The changed lines are with the answers that made the edits, the one in progress included
   const answers = h.timeline.filter((e) => e.kind === "assistant");
   const diffs = new Map<number, string>();
+  const stats = new Map<number, { added: number; removed: number; editCount?: number }>();
   for (const part of [...answers, ...(h.live ? [h.live.answer] : [])].flatMap((a) => a.parts)) {
     for (const item of part.kind === "tools" ? part.items : []) {
-      const { diff, step } = editOf(item);
-      if (diff && step !== undefined) diffs.set(step, diff);
+      const info = editOf(item);
+      if (info.step !== undefined) {
+        if (info.diff) diffs.set(info.step, info.diff);
+        stats.set(info.step, { added: info.added, removed: info.removed, editCount: info.editCount });
+      }
     }
   }
+  const relPath = (abs: string) => {
+    const prefix = project.replace(/[\\/]+$/, "");
+    if (prefix && abs.startsWith(prefix)) return abs.slice(prefix.length).replace(/^[\\/]+/, "");
+    return abs;
+  };
+  const sorted = [...h.snapshots].sort((a, b) => b.step_id - a.step_id);
+  const byFile = new Map<
+    string,
+    { path: string; rel: string; steps: typeof sorted; added: number; removed: number; createdNew: boolean }
+  >();
+  let totalAdded = 0;
+  let totalRemoved = 0;
+  for (const snap of sorted) {
+    const st = stats.get(snap.step_id);
+    const add = st?.added ?? 0;
+    const rem = st?.removed ?? 0;
+    totalAdded += add;
+    totalRemoved += rem;
+    const existing = byFile.get(snap.target_path);
+    if (existing) {
+      existing.steps.push(snap);
+      existing.added += add;
+      existing.removed += rem;
+      existing.createdNew ||= snap.created_new;
+    } else {
+      byFile.set(snap.target_path, {
+        path: snap.target_path,
+        rel: relPath(snap.target_path),
+        steps: [snap],
+        added: add,
+        removed: rem,
+        createdNew: snap.created_new,
+      });
+    }
+  }
+  const fileCount = byFile.size;
   return (
-    <ul className="plain-list">
-      {[...h.snapshots]
-        .sort((a, b) => b.step_id - a.step_id)
-        .map((snap) => (
-          <li key={snap.step_id} className="change">
-            <div className="list-row">
-              <FilePen size={14} />
-            <span className="list-row-text" title={snap.target_path}>
-              {snap.target_path.replace(`${project}/`, "")}
+    <>
+      <div className="changes-summary">
+        <span className="changes-summary-text">
+          <strong>{fileCount === 1 ? "1 file changed" : `${fileCount} files changed`}</strong>
+          {(totalAdded > 0 || totalRemoved > 0) && (
+            <span className="delta-chips">
+              {totalAdded > 0 && <span className="delta-add">+{totalAdded}</span>}
+              {totalRemoved > 0 && <span className="delta-del">−{totalRemoved}</span>}
             </span>
-            {snap.created_new && <span className="tag">new</span>}
-            <button
-              type="button"
-              className="ghost-btn"
-              title="Put this file back to how it was before the edit"
-              onClick={() => void h.undoEdit(snap.step_id)}
-            >
-              <RotateCcw size={13} />
-              Undo
-            </button>
-            </div>
-            <ChangedLines diff={diffs.get(snap.step_id)} />
-          </li>
-        ))}
-    </ul>
+          )}
+        </span>
+        <div className="view-toggle" role="group" aria-label="Changes view">
+          <button type="button" className="btn small plain" aria-pressed={view === "file"} onClick={() => setView("file")}>
+            By file
+          </button>
+          <button type="button" className="btn small plain" aria-pressed={view === "timeline"} onClick={() => setView("timeline")}>
+            Timeline
+          </button>
+        </div>
+      </div>
+      {view === "file" ? (
+        <ul className="plain-list">
+          {[...byFile.values()].map((group) => {
+            const latest = group.steps[0];
+            return (
+              <li key={group.path} className="change">
+                <div className="list-row">
+                  <FilePen size={14} />
+                  <span className="list-row-text" title={group.path}>
+                    {group.rel}
+                  </span>
+                  {group.createdNew && <span className="tag">new</span>}
+                  {group.steps.length > 1 && <span className="tag">{group.steps.length}×</span>}
+                  {(group.added > 0 || group.removed > 0) && (
+                    <span className="delta-chips">
+                      {group.added > 0 && <span className="delta-add">+{group.added}</span>}
+                      {group.removed > 0 && <span className="delta-del">−{group.removed}</span>}
+                    </span>
+                  )}
+                  {onOpenFile && (
+                    <button
+                      type="button"
+                      className="ghost-btn"
+                      aria-label={`Open ${group.rel}`}
+                      title="Open file in the editor"
+                      onClick={() => onOpenFile(group.rel)}
+                    >
+                      <ExternalLink size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    title="Put this file back to how it was before the latest edit"
+                    onClick={() => void h.undoEdit(latest.step_id)}
+                  >
+                    <RotateCcw size={13} />
+                    Undo
+                  </button>
+                </div>
+                <ChangedLines diff={diffs.get(latest.step_id)} />
+              </li>
+            );
+          })}
+        </ul>
+      ) : (
+        <ul className="plain-list">
+          {sorted.map((snap) => {
+            const rel = relPath(snap.target_path);
+            const st = stats.get(snap.step_id);
+            return (
+              <li key={snap.step_id} className="change">
+                <div className="list-row">
+                  <FilePen size={14} />
+                  <span className="list-row-text" title={snap.target_path}>
+                    {rel}
+                  </span>
+                  {snap.created_new && <span className="tag">new</span>}
+                  {st?.editCount && st.editCount > 1 && <span className="tag">{st.editCount} edits</span>}
+                  {onOpenFile && (
+                    <button
+                      type="button"
+                      className="ghost-btn"
+                      aria-label={`Open ${rel}`}
+                      title="Open file in the editor"
+                      onClick={() => onOpenFile(rel)}
+                    >
+                      <ExternalLink size={13} />
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="ghost-btn"
+                    title="Put this file back to how it was before the edit"
+                    onClick={() => void h.undoEdit(snap.step_id)}
+                  >
+                    <RotateCcw size={13} />
+                    Undo
+                  </button>
+                </div>
+                <ChangedLines diff={diffs.get(snap.step_id)} />
+              </li>
+            );
+          })}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -396,12 +519,14 @@ export function DetailsPanel({
   onSelectTab,
   onClose,
   onPreviewUrl,
+  onOpenFile,
 }: {
   h: Harness;
   tab: InspectorTab;
   onSelectTab: (tab: InspectorTab) => void;
   onClose: () => void;
   onPreviewUrl?: (url: string, title: string) => void;
+  onOpenFile?: (path: string) => void;
 }) {
   const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode === "code" ? "code" : "chat"));
   const shown = tabs.some(([id]) => id === tab) ? tab : "context";
@@ -414,7 +539,7 @@ export function DetailsPanel({
   const body = {
     tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
     context: <ContextTab h={h} />,
-    changes: <ChangesTab h={h} />,
+    changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
     git: <GitTab key={sessionId ?? "git"} h={h} />,
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
     archive: <ArchiveTab h={h} />,

@@ -5166,6 +5166,16 @@ export interface components {
              */
             test_after_answer: boolean;
             /**
+             * Verify After Edit
+             * @default true
+             */
+            verify_after_edit: boolean;
+            /**
+             * Explore Tool
+             * @default true
+             */
+            explore_tool: boolean;
+            /**
              * Code Craft Review
              * @default false
              */
@@ -6136,6 +6146,10 @@ export interface components {
             second_look?: boolean | null;
             /** Test After Answer */
             test_after_answer?: boolean | null;
+            /** Verify After Edit */
+            verify_after_edit?: boolean | null;
+            /** Explore Tool */
+            explore_tool?: boolean | null;
             /** Code Craft Review */
             code_craft_review?: boolean | null;
             /** Memory Enabled */

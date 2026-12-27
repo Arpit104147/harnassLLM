@@ -4,6 +4,8 @@ import {
   Brain,
   ChevronDown,
   ChevronRight,
+  Compass,
+  ExternalLink,
   FilePen,
   FileText,
   Globe,
@@ -14,8 +16,9 @@ import {
   SquareTerminal,
 } from "lucide-react";
 import type { ToolItem, TurnPart } from "../../state/timeline";
-import { describeTool, describeTools, editOf, formatSeconds, toolName } from "../../utils/describe";
+import { describeTool, describeTools, editOf, formatSeconds, toolName, toolTarget } from "../../utils/describe";
 import { DiffView } from "./DiffView";
+import { Markdown } from "./Markdown";
 
 export type WorkPart = Extract<TurnPart, { kind: "thinking" | "tools" }>;
 
@@ -25,6 +28,7 @@ const ICONS: Record<string, typeof Search> = {
   search: Search,
   run: SquareTerminal,
   map: MapIcon,
+  explore: Compass,
   recall: History,
   web: Globe,
 };
@@ -53,11 +57,30 @@ function mistakeIn(output = ""): string {
   return found ? found[0].toUpperCase() + found.slice(1) : "";
 }
 
-function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) => void }) {
-  const Icon = ICONS[toolName(item)] ?? Blocks;
+/** Split `[Explore: 3 reads, 2 searches]\n...` into its pill label and body. */
+function splitExploreOutput(output = ""): { summary: string; body: string } {
+  const match = output.match(/^\[Explore:\s*([^\]]+)\]\n?([\s\S]*)$/);
+  if (!match) return { summary: "", body: output };
+  return { summary: match[1].trim(), body: match[2].trim() };
+}
+
+function ToolRow({
+  item,
+  onUndo,
+  onOpenFile,
+}: {
+  item: ToolItem;
+  onUndo: (stepId: number) => void;
+  onOpenFile?: (path: string) => void;
+}) {
+  const name = toolName(item);
+  const Icon = ICONS[name] ?? Blocks;
   const { result } = item;
-  const { diff, step } = editOf(item);
+  const { diff, step, editCount, added, removed } = editOf(item);
   const mistake = mistakeIn(result?.output);
+  const isExplore = name === "explore";
+  const explore = isExplore && result?.ok ? splitExploreOutput(result.output) : null;
+  const filePath = name === "edit" ? toolTarget(item) : "";
   return (
     <div className="tool-row">
       <Fold
@@ -65,6 +88,14 @@ function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) =>
           <>
             <Icon size={14} />
             <span className="tool-label">{describeTool(item)}</span>
+            {name === "edit" && result?.ok && (added > 0 || removed > 0) && (
+              <span className="delta-chips" aria-hidden="true" title={`${added} added, ${removed} removed`}>
+                {added > 0 && <span className="delta-add">+{added}</span>}
+                {removed > 0 && <span className="delta-del">−{removed}</span>}
+              </span>
+            )}
+            {editCount && editCount > 1 && <span className="tag">{editCount} edits</span>}
+            {explore?.summary && <span className="tag">{explore.summary}</span>}
             {result && !result.ok && <span className="tag err">failed</span>}
             {mistake && <span className="tag warn">has a mistake</span>}
             {!result && <span className="tag">running</span>}
@@ -75,11 +106,26 @@ function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) =>
         {mistake && <p className="tool-note">{mistake}</p>}
         {diff ? (
           <DiffView diff={diff} />
+        ) : explore?.body ? (
+          <div className="explore-body">
+            <Markdown text={explore.body} />
+          </div>
         ) : (
           result?.output && <pre className="tool-output">{result.output}</pre>
         )}
         {!result && <pre className="tool-output">{JSON.stringify(item.call.arguments, null, 2)}</pre>}
       </Fold>
+      {filePath && result?.ok && onOpenFile && (
+        <button
+          type="button"
+          className="ghost-btn"
+          title="Open file in the editor"
+          onClick={() => onOpenFile(filePath)}
+        >
+          <ExternalLink size={13} />
+          Open
+        </button>
+      )}
       {step !== undefined && (
         <button
           type="button"
@@ -99,9 +145,11 @@ function ToolRow({ item, onUndo }: { item: ToolItem; onUndo: (stepId: number) =>
 export const WorkBlock = memo(function WorkBlock({
   parts,
   onUndo,
+  onOpenFile,
 }: {
   parts: WorkPart[];
   onUndo: (stepId: number) => void;
+  onOpenFile?: (path: string) => void;
 }) {
   const items = parts.flatMap((p) => (p.kind === "tools" ? p.items : []));
   const seconds = parts.reduce((sum, p) => sum + (p.kind === "thinking" ? (p.seconds ?? 0) : 0), 0);
@@ -137,7 +185,9 @@ export const WorkBlock = memo(function WorkBlock({
             {part.text.trim()}
           </div>
         ) : (
-          part.items.map((item) => <ToolRow key={item.call.id} item={item} onUndo={onUndo} />)
+          part.items.map((item) => (
+            <ToolRow key={item.call.id} item={item} onUndo={onUndo} onOpenFile={onOpenFile} />
+          ))
         ),
       )}
     </Fold>

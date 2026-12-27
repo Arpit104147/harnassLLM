@@ -2,6 +2,16 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**v0.6.4 — Code-mode accuracy upgrades, full Desktop ↔ Headless/Harbor parity & UI polish.**
+
+- **Shared `wire_code_loop` & full Headless/Harbor parity**: Desktop (`app.py`), interactive CLI (`harnassllm chat`), headless `harnassllm run`, and the Harbor adapter (`benchmarks/harbor_agent.py`) now run through the exact same wiring helper. `--benchmark-mode` auto-enables `AnswerTests` (baseline → retest → 1 fix pass, 180s timeout, cold `cargo test` allowed), `verify_after_edit`, `explore`, and a 10s-bounded AST `map` startup index (with automatic `graphify-out/.gitignore` and cleanup after benchmark runs; override any flag with `--no-test-after-answer`, `--no-verify-after-edit`, `--no-explore`, or `--no-graph` / `HARNASS_NO_GRAPH=1`).
+- **Atomic multi-edit support in `edit`**: accepts `edits: [{old, new, all?}]` to apply multiple replacements to one file atomically in a single call, running one pre-commit syntax check, one snapshot, one diff-scoped linter (`ruff`/`tsc`/tree-sitter), and one code-craft check. Failing hunk #i aborts with zero bytes written and reports `Edit i/N failed: ...`.
+- **Isolated read-only `explore` sub-agent (`explore.py`)**: searches large codebases in a separate ephemeral context using only `read`, `search`, and optional `map` (no edits, shell, web, MCP, or recursion), respecting sensitive-file permissions, synthesizing cleanly at step cap (6 normal / 8 benchmark), and reporting sub-call token usage accurately to `trajectory.json` and `trajectory.atif.jsonl` without distorting the main context meter.
+- **Self-verification nudge (`verify_after_edit`)**: when code/script/config files (excluding `.md`/`.txt`/`.rst`) are edited without running `run` / `inspect_page` or `AnswerTests`, prompts once before stopping so runtime crashes and broken imports are caught even without an auto-detected test suite.
+- **Code-mode UI polish**: `+N -M` delta chips, `(K edits)` badges, **Open** in Editor buttons on `WorkBlock` edit rows, dedicated `Explore` cards with live sub-step counters and Markdown findings, semantic `test_check`/`verify_nudge`/`craft_review` status pills, step pills in `TurnStatus`, a **By file / Timeline** `Changes` inspector with session summary stats, and a grouped **Code verification & accuracy** section in **Settings → General**.
+
+Earlier highlights:
+
 **v0.6.3 — Fix `engram` speculation speed regression & accurate speed tuning.**
 
 - **Fixed `auto` speculative decoding default (`load_settings.py`)**: live testing on `llama-server` (`b13368` and `b13712`) showed that every per-request disable field (`speculative.n_max: 0`, `speculative.types: "none"`, `speculative: false`) is ignored once `--spec-type` is passed at launch time (matching upstream `ggml-org/llama.cpp#23052`). Previously, `auto` and default settings forced `ngram-mod,ngram-cache` ON even for plain chats like `"hi"` / `"how are you ?"`, rejecting 80–88% of guesses and halving decode speed on dense models. Default is now **`auto`**, which enables built-in MTP when a model supports it and leaves speculation **off** otherwise — while **`App Engram (code & edits)`** and **`Ngram`** remain explicit opt-ins.

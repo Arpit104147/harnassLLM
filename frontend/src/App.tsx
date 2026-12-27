@@ -403,9 +403,23 @@ export function App() {
 
   const job = h.job.current;
   const jobIsOpen = job !== null && job.status !== "done" && isBegun(job);
+  const openCodeFile = useCallback(
+    (rawPath: string) => {
+      if (!h.project) return;
+      const root = h.project.replace(/[\\/]+$/, "");
+      const rel = rawPath.startsWith(root) ? rawPath.slice(root.length).replace(/^[\\/]+/, "") : rawPath;
+      if (!rel) return;
+      if (editor.project !== h.project) editor.chooseProject(h.project);
+      editor.open(rel);
+      setPage("editor");
+    },
+    [h.project, editor.project, editor.chooseProject, editor.open],
+  );
+
   const conversationActions: ConversationActions = useMemo(
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
+      openFile: mode === "code" && h.project ? openCodeFile : undefined,
       resend: (entry, text, skill) => void h.resend(entry, text, skill),
       checkOnWeb: mode === "chat" ? (entry) => void h.checkOnWeb(entry) : undefined,
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
@@ -425,7 +439,7 @@ export function App() {
           : undefined,
       previewArtifact: (input) => setArtifact(input),
     }),
-    [h.undoEdit, h.resend, h.checkOnWeb, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
+    [h.undoEdit, h.project, openCodeFile, h.resend, h.checkOnWeb, h.send, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
   );
 
   const research = mode === "research" && activeSession?.research ? h.research.current : null;
@@ -1008,6 +1022,7 @@ export function App() {
           onSelectTab={setPanel}
           onClose={() => setPanel(null)}
           onPreviewUrl={(url, title) => setArtifact({ title, lang: "html", code: "", url })}
+          onOpenFile={mode === "code" && h.project ? openCodeFile : undefined}
         />
       )}
 

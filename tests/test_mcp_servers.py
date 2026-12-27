@@ -156,7 +156,7 @@ async def test_nothing_runs_and_nothing_changes_until_the_user_wants_it(app: _Ap
     await app.http.post(f"/sessions/{chat}/chat", json={"message": "hi"})
     assert app.prompt() == (f"{json.loads(before[0][0])[0]['content']}\n\n{EXTRA_TOOLS_NOTE}", ["calc_add"])
     await app.http.post(f"/sessions/{code}/chat", json={"message": "hi"})
-    assert app.prompt()[1] == ["read", "edit", "search", "run", "calc_add"]
+    assert app.prompt()[1] == ["read", "edit", "search", "run", "explore", "calc_add"]
     await app.send("PUT", "/calc/enabled", enabled=False)
     assert await _prompts() == before
 

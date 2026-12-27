@@ -69,6 +69,8 @@ export interface DividerEntry {
   text: string;
   /** The tests of a long job failed here, and the model tries again below */
   failedCheck?: boolean;
+  /** Visual variant for runtime verification banners */
+  tone?: "pass" | "fail" | "verify" | "craft";
 }
 
 /** The part of a message in a long job that is for the user. The rest is for the model. */
@@ -202,7 +204,17 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
       sources = msg.sources ?? [];
       if (msg.name === "test_check") {
-        entries.push({ kind: "divider", id: `m_${row.id}`, text: firstLine(msg.content ?? "") });
+        const line = firstLine(msg.content ?? "");
+        const failed = /\bfail/i.test(line);
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass" });
+        continue;
+      }
+      if (msg.name === "verify_edit") {
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: "Checking edited code with a command", tone: "verify" });
+        continue;
+      }
+      if (msg.name === "craft_review") {
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: "Reviewing code craft on changed files", tone: "craft" });
         continue;
       }
       if (msg.name === "job_task" || msg.name === "job_check") {

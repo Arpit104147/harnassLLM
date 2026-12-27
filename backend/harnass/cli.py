@@ -7,6 +7,7 @@ import asyncio
 import json
 import os
 import secrets
+import shutil
 import signal
 import socket
 import sys
@@ -36,7 +37,7 @@ from harnass.permissions.broker import (
 from harnass.providers import ProviderError, create_provider_adapter
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
-from harnass.tools import attach_phase2_tools, build_phase2_bundle
+from harnass.tools import build_phase2_bundle, wire_code_loop
 
 
 _E = TypeVar("_E", bound=StrEnum)
@@ -153,7 +154,25 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--benchmark-mode",
         action="store_true",
-        help="Enable evaluation overrides (150 max steps, 40k compaction threshold, one-time overwrite warning)",
+        help="Enable evaluation overrides (150 max steps, 40k compaction, auto AnswerTests, one-time overwrite warning)",
+    )
+    p_run.add_argument(
+        "--test-after-answer",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Run baseline + post-edit project tests automatically (on by default in --benchmark-mode)",
+    )
+    p_run.add_argument(
+        "--verify-after-edit",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Nudge once to verify code edits with `run` when no test suite ran",
+    )
+    p_run.add_argument(
+        "--explore",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Expose the isolated read-only `explore` sub-agent in Code mode",
     )
     p_run.add_argument(
         "--max-steps",
@@ -394,7 +413,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             # Ctrl-C stops the answer, not the whole chat
             running = asyncio.get_running_loop()
             running.add_signal_handler(signal.SIGINT, cancel_ev.set)
-            attach_phase2_tools(
+            wire_code_loop(
                 loop,
                 lambda: session,
                 bundle,
@@ -848,6 +867,9 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         benchmark_mode=True if args.benchmark_mode else None,
         max_steps=args.max_steps,
         soft_token_cap=args.soft_token_cap,
+        test_after_answer=args.test_after_answer,
+        verify_after_edit=args.verify_after_edit,
+        explore_tool=args.explore,
     )
     if args.no_graph:
         eff_cfg = eff_cfg.model_copy(update={"auto_index_graph": False})
@@ -887,6 +909,9 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         "provider": provider.value,
         "workspace": str(ws),
         "benchmark_mode": eff_cfg.benchmark_mode,
+        "test_after_answer": eff_cfg.test_after_answer,
+        "verify_after_edit": eff_cfg.verify_after_edit,
+        "explore_tool": eff_cfg.explore_tool,
         "max_steps_per_turn": eff_cfg.max_steps_per_turn,
         "soft_token_cap": eff_cfg.soft_token_cap,
         "prompt": prompt_text,
@@ -897,6 +922,11 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         "prompt_tokens": 0,
         "completion_tokens": 0,
         "thinking_tokens": 0,
+        "explore_calls": 0,
+        "explore_prompt_tokens": 0,
+        "explore_completion_tokens": 0,
+        "test_checks": 0,
+        "verify_nudges": 0,
         "steps": 0,
         "events": [],
     }
@@ -907,6 +937,9 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     aborted = False
     stopped_by: str | None = None
     done_seen = False
+    main_prompt_peak = 0
+    explore_prompt_total = 0
+    created_graph_dir = False
 
     def _write_trajectory() -> None:
         if not args.trajectory_out:
@@ -953,8 +986,18 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             terminal_mode=term_mode,
             reasoning_mode=ReasoningMode.THINK if args.think else ReasoningMode.FAST,
         )
+        graph_dir = ws / "graphify-out"
+        graph_existed = graph_dir.exists()
         if eff_cfg.auto_index_graph:
-            await bundle.graph_manager.ensure_graph(ws)
+            try:
+                await asyncio.wait_for(bundle.graph_manager.ensure_graph(ws), timeout=10.0)
+            except (asyncio.TimeoutError, Exception) as exc:
+                print(
+                    f"[harnassllm run] AST map skipped ({type(exc).__name__}: {exc})",
+                    file=sys.stderr,
+                )
+            if eff_cfg.benchmark_mode and not graph_existed and graph_dir.exists():
+                created_graph_dir = True
 
         loop = AgentLoop(config=eff_cfg, layout=layout, store=store, adapter=adapter)
         cancel_ev = asyncio.Event()
@@ -964,7 +1007,31 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 running.add_signal_handler(sig, cancel_ev.set)
             except (NotImplementedError, RuntimeError):
                 pass
-        attach_phase2_tools(loop, lambda: session, bundle, store, cancel_event=cancel_ev)
+
+        def _on_explore_step(payload: dict[str, object]) -> None:
+            nonlocal explore_prompt_total
+            if not payload.get("done"):
+                return
+            p_tok = int(payload.get("prompt_tokens", 0) or 0)
+            c_tok = int(payload.get("completion_tokens", 0) or 0)
+            t_tok = int(payload.get("thinking_tokens", 0) or 0)
+            explore_prompt_total += p_tok
+            trajectory["explore_calls"] = int(trajectory["explore_calls"]) + 1  # type: ignore[arg-type]
+            trajectory["explore_prompt_tokens"] = explore_prompt_total
+            trajectory["explore_completion_tokens"] = int(trajectory["explore_completion_tokens"]) + c_tok  # type: ignore[arg-type]
+            trajectory["prompt_tokens"] = main_prompt_peak + explore_prompt_total
+            trajectory["completion_tokens"] = int(trajectory["completion_tokens"]) + c_tok  # type: ignore[arg-type]
+            trajectory["thinking_tokens"] = int(trajectory["thinking_tokens"]) + t_tok  # type: ignore[arg-type]
+            events_log.append({"type": "explore_step", **payload})
+
+        wire_code_loop(
+            loop,
+            lambda: session,
+            bundle,
+            store,
+            cancel_event=cancel_ev,
+            on_explore_step=_on_explore_step,
+        )
 
         try:
             async for ev in loop.run_turn(
@@ -1008,11 +1075,41 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         file=out_stream,
                         flush=True,
                     )
+                elif ev.type == "skill_routed":
+                    events_log.append(
+                        {
+                            "type": "skill_routed",
+                            "name": ev.data.get("name", ""),
+                            "reason": ev.data.get("reason", ""),
+                        }
+                    )
+                elif ev.type == "test_check":
+                    good = bool(ev.data.get("good"))
+                    for_user = str(ev.data.get("for_user", ""))
+                    trajectory["test_checks"] = int(trajectory["test_checks"]) + 1  # type: ignore[arg-type]
+                    events_log.append(
+                        {"type": "test_check", "good": good, "for_user": for_user}
+                    )
+                    print(
+                        f"\n[test_check:{'pass' if good else 'fail'}] {for_user}",
+                        file=out_stream,
+                        flush=True,
+                    )
+                elif ev.type == "verify_nudge":
+                    files = ev.data.get("files") or []
+                    trajectory["verify_nudges"] = int(trajectory["verify_nudges"]) + 1  # type: ignore[arg-type]
+                    events_log.append({"type": "verify_nudge", "files": files})
+                    print(
+                        f"\n[verify_nudge] {', '.join(str(f) for f in files)}",
+                        file=out_stream,
+                        flush=True,
+                    )
                 elif ev.type == "telemetry":
-                    trajectory["prompt_tokens"] = max(
-                        int(trajectory["prompt_tokens"]),  # type: ignore[arg-type]
+                    main_prompt_peak = max(
+                        main_prompt_peak,
                         int(ev.data.get("prompt_tokens", 0) or 0),
                     )
+                    trajectory["prompt_tokens"] = main_prompt_peak + explore_prompt_total
                     trajectory["completion_tokens"] = int(trajectory["completion_tokens"]) + int(  # type: ignore[arg-type]
                         ev.data.get("completion_tokens", 0) or 0
                     )
@@ -1069,6 +1166,8 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         return 1
     finally:
         _write_trajectory()
+        if created_graph_dir:
+            shutil.rmtree(ws / "graphify-out", ignore_errors=True)
         await bundle.close()
         await store.close()
         close_fn = getattr(adapter, "close", None)
