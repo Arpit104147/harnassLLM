@@ -320,8 +320,10 @@ test("the design can be changed, and the app keeps it", async ({ page }) => {
   await expect(html).toHaveAttribute("data-room", "research");
 });
 
-test("the message box holds its buttons in every window size and design", async ({ page }) => {
-  const { details } = parts(page);
+test("the message box holds its buttons in every window size and design", async ({ page, request }) => {
+  const { details, modelButton } = parts(page);
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  await request.put("http://127.0.0.1:18765/cloud/sarvam", { headers, data: { key: "sk_demo1234567890" } });
   for (const look of ["rooms", "glass"]) {
     await page.goto("/");
     await page.evaluate((id) => localStorage.setItem("harnass_look", id), look);
@@ -330,15 +332,26 @@ test("the message box holds its buttons in every window size and design", async 
       await page.getByRole("tab", { name: mode }).click();
       await page.getByRole("button", { name: /^New (chat|research|session)$/ }).click();
       if (mode === "Code") await details.getByRole("tab", { name: "Changes" }).click();
-      // The longest words beside the name of a model
-      await page.getByRole("button", { name: /^Model:/ }).click();
-      await page.getByRole("menuitemradio", { name: /^Inkling 2 Mini/ }).click();
+      // The longest words beside the name of a model, and a model of a service with a long name
+      await modelButton.click();
+      if (look === "rooms") {
+        await page.getByRole("menuitem", { name: /^Models from/ }).click();
+        await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
+        await expect(modelButton).toHaveAccessibleName(/on the internet/);
+        await modelButton.click();
+        await page.getByRole("menuitemradio", { name: /^DeepSeek V4.1 Flash 1214 Interactive/ }).click();
+        await expect(modelButton).toContainText("High");
+      } else await page.getByRole("menuitemradio", { name: /^Inkling 2 Mini/ }).click();
       for (const [width, height] of [[960, 640], [1100, 700], [1280, 720], [1366, 768], [1600, 900]]) {
         await page.setViewportSize({ width, height });
         const box = (await page.locator(".composer").boundingBox())!;
         const send = (await page.getByRole("button", { name: "Send", exact: true }).boundingBox())!;
         const at = `${look}, ${mode}, ${width} wide`;
         expect(send.x + send.width, at).toBeLessThanOrEqual(box.x + box.width - 4);
+        const model = (await modelButton.boundingBox())!;
+        const voice = (await page.getByRole("button", { name: "Start voice mode" }).boundingBox())!;
+        expect(model.x + model.width, `${at}: the model beside the microphone`).toBeLessThanOrEqual(voice.x + 1);
+        expect(await modelButton.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}: words over the edge`).toBeLessThanOrEqual(1);
         expect(send.y + send.height, at).toBeLessThanOrEqual(height);
         expect(await page.evaluate(() => document.documentElement.scrollWidth), at).toBeLessThanOrEqual(width);
       }

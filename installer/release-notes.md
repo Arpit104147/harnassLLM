@@ -2,6 +2,12 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.1 repairs the message box with cloud models.**
+
+- A long name, such as "DeepSeek V4.1 Flash 1017", ran over the microphone and the send button. It is shortened now, and the whole name shows when you point at it.
+
+Earlier highlights:
+
 **0.8.0 also talks to models on the internet, with your own key.**
 
 - Paste a key under Settings, Model source, **Cloud services**. The app recognises whose it is: Sarvam, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Cerebras, NVIDIA, Hugging Face and nine more. Several can be connected at the same time.

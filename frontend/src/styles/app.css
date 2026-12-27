@@ -1195,7 +1195,9 @@ textarea.input-line {
 .composer-row .model-button {
   max-width: 100%;
 }
-.composer-row .model-button > span:first-of-type {
+.composer-row .model-button > .model-label {
+  flex: 0 1 auto;
+  min-width: 0; /* the name gives way, whatever sign stands in front of it */
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -1217,6 +1219,12 @@ textarea.input-line {
   }
   .composer-row .chip:not(.icon-only) {
     padding: 0 8px;
+  }
+}
+@container (max-width: 680px) {
+  .composer-row .before,
+  .composer-row .model-button > .muted {
+    display: none;
   }
 }
 @container (max-width: 600px) {
@@ -1982,7 +1990,7 @@ div.task-title {
   .composer-row .chip span {
     display: none;
   }
-  .model-button > span:first-of-type {
+  .model-button > .model-label {
     max-width: 92px;
     overflow: hidden;
     text-overflow: ellipsis;

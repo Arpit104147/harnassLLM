@@ -19,7 +19,7 @@ def _model(name: str, title: str, context: int, read: float, write: float, *, se
 
 LISTS: dict[str, list[dict[str, Any]]] = {
     "api.sarvam.ai": [
-        _model("deepseekv4.1-flash-1214", "DeepSeek V4.1 Flash", 1_048_576, 14, 55, sees=True, thinks=_THINKS),
+        _model("deepseekv4.1-flash-1214", "DeepSeek V4.1 Flash 1214 Interactive", 1_048_576, 14, 55, sees=True, thinks=_THINKS),
         _model("glm5.3-flash", "GLM 5.3 Flash", 1_048_576, 13.5, 45, sees=True, thinks={**_THINKS, "can_disable": False}),
         _model("gemma4", "Gemma 4 31B", 262_144, 35, 90, sees=True),
         _model("sarvam-105b", "Sarvam 105B", 128_000, 10, 25, sees=False, thinks=_THINKS),

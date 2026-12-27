@@ -194,7 +194,9 @@ export function ModelMenu({
         ) : (
           <i className={`core ${active?.is_loaded ? "running" : "off"}`} aria-hidden="true" />
         )}
-        <span>{label}</span>
+        <span className="model-label" title={label}>
+          {label}
+        </span>
         {effortLabel && <span className="muted">{effortLabel}</span>}
         <ChevronDown size={14} />
       </button>
