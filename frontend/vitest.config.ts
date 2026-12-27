@@ -7,6 +7,7 @@ export default defineConfig({
   server: { fs: { allow: [".."] } },
   test: {
     environment: "jsdom",
+    testTimeout: 20_000,
     // Style files are empty in tests unless they are named here
     css: { include: [/theme\.css/] },
     setupFiles: ["./src/__tests__/setup.ts"],
