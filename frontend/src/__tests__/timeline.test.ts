@@ -341,6 +341,16 @@ describe("wording", () => {
   });
 });
 
+describe("a lost connection", () => {
+  it("is said while the app waits, and gone with the answer", () => {
+    const start = newTurn(new AbortController(), [], 0);
+    const label = "No connection to Sarvam. Asking again in 5 s";
+    const waiting = applyTurnEvent(start, { type: "status", data: { stage: "waiting", label } }, 1);
+    expect(waiting).toMatchObject({ stage: "app", label });
+    expect(applyTurnEvent(waiting, { type: "content_delta", data: { delta: "Hi" } }, 2).stage).not.toBe("app");
+  });
+});
+
 describe("what the app finds in finished work", () => {
   it.each([
     ["Checked the names: 1 mistake", "fail"],

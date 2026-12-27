@@ -120,7 +120,7 @@ def test_plain_scripts_share_their_names(tmp_path: Path) -> None:
 def test_two_plain_scripts_with_the_same_name(tmp_path: Path) -> None:
     page = '<script src="a.js"></script>\n<script src="b.js"></script>\n<script>\nconst gl = 1;\nfunction draw() {}\n</script>'
     files = _project(tmp_path, index_html=page, a_js="let gl, audio;\nfunction draw() {}\n", b_js="// x\nlet audio = null;\nvar free;\n")
-    said = "The scripts of a page share their names, so this script does not run at all"
+    said = "The scripts of a page share their names, so this script does not run at all. Use the one that is there, or choose another name"
     assert missing_names(tmp_path, files, files) == [
         f"b.js line 2 declares `audio`, which a.js has too. {said}",
         f"index.html line 4 declares `gl`, which a.js has too. {said}",
@@ -128,6 +128,16 @@ def test_two_plain_scripts_with_the_same_name(tmp_path: Path) -> None:
     assert len(missing_names(tmp_path, files, ["a.js"])) == 2  # it is the fault of both sides
     modules = page.replace("<script", '<script type="module"')
     assert missing_names(tmp_path, _project(tmp_path, index_html=modules), ["index.html"]) == []
+
+
+def test_what_only_node_knows(tmp_path: Path) -> None:
+    """A weak model writes `require` into a page, and its tests in Node pass."""
+    page = '<script src="a.js"></script><script src="b.js"></script>'
+    guarded = "function add() {}\nif (typeof module !== 'undefined') module.exports = { add };\n"
+    files = _project(tmp_path, index_html=page, a_js=guarded, b_js="const x = require('./a.js');\nx.add();\n", tests_js="const a = require('./a.js');\nprocess.exit(a);\n")
+    assert missing_names(tmp_path, files, files) == [
+        "b.js line 1 uses `require`, which only Node knows and no browser. The scripts of a page know the names of each other"
+    ]
 
 
 def test_the_names_of_a_module_are_not_known_to_the_page(tmp_path: Path) -> None:
@@ -143,7 +153,8 @@ def test_files_a_page_loads(tmp_path: Path) -> None:
     assert missing_names(tmp_path, files, files) == [
         "index.html line 1 loads `gmae.js`, which does not exist. There is `game.js`",
         "index.html line 1 loads `stlye.css`, which does not exist",
-        'index.html line 2 loads `mod.js` as a plain script, but that file uses `import` or `export`. Give the tag type="module", or take them out',
+        "index.html line 2 loads `mod.js` as a plain script, but that file uses `import` or `export`. Take them out: the scripts of a page know "
+        'the names of each other. With type="module" the page needs a server, and a double click no longer works',
     ]
 
 

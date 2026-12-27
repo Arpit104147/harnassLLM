@@ -6,7 +6,7 @@ import pytest
 
 from harnass.engine.parser import parse_model_output
 from harnass.models import ACT_NOW
-from harnass.providers.base import ProviderStreamChunk
+from harnass.providers.base import ProviderError, ProviderStreamChunk
 from tests.fakes.project import Project
 from test_stopping_turns import _Engine, _tool_call
 
@@ -81,3 +81,40 @@ async def test_work_that_is_done_needs_no_last_word(shop: Project) -> None:
     thought = [ProviderStreamChunk(thinking_delta="All done.")]
     _, events = await _say(shop, [_tool_call("edit", "c1", path="a.txt", new="x\n")], thought, thought)
     assert events[-1].type == "done" and "stopped_by" not in events[-1].data
+
+
+class _Cloud(_Engine):
+    def is_away(self, model_id: str) -> bool:
+        return True
+
+
+async def test_an_answer_that_broke_off_is_asked_for_again(shop: Project) -> None:
+    class Shaky(_Cloud):
+        async def stream_chat(self, request, cancel_event=None):
+            async for chunk in super().stream_chat(request, cancel_event):
+                yield chunk
+            if len(self.requests) < 3:
+                raise ProviderError("The connection to Sarvam broke off (ReadError).", passing=True)
+
+    engine = Shaky([ProviderStreamChunk(content_delta="Half an ans")], [_tool_call("edit", "c1", path="a.txt", new="half")], [ProviderStreamChunk(content_delta="A whole answer.")])
+    shop.loop.adapter = engine
+    events = [e async for e in shop.loop.run_turn(session=shop.session, user_text="Tell me")]
+    assert events[-1].data["content"] == "A whole answer." and len(engine.requests) == 3
+    assert [e.data["text"] for e in events if e.type == "content_recalled"] == ["Half an ans"]
+    waits = [e.data["label"] for e in events if e.type == "status" and e.data["stage"] == "waiting"]
+    assert waits == ["The connection broke off in the middle of the answer. Asking again"] * 2
+    assert not (shop.root / "a.txt").exists()  # nothing of half an answer is carried out
+    assert [m.role for m in await shop.store.get_active_messages(shop.session.id)] == ["user", "assistant"]
+
+
+async def test_a_line_that_stays_broken_is_told_to_the_user(shop: Project) -> None:
+    class Dead(_Cloud):
+        async def stream_chat(self, request, cancel_event=None):
+            self.requests.append(request)
+            yield ProviderStreamChunk(waiting="No connection to Sarvam. Asking again in 2 s")
+            raise ProviderError("The connection to Sarvam broke off (ConnectError).", passing=True)
+
+    shop.loop.adapter = engine = Dead()
+    events = [e async for e in shop.loop.run_turn(session=shop.session, user_text="Tell me")]
+    assert events[-1].type == "error" and "The connection to Sarvam broke off" in events[-1].data["message"]
+    assert len(engine.requests) == 6

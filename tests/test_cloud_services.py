@@ -1,5 +1,7 @@
 """Services on the internet: stand-ins that are as strict as the real ones, and what the app learns from them."""
 
+import asyncio
+import socket
 import json
 from pathlib import Path
 from typing import Any
@@ -10,6 +12,7 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.providers import cloud, openai_compat
+from harnass.providers._streaming import build_client
 from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.providers.cloud import CloudConnection
 from harnass.providers.cloud_services import BY_ID, SERVICES, Service, describe, split_id
@@ -288,6 +291,46 @@ async def test_a_service_that_is_down_does_not_hide_the_others() -> None:
     config.cloud_keys = {"mistral": KEY}
     with pytest.raises(ProviderError, match="Mistral cannot be reached"):
         await adapter.list_models()
+
+
+async def test_a_lost_connection_is_said_and_asked_again(nothing_known: list[float]) -> None:
+    asked = 0
+
+    def world(request: httpx.Request) -> httpx.Response:
+        nonlocal asked
+        if request.method == "GET":  # the prices
+            return httpx.Response(200, json={"data": [{"id": "fast"}]})
+        asked += 1
+        if asked < 3:
+            raise httpx.ReadError("[Errno 110] Connection timed out")
+        return httpx.Response(200, text='data: {"choices": [{"index": 0, "delta": {"content": "Hi"}, "finish_reason": "stop"}]}\n\ndata: [DONE]\n\n')
+
+    adapter = OpenAICompatAdapter(HarnessConfig(cloud_keys={"groq": KEY}), httpx.AsyncClient(transport=httpx.MockTransport(world)))
+    used = []
+    adapter.on_use = lambda use: used.append(use) or asyncio.sleep(0)
+    got = [c async for c in adapter.stream_chat(ProviderRequest(model_id="cloud/groq/fast", messages=[{"role": "user", "content": "x"}]))]
+    assert [c.waiting for c in got if c.waiting] == ["No connection to Groq. Asking again in 2 s", "No connection to Groq. Asking again in 5 s"]
+    assert "".join(c.content_delta for c in got) == "Hi" and asked == 3 and len(used) == 1
+
+
+async def test_the_system_watches_the_line_to_a_server() -> None:
+    async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok")
+
+    server = await asyncio.start_server(answer, "127.0.0.1", 0)
+    async with build_client() as client, client.stream("GET", f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/") as said:
+        line = said.extensions["network_stream"].get_extra_info("socket")
+        assert line.getsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE)
+        if hasattr(socket, "TCP_USER_TIMEOUT"):
+            assert line.getsockopt(socket.IPPROTO_TCP, socket.TCP_USER_TIMEOUT) == 30_000
+        await said.aread()
+    server.close()
+
+
+def test_a_proxy_of_the_user_still_counts(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("HTTPS_PROXY", "http://127.0.0.1:3128")
+    assert any("https" in str(pattern.pattern) for pattern in build_client()._mounts)
 
 
 async def test_a_web_server_of_the_user_is_left_in_peace() -> None:

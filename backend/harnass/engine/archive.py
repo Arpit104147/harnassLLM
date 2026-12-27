@@ -778,6 +778,7 @@ class ChunkArchiver:
             reason_parts.append(f"Archived turns {t_start}-{t_end} to `{saved_chunk.chunk_name}`.")
         if offloaded_count:
             reason_parts.append(f"Offloaded {offloaded_count} oversized message(s) to disk.")
+        await self.store.update_session_settings(session.id, last_prompt_tokens=after_tokens)
         return (
             RolloverOutcome(
                 triggered=True,
@@ -850,6 +851,7 @@ class ChunkArchiver:
             active_turn_index=turn_index,
             long_from=long_from,
         )
+        await self.store.update_session_settings(session.id, last_prompt_tokens=after)
         return RolloverOutcome(
             triggered=True,
             kind="rollover",
@@ -974,6 +976,7 @@ class ChunkArchiver:
         )
         manifest = self._manifest(session, new_chunks, long_from)
         base_reason = arch_out.reason if arch_out.triggered else "Built 0-LLM State Card for active chat."
+        await self.store.update_session_settings(session.id, last_prompt_tokens=after_tokens)
         return RolloverOutcome(
             triggered=True,
             kind="fast_compress",
@@ -1073,6 +1076,7 @@ class ChunkArchiver:
         kind_out: Literal["compress", "fast_compress"] = "compress" if mode_used == "llm" else "fast_compress"
         label = "Smart-compressed session." if mode_used == "llm" else "Compressed session (fast fallback)."
         base_reason = arch_out.reason if arch_out.triggered else ""
+        await self.store.update_session_settings(session.id, last_prompt_tokens=after_tokens)
         return RolloverOutcome(
             triggered=True,
             kind=kind_out,
@@ -1209,6 +1213,7 @@ class ChunkArchiver:
         new_chunks = await self.store.list_archive_chunks(session.id)
         after_tokens, breakdown = self._measure(session, [], new_chunks, long_from=long_from)
         manifest = self._manifest(session, new_chunks, long_from)
+        await self.store.update_session_settings(session.id, last_prompt_tokens=after_tokens)
         return RolloverOutcome(
             triggered=True,
             kind="checkpoint",

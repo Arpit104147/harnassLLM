@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import urllib.request
+import socket
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -74,9 +76,38 @@ def normalize_openai_base_url(raw_url: str) -> str:
     return cleaned
 
 
+#: After so many seconds without a sign from the other computer
+LINE_IS_DEAD_S = 30
+
+
 def build_stream_timeout(read_timeout_s: float | None = None) -> httpx.Timeout:
     """Fail fast on dead connects/writes while allowing slow CPU/iGPU prefill reads."""
     return httpx.Timeout(connect=15.0, write=30.0, pool=15.0, read=read_timeout_s)
+
+
+def _watch_the_line() -> list[tuple[int, int, int]]:
+    """Let the system notice when nobody is there any more, such as after the Wi-Fi was gone.
+
+    A model may think for minutes, so the app cannot take silence for a loss. But the other computer
+    confirms every packet at once, also while its model thinks. If it does not, the line is dead.
+    """
+    wanted = [
+        (socket.SOL_SOCKET, "SO_KEEPALIVE", 1),
+        (socket.IPPROTO_TCP, "TCP_KEEPIDLE", 15),  # ask after 15 quiet seconds whether it is still there
+        (socket.IPPROTO_TCP, "TCP_KEEPALIVE", 15),  # the same on a Mac
+        (socket.IPPROTO_TCP, "TCP_KEEPINTVL", 5),
+        (socket.IPPROTO_TCP, "TCP_KEEPCNT", 3),
+        (socket.IPPROTO_TCP, "TCP_USER_TIMEOUT", LINE_IS_DEAD_S * 1_000),  # Linux: also for what was sent
+    ]
+    return [(level, getattr(socket, name), value) for level, name, value in wanted if hasattr(socket, name)]
+
+
+def build_client(read_timeout_s: float | None = None) -> httpx.AsyncClient:
+    """A client for answers that can take long, which still notices a dead line."""
+    timeout = build_stream_timeout(read_timeout_s)
+    if urllib.request.getproxies():  # with a transport of its own, httpx would forget the user's proxy
+        return httpx.AsyncClient(timeout=timeout)
+    return httpx.AsyncClient(timeout=timeout, transport=httpx.AsyncHTTPTransport(socket_options=_watch_the_line()))
 
 
 def _format_stream_http_error(exc: httpx.HTTPError) -> str:

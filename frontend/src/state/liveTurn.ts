@@ -120,7 +120,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
   const { answer } = turn;
   switch (ev.type) {
     case "status": {
-      if (["task_list", "save_point", "tests", "research"].includes(ev.data.stage)) {
+      if (["task_list", "save_point", "tests", "research", "waiting"].includes(ev.data.stage)) {
         return { ...turn, stage: "app", stageStartedAt: now, label: ev.data.label };
       }
       if (ev.data.stage !== "prefill") return turn;

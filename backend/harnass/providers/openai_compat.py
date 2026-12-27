@@ -18,7 +18,7 @@ import httpx
 from harnass.config import HarnessConfig, ProviderType
 from harnass.models import CloudUse, LoadedModelInfo
 from harnass.providers._streaming import (
-    build_stream_timeout,
+    build_client,
     count_prompt_tokens,
     normalize_openai_base_url,
     stream_openai_chat,
@@ -72,6 +72,8 @@ class _Seen:
         self.began = False
 
     def add(self, chunk: ProviderStreamChunk) -> None:
+        if chunk.waiting:
+            return
         self.began = True
         self._read = self._read if chunk.prompt_tokens is None else chunk.prompt_tokens
         self._cached = self._cached if chunk.cached_tokens is None else chunk.cached_tokens
@@ -111,9 +113,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         self._ask_again_at = 0.0
         self._can_count = not config.plain_server  # your own llama-server can, most others cannot
         self._owns_client = client is None
-        self._client = client or httpx.AsyncClient(
-            timeout=build_stream_timeout(config.stream_read_timeout_s)
-        )
+        self._client = client or build_client(config.stream_read_timeout_s)
         # A server on the internet gets only the fields that all know. A run from the command line has its own rules
         away = bool(self.base_url) and not config.plain_server and not is_nearby(self.base_url)
         self._own_away = CloudConnection(service_at(config.custom_url), self._key, self._client) if away else None

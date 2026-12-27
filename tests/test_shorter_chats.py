@@ -261,3 +261,23 @@ def test_what_a_summary_says_about_the_work() -> None:
     assert "`node --check src/b.js` (ERR)" in summary
     done = "\n".join(steps_done(rows))
     assert "a.js, src/b.js" in done and "`node --check src/b.js` (failed)" in done and "Missing initializer" in done
+
+
+@pytest.mark.parametrize("how", ["archive", "fast", "model"])
+async def test_the_new_size_is_still_known_when_the_chat_is_opened_again(tmp_path: Path, how: str) -> None:
+    chat = await Chat(tmp_path, 10_000).start()
+    try:
+        await chat.turn(1, TASK, steps=30, answer="Finished.")
+        chat.session = await chat.store.update_session_settings(chat.session.id, last_prompt_tokens=76_000)
+        given: dict[str, Any] = {"session": chat.session, "layout": chat.layout}
+        if how == "archive":
+            done = await chat.archiver.compress_turns(**given, force=True)
+        elif how == "fast":
+            done = await chat.archiver.fast_compress(**given)
+        else:
+            done = await chat.archiver.llm_compress(**given, adapter=Model())
+        now = await chat.store.get_session(chat.session.id)
+        assert done.triggered and 0 < done.after_tokens < 5_000
+        assert now and now.last_prompt_tokens == done.after_tokens
+    finally:
+        await chat.store.close()  # or the test program would never end

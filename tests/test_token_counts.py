@@ -140,3 +140,15 @@ async def test_the_app_learns_from_servers_that_only_report_afterwards(tmp_path:
     shown = [e["hot_tokens_estimate"] for e in events if e["type"] == "telemetry"]
     assert shown == [900, 900]
     assert before[0] < 500 and 900 <= before[1] < 950  # the second time it knew
+
+
+def test_a_chat_that_was_made_much_shorter_is_not_guessed_below_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The chat had grown fast with code. Drawn on, that line said 0 tokens, and Sarvam counted 4,469."""
+    monkeypatch.setattr(token_scale, "_scales", {})
+    token_scale.learn("s", "m", 50_000, 68_500)
+    token_scale.learn("s", "m", 54_859, 76_000)
+    assert token_scale.correct("s", "m", 4_285) == 4_285
+    assert token_scale.correct("s", "m", 53_000) == 73_131  # close to the last count, the line is right
+    token_scale.learn("t", "n", 50_000, 80_000)
+    token_scale.learn("t", "n", 60_000, 90_000)  # grew slowly: the line would say 34,000
+    assert token_scale.correct("t", "n", 4_000) == 6_000

@@ -87,6 +87,7 @@ _STOP_REASONS = {
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
+_MAX_BROKEN_OFF = 5
 _TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_|glm_)?\d+")
 
@@ -824,6 +825,7 @@ class AgentLoop:
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
         repair_asked = False
         only_thought = False
+        broken_off = 0  # answers that a lost connection cut in half
         verify_nudged = False
         unverified_code_files: set[str] = set()
         craft_reviewed = False
@@ -1120,6 +1122,10 @@ class AgentLoop:
                     async for chunk in chunks:
                         if cancel_event is not None and cancel_event.is_set():
                             break
+                        if chunk.waiting:
+                            yield StreamEvent(type="status", data={"stage": "waiting", "label": chunk.waiting})
+                            t_start = time.perf_counter()  # waiting for the internet is not part of the answer
+                            continue
                         if chunk.prompt_tokens is not None:
                             usage_prompt = chunk.prompt_tokens
                         if chunk.completion_tokens is not None:
@@ -1189,6 +1195,15 @@ class AgentLoop:
                                     )
                                     break
             except ProviderError as exc:
+                stopped_now = cancel_event is not None and cancel_event.is_set()
+                if exc.passing and away and broken_off < _MAX_BROKEN_OFF and loop_idx < max_steps and not stopped_now:
+                    # Half an answer is no use, and nothing of it was carried out. So the same question again
+                    broken_off += 1
+                    if shown:
+                        yield StreamEvent(type="content_recalled", data={"text": shown})
+                    label = "The connection broke off in the middle of the answer. Asking again"
+                    yield StreamEvent(type="status", data={"stage": "waiting", "label": label})
+                    continue
                 partial_parsed = parse_model_output(
                     raw_content="".join(raw_content_parts),
                     api_thinking="".join(api_thinking_parts),

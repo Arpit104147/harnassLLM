@@ -33,6 +33,7 @@ _ALWAYS = KNOWN | frozenset(
     "ScriptApp Utilities CalendarApp FormApp SlidesApp CacheService LockService Session Browser figma HTMLRewriter "
     "WebSocketPair unsafeWindow imports ARGV".split()
 )
+_ONLY_NODE = frozenset({"require", "module", "exports", "__dirname", "__filename", "process", "Buffer"})
 _PYTHON_NAMES = frozenset(dir(builtins)) | frozenset(
     "__file__ __path__ __class__ __module__ __qualname__ __annotations__ __builtins__ __conditional_annotations__ "
     "reveal_type WindowsError _".split()
@@ -137,6 +138,7 @@ class NameCheck:
         self.builds = self._has_build_tool()
         self.foreign = any(self._is_mystery(n, s) for n, page in self.pages.items() for s in page.scripts)
         self.shared = self._names_of_all_plain_scripts()
+        self.in_pages = {name for page in self.pages for name in (page, *self.used_by(page))}
 
     def text(self, name: str) -> str:
         if name not in self._texts:
@@ -262,7 +264,8 @@ class NameCheck:
                     made = re.search(rf"\b(?:let|const|var|class|function)\b[^;\n]*?(?<![\w$]){re.escape(name)}(?![\w$])", text)
                     line = text[: made.start()].count("\n") + 1 if made else 1
                     what = f"declares `{name}`, which {other} has too. The scripts of a page share their names"
-                    found.append(Missing(file, line + before, f"{what}, so this script does not run at all"))
+                    how = "so this script does not run at all. Use the one that is there, or choose another name"
+                    found.append(Missing(file, line + before, f"{what}, {how}"))
         return found
 
     def uses_without_import(self) -> list[tuple[str, str, str]]:
@@ -301,8 +304,9 @@ class NameCheck:
             return [Missing(page, script.line, f"loads `{script.src}`, which does not exist{self._near(page, script.src)}")]
         names = self.scripts.get(target)
         if names and names.module and not script.module and (only is None or target in only):
-            what = f"loads `{script.src}` as a plain script, but that file uses `import` or `export`"
-            return [Missing(page, script.line, f'{what}. Give the tag type="module", or take them out')]
+            what = f"loads `{script.src}` as a plain script, but that file uses `import` or `export`. Take them out"
+            why = 'the scripts of a page know the names of each other. With type="module" the page needs a server'
+            return [Missing(page, script.line, f"{what}: {why}, and a double click no longer works")]
         return []
 
     def _unknown(self, file: str, names: ScriptNames, before: int) -> list[Missing]:
@@ -310,6 +314,10 @@ class NameCheck:
             return []
         found = []
         for use in names.unknown:
+            if use.name in _ONLY_NODE and file in self.in_pages and not self.builds:
+                what = f"uses `{use.name}`, which only Node knows and no browser"
+                found.append(Missing(file, use.line + before, f"{what}. The scripts of a page know the names of each other"))
+                continue
             if use.name in self.shared or use.name in _ALWAYS or use.name.startswith(("__", "GM_")):
                 continue
             if self.builds and use.name.isupper():  # put in by the build

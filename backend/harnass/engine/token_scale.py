@@ -12,6 +12,7 @@ from dataclasses import dataclass, replace
 
 # Two counts have to be this far apart to show how fast the difference grows
 _ENOUGH_NEW_TOKENS = 200
+_FAR_BELOW = 2  # less than half of the last count
 
 
 @dataclass
@@ -45,4 +46,9 @@ def correct(session_id: str, model_id: str, estimate: int) -> int:
     scale = _scales.get((session_id, model_id)) or _scales.get(("", model_id))
     if scale is None:
         return estimate
-    return max(0, round(scale.exact + (estimate - scale.estimate) * scale.slope))
+    found = scale.exact + (estimate - scale.estimate) * scale.slope
+    if estimate * _FAR_BELOW < scale.estimate:
+        # How fast it grew at the end says nothing about a chat that was just made much shorter
+        share = scale.exact / scale.estimate
+        found = min(max(found, estimate * min(1.0, share)), estimate * max(1.0, share))
+    return max(0, round(found))

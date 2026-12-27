@@ -224,7 +224,9 @@ export type SseEvent =
           | "preparing" | "prefill" | "thinking" | "responding" | "tools" | "approval"
           // In a long job, what the app does itself between the answers
           | "task_list" | "save_point" | "tests"
-          | "research";
+          | "research"
+          // The service or the internet is not there right now, and the app asks again
+          | "waiting";
         label: string;
         step?: number;
         prompt_tokens?: number;

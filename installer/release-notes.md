@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.6 notices a lost connection and shows the right size after a compression.**
+
+- **Lost connection:** when the internet or a service is gone, the app notices it after about 30 seconds, says so and asks again by itself, for some minutes. Before, it waited without a word. An answer that breaks off in the middle is asked for again as well. A model that only thinks for a long time is not disturbed.
+- **After a compression,** the display could say 0 tokens, or far too many. The chat itself was fine. The number is right now, also when you open the chat again.
+- **Better hints for web pages:** the app told weak models to use `type="module"`, which does not work with a double click. Now it tells them to leave `import` and `export` out, and it finds `require` in a page, which only Node knows.
+
+Earlier highlights:
+
 **0.8.5 makes the new checks go on after "continue".**
 
 - **After "continue", the app looks at the whole task again,** also when the model changes nothing and only writes a report. In 0.8.4, a message that stopped after its last step was not followed by any check. What is still open is told to the model right at the start.

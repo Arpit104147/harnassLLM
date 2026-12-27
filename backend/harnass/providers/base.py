@@ -46,6 +46,7 @@ class ProviderStreamChunk:
     prompt_progress: PromptProgress | None = None
     cached_tokens: int | None = None  # part of the prompt the engine did not have to read again
     timing: EngineTiming | None = None
+    waiting: str = ""  # why the app asks again in a moment. Nothing of an answer
 
 
 @dataclass(frozen=True)

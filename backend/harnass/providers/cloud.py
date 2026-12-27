@@ -31,6 +31,7 @@ from harnass.providers.cloud_services import PREFIX, Service, describe
 
 LIST_MINUTES = 15
 WAITS = (3, 10, 25, 40)  # seconds, when a service is busy and does not say how long
+LOST_WAITS = (2, 5, 10, 20, 30, 60, 60, 60, 60)  # when the internet is gone, which can take some minutes
 ROOM_TO_THINK = 12_000  # tokens on top of the longest answer, because thinking counts as answer
 SHORT_ANSWER = 8_192  # tried when a service refuses and does not say why
 _BUSY = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529})
@@ -170,6 +171,7 @@ class CloudConnection:
         """Stream an answer. Asks again when a field is not accepted or the service is busy."""
         facts = self._facts(request.model_id, name)
         about, waits, changes = self._about(name), iter(WAITS), 0
+        lost = iter(LOST_WAITS)
         longest: int | None = None  # only for this question
         while True:
             body = self._body(request, name, facts, about, longest)
@@ -192,11 +194,14 @@ class CloudConnection:
                 pause = next(waits, None) if problem.status in _BUSY and not _no_credit(problem) else None
                 if pause is None:
                     raise self._in_words(problem) from problem
-                await _pause(min(problem.wait or pause, 60), cancel_event)
+                pause = min(problem.wait or pause, 60)
+                yield ProviderStreamChunk(waiting=f"{self.service.name} is busy. Asking again in {pause:.0f} s")
+                await _pause(pause, cancel_event)
             except httpx.HTTPError as exc:
-                pause = None if began else next(waits, None)
+                pause = None if began else next(lost, None)
                 if pause is None or (cancel_event and cancel_event.is_set()):
                     raise ProviderError(f"The connection to {self.service.name} broke off ({type(exc).__name__}).", passing=True) from exc
+                yield ProviderStreamChunk(waiting=f"No connection to {self.service.name}. Asking again in {pause} s")
                 await _pause(pause, cancel_event)
 
     def _body(
