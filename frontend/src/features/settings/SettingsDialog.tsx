@@ -50,6 +50,7 @@ export function SettingsDialog({
   h,
   updates,
   section: first,
+  withKey,
   onClose,
   onEnginePage,
   onModelContext,
@@ -57,6 +58,8 @@ export function SettingsDialog({
   h: Harness;
   updates: AppUpdates;
   section: SettingsSection;
+  /** Model source shows the cloud services at once, for somebody who came to enter a key */
+  withKey?: boolean;
   onClose: () => void;
   onEnginePage: () => void;
   /** Opens the window that sets how much the model can hold */
@@ -144,7 +147,7 @@ export function SettingsDialog({
     memory: <MemoryPage {...page} h={h} />,
     voice: <VoicePage {...page} h={h} />,
     servers: (
-      <ServersPage {...page} h={h} source={picked ?? h.provider} looking={looking} choose={choose} onError={fail} onEnginePage={onEnginePage} />
+      <ServersPage {...page} h={h} source={picked ?? h.provider} looking={looking} choose={choose} onError={fail} onEnginePage={onEnginePage} withKey={withKey} />
     ),
     project: (
       <ProjectPage

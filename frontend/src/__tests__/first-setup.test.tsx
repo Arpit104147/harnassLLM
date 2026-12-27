@@ -15,6 +15,7 @@ afterEach(() => void vi.useRealTimers());
 describe("the first setup with one button", () => {
   const onStep = vi.fn();
   const onChoose = vi.fn();
+  const onKey = vi.fn();
   /** A backend that says what `now` holds */
   const backend = (now: { status: SetupStatus }) => {
     const calls = {
@@ -25,7 +26,7 @@ describe("the first setup with one button", () => {
     return { calls, client: calls as unknown as HarnassClient };
   };
   function Page({ client, wanted = true }: { client: HarnassClient; wanted?: boolean }) {
-    return <FirstSetup setup={useFirstSetup(client, wanted, onStep)} onChoose={onChoose} />;
+    return <FirstSetup setup={useFirstSetup(client, wanted, onStep)} onChoose={onChoose} onKey={onKey} />;
   }
   const current = () => document.querySelector('[aria-current="step"]')!;
   beforeEach(() => void [onStep.mockClear(), onChoose.mockClear()]);
@@ -57,6 +58,16 @@ describe("the first setup with one button", () => {
     await wait(500);
     expect(onStep.mock.calls.map(([status]) => status.step)).toEqual(["engine", "model", "loading", "done"]);
     expect(onStep).toHaveBeenLastCalledWith(expect.objectContaining({ model_id: "qwen/4b" }));
+  });
+
+  it("needs no download for somebody with an API key", async () => {
+    const { client, calls } = backend({ status: nothing });
+    render(<Page client={client} />);
+    expect(screen.getByRole("region", { name: "A model on this computer" })).toHaveTextContent("about 3 GB");
+    expect(screen.getByRole("region", { name: "An online service" })).toHaveTextContent("Nothing is downloaded");
+    fireEvent.click(screen.getByRole("button", { name: "Use my API key" }));
+    expect(onKey).toHaveBeenCalledOnce(); // the key is entered in the settings, and only there
+    expect(calls.startSetup).not.toHaveBeenCalled();
   });
 
   it("says what did not work, and can be stopped or left out", async () => {

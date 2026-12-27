@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 import httpx
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.tool_schemas import tool_name
 from harnass.models import LoadedModelInfo, PreflightReport, StepRecord
 from harnass.providers.base import BaseProviderAdapter, ProviderError
 from harnass.scrubber import SecretScrubber
@@ -31,9 +33,50 @@ _SERVERS: dict[ProviderType, tuple[str, str]] = {
 }
 
 
+_ONLY_LOOKS = frozenset({"read", "search", "explore", "map", "web", "fs_read", "fs_search", "graph_query"})
+
+
 def _short(path: Path, project: Path) -> str:
     """The path as written from the project folder, which the model can open as it is."""
     return path.relative_to(project).as_posix() if path.is_relative_to(project) else str(path)
+
+
+def _target(step: StepRecord, project: Path) -> str:
+    """The file or command of a step. A file of the project is named from its folder on."""
+    target = SecretScrubber.scrub(step.target).strip()
+    return target if tool_name(step.action) == "run" or not Path(target).is_absolute() else _short(Path(target), project)
+
+
+def _goal(step: StepRecord) -> str:
+    """What the model said that it wants to do, or nothing if it made the call without a word."""
+    goal = SecretScrubber.scrub(step.intent).replace("\n", " ").strip()
+    return "" if goal == f"Invoke {step.action}" else goal
+
+
+def _what_runs(command: str) -> str:
+    """The last command of a line, without what only leads to it: `cd app && node --test 2>&1` is `node --test`."""
+    last = re.split(r"&&|\|\||;|\|", re.sub(r"\s*\d?>&?\s*\S+", "", command))
+    return next((part.strip() for part in reversed(last) if part.strip()), "")
+
+
+def _not_solved(steps: list[StepRecord]) -> list[StepRecord]:
+    """The steps that failed and did not work later either.
+
+    A file that was not found or a search without a result is no error of the work, so only changes and
+    commands count.
+    """
+    found: list[StepRecord] = []
+    for at, step in enumerate(steps):
+        if step.status == "OK" or step.action in _ONLY_LOOKS:
+            continue
+        later = [s for s in steps[at + 1 :] if s.status == "OK"]
+        if tool_name(step.action) == "run":
+            solved = any(tool_name(s.action) == "run" and _what_runs(step.target) in s.target for s in later)
+        else:
+            solved = any(s.target == step.target and s.action not in _ONLY_LOOKS for s in later)
+        if not solved:
+            found.append(step)
+    return found
 
 
 class WorklogManager:
@@ -47,8 +90,8 @@ class WorklogManager:
         recent_steps: list[StepRecord] | None = None,
     ) -> None:
         """Scrub and append one step entry to `WORKLOG.md` and refresh `HANDOFF.md`."""
-        intent = SecretScrubber.scrub(step.intent).replace("\n", " ").strip()
-        target = SecretScrubber.scrub(step.target).strip()
+        project = handoff_path.parent.parent
+        target = _target(step, project)
         diag = (
             SecretScrubber.scrub(step.mistake_diagnosis).replace("\n", " ").strip()
             if step.mistake_diagnosis
@@ -58,7 +101,7 @@ class WorklogManager:
 
         lines = [
             f"### Step {step.step_number} | {step.timestamp} | Model: `{step.model_id}`",
-            f"- **Goal:** {intent or 'none'}",
+            *([f"- **Goal:** {goal}"] if (goal := _goal(step)) else []),
             f"- **Action:** `{step.action}` -> `{target}`",
             f"- **Status:** `{step.status}`",
         ]
@@ -82,27 +125,28 @@ class WorklogManager:
         if not history or history[-1].step_number != step.step_number:
             history = [*history, step]
         tail = history[-10:]
-        unresolved = [s for s in tail if s.status in ("ERROR", "BLOCKED", "ABORTED")]
+        unresolved = _not_solved(tail)
 
         handoff_lines = [
             "# Notes for the next model",
             "",
             f"- **Model used last:** `{step.model_id}`",
             f"- **Last step:** `Step {step.step_number}` (`{step.status}`) at `{step.timestamp}`",
-            f"- **All steps:** `{_short(worklog_path, handoff_path.parent.parent)}`",
+            f"- **All steps:** `{_short(worklog_path, project)}`",
             "",
             "## Last steps",
         ]
-        for s in tail:
-            s_intent = SecretScrubber.scrub(s.intent).replace("\n", " ")[:120]
+        for before, s in zip([step, *tail], tail):
+            other_model = f" [`{s.model_id}`]" if s.model_id != before.model_id else ""
+            s_intent = f" — {_goal(s)[:120]}" if _goal(s) else ""
             s_diag = (
                 f" | Mistake: {SecretScrubber.scrub(s.mistake_diagnosis)[:120]}"
                 if s.mistake_diagnosis
                 else ""
             )
             handoff_lines.append(
-                f"- **Step {s.step_number}** [`{s.model_id}`] `{s.status}`: "
-                f"`{s.action}` `{SecretScrubber.scrub(s.target)}` — {s_intent}{s_diag}"
+                f"- **Step {s.step_number}**{other_model} `{s.status}`: "
+                f"`{s.action}` `{_target(s, project)}`{s_intent}{s_diag}"
             )
 
         if unresolved:

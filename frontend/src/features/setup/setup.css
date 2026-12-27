@@ -1,3 +1,49 @@
+/* Two ways to begin, side by side and equally large */
+.setup-ways {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+  width: min(720px, 100%);
+}
+.setup-ways > section {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 20px 20px 16px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-card);
+  background: var(--bg-elevated);
+}
+.setup-ways svg {
+  color: var(--accent-text);
+}
+.setup-ways h3 {
+  margin: 2px 0 0;
+  font-size: 17px;
+  font-weight: 640;
+  letter-spacing: -0.012em;
+}
+.setup-ways p {
+  flex: 1;
+  margin: 0 0 6px;
+  color: var(--text-secondary);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.setup-ways .btn {
+  width: 100%;
+  justify-content: center;
+}
+.setup-ways .text-link,
+.setup-ways .hint {
+  flex: none;
+  align-self: center;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 13px;
+  line-height: 20px;
+}
 .setup-steps {
   display: flex;
   flex-direction: column;

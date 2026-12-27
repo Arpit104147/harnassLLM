@@ -47,11 +47,12 @@ import { setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } 
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
+import { watchWindowDrops } from "./utils/outsideFiles";
 import { noteProblem, problemForm } from "./utils/problems";
 import { userNames } from "./utils/profile";
 import { workspaceDisplayName } from "./utils/workspace";
 
-type OpenDialog = { kind: "palette" | "project" | "editor-project" | "find-file" } | { kind: "settings"; section: SettingsSection };
+type OpenDialog = { kind: "palette" | "project" | "editor-project" | "find-file" } | { kind: "settings"; section: SettingsSection; withKey?: boolean };
 
 // The editor is only fetched when it is opened
 const EditorScreen = lazy(() => import("./features/editor/EditorScreen").then((m) => ({ default: m.EditorScreen })));
@@ -105,6 +106,15 @@ export function App() {
   // Only the app's own engine lets the app say how much a model can hold
   const ownModel = h.model?.provider === "llamacpp" ? h.model.model_id : null;
   const loadOwnModel = ownModel ? () => setToLoad(ownModel) : undefined;
+  // The desktop window does not hand dropped files to the page, so these come another way
+  const conversationShown = page === null;
+  useEffect(() => {
+    if (!conversationShown) return;
+    return watchWindowDrops(setDraggingFiles, ({ files, problem }) => {
+      if (files.length) setIncomingFiles({ id: Date.now(), files });
+      if (problem) h.setBanner(problem);
+    });
+  }, [conversationShown, h.setBanner]);
   const withoutModel = h.provider === "llamacpp" && h.modelsChecked && h.models.length === 0;
   const setup = useFirstSetup(h.client, withoutModel, ({ step, model_id }) => {
     downloads.refresh();
@@ -956,7 +966,13 @@ export function App() {
                     notes={h.notes}
                     missing={missing}
                     model={modelSentence(h, overview)}
-                    firstSetup={<FirstSetup setup={setup} onChoose={() => setPage("search")} />}
+                    firstSetup={
+                      <FirstSetup
+                        setup={setup}
+                        onChoose={() => setPage("search")}
+                        onKey={() => setDialog({ kind: "settings", section: "servers", withKey: true })}
+                      />
+                    }
                     onOpenProject={() => void openProject()}
                     onSetUp={() => openSettings("servers")}
                     onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
@@ -1006,6 +1022,7 @@ export function App() {
               terminalMode={h.terminalMode}
               canSeeImages={h.model?.supports_vision ?? null}
               onInspectFile={inspectFile}
+              onProblem={h.setBanner}
               jobProblem={
                 jobIsOpen ? "The job of this session is not done. Finish it, or remove its list under Tasks." : null
               }
@@ -1090,6 +1107,7 @@ export function App() {
           h={h}
           updates={updates}
           section={dialog.section}
+          withKey={dialog.withKey}
           onClose={closeDialog}
           onModelContext={
             loadOwnModel &&

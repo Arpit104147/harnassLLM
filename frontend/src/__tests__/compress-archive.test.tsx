@@ -113,6 +113,20 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
     expect(screen.queryByText("Earlier messages")).toBeNull();
   });
 
+  it("shows the notes with the last step first, in the time of the reader", () => {
+    const step = (n: number) => `### Step ${n} | 2026-12-27T16:25:23+00:00 | Model: \`m\`\n- **Action:** \`run\` -> \`do ${n}\`\n`;
+    const worklog = `# Steps of this session\n\n${Array.from({ length: 25 }, (_, n) => step(n + 1)).join("\n")}`;
+    const handoff = "- **Last step:** `Step 25` at `2026-12-27T16:25:23+00:00`";
+    const h = { mode: "code", activeSession: { id: "s1" }, worklog: { handoff, worklog }, refreshInspector: vi.fn() } as unknown as Harness;
+    render(<DetailsPanel h={h} tab="notes" onSelectTab={vi.fn()} onClose={vi.fn()} />);
+    const time = new Date("2026-12-27T16:25:23Z").toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+    expect(document.body.textContent).not.toContain("T16:25:23");
+    expect(screen.getAllByRole("heading", { name: /^Step \d/ }).map((x) => x.textContent)[0]).toBe(`Step 25 | ${time} | Model: m`);
+    expect(screen.getAllByRole("heading", { name: /^Step \d/ })).toHaveLength(20);
+    fireEvent.click(screen.getByRole("button", { name: "Show all 25 steps" }));
+    expect(screen.getAllByRole("heading", { name: /^Step \d/ })).toHaveLength(25);
+  });
+
   it("wires Archive older, Fast compress, Smart compress, and Clear summary in DetailsPanel", () => {
     const archive = vi.fn();
     const clearCompressedSummary = vi.fn();

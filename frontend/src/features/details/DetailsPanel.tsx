@@ -534,7 +534,20 @@ function ArchiveTab({ h }: { h: Harness }) {
   );
 }
 
+const STEPS_AT_FIRST = 20;
+
+/** Times are saved for the model, in UTC. A person reads the time of their own clock. */
+const ownTimes = (text: string) =>
+  text.replace(/\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:\+00:00|Z)/g, (time) =>
+    new Date(time).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }),
+  );
+
 function NotesTab({ h }: { h: Harness }) {
+  const [all, setAll] = useState(false);
+  const worklog = h.worklog?.worklog.trim() ?? "";
+  // The last step is the one somebody looks for, and a long session has hundreds
+  const steps = worklog.split(/^(?=### Step \d)/m).slice(1).reverse();
+  const shown = steps.length === 0 ? worklog : (all ? steps : steps.slice(0, STEPS_AT_FIRST)).join("\n");
   return (
     <>
       <p className="hint">
@@ -542,12 +555,15 @@ function NotesTab({ h }: { h: Harness }) {
       </p>
       <h3 className="list-label">For the next model</h3>
       <div className="text-box">
-        {h.worklog?.handoff.trim() ? <Markdown text={h.worklog.handoff} /> : "Nothing yet."}
+        {h.worklog?.handoff.trim() ? <Markdown text={ownTimes(h.worklog.handoff)} /> : "Nothing yet."}
       </div>
-      <h3 className="list-label">What was done</h3>
-      <div className="text-box">
-        {h.worklog?.worklog.trim() ? <Markdown text={h.worklog.worklog} /> : "Nothing yet."}
-      </div>
+      <h3 className="list-label">What was done{steps.length > 1 ? ", the last step first" : ""}</h3>
+      <div className="text-box">{shown ? <Markdown text={ownTimes(shown)} /> : "Nothing yet."}</div>
+      {!all && steps.length > STEPS_AT_FIRST && (
+        <button type="button" className="btn plain" onClick={() => setAll(true)}>
+          Show all {steps.length} steps
+        </button>
+      )}
     </>
   );
 }

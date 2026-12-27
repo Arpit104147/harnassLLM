@@ -2,11 +2,17 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
-**0.8.6 notices a lost connection and shows the right size after a compression.**
+**0.8.6 repairs pictures in the chat, the model download on Windows, and many places where the app itself got in the way of a weaker model.**
 
-- **Lost connection:** when the internet or a service is gone, the app notices it after about 30 seconds, says so and asks again by itself, for some minutes. Before, it waited without a word. An answer that breaks off in the middle is asked for again as well. A model that only thinks for a long time is not disturbed.
-- **After a compression,** the display could say 0 tokens, or far too many. The chat itself was fine. The number is right now, also when you open the chat again.
-- **Better hints for web pages:** the app told weak models to use `type="module"`, which does not work with a double click. Now it tells them to leave `import` and `export` out, and it finds `require` in a page, which only Node knows.
+- **Pictures in the chat box:** paste a screenshot, paste a file you copied, or drop files on the window. All three did nothing in the desktop app before. A picture now shows as a small preview, WebP works too, and a dropped file is no longer added twice.
+- **Windows:** the download of a model can finish now (before: "The process cannot access the file because it is being used by another process"). Saving in the editor, changing JavaScript files, deleting folders, analysing data and ending extra tools work as well. From now on, most of the app's tests also run on Windows.
+- **Start with only an API key:** the first page asks who should answer you, a model on this computer or an online service. For a service, nothing is downloaded.
+- **Code, when a model says that it is finished:** the app gives it new steps to repair what the app has found, and no longer leaves out its own check at the last step. If a web page hangs, the app names the function in which it hangs. If a model only explains a mistake and changes nothing, it hears that. What stays wrong is told to you.
+- **Comparing with your task** is more exact: some models counted the rules in another way, and rules were called missing although they were done.
+- **Fewer refused steps for weaker models:** changes that only left out an empty line, line breaks that were written as two letters, and calls with leftovers of another format are understood now. If a line was copied wrongly, the app names that line.
+- **Lost connection:** when the internet or a service is gone, the app notices it after about 30 seconds, says so and asks again by itself, for some minutes.
+- **Notes panel:** the box for the next model was squeezed to one line, and it listed errors that were already solved.
+- **After a compression,** the display could say 0 tokens, or far too many. The chat itself was fine, and the number is right now.
 
 Earlier highlights:
 

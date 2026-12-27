@@ -18,7 +18,7 @@ The pictures show invented demo data. Most of the models in them do not exist.
 
 ### Chat
 
-Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them, switch web search on, edit a question, try an answer again, give a chat another name or pin it to the top, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
+Normal chatting, without a project. You can attach PDF, Word, LibreOffice and text files and ask about them, and pictures if the model can read them (choose them, drop them on the window or paste a screenshot), switch web search on, edit a question, try an answer again, give a chat another name or pin it to the top, search all your chats and save one as a Markdown file. Apart from a very short instruction, the model reads only your messages, your profile and what you switch on.
 
 A short file goes to the model whole. Of a long one, the app looks up the pages that fit each question, so a small model can use it too, and says under the answer where it looked. You can choose between **Fitting pages** and **Whole document** before sending. Scanned PDF pages are read offline with local `tesseract` OCR when installed (`sudo apt install tesseract-ocr poppler-utils`). Files locked with a password, old `.doc` files, and pictures inside a document cannot be read, and tables arrive as plain lines.
 
@@ -215,7 +215,7 @@ Download the `.AppImage` from the same page, allow it to run as a program in its
 
 ### macOS (Apple Silicon)
 
-The Mac and the Windows version are new. GitHub builds them, but nobody has tried them by hand yet, so [tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what works and what does not.
+The Mac and the Windows version are new. GitHub builds them and runs most of the tests on Windows too, but few people have tried them by hand yet, so [tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what works and what does not.
 
 Download `harnassLLM_0.8.6_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
 
@@ -272,7 +272,12 @@ Open the link that the first one prints. `--workspace` is the project folder for
 
 ## First start
 
-Press **Set everything up**. The app gets the engine that fits your computer and Qwen3-VL 4B, a small model that chats, looks at pictures and uses tools (about 3 GB, or half of that if your computer has little memory). Then write your first message.
+The app asks who should answer you:
+
+- **A model on this computer:** press **Set everything up**. The app gets the engine that fits your computer and Qwen3-VL 4B, a small model that chats, looks at pictures and uses tools (about 3 GB, or half of that if your computer has little memory).
+- **An online service:** press **Use my API key**. It opens **Settings**, **Model source**, where you paste a key, for example of OpenAI, Anthropic, Google or Sarvam. Nothing is downloaded. Your chats go to that company, and it can cost money.
+
+Then write your first message. You can add the other way later.
 
 Or choose for yourself:
 

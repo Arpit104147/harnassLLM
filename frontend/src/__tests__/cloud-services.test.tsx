@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { CloudService, HarnassClient, LoadedModelInfo } from "../api/client";
 import { ModelMenu, shortlist } from "../features/composer/ModelMenu";
@@ -135,6 +135,12 @@ describe("connecting a service", () => {
     paste("gsk_abcdefgh1234");
     fireEvent.click(screen.getByRole("button", { name: "Connect Groq" }));
     await waitFor(() => expect(choose).toHaveBeenCalledExactlyOnceWith("openai_compat"));
+    cleanup();
+    // From the first page somebody comes here only to enter a key
+    render(<ServersPage withKey h={h} draft={draft} set={vi.fn()} source="llamacpp" looking={false} choose={choose} onError={vi.fn()} onEnginePage={vi.fn()} />);
+    expect(screen.getByRole("radio", { name: "Cloud services" })).toBeChecked();
+    expect(document.getElementById("cloud-key")).toBeInTheDocument();
+    expect(choose).toHaveBeenCalledOnce(); // looking there changes nothing
   });
 });
 

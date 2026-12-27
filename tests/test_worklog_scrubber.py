@@ -160,3 +160,41 @@ async def test_igpu_preflight_warns_above_32k_and_high_ram(tmp_path: Path) -> No
     assert len(report.warnings) == 2
     assert "250,000" in report.warnings[0]
     assert "36.5 GB" in report.warnings[1]
+
+
+def _step(number: int, action: str, target: str, status: str = "OK", intent: str = "") -> StepRecord:
+    return StepRecord(step_number=number, model_id="m", intent=intent or f"Invoke {action}", action=action, target=target,
+                      status=status, error_snippet=None if status == "OK" else f"error {number}")  # fmt: skip
+
+
+def test_an_error_that_was_solved_is_not_handed_on(tmp_path: Path) -> None:
+    """The notes named an edit as open that had worked two steps later."""
+    steps = [
+        _step(1, "edit", "a.js", "ERROR"),
+        _step(2, "read", "gone.js", "ERROR"),  # looking for a file is no work that is left
+        _step(3, "edit", "a.js", intent="Let me make the edits."),
+        _step(4, "run", "cd app && node --test tests.cjs 2>&1", "ERROR"),
+        _step(5, "run", "python build.py", "ERROR"),
+        _step(6, "edit", "b.js", "ERROR"),
+        _step(7, "read", "b.js"),  # reading it again repairs nothing
+        _step(8, "run", "cd app && node --check a.js && node --test tests.cjs"),
+    ]
+    worklog, handoff = tmp_path / ".harness" / "WORKLOG.md", tmp_path / ".harness" / "HANDOFF.md"
+    for at, step in enumerate(steps, 1):
+        WorklogManager.append_step(worklog, handoff, step, steps[:at])
+    text = handoff.read_text("utf-8")
+    left = text.split("## Errors not solved yet")[1]
+    assert [line for line in left.splitlines() if line] == ["- Step 5 (`run`): `error 5`", "- Step 6 (`edit`): `error 6`"]
+    assert "Invoke" not in text + worklog.read_text("utf-8") and "`edit` `a.js` — Let me make the edits." in text
+    WorklogManager.append_step(worklog, handoff, _step(9, "edit", "b.js"), [*steps[5:], _step(9, "edit", "b.js")])
+    assert "not solved yet" not in handoff.read_text("utf-8")
+
+
+def test_the_notes_name_files_from_the_project_on_and_a_model_only_when_it_changes(tmp_path: Path) -> None:
+    worklog, handoff = tmp_path / ".harness" / "WORKLOG.md", tmp_path / ".harness" / "HANDOFF.md"
+    steps = [_step(1, "edit", f"{tmp_path}/js/a.js"), _step(2, "read", "/etc/hosts"), _step(3, "run", f"cd {tmp_path} && ls")]
+    steps[0].model_id = "older"
+    WorklogManager.append_step(worklog, handoff, steps[-1], steps)
+    text = handoff.read_text("utf-8")
+    assert "- **Step 1** [`older`] `OK`: `edit` `js/a.js`" in text
+    assert "- **Step 2** [`m`] `OK`: `read` `/etc/hosts`" in text and f"- **Step 3** `OK`: `run` `cd {tmp_path} && ls`" in text

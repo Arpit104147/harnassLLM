@@ -34,6 +34,7 @@ export function ServersPage({
   choose,
   onError,
   onEnginePage,
+  withKey = false,
 }: PageProps & {
   h: Harness;
   source: ProviderType;
@@ -41,10 +42,12 @@ export function ServersPage({
   choose: (id: ProviderType) => void;
   onError: (err: unknown) => void;
   onEnginePage: () => void;
+  /** Somebody came to enter a key, so the cloud services are shown first */
+  withKey?: boolean;
 }) {
   const [report, setReport] = useState<PreflightReport | null>(null);
   // Looking at the cloud services does not switch to them yet: first one has to be connected
-  const [looksAt, setLooksAt] = useState<ProviderType | null>(null);
+  const [looksAt, setLooksAt] = useState<ProviderType | null>(withKey ? "openai_compat" : null);
   const view = looksAt ?? source;
   const found = h.models.length === 1 ? "1 model" : `${h.models.length} models`;
   const state = looking ? "Looking" : h.modelsError ? "Does not answer" : found;
