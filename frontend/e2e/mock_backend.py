@@ -446,7 +446,7 @@ class _E2EMockAdapter(BaseProviderAdapter):
             yield ProviderStreamChunk(content_delta=f"Here it is.\n\n```picture\n{block}\n```\n", finish_reason="stop")
             return
 
-        if "small web page" in user_text:
+        if "small web page" in user_text.lower():
             yield ProviderStreamChunk(content_delta=f"Here is the page.\n\n```html\n{_WEB_PAGE}\n```\n", finish_reason="stop")
             return
 

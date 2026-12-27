@@ -123,3 +123,7 @@ def test_the_version_is_the_same_everywhere() -> None:
         "package-lock.json, the app itself": npm_lock["packages"][""]["version"],
     }
     assert found == dict.fromkeys(found, harnass.__version__)
+
+    # Whoever copies a command from the README needs the name of a file that exists
+    named = re.findall(r"harnassLLM_(\d+\.\d+\.\d+)_", (root / "README.md").read_text(encoding="utf-8"))
+    assert len(named) == 3 and set(named) == {harnass.__version__}

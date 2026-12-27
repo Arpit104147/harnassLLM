@@ -8,6 +8,8 @@ from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_data_files, collect_submodules, copy_metadata
 
+from harnass.tools.data_sandbox import USUAL_MODULES
+
 
 # These are loaded by name while the program runs, so PyInstaller cannot see that they are needed
 LOADED_BY_NAME = [
@@ -15,6 +17,7 @@ LOADED_BY_NAME = [
     *collect_submodules("uvicorn"),
     *collect_submodules("ddgs"),
     *collect_submodules("dateparser.data"),
+    *USUAL_MODULES,
 ]
 
 BACKEND = Path(SPECPATH).parent / "backend"  # noqa: F821

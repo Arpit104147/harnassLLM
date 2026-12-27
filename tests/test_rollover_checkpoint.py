@@ -46,8 +46,8 @@ async def test_auto_rollover_compresses_above_soft_cap_and_rebuilds_kv_warm(tmp_
     cfg = HarnessConfig(
         workspace_root=ws,
         global_config_dir=tmp_path / ".global",
-        soft_token_cap=1_200,
-        rollover_floor_tokens=780,
+        soft_token_cap=1_280,  # the tools alone are about 330 of them
+        rollover_floor_tokens=860,
         rollover_keep_recent_turns=1,
     )
     layout = WorkspaceLayout(ws, cfg.global_config_dir)

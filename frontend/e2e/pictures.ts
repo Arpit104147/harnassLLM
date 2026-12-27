@@ -45,6 +45,16 @@ test("a picture that moves", async ({ page }) => {
   await picture(page, "show-it");
 });
 
+test("a page beside the chat", async ({ page }) => {
+  await open(page, "Chat");
+  await ask(page, "New chat", "Make a small web page that works out a tip");
+  await page.getByRole("button", { name: "Preview html artifact" }).click();
+  const inside = page.locator("iframe").contentFrame();
+  await inside.getByRole("button", { name: "Work it out" }).click();
+  await expect(inside.getByText("55.00")).toBeVisible();
+  await picture(page, "preview");
+});
+
 test("a finished research", async ({ page }) => {
   const question = "Tell me about balanced search trees and their use in practice";
   await open(page, "Research");

@@ -41,6 +41,13 @@ NO_WALLS = 77  # how the process says that it could not be walled in, and has ru
 MAX_OUTPUT_CHARTS = 6
 MAX_CHART_BYTES = 5 * 1024 * 1024
 
+# What such code usually imports. An installed app only has the parts of Python that somebody names
+USUAL_MODULES = (
+    "bisect", "calendar", "collections", "colorsys", "csv", "datetime", "decimal", "difflib", "fractions",
+    "functools", "heapq", "html", "io", "itertools", "json", "math", "operator", "pathlib", "random", "re",
+    "sqlite3", "statistics", "string", "textwrap", "time", "typing", "unicodedata", "zipfile", "zoneinfo",
+)  # fmt: skip
+
 DATA_EXTENSIONS = frozenset({".csv", ".tsv", ".xlsx", ".json", ".jsonl"})
 
 # Pure-Python helper exposed inside the sandbox so charts work without matplotlib/pandas.

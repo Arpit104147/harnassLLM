@@ -2,6 +2,20 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.6.5 repairs what came too fast.**
+
+- **Python for your tables is really locked in now.** In the versions 0.4.9 to 0.6.4, the Python that a model writes for an attached CSV, Excel or JSON file could read, change and delete your other files, without a question. On Linux 6.2 or newer, the system itself now locks it in. On Mac, Windows and older Linux, the app shows you the code and asks before each run. **Please update if you use such files in Code mode.**
+- Such files can now also be worked with in Chat. Before, the model was offered the tool and then refused.
+- **Preview** opens beside the chat, not under it.
+- The model is told about the dev servers when you talk about running your app. Before, only you could start them.
+- Small models have to name the text they replace again. That was the biggest help for them when it was measured. Several changes in one step are only offered to models on another server.
+- `/compress` and the search helper have more time with a model on your own computer.
+- Every tab of the details can be read, and the README names the right files and describes the new parts.
+
+The Mac and the Windows version are new, and nobody has tried them by hand yet. [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) how it goes.
+
+Earlier highlights:
+
 **v0.6.4 — Code-mode accuracy upgrades, full Desktop ↔ Headless/Harbor parity & UI polish.**
 
 - **Shared `wire_code_loop` & full Headless/Harbor parity**: Desktop (`app.py`), interactive CLI (`harnassllm chat`), headless `harnassllm run`, and the Harbor adapter (`benchmarks/harbor_agent.py`) now run through the exact same wiring helper. `--benchmark-mode` auto-enables `AnswerTests` (baseline → retest → 1 fix pass, 180s timeout, cold `cargo test` allowed), `verify_after_edit`, `explore`, and a 10s-bounded AST `map` startup index (with automatic `graphify-out/.gitignore` and cleanup after benchmark runs; override any flag with `--no-test-after-answer`, `--no-verify-after-edit`, `--no-explore`, or `--no-graph` / `HARNASS_NO_GRAPH=1`).
@@ -242,4 +256,4 @@ The [README](https://github.com/Arpit104147/harnassLLM#readme) shows all of it, 
 - The app tells you about new versions, but only installs one when you press **Update now**.
 - Something does not work? [Tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what you did and what happened. **Settings**, **Help** has the text that goes with it.
 
-This project was made with the help of two AI models, Claude Opus 5.6 and Gemini 4 Hydrogen.
+This project was made with the help of three AI models, Claude Opus 5.6, Gemini 4 Hydrogen and Gemini 4 Neon.

@@ -2,7 +2,7 @@
 
 An app for chatting and coding with language models that run on your own computer. It is made for laptops without a big graphics card, so it keeps what the model has to read as short as possible. It runs on Linux, Apple Silicon macOS, and Windows (x64).
 
-This project was made with the help of two AI models: **Claude Opus 5.6** and **Gemini 4 Hydrogen** ([who helped with what](#made-with-the-help-of-ai)).
+This project was made with the help of three AI models: **Claude Opus 5.6**, **Gemini 4 Hydrogen** and **Gemini 4 Neon** ([who helped with what](#made-with-the-help-of-ai)).
 
 ![A chat with a table and a piece of code](docs/pictures/chat.png)
 
@@ -25,6 +25,18 @@ A short file goes to the model whole. Of a long one, the app looks up the pages 
 **Pictures that move.** Ask "Show me how a search tree works", or press **Show it** under an answer, and the app draws it: search trees, sorting, stacks, queues and lists, ways through a graph, flow charts, timelines, functions with a slider, and bar and line charts. You go through the steps with the arrows or press Play. The model only names the numbers. The steps are worked out by the app, so they are right even if the model is small. Math formulas are shown as formulas.
 
 ![An answer with a search tree that can be gone through step by step](docs/pictures/show-it.png)
+
+More for Chat, each of it only when you use it:
+
+- **Web pages.** Press **Preview** on an HTML, SVG or React block, and it opens beside the chat and works. It gets no internet until you allow that for the page.
+- **Tables.** Attach a CSV, Excel or JSON file, and the model can work with it in Python and draw charts. See [Privacy and safety](#privacy-and-safety) for how this is kept away from your other files.
+- **Spaces** put chats together that share files and instructions, for example for an exam. The files are added once and count for every chat in the space.
+- **Memory** keeps what you tell the app to keep, across chats: "remember that ...", "from now on ...", "I always use ...", or the command `/remember`. Passwords and keys are left out. See, change and switch it off under **Settings**, **Memory**.
+- **Checks.** Links and quotes that do not come from your files or the web pages it read get a warning, and plain sums are worked out by the app.
+- **Commands** lets the model run commands in your home folder. Looking at the system runs at once, everything else asks first.
+- **Voice**: talk and listen, without a cloud. The first use downloads 150 to 240 MB, under **Settings**, **Voice**.
+
+![A small web page, open beside the chat that made it](docs/pictures/preview.png)
 
 ### Research
 
@@ -70,6 +82,8 @@ If the project has an `AGENTS.md` or `CLAUDE.md`, the model reads the start of i
 
 Small models make typical mistakes, and the app catches some of them. It refuses an edit that would throw away most of a file and shows the model the place it probably meant. After every change it reads the file again, in more than 20 programming languages, and names a new mistake with its line, so that the model repairs it at once. If the project has its own `ruff` or `tsc`, it asks them too. It asks once more if a change was only described and not made. And it stops a model that goes in circles, with a button to let it go on.
 
+Two tabs in the panel at the side are for work around the code. **Git** shows what changed, takes changes back, makes commits and branches, and a session can have a copy of the project of its own (a Git worktree) that you join later or throw away. **Servers** starts up to three servers of your project, such as `npm run dev`, and opens the page beside the chat. The model can start one as well when you talk about running the app, and look at its page and its messages.
+
 ### Editor
 
 For writing code by hand, in a mode of its own. No model takes part in it.
@@ -110,6 +124,7 @@ A model reads the whole conversation again for each answer, so the app keeps it 
 - **Older messages** are put away on your disk once a chat passes a size you choose. The model then only sees headlines, and the app brings back the parts that fit your new message. In the side panel, under **Archive**, you can open all of them.
 - **A map of the code** knows which functions and files use each other. In Code mode, the model can ask it instead of reading many files.
 - **Long command output** is saved in a file, and the model gets the start and the end of it.
+- **When you want it yourself**: `/archive` puts older messages away, `/fast-compress` also keeps a short summary that the app makes without the model, and `/compress` lets the model write that summary.
 
 ### Models
 
@@ -154,7 +169,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.4.8_amd64.deb
+sudo apt install ./harnassLLM_0.6.5_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
@@ -165,7 +180,9 @@ Download the `.AppImage` from the same page, allow it to run as a program in its
 
 ### macOS (Apple Silicon)
 
-Download `harnassLLM_0.5.0_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
+The Mac and the Windows version are new. GitHub builds them, but nobody has tried them by hand yet, so [tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what works and what does not.
+
+Download `harnassLLM_0.6.5_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
 
 Because the macOS build is not notarized with an Apple Developer certificate, macOS Gatekeeper may block the first launch. If that happens, run:
 
@@ -177,7 +194,7 @@ and open **harnassLLM** again. On Apple Silicon Macs, the engine picker recommen
 
 ### Windows (x64)
 
-Download `harnassLLM_0.6.4_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
+Download `harnassLLM_0.6.5_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
 
 Because the Windows installer is unsigned, Microsoft Defender SmartScreen may warn "Windows protected your PC" on first run — click **More info** → **Run anyway**. In **Models → Engine**, harnassLLM recommends CUDA, Vulkan, or processor only automatically based on your GPU.
 
@@ -294,6 +311,10 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 
 **What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs. With **Keep read chats on the disk**, `~/.config/local-harness/runtime/read_chats` holds what the model has read, with the text of your chats as it is. Only your user can open the folder. Deleting a chat or a project with its sessions empties it, and so does **Delete all** under **Settings**, **Long chats**.
 
+Your memories are in the same folder as your chats. Voices, once downloaded, work without the internet.
+
+**Python for your tables.** When you attach a CSV, Excel or JSON file, the model can write Python for it. On Linux 6.2 or newer with an Intel or AMD processor, the system itself locks that code in: it sees a copy of your table and nothing else, has no internet, and cannot start programs or change files. On every other system the app cannot do that, so it shows you the code and asks before each run.
+
 **What is asked first**: changes to files and commands that do more than read, as set in the table above, and files outside the project or files that often hold passwords or keys. In a long job, the app itself runs the test command from your list after each task. A model can be fooled by text it reads, so read what you approve. More in [SECURITY.md](SECURITY.md).
 
 ## Development
@@ -315,7 +336,7 @@ To make the pictures of this page again:
 npm --prefix frontend run pictures
 ```
 
-The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml).
+The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml). It also builds the Mac and the Windows installer, but tries only their backend. A draft of a release is only made when the tests of the same commit have passed.
 
 ## More
 
@@ -332,6 +353,7 @@ Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and
 
 - **Chat mode**: Claude Opus 5.6
 - **Code mode**: Gemini 4 Hydrogen, with small fixes in the skills and the testing by Claude Opus 5.6
+- **Versions 0.4.5 to 0.6.4** (spaces, memory, voice, previews, Git, Mac and Windows): Gemini 4 Neon. Repairs in 0.6.5: Claude Opus 5.6
 - **Built-in engine, Models page, extra tools (MCP) and installer**: Claude Opus 5.6
 
 ## License

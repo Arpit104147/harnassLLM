@@ -18,6 +18,7 @@ from pathlib import Path
 
 
 sys.path.append(str(Path(__file__).parents[1]))  # for the little PDF writer of the tests
+from harnass.tools.data_sandbox import USUAL_MODULES
 from tests.fakes.pdf import make_pdf
 
 
@@ -93,6 +94,20 @@ class StandInModel(BaseHTTPRequestHandler):
         self.wfile.write(text.encode())
 
 
+def check_analysis(program: list[str], folder: Path, environment: dict[str, str]) -> None:
+    """Run Python like the model does for a data file. On Linux the walls have to hold in the packed app too."""
+    code = folder / "analysis" / "code"
+    code.mkdir(parents=True)
+    imports = "import " + ", ".join(USUAL_MODULES)
+    (code / "analysis.py").write_text(f"{imports}\nprint('The mean is', statistics.mean([4, 7]))\n")
+    walled = ["--walled"] if sys.platform == "linux" else []
+    done = subprocess.run(
+        [*program, "run-sandbox", *walled, str(code / "analysis.py")],
+        stdin=subprocess.DEVNULL, capture_output=True, text=True, env=environment, timeout=60,
+    )  # fmt: skip
+    assert "The mean is 5.5" in done.stdout, f"the analysis ended with {done.returncode}: {done.stderr}"
+
+
 def main(program: list[str]) -> None:
     """Start the backend, use it, and stop it the way the app does."""
     model = ThreadingHTTPServer(("127.0.0.1", 0), StandInModel)
@@ -113,6 +128,7 @@ def main(program: list[str]) -> None:
             environment["USERPROFILE"] = folder
         else:
             environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        check_analysis(program, Path(folder), environment)
         backend = subprocess.Popen(
             [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
             stdin=subprocess.PIPE,

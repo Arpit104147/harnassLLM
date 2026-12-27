@@ -187,8 +187,13 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Wait for the tests of this commit
+        run: installer/wait_for_tests.sh
+        env:
+          GH_TOKEN: ${{ github.token }}
       - uses: actions/download-artifact@v8.0.2
         with:
           name: packages
