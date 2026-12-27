@@ -117,6 +117,19 @@ def test_plain_scripts_share_their_names(tmp_path: Path) -> None:
     assert missing_names(tmp_path, files, files) == ["b.js line 1 uses `nobody`, which exists nowhere"]
 
 
+def test_two_plain_scripts_with_the_same_name(tmp_path: Path) -> None:
+    page = '<script src="a.js"></script>\n<script src="b.js"></script>\n<script>\nconst gl = 1;\nfunction draw() {}\n</script>'
+    files = _project(tmp_path, index_html=page, a_js="let gl, audio;\nfunction draw() {}\n", b_js="// x\nlet audio = null;\nvar free;\n")
+    said = "The scripts of a page share their names, so this script does not run at all"
+    assert missing_names(tmp_path, files, files) == [
+        f"b.js line 2 declares `audio`, which a.js has too. {said}",
+        f"index.html line 4 declares `gl`, which a.js has too. {said}",
+    ]
+    assert len(missing_names(tmp_path, files, ["a.js"])) == 2  # it is the fault of both sides
+    modules = page.replace("<script", '<script type="module"')
+    assert missing_names(tmp_path, _project(tmp_path, index_html=modules), ["index.html"]) == []
+
+
 def test_the_names_of_a_module_are_not_known_to_the_page(tmp_path: Path) -> None:
     files = _project(tmp_path, index_html='<body onload="init()"><button onclick="nothing()">x</button><script type="module">function init() {}\ninit();</script></body>')
     said = missing_names(tmp_path, files, files)

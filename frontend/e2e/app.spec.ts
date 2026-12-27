@@ -463,7 +463,7 @@ test("the app looks at finished work and sends back what is missing", async ({ p
   await box.fill("Build a counter:\n- it starts at zero\n- a click adds one\n- it never goes below zero");
   await box.press("Enter");
   await expect(chat.getByText("Compared with your task: 3 of 3 rules are done")).toBeVisible();
-  const names = chat.getByText("Checked the names: 1 name is missing");
+  const names = chat.getByText("Checked the names: 1 mistake");
   await names.click();
   await expect(chat.getByText(/counter\.js line 2 uses `shwo`, which exists nowhere/)).toBeVisible();
   await expect(chat.getByText("Compared with your task: 2 of 3 rules are done, 1 missing")).toBeVisible();

@@ -780,6 +780,12 @@ class AgentLoop:
                 )
         persisted_skill_note = "\n\n".join(part for part in (persisted_skill_note, closing) if part)
 
+        finishing = None if in_job or plan_mode or session.chat_only else self.finish_checks
+        still_open = ""
+        if finishing:
+            finishing.begin(user_text, turn_idx, cancel_event)
+            still_open = await finishing.still_open()
+
         # Persist user message (with skill_note stored separately from display content)
         user_msg = ChatMessage(
             role="user",
@@ -788,7 +794,7 @@ class AgentLoop:
             model_id=session.active_model_id,
             skill_note="\n\n".join(
                 part
-                for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier)
+                for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier, still_open)
                 if part
             ),
             attachments=attached,
@@ -816,9 +822,6 @@ class AgentLoop:
 
         max_steps = self.config.max_steps_per_turn
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
-        finishing = None if in_job or plan_mode or session.chat_only else self.finish_checks
-        if finishing:
-            finishing.begin(user_text, turn_idx, cancel_event)
         repair_asked = False
         only_thought = False
         verify_nudged = False
@@ -866,7 +869,7 @@ class AgentLoop:
                 from_files, sources = await _look_in_files([r for r in rows_now if r.id != user_message_id])
                 note = "\n\n".join(
                     part
-                    for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier)
+                    for part in (persisted_skill_note, grounding_turn_note, matched_memory_block, from_files, earlier, still_open)
                     if part
                 )
                 await self.store.set_note(user_message_id, note, sources)

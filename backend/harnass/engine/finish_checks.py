@@ -10,6 +10,7 @@ import asyncio
 import os
 from collections.abc import AsyncIterator, Coroutine, Iterable
 from contextlib import aclosing
+from datetime import datetime
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -31,6 +32,8 @@ _CLOUD_TOKENS = 24_000  # code in one question to a model at a service
 _ANSWER_TOKENS = 1_600
 _ASK_SECONDS = 600
 _MAX_IDLE = 2
+_MAX_TASK_FILES = 60
+_MAX_OPEN = 12
 
 
 class FinishChecks:
@@ -42,6 +45,7 @@ class FinishChecks:
         self.config = config
         self.cancel = cancel or asyncio.Event()
         self.root = layout.workspace_root.resolve()
+        self._chat_began = session.created_at
         self.book = RuleBook.load(layout.session_paths(session.id).session_dir / "rules.json")
         self._start()
 
@@ -61,9 +65,42 @@ class FinishChecks:
         """Read a new message of the user."""
         self._start()
         self.cancel = cancel or self.cancel
-        if self.config.rule_check and not os.environ.get(OFF_ENV):
+        if os.environ.get(OFF_ENV):
+            return
+        if self.config.rule_check:
             self.book.take(message, turn)
-            self._goes_on = self.book.goes_on(message)
+        self._goes_on = self.book.goes_on(message)
+        if self._goes_on:
+            # The last message can have ended at any step, so the whole task is looked at, also without a change
+            names = [n for n in self.book.files or self._files_of_this_chat() if (self.root / n).is_file()]
+            self.book.note_files(names, () if self.book.files else names)
+            for name in set(names) - set(self.book.made):
+                self._before[name] = (self.root / name).read_text("utf-8", "replace")
+            self.changed, self._news = set(names), bool(names)
+
+    def _files_of_this_chat(self) -> list[str]:
+        """The code files that were written since the chat began, for a chat whose list was never kept."""
+        try:
+            began = datetime.fromisoformat(self._chat_began).timestamp()
+        except ValueError:
+            return []
+        found = [
+            Path(entry.path).relative_to(self.root).as_posix()
+            for entry in walk(self.root)
+            if Path(entry.name).suffix.lower() in CODE_SUFFIXES and entry.stat().st_mtime >= began
+        ]
+        return found if len(found) <= _MAX_TASK_FILES else []
+
+    async def still_open(self) -> str:
+        """What the app found before and nobody has repaired, for the start of a message such as "continue"."""
+        if not self._goes_on or not self.changed:
+            return ""
+        missing = await asyncio.to_thread(self._missing, await asyncio.to_thread(self._files))
+        rules = [f"{rule.text} ({rule.why})" if rule.why else rule.text for rule in self.book.open if rule.seen]
+        lines = [*missing, *self.book.page, *rules][:_MAX_OPEN]
+        if not lines:
+            return ""
+        return "[Still open. The app found this in your work so far. Begin with it]\n" + "\n".join(f"- {line}" for line in lines)
 
     # ------------------------------------------------------------------ what was changed
 
@@ -92,7 +129,7 @@ class FinishChecks:
                 self.changed.add(name)
                 self._news = True
         if self.changed:
-            self.book.note_files(self.changed)
+            self.book.note_files(self.changed, [name for name in self.changed if self._before.get(name) is None])
 
     # ------------------------------------------------------------------ the code
 
@@ -105,10 +142,10 @@ class FinishChecks:
         files = await asyncio.to_thread(self._files)
         missing = await asyncio.to_thread(self._missing, files)
         if missing and self._is_new(missing):
-            count = "1 name is" if len(missing) == 1 else f"{len(missing)} names are"
+            count = "1 mistake" if len(missing) == 1 else f"{len(missing)} mistakes"
             said = "\n".join(f"- {line}" for line in missing)
-            text = f"The app read the files you changed. These names are missing, so this cannot run:\n{said}\n\nRepair them now."
-            yield Note(f"Checked the names: {count} missing", text)
+            text = f"The app read the files of this task. They cannot run like this:\n{said}\n\nRepair that now."
+            yield Note(f"Checked the names: {count}", text)
             return
         if not self.config.page_check:
             return
@@ -120,6 +157,7 @@ class FinishChecks:
             report = await self._unless_stopped(page_check.look(self.root, page))
             if report is None:
                 return
+            self.book.note_page(report.mistakes)
             if not report.good and self._is_new(report.mistakes):
                 yield Note(report.for_user, report.for_model)
                 return
@@ -164,8 +202,7 @@ class FinishChecks:
             self.config.rule_check
             and not os.environ.get(OFF_ENV)
             and (self.book.active or self.book.waiting)
-            and bool(self.book.files)
-            and (bool(self.changed) or self._goes_on)
+            and bool(self.changed)
         )
 
     @property
@@ -186,7 +223,8 @@ class FinishChecks:
             return await self._ask(adapter, session, prompt)
 
         yield self._comparing(0, total)
-        async with aclosing(self.book.compare(self.root, ask, tokens)) as steps:
+        every = [n for n in await asyncio.to_thread(self._files) if Path(n).suffix.lower() in CODE_SUFFIXES]
+        async with aclosing(self.book.compare(self.root, ask, tokens, every)) as steps:
             async for done in steps:
                 if self.cancel.is_set():
                     return

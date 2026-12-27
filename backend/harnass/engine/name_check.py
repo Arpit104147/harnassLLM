@@ -13,7 +13,7 @@ import json
 import re
 import symtable
 import sys
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
@@ -221,6 +221,8 @@ class NameCheck:
                 found += self._imports(name, name, names, script.line - 1, only)
                 if only is None:
                     found += self._unknown(name, names, script.line - 1)
+        if only is None or only & self.used_by(name):
+            found += self._declared_twice(name)
         if only is not None:
             return found
         for style in page.styles:
@@ -237,6 +239,50 @@ class NameCheck:
                     elif use.name not in self.shared | _ALWAYS:
                         found.append(Missing(name, handler.line, f"calls `{use.name}`, which exists nowhere"))
         return found
+
+    def _plain_scripts(self, page: str) -> Iterator[tuple[str, ScriptNames, str, int]]:
+        """The scripts of a page that share their names: file, names, text and the lines before it."""
+        for script in self.pages[page].scripts:
+            if script.module:
+                continue
+            if not script.src:
+                if found := read_names(script.text, module=False):
+                    yield page, found, script.text, script.line - 1
+            elif (target := self._resolve(page, script.src)) in self.scripts and not self.scripts[target].module:
+                yield target, self.scripts[target], self.text(target), 0
+
+    def _declared_twice(self, page: str) -> list[Missing]:
+        """A name that is made with `let` or `const` in one plain script stops every other one that has it too."""
+        first: dict[str, tuple[str, bool]] = {}
+        found = []
+        for file, names, text, before in self._plain_scripts(page):
+            for name in sorted(names.top):
+                other, fixed = first.setdefault(name, (file, name in names.fixed))
+                if other != file and (fixed or name in names.fixed):
+                    made = re.search(rf"\b(?:let|const|var|class|function)\b[^;\n]*?(?<![\w$]){re.escape(name)}(?![\w$])", text)
+                    line = text[: made.start()].count("\n") + 1 if made else 1
+                    what = f"declares `{name}`, which {other} has too. The scripts of a page share their names"
+                    found.append(Missing(file, line + before, f"{what}, so this script does not run at all"))
+        return found
+
+    def uses_without_import(self) -> list[tuple[str, str, str]]:
+        """What no import shows: the files a page loads, and the names that plain scripts take from each other."""
+        makers = {n: file for file, found in self.scripts.items() if not found.module for n in found.top}
+        links = [(page, target, "") for page in self.pages for target in self._loads(page)]
+        used = [(file, use.name) for file, found in self.scripts.items() for use in found.unknown]
+        for page, facts in self.pages.items():
+            for script in facts.scripts:
+                if script.text.strip() and (found := read_names(script.text, module=script.module)):
+                    used += [(page, use.name) for use in found.unknown]
+        return links + [(file, makers[name], name) for file, name in used if makers.get(name, file) != file]
+
+    def _loads(self, page: str) -> list[str]:
+        named = [s.src for s in self.pages[page].scripts if s.src]
+        for script in self.pages[page].scripts:
+            if script.module and script.text.strip() and (found := read_names(script.text, module=True)):
+                named += [item.source for item in found.imports]
+        targets = [self._resolve(page, source) for source in named if self._is_plain(source)]
+        return [target for target in dict.fromkeys(targets) if target]
 
     def _top_of(self, page: str, script: Script) -> set[str]:
         if script.src:

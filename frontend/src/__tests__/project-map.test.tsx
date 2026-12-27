@@ -64,6 +64,9 @@ describe("the map of a project", () => {
   it("says that files are left out, and draws nothing without any", () => {
     const { container, rerender } = render(<ProjectMap view={{ ...mower, more_files: 1200 }} />);
     expect(screen.getByText("The 5 files with the most links. 1,200 more are not drawn.")).toBeInTheDocument();
+    rerender(<ProjectMap view={{ files: [file("index.html", 0), file("a.js", 1)], links: [], parts: [], more_files: 0 }} />);
+    expect(screen.getByRole("button", { name: "index.html, page" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "a.js, 1 part" })).toBeInTheDocument();
     rerender(<ProjectMap view={{ files: [], links: [], parts: [], more_files: 0 }} />);
     expect(container).toBeEmptyDOMElement();
   });

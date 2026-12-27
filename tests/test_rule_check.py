@@ -136,6 +136,27 @@ def test_the_list_stays_after_a_restart_and_hears_later_words(tmp_path: Path) ->
     assert RuleBook.load(tmp_path / "rules.json").rules == []
 
 
+def test_which_files_belong_to_a_task_is_kept_at_once(tmp_path: Path) -> None:
+    book = _book(tmp_path)
+    book.note_files(["b.js", "a.js"], ["b.js"])
+    book.note_page(["a.js line 1: x is not defined"])
+    again = RuleBook.load(tmp_path / "rules.json")
+    assert (again.files, again.made, again.page) == (["a.js", "b.js", "game.js"], ["b.js"], ["a.js line 1: x is not defined"])
+    old = json.loads((tmp_path / "rules.json").read_text())
+    del old["made"], old["page"]  # as 0.8.4 wrote it
+    (tmp_path / "rules.json").write_text(json.dumps(old))
+    assert RuleBook.load(tmp_path / "rules.json").made == ["a.js", "b.js", "game.js"]
+
+
+async def test_a_small_project_is_shown_whole(tmp_path: Path) -> None:
+    book = _book(tmp_path)
+    (tmp_path / "page.html").write_text("<h1>Hi</h1>\n")
+    assert list(book._code(tmp_path, 10_000, ["game.js", "page.html", "gone.js"])[0]) == ["game.js", "page.html"]
+    assert list(book._code(tmp_path, 60, ["game.js", "page.html"])[0]) == ["game.js"]  # no room for all of it
+    due = [n async for n in book.compare(tmp_path / "nowhere", lambda _: None, 4_000)]
+    assert due == []  # there is nothing to compare
+
+
 def test_a_new_task_begins_a_new_list_when_the_old_one_is_done(tmp_path: Path) -> None:
     book = _book(tmp_path)
     second = "Now the shop:\n- It has a cart with prices\n- It shows the total sum\n- It sends an email"

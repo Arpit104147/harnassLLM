@@ -1,6 +1,7 @@
 """What the app looks at when the model says that it is finished, in a whole message."""
 
 import asyncio
+import os
 from typing import Any
 
 import pytest
@@ -48,9 +49,9 @@ def _checks(events: list) -> list[tuple[bool, str]]:
 async def test_a_name_that_is_missing_goes_back_to_the_model(shop: Project) -> None:
     bad, good = "export const a = () => helper(1);\n", "const helper = (x) => x;\nexport const a = () => helper(1);\n"
     engine, events = await _send(shop, "go", _writes("a.js", bad), _says("Finished."), _writes("a.js", good), _says("Repaired."))
-    assert _checks(events) == [(False, "Checked the names: 1 name is missing")]
+    assert _checks(events) == [(False, "Checked the names: 1 mistake")]
     note = engine.requests[2].messages[-1]["content"]
-    assert note.startswith("Checked the names: 1 name is missing\n\nThe app read the files you changed.")
+    assert note.startswith("Checked the names: 1 mistake\n\nThe app read the files of this task.")
     assert "- a.js line 1 uses `helper`, which exists nowhere" in note
     assert next(e for e in events if e.type == "test_check").data["detail"] in note
     assert events[-1].data["content"] == "Repaired."
@@ -76,7 +77,57 @@ async def test_what_was_missing_before_is_not_the_fault_of_the_model(shop: Proje
 async def test_files_that_a_command_wrote_count_too(shop: Project) -> None:
     command = [_tool_call("run", "c1", command="printf 'export const a = nobody;\\n' > a.js")]
     _, events = await _send(shop, "go", command, _says("Finished."), _says("ok"))
-    assert _checks(events) == [(False, "Checked the names: 1 name is missing")]
+    assert _checks(events) == [(False, "Checked the names: 1 mistake")]
+
+
+async def test_continue_looks_at_the_whole_task_again(shop: Project) -> None:
+    """The first message ended at its last step, so nothing was looked at. The next one changes nothing."""
+    shop.cfg.max_steps_per_turn = 2
+    task = TASK.replace("game.js", "a small game")
+    _, events = await _send(shop, task, _writes("game.js", "export const TOP = nobody;\n"), _writes("other.js", "export const a = 1;\n"))
+    assert events[-1].data["stopped_by"] == "max_steps_per_turn"
+    shop.cfg.max_steps_per_turn = 60
+    shop.loop.finish_checks = FinishChecks(shop.cfg, shop.layout, shop.session)  # every message gets a new one
+    missing = "1 | MISSING | x\n2 | MISSING | y\n3 | MISSING | z"
+    engine, events = await _send(shop, "continue", _says("Here is my report."), _says("Hm."), _says(missing))
+    first = engine.requests[0].messages[-1]["content"]
+    assert first.startswith("continue") and "[Still open. The app found this in your work so far. Begin with it]" in first
+    assert "- game.js line 1 uses `nobody`, which exists nowhere" in first
+    assert [text for _, text in _checks(events)][:2] == ["Checked the names: 1 mistake", "Compared with your task: 0 of 3 rules are done, 3 missing"]
+    question = engine.requests[2].messages[0]["content"]
+    assert "=== game.js" in question and "=== other.js" in question
+
+
+async def test_a_chat_whose_files_were_never_kept(shop: Project) -> None:
+    """That is how 0.8.4 left it: the rules are there, but not which files belong to them."""
+    shop.loop.finish_checks.book.take(TASK, 1)
+    shop.write("old.js", "export const o = nobody;\n")
+    os.utime(shop.root / "old.js", (1, 1))  # from before the chat
+    shop.write("game.js", "export const g = missing;\n")
+    shop.loop.finish_checks = checks = FinishChecks(shop.cfg, shop.layout, shop.session)
+    checks.begin("continue", 2)
+    assert checks.changed == {"game.js"} and checks.compares
+    assert "game.js line 1 uses `missing`" in await checks.still_open()
+
+
+@pytest.mark.parametrize("text", ["ok thanks", "great!", "How do I start it?", "yes"])
+async def test_a_thank_you_starts_nothing(shop: Project, text: str) -> None:
+    shop.write("game.js", "export const g = missing;\n")
+    checks = shop.loop.finish_checks
+    checks.book.take(TASK, 1)
+    checks.book.note_files(["game.js"], ["game.js"])
+    checks.begin(text, 2)
+    assert not checks.changed and not checks.compares and await checks.still_open() == ""
+
+
+async def test_old_mistakes_in_files_that_were_there_before_stay_quiet(shop: Project) -> None:
+    shop.write("old.js", "export const o = nobody;\n")
+    checks = shop.loop.finish_checks
+    checks.before_edit("old.js")
+    checks.after_change(["old.js"])
+    again = FinishChecks(shop.cfg, shop.layout, shop.session)
+    again.begin("continue", 2)
+    assert again.changed == {"old.js"} and await again.still_open() == ""
 
 
 async def test_nothing_was_changed_so_nothing_is_looked_at(shop: Project) -> None:

@@ -32,6 +32,7 @@ _SMALL_TALK = frozenset(
     "ok okay yes yep no hi hello hey thanks thank you please pls and now just go on continue exactly where stopped "
     "ahead keep going carry next proceed do it the rest again resume finish".split()
 )
+_GO_ON = frozenset("continue go proceed resume finish ahead next keep carry do rest again".split())
 _BULLET_RE = re.compile(r"^\s*(?:[-*•–+]|\(?\d{1,3}[.)]|\[[ xX]?\]|[a-z][.)])\s+")
 _SENTENCE_END_RE = re.compile(r"(?<=[.!?;])\s+(?=[\"'(\[]?[^\W\d_a-zß-ÿ]|[\"'(\[]?\d)|(?<=[。！？।])\s*")
 _SHORT_FORM_RE = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no|nr|max|min|ca|dr|mr|mrs|fig|incl|resp)\.)$", re.I)
@@ -114,6 +115,9 @@ def _sentences(text: str) -> list[str]:
     return [part.strip() for part in parts if part.strip()]
 
 
+_LISTS = ("files", "later", "made", "page")
+
+
 @dataclass
 class RuleBook:
     """The rules of one chat, on disk, so that they are still there after "continue" and a restart."""
@@ -122,18 +126,21 @@ class RuleBook:
     rules: list[Rule] = field(default_factory=list)
     files: list[str] = field(default_factory=list)  # what was changed since the task began
     later: list[str] = field(default_factory=list)  # shorter messages, which can change a rule
+    made: list[str] = field(default_factory=list)  # those of the files that were not there before
+    page: list[str] = field(default_factory=list)  # what went wrong when a page was opened last
 
     @classmethod
     def load(cls, path: Path) -> RuleBook:
         with suppress(OSError, ValueError, TypeError, KeyError):
             data = json.loads(path.read_text("utf-8"))
-            return cls(path, [Rule(**rule) for rule in data["rules"]], data["files"], data["later"])
+            rules = [Rule(**rule) for rule in data["rules"]]
+            return cls(path, rules, data["files"], data["later"], data.get("made", data["files"]), data.get("page", []))
         return cls(path)
 
     def save(self) -> None:
         with suppress(OSError):
             self.path.parent.mkdir(parents=True, exist_ok=True)
-            data = {"rules": [asdict(rule) for rule in self.rules], "files": self.files, "later": self.later}
+            data = {"rules": [asdict(rule) for rule in self.rules]} | {k: getattr(self, k) for k in _LISTS}
             self.path.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
 
     def take(self, message: str, turn: int = 0) -> None:
@@ -145,7 +152,7 @@ class RuleBook:
         points = sum(bool(_BULLET_RE.match(line)) for line in message.splitlines())
         if len(found) >= MIN_RULES if points >= 2 else MIN_SENTENCES <= len(found) <= _MAX_SENTENCES:
             if not self.open:  # the task before is finished, so this one stands for itself
-                self.rules, self.files, self.later = [], [], []
+                self.rules, self.files, self.later, self.made, self.page = [], [], [], [], []
                 known = set()
             for rule in found:
                 rule.turn = turn
@@ -162,8 +169,9 @@ class RuleBook:
 
     @staticmethod
     def goes_on(message: str) -> bool:
-        """Return whether the user wants the task to be finished, and nothing new."""
-        return is_small_talk(message) or bool(_ASKS_FOR_RULES_RE.search(message))
+        """Return whether the user wants the task to be finished, and nothing new. "ok, thanks" is not that."""
+        words = set(re.findall(r"\w+", message.lower()))
+        return (is_small_talk(message) and bool(words & _GO_ON)) or bool(_ASKS_FOR_RULES_RE.search(message))
 
     @property
     def open(self) -> list[Rule]:
@@ -179,23 +187,39 @@ class RuleBook:
         """Return whether the model has rules that were not compared since."""
         return any(rule.given for rule in self.open)
 
-    def note_files(self, names: Iterable[str]) -> None:
-        self.files = sorted({*self.files, *names})
+    def note_files(self, names: Iterable[str], made: Iterable[str] = ()) -> None:
+        """Keep which files belong to the task. At once, because a message can end at any step."""
+        files, own = sorted({*self.files, *names}), sorted({*self.made, *made})
+        if (files, own) != (self.files, self.made):
+            self.files, self.made = files, own
+            self.save()
+
+    def note_page(self, mistakes: list[str]) -> None:
+        """Keep what went wrong when a page was opened, or that nothing did."""
+        if mistakes != self.page:
+            self.page = mistakes
+            self.save()
 
     # ------------------------------------------------------------------ comparing
 
     def due(self, root: Path) -> list[Rule]:
         """Everything that was never compared, what the model just worked on, and done rules whose line is gone."""
-        texts = {name: _squeeze(_read(root / name)) for name in self.files}
+        done_in = {rule.file for rule in self.rules if rule.state == "done"}
+        texts = "\0".join(_squeeze(_read(root / name)) for name in {*self.files, *done_in})
         for rule in self.rules:
-            if rule.state == "done" and _squeeze(rule.line)[:60] not in "\0".join(texts.values()):
+            if rule.state == "done" and _squeeze(rule.line)[:60] not in texts:
                 rule.state, rule.seen = "open", False
         return [rule for rule in self.open if rule.given or not rule.seen]
 
-    async def compare(self, root: Path, ask: Ask, tokens: int) -> AsyncIterator[int]:
-        """Ask about all rules that are due, a few at a time. Yields how many are through."""
+    async def compare(self, root: Path, ask: Ask, tokens: int, every: Iterable[str] = ()) -> AsyncIterator[int]:
+        """Ask about all rules that are due, a few at a time. Yields how many are through.
+
+        `every` names all code files of the project. If they fit, the model sees the whole project.
+        """
         due = self.due(root)
-        shown, code = self._code(root, int(tokens * _LETTERS_PER_TOKEN))
+        shown, code = self._code(root, int(tokens * _LETTERS_PER_TOKEN), every)
+        if not shown:
+            return
         texts = {name: _squeeze(text) for name, text in shown.items()}
         for start in range(0, len(due), _GROUP):
             group = due[start : start + _GROUP]
@@ -248,11 +272,13 @@ class RuleBook:
             "A rule is only DONE if the code does all of it. If you cannot find the line, it is MISSING."
         )
 
-    def _code(self, root: Path, room: int) -> tuple[dict[str, str], str]:
-        """The files that were changed, whole, as far as there is room. The same text for every question."""
+    def _code(self, root: Path, room: int, every: Iterable[str] = ()) -> tuple[dict[str, str], str]:
+        """All files of a small project, or else those that were changed. The same text for every question."""
         shown: dict[str, str] = {}
         left_out: list[str] = []
-        for name in sorted(self.files, key=lambda n: (_is_test(n), n)):
+        whole = [name for name in every if (root / name).is_file()]
+        names = whole if whole and sum((root / n).stat().st_size for n in whole) <= room else self.files
+        for name in sorted(names, key=lambda n: (_is_test(n), n)):
             text = SecretScrubber.scrub(_read(root / name))
             if not text.strip():
                 continue

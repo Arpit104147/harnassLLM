@@ -48,6 +48,7 @@ class ScriptNames:
     module: bool = False
     top: set[str] = field(default_factory=set)  # known in the whole file
     inner: set[str] = field(default_factory=set)  # only known inside a function or block
+    fixed: set[str] = field(default_factory=set)  # of `top`: made with let, const or class, so only once in a page
     shared: set[str] = field(default_factory=set)  # put on `window`, or made without a declaration
     exports: set[str] | None = field(default_factory=set)  # None if that cannot be said
     export_all: list[str] = field(default_factory=list)  # `export * from "./x.js"`
@@ -205,6 +206,8 @@ class _Reader:
         if (name := node.child_by_field_name("name")) is not None:
             if node.type == "class_declaration":
                 self._declare(_text(name), scope)
+                if scope.parent is None:
+                    self.found.fixed.add(_text(name))
             inner.names.add(_text(name))
         more = []
         for child in node.children:
@@ -226,7 +229,10 @@ class _Reader:
         for child in node.children:
             if child.type != "variable_declarator":
                 continue
+            known = set(scope.names)
             more += self._pattern(child.child_by_field_name("name"), scope, hoist=hoist)
+            if not hoist and scope.parent is None:
+                self.found.fixed |= scope.names - known
             if (value := child.child_by_field_name("value")) is not None:
                 more.append((value, scope))
         return more

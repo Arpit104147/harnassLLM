@@ -306,3 +306,19 @@ async def test_the_picture_of_a_project_shows_which_file_uses_which(tmp_path: Pa
     assert (best.name, best.file, best.line) == ("add()", "maths.py", 1) and best.used >= 2
     few = manager.map_view(tmp_path, most_files=2)
     assert [f.path for f in few.files] == ["maths.py", "shop.py"] and few.more_files == 1
+
+
+async def test_the_picture_of_a_web_page_shows_the_scripts_it_loads(tmp_path: Path) -> None:
+    """Plain scripts have no imports. Before, they stood there without any arrow, and the page was missing."""
+    (tmp_path / "js").mkdir()
+    (tmp_path / "index.html").write_text('<script src="js/game.js"></script><script src="js/draw.js"></script><script>start();</script>')
+    (tmp_path / "js/game.js").write_text("let speed = 1;\nfunction start() { return speed; }\nfunction unused() {}\n")
+    (tmp_path / "js/draw.js").write_text("function draw() { return speed; }\nfunction once() {}\nonce();\n")
+    manager = GraphManager(HarnessConfig(workspace_root=tmp_path))
+    assert (await manager.ensure_graph(tmp_path)).ok
+    view = manager.map_view(tmp_path)
+    assert {link.source: [] for link in view.links}.keys() == {"index.html", "js/draw.js"}
+    assert {(link.source, link.target) for link in view.links} == {("index.html", "js/game.js"), ("index.html", "js/draw.js"), ("js/draw.js", "js/game.js")}
+    used = {part.name: part.used for part in view.parts}
+    assert used["start()"] == 1 and used["once()"] == 1 and used["unused()"] == 0
+    assert next(f.parts for f in view.files if f.path == "index.html") == 0

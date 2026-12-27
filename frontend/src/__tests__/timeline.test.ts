@@ -343,7 +343,7 @@ describe("wording", () => {
 
 describe("what the app finds in finished work", () => {
   it.each([
-    ["Checked the names: 1 name is missing", "fail"],
+    ["Checked the names: 1 mistake", "fail"],
     ["Opened index.html: 2 mistakes", "fail"],
     ["Opened index.html: 1 mistake", "fail"],
     ["Compared with your task: 9 of 25 rules are done, 16 missing", "fail"],

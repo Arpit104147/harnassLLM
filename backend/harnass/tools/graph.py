@@ -89,6 +89,27 @@ class MapView(BaseModel):
 _USES = frozenset({"calls", "indirect_call", "inherits", "imports", "imports_from", "references", "uses"})
 
 
+def _uses_without_import(root: Path) -> list[tuple[str, str, str]]:
+    """The scripts that a web page loads, and what they take from each other. The graph only knows imports."""
+    from harnass.engine.name_check import NameCheck
+    from harnass.tools.written_files import walk
+
+    names = [Path(e.path).relative_to(root).as_posix() for e in walk(root) if e.name.endswith((".html", ".htm", ".js"))]
+    if not any(name.endswith((".html", ".htm")) for name in names):
+        return []
+    try:
+        return NameCheck(root, names).uses_without_import()
+    except Exception:  # a picture with fewer arrows is better than none
+        return []
+
+
+def _text_of(path: Path) -> str:
+    try:
+        return path.read_text("utf-8", "replace") if path.stat().st_size < 400_000 else ""
+    except OSError:
+        return ""
+
+
 @dataclass
 class _LoadedGraph:
     """In-memory indexed view of a parsed `graphify-out/graph.json`."""
@@ -449,19 +470,31 @@ class GraphManager:
             ends = file_of.get(source, ""), file_of.get(target, "")
             if all(ends) and ends[0] != ends[1]:
                 between[ends] += 1
+        taken: Counter[tuple[str, str]] = Counter()
+        for source, target, name in _uses_without_import(Path(workspace_root)):
+            between[(source, target)] += 1
+            taken[(target, name)] += 1
+            for path in (source, target):
+                parts.setdefault(path, 0)
         linked = Counter[str]()
         for (source, target), times in between.items():
             linked[source] += times
             linked[target] += times
-        every = {f for f in file_of.values() if f}
+        every = {f for f in file_of.values() if f} | {f for ends in between for f in ends}
         shown = sorted(every, key=lambda f: (-linked[f], -parts[f], f))[:most_files]
         best: list[MapPart] = []
         for path in shown:
-            mine = sorted((nid for nid in part_ids if file_of[nid] == path), key=lambda nid: -len(users.get(nid, ())))
-            for nid in mine[:most_parts]:
-                line = re.search(r"\d+", str(nodes[nid].get("source_location") or ""))
+            text = _text_of(Path(workspace_root) / path)
+            mine = []
+            for nid in (nid for nid in part_ids if file_of[nid] == path):
                 name = str(nodes[nid].get("label") or nid)
-                best.append(MapPart(name=name, file=path, line=int(line[0]) if line else None, used=len(users.get(nid, ()))))
+                plain = name.removesuffix("()").rpartition(".")[2]
+                used = len(users.get(nid, ())) + taken[(path, plain)]
+                if not used and len(re.findall(rf"(?<![\w$]){re.escape(plain)}(?![\w$])", text)) > 1:
+                    used = 1  # by the file itself, outside of its functions, where the graph does not look
+                line = re.search(r"\d+", str(nodes[nid].get("source_location") or ""))
+                mine.append(MapPart(name=name, file=path, line=int(line[0]) if line else None, used=used))
+            best += sorted(mine, key=lambda part: -part.used)[:most_parts]
         return MapView(
             files=[MapFile(path=f, parts=parts[f]) for f in shown],
             links=[MapLink(source=s, target=t, times=n) for (s, t), n in between.most_common() if s in shown and t in shown],

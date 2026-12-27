@@ -6,6 +6,10 @@ const FEW = 8;
 const cut = (name: string, most: number) => (name.length > most ? `${name.slice(0, most - 1)}…` : name);
 const times = (n: number) => (n === 1 ? "once" : `${n} times`);
 
+/** A web page has no functions of its own that count. It only loads the others. */
+const size = (name: string, parts: number) =>
+  /\.html?$/.test(name) ? "page" : parts === 0 ? "no parts" : parts === 1 ? "1 part" : `${parts} parts`;
+
 /** The files of the project with arrows to those they use, and below it the parts that are used most. */
 export function ProjectMap({ view, onOpenFile }: { view: MapView; onOpenFile?: (path: string) => void }) {
   const [chosen, setChosen] = useState<string | null>(null);
@@ -52,7 +56,7 @@ export function ProjectMap({ view, onOpenFile }: { view: MapView; onOpenFile?: (
                 role="button"
                 tabIndex={0}
                 aria-pressed={b === picked}
-                aria-label={`${b.name}, ${b.parts} parts`}
+                aria-label={`${b.name}, ${size(b.name, b.parts)}`}
                 onClick={choose}
                 onKeyDown={(e) => {
                   if (e.key !== "Enter" && e.key !== " ") return;
@@ -66,7 +70,7 @@ export function ProjectMap({ view, onOpenFile }: { view: MapView; onOpenFile?: (
                   {cut(b.name, 15)}
                 </text>
                 <text className="count" x={b.x + BOX.width / 2} y={b.y + 33} textAnchor="middle">
-                  {b.parts === 1 ? "1 part" : `${b.parts} parts`}
+                  {size(b.name, b.parts)}
                 </text>
               </g>
             );
@@ -112,7 +116,7 @@ export function ProjectMap({ view, onOpenFile }: { view: MapView; onOpenFile?: (
           ))}
         </ul>
       ) : (
-        <p className="hint">No part is used by another one yet.</p>
+        picked?.parts !== 0 && <p className="hint">No part is used by another one yet.</p>
       )}
     </>
   );
