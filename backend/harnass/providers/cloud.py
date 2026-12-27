@@ -18,7 +18,7 @@ from typing import Any
 
 import httpx
 
-from harnass.models import LoadedModelInfo
+from harnass.models import LoadedModelInfo, ModelPrice
 from harnass.providers._streaming import (
     _extract_sse_error,
     _iter_sse_json,
@@ -113,6 +113,20 @@ class CloudConnection:
         _lists[self._list_id] = (time.monotonic(), found)
         return found
 
+    def _facts(self, model_id: str, name: str) -> LoadedModelInfo | None:
+        ids = (model_id, f"{PREFIX}{self.service.id}/{name}")
+        return next((m for m in _lists.get(self._list_id, (0.0, []))[1] if m.model_id in ids), None)
+
+    async def price(self, model_id: str, name: str) -> ModelPrice | None:
+        """What the service asks for this model, if its list says so."""
+        if self._list_id not in _lists:
+            try:
+                await self.list_models()
+            except ProviderError:
+                return None
+        facts = self._facts(model_id, name)
+        return facts.price if facts else None
+
     async def _get(self, url: str) -> httpx.Response:
         about = self._about("")
         for way in range(about.header, 3 if self.service.id == "own" else about.header + 1):
@@ -153,8 +167,7 @@ class CloudConnection:
         self, request: ProviderRequest, name: str, cancel_event: asyncio.Event | None = None
     ) -> AsyncIterator[ProviderStreamChunk]:
         """Stream an answer. Asks again when a field is not accepted or the service is busy."""
-        ids = (request.model_id, f"{PREFIX}own/{name}")
-        facts = next((m for m in _lists.get(self._list_id, (0.0, []))[1] if m.model_id in ids), None)
+        facts = self._facts(request.model_id, name)
         about, waits, changes = self._about(name), iter(WAITS), 0
         while True:
             body = self._body(request, name, facts, about)

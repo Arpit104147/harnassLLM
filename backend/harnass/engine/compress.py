@@ -581,6 +581,7 @@ async def synthesize_summary_llm(
     chat_only: bool = False,
     token_budget: int = 500,
     timeout_s: float = 45.0,
+    session_id: str = "",
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
@@ -645,6 +646,7 @@ async def synthesize_summary_llm(
         reasoning_mode=ReasoningMode.FAST,
         dialect=ModelDialectRegistry.detect(effective_model_id),
         cache_prompt=False,
+        session_id=session_id,
     )
 
     chunks: list[str] = []

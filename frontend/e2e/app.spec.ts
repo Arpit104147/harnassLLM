@@ -386,6 +386,15 @@ test("a service on the internet answers with its own key, for one chat", async (
   await box.press("Enter");
   await expect(chat.getByText("Hello from glm5.3-flash.")).toBeVisible(); // the stand-in refuses every field it does not know
 
+  // What it cost: in the chat, in the card, and with all numbers in the panel
+  const cost = page.getByRole("button", { name: /^This chat has cost ₹0\.\d\d$/ });
+  await expect(cost).toBeVisible();
+  await expect(page.locator(".cost-words")).toHaveText(/^Today ₹\d+\.\d\d\s*This month ₹\d+\.\d\d$/);
+  await cost.click();
+  await expect(page.getByRole("region", { name: "What it costs" })).toContainText(/Read in this chat\s*\d+,000 tokens/);
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await expect(cost).toHaveCount(0);
+
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Model source" }).click();
@@ -394,6 +403,25 @@ test("a service on the internet answers with its own key, for one chat", async (
   await settings.getByLabel("Paste a key of any service").fill("gsk_abcdefgh1234");
   await expect(settings.getByText(/This looks like a key of Groq/)).toBeVisible();
   expect(await page.content()).not.toContain("sk_demo1234567890");
+});
+
+test("the screen says which file a model is writing", async ({ page, request }) => {
+  const { box, modelButton } = parts(page);
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  await request.put("http://127.0.0.1:18765/cloud/sarvam", { headers, data: { key: "sk_demo1234567890" } });
+  await start(page, "Code");
+  await modelButton.click();
+  await page.getByRole("menuitem", { name: /^Models from/ }).click();
+  await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
+  await expect(modelButton).toHaveAccessibleName(/on the internet/);
+  await box.fill("write a new file, please");
+  await box.press("Enter");
+  await expect(page.getByRole("status")).toContainText(/Writing todo\.py · \d+ lines/);
+  const cost = page.getByRole("button", { name: /^This chat has cost ₹/ }); // already before the answer is finished
+  await expect(page.getByRole("dialog", { name: "Permission Required" })).toBeVisible();
+  await expect(cost).toBeVisible();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Permission Required" })).toHaveCount(0);
 });
 
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {

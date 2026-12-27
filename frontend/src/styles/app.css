@@ -1026,6 +1026,11 @@ textarea.input-line {
   font-size: 13px;
   font-variant-numeric: tabular-nums;
 }
+.turn-status-line > .muted,
+.turn-status-line > .tag {
+  flex: none;
+  white-space: nowrap;
+}
 .turn-status-label {
   min-width: 0;
   overflow: hidden;
@@ -1419,6 +1424,9 @@ textarea.input-line {
 .hint .text-link {
   display: inline;
   font-size: inherit;
+}
+.costs > .hint {
+  margin: 9px 0 0;
 }
 .plain-list {
   margin: 0;

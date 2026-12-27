@@ -6,13 +6,16 @@ import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
 import ipaddress
+import json
+import logging
 import re
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.models import LoadedModelInfo
+from harnass.models import CloudUse, LoadedModelInfo
 from harnass.providers._streaming import (
     build_stream_timeout,
     count_prompt_tokens,
@@ -28,6 +31,7 @@ from harnass.providers.base import (
 from harnass.providers.cloud import CloudConnection
 from harnass.providers.cloud_services import BY_ID, PREFIX, SERVICES, Service, split_id
 
+logger = logging.getLogger(__name__)
 
 # Seconds before each new try, when a headless run meets a server that is busy
 _WAITS = (2, 5, 15, 30, 60)
@@ -53,6 +57,42 @@ def service_at(address: str) -> Service:
     if known:
         return replace(known, id="own", url=known.url if known.style == "anthropic" else base)
     return Service("own", host, base, "", "")
+
+
+class _Seen:
+    """How many tokens an answer took. Where the service did not say it, because it was stopped, this is a guess."""
+
+    def __init__(self, request: ProviderRequest) -> None:
+        self._request = request
+        self._read: int | None = None
+        self._cached: int | None = None
+        self._written: int | None = None
+        self._letters = 0
+        self.began = False
+
+    def add(self, chunk: ProviderStreamChunk) -> None:
+        self.began = True
+        self._read = self._read if chunk.prompt_tokens is None else chunk.prompt_tokens
+        self._cached = self._cached if chunk.cached_tokens is None else chunk.cached_tokens
+        self._written = self._written if chunk.completion_tokens is None else chunk.completion_tokens
+        self._letters += len(chunk.content_delta) + len(chunk.thinking_delta)
+        self._letters += sum(len(str((d.get("function") or {}).get("arguments") or "")) for d in chunk.tool_call_deltas)
+
+    def tokens(self) -> tuple[int, int, int]:
+        """Return how many were read, how many of them the service still remembered, and how many were written."""
+        read = self._asked() if self._read is None else self._read
+        written = max(self._written or 0, 0) if self._written is not None else self._letters // 4
+        return read, min(self._cached or 0, read), written
+
+    def _asked(self) -> int:
+        def letters(content: Any) -> int:
+            if isinstance(content, str):
+                return len(content)
+            return sum(len(part.get("text") or "") for part in content or [] if isinstance(part, dict))
+
+        asked = self._request
+        calls = [m["tool_calls"] for m in asked.messages if m.get("tool_calls")]
+        return (sum(letters(m.get("content")) for m in asked.messages) + len(json.dumps([asked.tools, calls]))) // 4
 
 
 class OpenAICompatAdapter(BaseProviderAdapter):
@@ -147,6 +187,31 @@ class OpenAICompatAdapter(BaseProviderAdapter):
             return False
         return True
 
+    def is_away(self, model_id: str) -> bool:
+        """Return whether this model runs at a service on the internet."""
+        return bool(self._own_away or split_id(model_id))
+
+    async def _count(self, request: ProviderRequest, service: CloudConnection, name: str, seen: _Seen) -> None:
+        """Tell the app what an answer cost. Never lets the answer fail."""
+        if self.on_use is None or not seen.began:
+            return
+        try:
+            read, cached, written = seen.tokens()
+            price = await service.price(request.model_id, name)
+            await self.on_use(
+                CloudUse(
+                    session_id=request.session_id or request.chat_id.partition(":")[0],
+                    model_id=f"{PREFIX}{service.service.id}/{name}",
+                    read_tokens=read,
+                    cached_tokens=cached,
+                    written_tokens=written,
+                    currency=price.currency if price else "",
+                    cost=price.cost(read, cached, written) if price else 0.0,
+                )
+            )
+        except Exception:
+            logger.exception("The cost of an answer could not be counted")
+
     async def count_tokens(self, request: ProviderRequest) -> int | None:
         """Let the server count if it is a llama-server. Others are asked only once."""
         if not self._can_count or self._own_away or split_id(request.model_id):
@@ -168,8 +233,13 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         elif self._same:  # a chat that was begun with the address
             away = CloudConnection(self._same, self._config.cloud_keys[self._same.id], self._client), request.model_id
         if away:
-            async for chunk in away[0].stream_chat(request, away[1], cancel_event):
-                yield chunk
+            seen = _Seen(request)
+            try:
+                async for chunk in away[0].stream_chat(request, away[1], cancel_event):
+                    seen.add(chunk)
+                    yield chunk
+            finally:  # an answer that was stopped has a price as well
+                await self._count(request, *away, seen)
             return
         url = f"{self.base_url}/v1/chat/completions"
         if not self._config.plain_server:

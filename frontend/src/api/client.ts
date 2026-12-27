@@ -10,6 +10,8 @@ export type FileFacts = Schema["FileFacts"];
 export type ChatSearchHit = Schema["ChatSearchHit"];
 export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type CloudService = components["schemas"]["CloudService"];
+export type CloudSpending = components["schemas"]["CloudSpending"];
+export type CloudUse = components["schemas"]["CloudUseNow"];
 export type PreflightReport = Schema["PreflightReport"];
 /** The server sends every field, though its description marks those with a standard as optional. */
 type Complete<T> = T extends (infer U)[]
@@ -225,7 +227,8 @@ export type SseEvent =
         label: string;
         step?: number;
         prompt_tokens?: number;
-        kv_status?: string;
+        /** Empty for a service on the internet */
+        kv_status?: string | null;
         model_id?: string;
         title?: string;
         expected_seconds?: number | null;
@@ -238,6 +241,8 @@ export type SseEvent =
   | { type: "content_delta"; data: { delta: string } }
   | { type: "content_recalled"; data: { text: string } }
   | { type: "files"; data: { attachments: Attachment[]; sources: DocumentSource[] } }
+  /** A step that is still being written: which tool, which file, and how many lines so far */
+  | { type: "tool_writing"; data: { tool: string; target: string; lines: number } }
   | { type: "tool_call"; data: ToolCallEventData }
   | { type: "tool_result"; data: ToolResultEventData }
   | { type: "permission_request"; data: PermissionPrompt }
@@ -658,6 +663,11 @@ export class HarnassClient {
   /** Tries the key at that service and nowhere else, and keeps it if it works */
   connectCloud(id: string, key: string) {
     return this.req<CloudService>(`/cloud/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ key }) });
+  }
+
+  /** What the services have cost in one chat, today and this month */
+  cloudUse(sessionId?: string) {
+    return this.req<CloudUse>(`/cloud/use${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`);
   }
 
   removeCloud(id: string) {

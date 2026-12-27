@@ -14,7 +14,8 @@ import { greeting, Ideas, Welcome } from "../features/conversation/Welcome";
 import { SettingsDialog } from "../features/settings/SettingsDialog";
 import type { AppUpdates } from "../features/updates/useAppUpdate";
 import { Sidebar } from "../features/sidebar/Sidebar";
-import type { LiveTurn } from "../state/liveTurn";
+import { type LiveTurn, applyTurnEvent } from "../state/liveTurn";
+import { showAll } from "../utils/describe";
 import type { TimelineEntry } from "../state/timeline";
 import type { Harness } from "../state/useHarness";
 import { aSkill } from "./samples";
@@ -522,6 +523,33 @@ describe("progress while the model reads", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Reading the task");
     rerender(<TurnStatus turn={turn({ stage: "app", label: "Running the tests" })} />);
     expect(screen.getByRole("status")).toHaveTextContent(/^Running the tests\d+ s$/);
+  });
+});
+
+describe("what the model is doing", () => {
+  const after = (tool: string, target = "", lines = 0) =>
+    applyTurnEvent(turn({ stage: "thinking" }), { type: "tool_writing", data: { tool, target, lines } }, performance.now());
+
+  it("names the file that is being written, and how long it is so far", () => {
+    const { rerender } = render(<TurnStatus turn={after("edit", "todo.py", 57)} />);
+    expect(screen.getByRole("status")).toHaveTextContent(/^Writing todo\.py · 57 lines\d+ s$/);
+    rerender(<TurnStatus turn={after("run")} />);
+    expect(screen.getByRole("status")).toHaveTextContent("Writing a command");
+    rerender(<TurnStatus turn={after("edit")} />); // the name of the file has not arrived yet
+    expect(screen.getByRole("status")).toHaveTextContent("Thinking");
+  });
+
+  it("says nothing about the memory of a service on the internet", () => {
+    const reading = (kv_status: string | null) =>
+      applyTurnEvent(turn({ kvStatus: "Warm" }), { type: "status", data: { stage: "prefill", label: "", kv_status } }, performance.now());
+    const { rerender } = render(<TurnStatus turn={reading("Warm")} />);
+    expect(screen.getByText("KV Warm")).toBeInTheDocument();
+    rerender(<TurnStatus turn={reading(null)} />);
+    expect(screen.queryByText(/^KV/)).toBeNull();
+  });
+
+  it("does not count the lines of a text without line breaks", () => {
+    expect([1, 2, 30].map(showAll)).toEqual(["Show all", "Show all 2 lines", "Show all 30 lines"]);
   });
 });
 

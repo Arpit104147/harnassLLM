@@ -1186,6 +1186,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cloud/use": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Use
+         * @description Return what one chat, this day and this month took.
+         */
+        get: operations["use_cloud_use_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/cloud/{service_id}": {
         parameters: {
             query?: never;
@@ -2916,6 +2936,45 @@ export interface components {
             encrypted: boolean;
         };
         /**
+         * CloudSpending
+         * @description What several questions took together. Costs are by currency, without taxes.
+         */
+        CloudSpending: {
+            /** Costs */
+            costs?: {
+                [key: string]: number;
+            };
+            /**
+             * Read Tokens
+             * @default 0
+             */
+            read_tokens: number;
+            /**
+             * Cached Tokens
+             * @default 0
+             */
+            cached_tokens: number;
+            /**
+             * Written Tokens
+             * @default 0
+             */
+            written_tokens: number;
+            /**
+             * Unpriced
+             * @default false
+             */
+            unpriced: boolean;
+        };
+        /**
+         * CloudUseNow
+         * @description What the services have cost so far, by the prices they publish and without taxes.
+         */
+        CloudUseNow: {
+            chat: components["schemas"]["CloudSpending"];
+            today: components["schemas"]["CloudSpending"];
+            month: components["schemas"]["CloudSpending"];
+        };
+        /**
          * CompressRequest
          * @description Parameters for manual `/compress` or `/fast-compress` summarization + archive.
          */
@@ -4580,6 +4639,8 @@ export interface components {
             read: number;
             /** Write */
             write: number;
+            /** Cached */
+            cached?: number | null;
         };
         /**
          * ModelSettings
@@ -8915,6 +8976,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudService"][];
+                };
+            };
+        };
+    };
+    use_cloud_use_get: {
+        parameters: {
+            query?: {
+                session_id?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudUseNow"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };

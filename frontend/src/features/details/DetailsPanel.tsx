@@ -17,10 +17,11 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import type { RolloverMode, TextSliceResponse } from "../../api/client";
+import type { CloudSpending, CloudUse, LoadedModelInfo, RolloverMode, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
+import { costWords } from "../../utils/cloudKeys";
 import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from "../../utils/describe";
 import { contextUse } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
@@ -59,6 +60,34 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
+/** What the services on the internet took, counted by the app */
+function Costs({ use, model }: { use: CloudUse; model: LoadedModelInfo | null }) {
+  const service = model?.service ?? "the service";
+  const words = (part: CloudSpending) =>
+    costWords(part, model?.price?.currency) + (part.unpriced ? (costWords(part) ? " and more" : "Not known") : "") || "Nothing yet";
+  const { chat } = use;
+  return (
+    <section className="costs" aria-label="What it costs">
+      <strong>What it costs</strong>
+      <dl className="facts">
+        <Fact label="This chat">{words(chat)}</Fact>
+        <Fact label="Today">{words(use.today)}</Fact>
+        <Fact label="This month">{words(use.month)}</Fact>
+        <Fact label="Read in this chat">{chat.read_tokens.toLocaleString()} tokens</Fact>
+        {chat.cached_tokens > 0 && (
+          <Fact label="Read again, for less">{chat.cached_tokens.toLocaleString()} of them</Fact>
+        )}
+        <Fact label="Written in this chat">{chat.written_tokens.toLocaleString()} tokens</Fact>
+      </dl>
+      <p className="hint">
+        {use.month.unpriced && !model?.price
+          ? `${service[0].toUpperCase()}${service.slice(1)} does not publish its prices in a way the app can read, so only the tokens are counted here.`
+          : `Counted by the app from the prices of ${service}, without tax. Its own page has the exact amount.`}
+      </p>
+    </section>
+  );
+}
+
 interface LimitActions {
   /** Opens the setting for how long a chat may get */
   onChatLimit?: () => void;
@@ -71,6 +100,7 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
   const use = contextUse(t, longFrom);
   const own = h.settings?.soft_token_cap ?? longFrom;
   const busy = h.live !== null;
+  const away = Boolean(h.model?.service); // how fast a service reads, and what it remembers, is not known here
   const timing = t?.timing;
   const speed = (tokens?: number, ms?: number | null) => {
     const value = formatSpeed(tokens ?? 0, ms);
@@ -117,12 +147,12 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
             </button>
           )}
         </Fact>
-        <Fact label="Reading">{speed(timing?.read_tokens, timing?.read_ms)}</Fact>
+        {!away && <Fact label="Reading">{speed(timing?.read_tokens, timing?.read_ms)}</Fact>}
         <Fact label="Writing">{speed(timing?.written_tokens, timing?.write_ms)}</Fact>
         <Fact label="First word after">
           {timing?.first_token_ms != null ? formatDuration(timing.first_token_ms) : "Not measured yet"}
         </Fact>
-        <Fact label="Earlier messages">{CACHE_WORDS[t?.kv_cache_status ?? "Cold"]}</Fact>
+        {!away && <Fact label="Earlier messages">{CACHE_WORDS[t?.kv_cache_status ?? "Cold"]}</Fact>}
         {h.mode === "code" && (
           <Fact label="From the project">
             {h.notes
@@ -133,6 +163,7 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
           </Fact>
         )}
       </dl>
+      {h.spending && (away || costWords(h.spending.chat)) && <Costs use={h.spending} model={h.model} />}
       <Field label="When a chat gets long">
         <select
           className="input-line ui-select"

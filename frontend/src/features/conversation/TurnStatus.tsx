@@ -115,7 +115,7 @@ export function TurnStatus({ turn }: { turn: LiveTurn }) {
   }
 
   const label =
-    turn.stage === "app"
+    turn.stage === "app" || turn.stage === "drafting"
       ? turn.label
       : turn.stage === "thinking" ? "Thinking" : turn.stage === "writing" ? "Writing" : runningLabel(turn);
   const streaming = (turn.stage === "thinking" || turn.stage === "writing") && turn.firstTokenAt !== undefined;

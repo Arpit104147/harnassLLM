@@ -489,6 +489,24 @@ def _call_from_code(line: ast.stmt) -> ToolCall | None:
     return ToolCall(id="", name=name, arguments=arguments, repaired=True, repair_reason="call_written_as_code")
 
 
+_PATH_SO_FAR = re.compile(r'"path"\s*:\s*"((?:[^"\\]|\\.)*)"')
+_LINE_SO_FAR = re.compile(r"(?<!\\)(?:\\\\)*\\n")
+
+
+def what_is_written(deltas: list[dict[str, Any]]) -> dict[str, Any]:
+    """Tell from the pieces of a call that is not finished yet what it is for, and how long its text is so far."""
+    index = deltas[-1].get("index", 0)
+    parts = [d.get("function") or {} for d in deltas if d.get("index", 0) == index]
+    name = next((p["name"] for p in parts if p.get("name")), "")
+    text = "".join(p["arguments"] for p in parts if isinstance(p.get("arguments"), str))
+    path = _PATH_SO_FAR.search(text[:4000])
+    return {
+        "tool": tool_name(name),
+        "target": path[1] if path else "",
+        "lines": len(_LINE_SO_FAR.findall(text.partition('"new"')[2])),
+    }
+
+
 def take_written_calls(answer: str) -> tuple[list[ToolCall], str]:
     """Find tool calls that a model wrote as code in place of calling, and return the text without them.
 

@@ -59,6 +59,36 @@ class ModelPrice(BaseModel):
     currency: str = "USD"
     read: float
     write: float
+    # For text that the service has read before and still remembers. None when its list does not say it
+    cached: float | None = None
+
+    def cost(self, read: int, cached: int, written: int) -> float:
+        """What one answer costs. `cached` is a part of `read`."""
+        again = self.read if self.cached is None else self.cached
+        return ((read - cached) * self.read + cached * again + written * self.write) / 1e6
+
+
+class CloudUse(BaseModel):
+    """What one question to a service on the internet took."""
+
+    session_id: str = ""
+    model_id: str
+    read_tokens: int = 0
+    cached_tokens: int = 0
+    written_tokens: int = 0
+    currency: str = ""  # empty when the service does not publish its prices
+    cost: float = 0.0
+
+
+class CloudSpending(BaseModel):
+    """What several questions took together. Costs are by currency, without taxes."""
+
+    costs: dict[str, float] = Field(default_factory=dict)
+    read_tokens: int = 0
+    cached_tokens: int = 0
+    written_tokens: int = 0
+    # A part went to a service that does not publish its prices, so the costs are higher than they say
+    unpriced: bool = False
 
 
 class LoadedModelInfo(BaseModel):
@@ -344,6 +374,7 @@ class StreamEvent(BaseModel):
         "content_delta",
         "content_recalled",
         "files",
+        "tool_writing",
         "tool_call",
         "tool_result",
         "permission_request",

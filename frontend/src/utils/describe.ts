@@ -85,6 +85,9 @@ export function describeTool(item: ToolItem): string {
   return toolName(item) === "analyze" && target ? `${verb}: ${target}` : `${verb} ${target}`.trim();
 }
 
+/** For a long text of which only the start is shown. One line can be long as well. */
+export const showAll = (lines: number) => (lines > 1 ? `Show all ${lines} lines` : "Show all");
+
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
 const things = (n: number, one: string) => (n === 1 ? `1 ${one}` : `${n} ${one}s`);
 

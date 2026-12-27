@@ -4,6 +4,7 @@ import {
   type ArchivesResponse,
   type Attachment,
   type ChatCommandResponse,
+  type CloudUse,
   type GraphViewResponse,
   HarnassClient,
   type LoadedModelInfo,
@@ -106,6 +107,7 @@ export function useHarness() {
     setTimeline, addDivider, ifViewed, viewChat, showTurn, dropTurn, endTurn,
   } = useTurns();
   const [telemetry, setTelemetry] = useState<TelemetryEventData | null>(null);
+  const [spending, setSpending] = useState<CloudUse | null>(null);
   const [snapshots, setSnapshots] = useState<SnapshotEntry[]>([]);
   const [worklog, setWorklog] = useState<WorklogResponse | null>(null);
   const [graph, setGraph] = useState<GraphViewResponse | null>(null);
@@ -1069,6 +1071,21 @@ export function useHarness() {
     return { file: projectPrompts.notes_file, tokens: projectPrompts.notes_tokens ?? 0 };
   }, [projectPrompts, settings]);
 
+  // The server has counted a step by the time its numbers arrive, so the cost goes up while an answer is written
+  const openId = activeSession?.id;
+  const answering = live !== null;
+  useEffect(() => {
+    if (!client || provider !== "openai_compat") {
+      setSpending(null);
+      return;
+    }
+    let gone = false;
+    void client.cloudUse(openId).then((use) => !gone && setSpending(use), () => {});
+    return () => {
+      gone = true;
+    };
+  }, [client, provider, openId, telemetry, answering]);
+
   /** What the model can hold, and from how many tokens on the app shortens a chat with it */
   const modelContext = contextOf(model) || telemetry?.engine_context_length || 0;
   const longFrom = chatLimit(settings?.soft_token_cap ?? telemetry?.soft_token_cap ?? 10_000, modelContext);
@@ -1082,7 +1099,7 @@ export function useHarness() {
     shell: activeSession?.shell_enabled ?? drafts.shell,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
-    telemetry, modelContext, longFrom, snapshots, worklog, graph, archives, scratch, terminal,
+    telemetry, spending, modelContext, longFrom, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
     send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,

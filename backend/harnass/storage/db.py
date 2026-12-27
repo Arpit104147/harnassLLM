@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from datetime import date
 import json
 import re
 import uuid
@@ -19,6 +20,8 @@ from harnass.models import (
     Attachment,
     DocumentSource,
     ChatMessage,
+    CloudSpending,
+    CloudUse,
     FtsHit,
     SessionInfo,
     StepRecord,
@@ -197,6 +200,20 @@ CREATE TABLE IF NOT EXISTS space_documents (
 
 CREATE INDEX IF NOT EXISTS idx_space_docs_space
     ON space_documents(space_id, id);
+
+-- What services on the internet took, only as numbers. The sums stay when a chat is deleted
+CREATE TABLE IF NOT EXISTS cloud_use (
+    day TEXT NOT NULL,
+    session_id TEXT NOT NULL,
+    model_id TEXT NOT NULL,
+    currency TEXT NOT NULL,
+    requests INTEGER NOT NULL DEFAULT 0,
+    read_tokens INTEGER NOT NULL DEFAULT 0,
+    cached_tokens INTEGER NOT NULL DEFAULT 0,
+    written_tokens INTEGER NOT NULL DEFAULT 0,
+    cost REAL NOT NULL DEFAULT 0,
+    PRIMARY KEY (day, session_id, model_id, currency)
+);
 """
 
 
@@ -469,6 +486,39 @@ class SessionStore:
         ) as cur:
             rows = await cur.fetchall()
         return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
+
+    async def add_cloud_use(self, use: CloudUse) -> None:
+        """Add what one question to a service on the internet took to the sums of today."""
+        async with self._tx() as conn:
+            await conn.execute(
+                "INSERT INTO cloud_use VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)"
+                " ON CONFLICT (day, session_id, model_id, currency) DO UPDATE SET requests = requests + 1,"
+                " read_tokens = read_tokens + excluded.read_tokens, cached_tokens = cached_tokens + excluded.cached_tokens,"
+                " written_tokens = written_tokens + excluded.written_tokens, cost = cost + excluded.cost",
+                (
+                    date.today().isoformat(), use.session_id, use.model_id, use.currency,
+                    use.read_tokens, use.cached_tokens, use.written_tokens, use.cost,
+                ),
+            )  # fmt: skip
+
+    async def cloud_spending(self, *, session_id: str | None = None, since: str = "") -> CloudSpending:
+        """Add up what the services took, in one chat or since a day such as 2026-12-01."""
+        where, value = ("session_id = ?", session_id) if session_id is not None else ("day >= ?", since)
+        total = CloudSpending()
+        async with self._require_conn().execute(
+            "SELECT currency, SUM(read_tokens) AS read, SUM(cached_tokens) AS cached, SUM(written_tokens) AS written,"
+            f" SUM(cost) AS cost FROM cloud_use WHERE {where} GROUP BY currency ORDER BY SUM(cost) DESC",
+            (value,),
+        ) as cur:
+            for row in await cur.fetchall():
+                total.read_tokens += row["read"]
+                total.cached_tokens += row["cached"]
+                total.written_tokens += row["written"]
+                if row["currency"]:
+                    total.costs[row["currency"]] = round(row["cost"], 6)
+                else:
+                    total.unpriced = True
+        return total
 
     async def delete_session(self, session_id: str) -> SessionInfo | None:
         """Delete a session, cascading DB turns/steps/archives and cleaning FTS5."""

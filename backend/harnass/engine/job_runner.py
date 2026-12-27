@@ -188,6 +188,7 @@ class JobRunner:
                 max_tokens=max(512, min(tokens, room)),
                 dialect=dialect,
                 extra_body={**quick, **asked},
+                session_id=session.id,
             )
             written: list[str] = []
             stream = self.new_loop(session, None).adapter.stream_chat(request, self.cancel)

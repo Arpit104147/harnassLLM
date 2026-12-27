@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncIterator
 import json
 from typing import Any
 
@@ -13,7 +15,7 @@ _THINKS = {"can_disable": True, "efforts": ["low", "high", "max"], "default_effo
 def _model(name: str, title: str, context: int, read: float, write: float, *, sees: bool, thinks: Any = None) -> dict[str, Any]:
     return {
         "id": name, "type": "chat", "display_name": title, "context_length": context, "supports_image_input": sees,
-        "supports_tools": True, "reasoning": thinks, "pricing": {"currency": "INR", "input": read, "output": write},
+        "supports_tools": True, "reasoning": thinks, "pricing": {"currency": "INR", "input": read, "cached_input": 0.25, "output": write},
     }  # fmt: skip
 
 
@@ -33,6 +35,28 @@ LISTS: dict[str, list[dict[str, Any]]] = {
 }
 
 
+def _event(data: dict[str, Any]) -> bytes:
+    return f"data: {json.dumps(data)}\n\n".encode()
+
+
+_USAGE = {"choices": [], "usage": {"prompt_tokens": 12_000, "completion_tokens": 1_800, "prompt_tokens_details": {"cached_tokens": 9_000}}}
+
+
+class _NewFile(httpx.AsyncByteStream):
+    """A new file that arrives in small pieces, the way a model writes it."""
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        text = json.dumps({"path": "todo.py", "old": "", "new": "".join(f"task_{n} = {n}\n" for n in range(1, 61))})
+        first = {"index": 0, "id": "call_new_file", "type": "function", "function": {"name": "edit", "arguments": ""}}
+        yield _event({"choices": [{"delta": {"tool_calls": [first]}}]})
+        for at in range(0, len(text), 16):
+            piece = {"index": 0, "function": {"arguments": text[at : at + 16]}}
+            yield _event({"choices": [{"delta": {"tool_calls": [piece]}}]})
+            await asyncio.sleep(0.05)
+        yield _event(_USAGE)
+        yield b"data: [DONE]\n\n"
+
+
 def answer(request: httpx.Request) -> httpx.Response:
     """Answer like the service at this address, which only knows the fields of OpenAI's format."""
     right = "demo" in request.headers.get("authorization", "")
@@ -47,12 +71,11 @@ def answer(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": {"message": f"Unsupported parameter(s): {', '.join(sorted(odd))}"}})
     if not body["messages"]:
         return httpx.Response(400, json={"error": {"message": "messages must not be empty"}})
-    events = [
-        {"choices": [{"delta": {"content": f"Hello from {body['model']}."}}]},
-        {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 6}},
-    ]
-    text = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
-    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text)
+    kind = {"content-type": "text/event-stream"}
+    if "write a new file" in str(body["messages"][-1].get("content")) and body.get("tools"):
+        return httpx.Response(200, headers=kind, stream=_NewFile())
+    words = {"choices": [{"delta": {"content": f"Hello from {body['model']}."}}]}
+    return httpx.Response(200, headers=kind, content=_event(words) + _event(_USAGE) + b"data: [DONE]\n\n")
 
 
 def client() -> httpx.AsyncClient:

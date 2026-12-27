@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import AsyncIterator
+import json
 from pathlib import Path
 
 import pytest
@@ -501,3 +502,32 @@ async def test_a_missing_program_is_explained_even_behind_a_pipe(
         assert answer.endswith("[This computer has `python3`, not `python`.]")
     finally:
         await store.close()
+
+
+async def test_the_screen_hears_what_is_being_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A long file takes a while. Without this, the screen said "Thinking" until it was done."""
+    monkeypatch.setattr("harnass.engine.loop._TELL_EVERY_S", 0.0)
+    call = json.dumps({"path": "todo.py", "old": "", "new": "one\ntwo\nthree\n"})
+    pieces = [call[i : i + 9] for i in range(0, len(call), 9)]
+
+    class Writes(ScriptedProviderAdapter):
+        def is_away(self, model_id: str) -> bool:
+            return True
+
+        async def stream_chat(self, request, cancel_event=None):  # type: ignore[no-untyped-def]
+            if any(m.get("role") == "tool" for m in request.messages):
+                yield ProviderStreamChunk(content_delta="Done.")
+                return
+            yield ProviderStreamChunk(tool_call_deltas=[{"index": 0, "id": "c1", "function": {"name": "edit"}}])
+            for piece in pieces:
+                yield ProviderStreamChunk(tool_call_deltas=[{"index": 0, "function": {"arguments": piece}}])
+
+    _, _, store, session, loop = await _setup_loop(tmp_path, Writes([]))
+    events = [ev async for ev in loop.run_turn(session=session, user_text="write todo.py")]
+    await store.close()
+    heard = [ev.data for ev in events if ev.type == "tool_writing"]
+    assert [h["target"] for h in heard][-1] == "todo.py" and heard[0]["target"] == ""
+    assert [h["lines"] for h in heard] == sorted(h["lines"] for h in heard) and heard[-1] == {"tool": "edit", "target": "todo.py", "lines": 3}
+    # Whether a service on the internet still remembers the chat is not known here
+    assert {ev.data["kv_status"] for ev in events if ev.type == "status" and ev.data.get("stage") == "prefill"} == {None}
+    assert {ev.data["timing"]["read_ms"] for ev in events if ev.type == "telemetry"} == {None}  # nor how fast it reads

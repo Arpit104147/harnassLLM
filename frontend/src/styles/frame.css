@@ -500,6 +500,13 @@
   color: var(--text-primary);
   font: 500 10.5px var(--font-mono);
 }
+.cost-words {
+  margin-top: 0;
+  font-size: 11.5px;
+}
+.cost-words b {
+  font-size: 11.5px;
+}
 .memory.high .free b {
   color: var(--warn);
 }

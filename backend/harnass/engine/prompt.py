@@ -139,7 +139,8 @@ _HOST_OS = "Windows" if sys.platform == "win32" else "macOS" if sys.platform == 
 SYSTEM_PROMPT = (
     f"{_HOST_OS} coding agent. "
     "Search and read before you edit; reuse helpers, no stubs. "
-    "Verify with run. Cite verified facts."
+    "Verify with run. Cite verified facts. "
+    "Ignore `.harness` (files of this app) unless told."
 )
 
 CHAT_SYSTEM_PROMPT = (

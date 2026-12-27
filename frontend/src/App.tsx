@@ -1,5 +1,5 @@
 import { type CSSProperties, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Download, FilePen, Folder, GitBranch, Layers, PanelLeft, PanelRight, Upload, X } from "lucide-react";
+import { Coins, Download, FilePen, Folder, GitBranch, Layers, PanelLeft, PanelRight, Upload, X } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "./api/client";
 import type { ChatSpace } from "./api/v049";
 import { CommandPalette, type PaletteAction } from "./components/CommandPalette";
@@ -42,6 +42,7 @@ import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
 import { ResearchView } from "./features/research/ResearchView";
 import { followUps, isWorking } from "./features/research/report";
+import { costWords } from "./utils/cloudKeys";
 import { setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } from "./utils/appearance";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
@@ -250,6 +251,7 @@ export function App() {
   const startWord = mode === "chat" ? "New chat" : mode === "research" ? "New research" : "New session";
   const title = activeSession?.title || startWord;
   const use = contextUse(h.telemetry, h.longFrom);
+  const chatCost = costWords(h.spending?.chat);
   const changedFiles = new Set(h.snapshots.map((s) => s.target_path)).size;
 
   useEffect(() => {
@@ -845,6 +847,18 @@ export function App() {
                   </span>
                 </button>
               )}
+              {chatCost && (
+                <button
+                  type="button"
+                  className="btn plain"
+                  aria-label={`This chat has cost ${chatCost}`}
+                  title={`This chat has cost about ${chatCost} so far, without tax`}
+                  onClick={() => setPanel("context")}
+                >
+                  <Coins size={15} />
+                  <span>{chatCost}</span>
+                </button>
+              )}
               {use.used > 0 && (
                 <button
                   ref={contextBtnRef}
@@ -865,6 +879,7 @@ export function App() {
                 anchor={contextBtnRef}
                 telemetry={h.telemetry}
                 limit={h.longFrom}
+                away={Boolean(h.model?.service)}
                 open={contextOpen && use.used > 0}
                 onClose={() => setContextOpen(false)}
                 onDetails={() => setPanel("context")}

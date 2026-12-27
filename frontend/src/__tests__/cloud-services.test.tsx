@@ -5,7 +5,7 @@ import { ModelMenu, shortlist } from "../features/composer/ModelMenu";
 import { CloudServices } from "../features/settings/CloudServices";
 import { ServersPage } from "../features/settings/ServersPage";
 import type { Harness } from "../state/useHarness";
-import { bareKey, priceWords, whoseKey } from "../utils/cloudKeys";
+import { bareKey, costWords, priceWords, whoseKey } from "../utils/cloudKeys";
 
 const service = (id: string, name: string, starts: string[] = [], more: Partial<CloudService> = {}): CloudService => ({
   id, name, starts, note: `Models of ${name}`, keys_at: `https://${id}.example/keys`, connected: false, key_preview: "", models: 0, problem: "", encrypted: false, ...more,
@@ -48,6 +48,16 @@ describe("whose key it is", () => {
     expect(price("USD", 0.3, 1.2)).toBe("$0.30 / $1.2");
     expect(price("USD", 0, 0)).toBe("free");
     expect(priceWords({ price: null })).toBe("");
+  });
+
+  it("says what was spent, in every currency", () => {
+    const spent = (costs: Record<string, number>) =>
+      costWords({ costs, read_tokens: 0, cached_tokens: 0, written_tokens: 0, unpriced: false });
+    const sums: Record<string, number>[] = [{}, { INR: 0.386 }, { INR: 0.002 }, { INR: 1234.5 }, { INR: 12, USD: 0.5 }, { CHF: 2 }];
+    expect(sums.map(spent)).toEqual([
+      "", "₹0.39", "under ₹0.01", "₹1,235", "₹12.00 + $0.50", "CHF 2.00",
+    ]);
+    expect(costWords(undefined, "INR")).toBe("₹0");
   });
 });
 

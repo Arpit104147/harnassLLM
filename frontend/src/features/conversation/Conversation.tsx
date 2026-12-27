@@ -10,6 +10,7 @@ import {
   answerText,
 } from "../../state/timeline";
 import { dayLines } from "../../utils/days";
+import { showAll } from "../../utils/describe";
 import { AttachmentList } from "../composer/AttachmentList";
 import { QuestionContext } from "../pictures/PictureBlock";
 import { SHOW_IT, leavesOutItsPicture } from "../pictures/copied";
@@ -139,7 +140,7 @@ function UserMessage({
             aria-expanded={expanded}
             onClick={() => setExpanded((v) => !v)}
           >
-            {expanded ? "Collapse" : `Show all ${lines.length} lines`}
+            {expanded ? "Collapse" : showAll(lines.length)}
           </button>
         )}
       </div>

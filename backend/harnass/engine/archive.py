@@ -864,6 +864,7 @@ class ChunkArchiver:
             chat_only=session.chat_only,
             # A model on this computer reads 1,800 tokens and writes 450 in one to two minutes
             timeout_s=45.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
+            session_id=session.id,
         )
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(

@@ -18,6 +18,8 @@ export type TurnStage =
   | "reading"
   | "thinking"
   | "writing"
+  /** The next step is being written, such as a new file */
+  | "drafting"
   | "working"
   | "approval"
   /** The app itself works, such as running the tests of a long job */
@@ -46,7 +48,7 @@ export interface LiveTurn {
   research?: boolean;
   /** What the model reads first, if it is not a message of the user */
   reads?: "the task" | "the results";
-  /** What the app does while the stage is "app" */
+  /** What the app does while the stage is "app", and what is written while it is "drafting" */
   label?: string;
   /** Live progress of an active read-only `explore` sub-call */
   explore?: {
@@ -137,7 +139,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         step: ev.data.step ?? turn.step,
         progress: undefined,
         expectedSeconds: ev.data.expected_seconds ?? undefined,
-        kvStatus: ev.data.kv_status ?? turn.kvStatus,
+        kvStatus: ev.data.kv_status ?? undefined,
         firstTokenAt: undefined,
         writtenChars: 0,
       };
@@ -175,6 +177,15 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         writtenChars: Math.max(0, (turn.writtenChars ?? 0) - ev.data.text.length),
         answer: { ...answer, parts: removeTrailingText(answer.parts, ev.data.text) },
       };
+    case "tool_writing": {
+      const { tool, target, lines } = ev.data;
+      // The other steps have only a few words and are there at once
+      const label =
+        tool === "edit" && target
+          ? `Writing ${target}${lines > 1 ? ` · ${lines} lines` : ""}`
+          : tool === "run" ? "Writing a command" : "";
+      return label ? { ...enter(turn, "drafting", now), label } : turn;
+    }
     case "tool_call":
       return {
         ...enter(turn, "working", now),

@@ -195,6 +195,7 @@ def build_skill_router(
             extra_body=ModelDialectRegistry.build_reasoning_extra_body(
                 session.active_model_id, session.reasoning_mode, reasoning_level="off"
             ),
+            session_id=session.id,
         )
 
         async def write() -> AsyncIterator[str]:

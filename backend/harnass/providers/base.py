@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import asyncio
 from abc import ABC, abstractmethod
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any
 
 from harnass.config import ReasoningMode
-from harnass.models import LoadedModelInfo, ModelDialect
+from harnass.models import CloudUse, LoadedModelInfo, ModelDialect
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,8 @@ class ProviderRequest:
     cache_prompt: bool = True
     extra_body: dict[str, Any] = field(default_factory=dict)
     chat_id: str = ""
+    # The chat that a small job beside it belongs to, so that its cost is counted there
+    session_id: str = ""
 
 
 class ProviderError(RuntimeError):
@@ -99,6 +101,9 @@ def long_context_warning(context_length: int | None, limit: int) -> str | None:
 class BaseProviderAdapter(ABC):
     """Abstract base class for local inference providers."""
 
+    # Gets what each answer of a service on the internet took
+    on_use: Callable[[CloudUse], Awaitable[None]] | None = None
+
     @abstractmethod
     async def list_models(self) -> list[LoadedModelInfo]:
         """Query server for available/loaded models and active context lengths."""
@@ -110,6 +115,10 @@ class BaseProviderAdapter(ABC):
     async def count_tokens(self, request: ProviderRequest) -> int | None:
         """Return the exact size of a prompt, or None if the server cannot tell quickly."""
         return None
+
+    def is_away(self, model_id: str) -> bool:
+        """Return whether this model runs at a service on the internet."""
+        return False
 
     @abstractmethod
     async def stream_chat(

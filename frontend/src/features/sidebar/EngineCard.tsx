@@ -3,6 +3,7 @@ import { Cloud, Power } from "lucide-react";
 import type { EngineOverview, ProviderType } from "../../api/client";
 import type { ModelState } from "../../components/BrandMark";
 import type { Harness } from "../../state/useHarness";
+import { costWords } from "../../utils/cloudKeys";
 import { modelName } from "../../utils/describe";
 import { formatContext } from "../../utils/models";
 
@@ -205,6 +206,8 @@ export function EngineCard({
   const card =
     overview && (showBuiltIn || h.provider === "llamacpp") ? builtIn(h, overview, run) : external(h, onSetUp);
   const system = overview?.system;
+  const currency = h.model?.price?.currency;
+  const [today, month] = [costWords(h.spending?.today, currency), costWords(h.spending?.month, currency)];
   return (
     <div className="engine-card">
       <div className="engine-row">
@@ -243,6 +246,16 @@ export function EngineCard({
             </button>
           ))}
       </div>
+      {card.service && today && month && (
+        <div className="memory-words cost-words" title="What your services on the internet have cost, counted by the app and without tax">
+          <span>
+            Today <b>{today}</b>
+          </span>
+          <span>
+            This month <b>{month}</b>
+          </span>
+        </div>
+      )}
       {canStepIn && !showBuiltIn && (
         <div className="engine-offer">
           <button type="button" className="btn small" onClick={() => run(h.useOwnEngine())}>

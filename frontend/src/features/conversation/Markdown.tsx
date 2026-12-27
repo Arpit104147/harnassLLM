@@ -8,6 +8,7 @@ import { PictureBlock, PicturePlaceholder } from "../pictures/PictureBlock";
 import { useFormulas } from "../pictures/katex";
 import { prepareMath } from "../pictures/math";
 import { splitMarkdown } from "./splitMarkdown";
+import { showAll } from "../../utils/describe";
 
 type Highlighter = typeof import("highlight.js/lib/common").default;
 
@@ -175,7 +176,7 @@ function CommandFeedback({
                 onClick={() => setToggled({ text: outText, open: !expanded })}
               >
                 {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>{expanded ? "Collapse" : `Show all ${lines.length} lines`}</span>
+                <span>{expanded ? "Collapse" : showAll(lines.length)}</span>
               </button>
             )}
             {outText && <CopyButton text={outText} label="Copy output" />}

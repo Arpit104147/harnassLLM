@@ -17,6 +17,7 @@ export function ContextPopover({
   anchor,
   telemetry,
   limit,
+  away,
   open,
   onClose,
   onDetails,
@@ -25,6 +26,8 @@ export function ContextPopover({
   telemetry: TelemetryEventData | null;
   /** From how many tokens on the chat is shortened */
   limit: number;
+  /** The model runs at a service on the internet. What that keeps in its memory is not known here */
+  away?: boolean;
   open: boolean;
   onClose: () => void;
   onDetails: () => void;
@@ -114,7 +117,7 @@ export function ContextPopover({
         </p>
       )}
       <div className="context-popover-foot">
-        <span className="muted">KV cache: {telemetry?.kv_cache_status ?? "Cold"}</span>
+        {away ? <span /> : <span className="muted">KV cache: {telemetry?.kv_cache_status ?? "Cold"}</span>}
         <button
           type="button"
           className="btn small plain"

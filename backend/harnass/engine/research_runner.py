@@ -264,6 +264,7 @@ class ResearchRunner:
                 temperature=temperature,
                 dialect=dialect,
                 extra_body={**quick, **({"response_format": shape} if fixed else {})},
+                session_id=self.session.id,
             )
             written: list[str] = []
             stream = self.adapter.stream_chat(request, self.cancel)

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { EngineCard, useCanStepIn } from "../features/sidebar/EngineCard";
 import type { Harness } from "../state/useHarness";
@@ -25,6 +25,24 @@ function setup(engines: { problem: string }[], modelsError: string | null = "LM 
   render(<Card h={h} />);
   return h;
 }
+
+describe("what a service on the internet costs", () => {
+  const spent = (INR: number) => ({ costs: INR ? { INR } : {}, read_tokens: 0, cached_tokens: 0, written_tokens: 0, unpriced: false });
+  const show = (today: number, month: number, price: unknown = { currency: "INR", read: 14, write: 55 }) => {
+    const model = { model_id: "cloud/sarvam/m", display_name: "DeepSeek", service: "Sarvam", price };
+    const h = { provider: "openai_compat", modelsError: null, models: [model], model, spending: { chat: spent(0), today: spent(today), month: spent(month) } };
+    render(<Card h={h as unknown as Harness} />);
+    return document.querySelector(".cost-words")?.textContent;
+  };
+
+  it("stands below the model, also before the first question", () => {
+    expect(show(1.654, 12.4)).toBe("Today ₹1.65This month ₹12.40");
+    cleanup();
+    expect(show(0, 0)).toBe("Today ₹0This month ₹0");
+    cleanup();
+    expect(show(0, 0, null)).toBeUndefined(); // the service does not say its prices
+  });
+});
 
 describe("a model server that is not running", () => {
   it("offers the app's own engine, and switches only on a click", async () => {

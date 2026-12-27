@@ -142,7 +142,19 @@ def _price(item: dict[str, Any]) -> ModelPrice | None:
         return None
     if read < 0 or write < 0:  # "depends on the model that is chosen"
         return None
-    return ModelPrice(currency=str(price.get("currency") or "USD"), read=round(read, 4), write=round(write, 4))
+    # Every list has its own name for the price of text that was read before
+    names = ("cached_input", "cache_read_tokens", "input_cache_read", "cached_input_tokens")
+    again = next((price[n] for n in names if isinstance(price.get(n), (int, float, str))), None)
+    try:
+        cached = None if again is None else round(float(again) * (1e6 if "prompt" in price else 1), 4)
+    except ValueError:
+        cached = None
+    return ModelPrice(
+        currency=str(price.get("currency") or "USD"),
+        read=round(read, 4),
+        write=round(write, 4),
+        cached=cached if cached is None or 0 <= cached <= read else None,
+    )
 
 
 def _name(raw: str, item: dict[str, Any]) -> str:

@@ -523,6 +523,8 @@ def create_app(
     store = SessionStore(layout.sessions_db_path)
     override_map = dict(adapter_overrides or {})
     adapters: dict[ProviderType, BaseProviderAdapter] = dict(override_map)
+    for given in adapters.values():
+        given.on_use = store.add_cloud_use
     live_turns: dict[str, _LiveTurn] = {}
     stopping_tasks: set[asyncio.Task[None]] = set()
     workspace_file_cache: dict[Path, tuple[float, list[str]]] = {}
@@ -622,6 +624,7 @@ def create_app(
     def get_adapter(provider: ProviderType) -> BaseProviderAdapter:
         if provider not in adapters:
             adapters[provider] = create_provider_adapter(provider, cfg, engine_manager)
+            adapters[provider].on_use = store.add_cloud_use
         return adapters[provider]
 
     @asynccontextmanager
@@ -1768,7 +1771,7 @@ def create_app(
         build_research_router(cfg, store, bundle, get_adapter, research_web, _start_research, lambda sid: sid in live_turns)
     )
     app.include_router(build_engine_router(engine_manager))
-    app.include_router(build_cloud_router(cfg, _forget_adapters))
+    app.include_router(build_cloud_router(cfg, store, _forget_adapters))
     app.include_router(build_setup_router(first_setup))
     app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))
     app.include_router(build_read_chats_router(engine_manager))

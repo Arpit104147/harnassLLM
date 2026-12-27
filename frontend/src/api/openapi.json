@@ -3290,6 +3290,47 @@
         }
       }
     },
+    "/cloud/use": {
+      "get": {
+        "summary": "Use",
+        "description": "Return what one chat, this day and this month took.",
+        "operationId": "use_cloud_use_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "default": "",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudUseNow"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/cloud/{service_id}": {
       "put": {
         "summary": "Connect",
@@ -7478,6 +7519,61 @@
         "title": "CloudService",
         "description": "One service, and whether it is connected. The key itself never leaves the server again."
       },
+      "CloudSpending": {
+        "properties": {
+          "costs": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Costs"
+          },
+          "read_tokens": {
+            "type": "integer",
+            "title": "Read Tokens",
+            "default": 0
+          },
+          "cached_tokens": {
+            "type": "integer",
+            "title": "Cached Tokens",
+            "default": 0
+          },
+          "written_tokens": {
+            "type": "integer",
+            "title": "Written Tokens",
+            "default": 0
+          },
+          "unpriced": {
+            "type": "boolean",
+            "title": "Unpriced",
+            "default": false
+          }
+        },
+        "type": "object",
+        "title": "CloudSpending",
+        "description": "What several questions took together. Costs are by currency, without taxes."
+      },
+      "CloudUseNow": {
+        "properties": {
+          "chat": {
+            "$ref": "#/components/schemas/CloudSpending"
+          },
+          "today": {
+            "$ref": "#/components/schemas/CloudSpending"
+          },
+          "month": {
+            "$ref": "#/components/schemas/CloudSpending"
+          }
+        },
+        "type": "object",
+        "required": [
+          "chat",
+          "today",
+          "month"
+        ],
+        "title": "CloudUseNow",
+        "description": "What the services have cost so far, by the prices they publish and without taxes."
+      },
       "CompressRequest": {
         "properties": {
           "mode": {
@@ -10602,6 +10698,17 @@
           "write": {
             "type": "number",
             "title": "Write"
+          },
+          "cached": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached"
           }
         },
         "type": "object",

@@ -94,6 +94,25 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
     expect(screen.queryByRole("button", { name: "Change what the model can hold" })).toBeNull();
   });
 
+  it("says what a chat with a service costs, and leaves out what is only known on this computer", () => {
+    const spent = (INR: number, unpriced = false) =>
+      ({ costs: { INR }, read_tokens: 57_033, cached_tokens: 47_616, written_tokens: 6_801, unpriced });
+    const h = {
+      mode: "chat", activeSession: { id: "s1", rollover_mode: "auto" }, settings: { soft_token_cap: 30_000 }, telemetry: null, live: null,
+      model: { service: "Sarvam", price: { currency: "INR", read: 14, write: 55 } }, modelContext: 1_048_576, longFrom: 30_000,
+      spending: { chat: spent(0.518), today: spent(1.65), month: spent(12.4, true) },
+      refreshInspector: vi.fn(),
+    } as unknown as Harness;
+    render(<DetailsPanel h={h} tab="context" onSelectTab={vi.fn()} onClose={vi.fn()} />);
+    const costs = screen.getByRole("region", { name: "What it costs" });
+    expect(costs).toHaveTextContent("This chat₹0.52Today₹1.65This month₹12.40 and more");
+    expect(costs).toHaveTextContent("Read in this chat57,033 tokensRead again, for less47,616 of themWritten in this chat6,801 tokens");
+    expect(costs).toHaveTextContent("from the prices of Sarvam, without tax");
+    expect(screen.getByText("Writing")).toBeInTheDocument();
+    expect(screen.queryByText("Reading")).toBeNull();
+    expect(screen.queryByText("Earlier messages")).toBeNull();
+  });
+
   it("wires Archive older, Fast compress, Smart compress, and Clear summary in DetailsPanel", () => {
     const archive = vi.fn();
     const clearCompressedSummary = vi.fn();

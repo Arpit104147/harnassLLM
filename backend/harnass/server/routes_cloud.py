@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
+from datetime import date
 import re
 
 from fastapi import APIRouter, HTTPException
@@ -11,9 +12,11 @@ import httpx
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, mask_key
+from harnass.models import CloudSpending
 from harnass.providers.base import ProviderError
 from harnass.providers.cloud import CloudConnection
 from harnass.providers.cloud_services import BY_ID, SERVICES, Service
+from harnass.storage import SessionStore
 
 
 class CloudService(BaseModel):
@@ -30,6 +33,14 @@ class CloudService(BaseModel):
     models: int = 0
     problem: str = ""
     encrypted: bool = False  # kept in the password store of the computer, and not in the file
+
+
+class CloudUseNow(BaseModel):
+    """What the services have cost so far, by the prices they publish and without taxes."""
+
+    chat: CloudSpending
+    today: CloudSpending
+    month: CloudSpending
 
 
 class CloudKey(BaseModel):
@@ -50,7 +61,9 @@ def clean_key(pasted: str) -> str:
     return text.strip().strip("\"'`").strip()
 
 
-def build_cloud_router(config: HarnessConfig, forget_adapters: Callable[[], Awaitable[None]]) -> APIRouter:
+def build_cloud_router(
+    config: HarnessConfig, store: SessionStore, forget_adapters: Callable[[], Awaitable[None]]
+) -> APIRouter:
     """Build the routes. `forget_adapters` lets the next question use the new keys."""
     router = APIRouter()
 
@@ -77,6 +90,16 @@ def build_cloud_router(config: HarnessConfig, forget_adapters: Callable[[], Awai
     async def services() -> list[CloudService]:
         """Return every known service. The connected ones say how many models they have."""
         return list(await asyncio.gather(*(_describe(s) for s in SERVICES)))
+
+    @router.get("/cloud/use", response_model=CloudUseNow)
+    async def use(session_id: str = "") -> CloudUseNow:
+        """Return what one chat, this day and this month took."""
+        today = date.today()
+        return CloudUseNow(
+            chat=await store.cloud_spending(session_id=session_id) if session_id else CloudSpending(),
+            today=await store.cloud_spending(since=today.isoformat()),
+            month=await store.cloud_spending(since=today.replace(day=1).isoformat()),
+        )
 
     @router.put("/cloud/{service_id}", response_model=CloudService)
     async def connect(service_id: str, body: CloudKey) -> CloudService:

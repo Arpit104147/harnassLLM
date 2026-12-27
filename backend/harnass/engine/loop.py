@@ -25,7 +25,7 @@ from harnass.engine.archive import (
 )
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.extra_tools import EXTRA_TOOLS
-from harnass.engine.parser import StreamSegmenter, parse_model_output, take_written_calls
+from harnass.engine.parser import StreamSegmenter, parse_model_output, take_written_calls, what_is_written
 from harnass.engine.progress import TurnProgress, call_signature, changed_a_file
 from harnass.engine.prompt import (
     AssembledPrompt,
@@ -85,6 +85,7 @@ _STOP_REASONS = {
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
+_TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_)?\d+")
 
 
@@ -1019,6 +1020,8 @@ class AgentLoop:
             t_start = time.perf_counter()
             t_first_token: float | None = None
             approx_out_chars = 0
+            told_at = 0.0  # when the screen last heard what is being written
+            away = self.adapter.is_away(session.active_model_id)
 
             # A warm cache means the engine only reads what was added since its last answer
             unread_tokens = (
@@ -1047,7 +1050,8 @@ class AgentLoop:
                     timing.read_tokens = round(
                         unread_tokens * whole / max(1, assembled.estimated_tokens)
                     )
-                timing.read_ms = first_ms
+                # Until a service on the internet answers, it mostly waits and not reads
+                timing.read_ms = None if away else first_ms
                 timing.written_tokens = usage_completion or approx_out_chars // 4
                 timing.write_ms = (now - t_first_token) * 1000 if t_first_token else None
                 return timing
@@ -1065,7 +1069,8 @@ class AgentLoop:
                     "label": prefill_label,
                     "step": loop_idx,
                     "prompt_tokens": prompt_size,
-                    "kv_status": kv_status,
+                    # What a service on the internet keeps in its memory is not known here
+                    "kv_status": None if away else kv_status,
                     "model_id": session.active_model_id,
                     "expected_seconds": round(unread_tokens / read_speed, 1) if read_speed else None,
                     "user_message_id": user_message_id,
@@ -1110,6 +1115,9 @@ class AgentLoop:
                             tool_deltas.extend(chunk.tool_call_deltas)
                             if t_first_token is None:
                                 t_first_token = time.perf_counter()
+                            if (now := time.perf_counter()) - told_at >= _TELL_EVERY_S:
+                                told_at = now
+                                yield StreamEvent(type="tool_writing", data=what_is_written(tool_deltas))
                         if chunk.thinking_delta:
                             if t_first_token is None:
                                 t_first_token = time.perf_counter()

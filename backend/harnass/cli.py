@@ -335,6 +335,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     layout.ensure_initialized()
     store = SessionStore(layout.sessions_db_path)
     await store.initialize()
+    adapter.on_use = store.add_cloud_use
 
     prompt_lock = asyncio.Lock()
 
@@ -941,6 +942,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         )
 
     adapter = create_provider_adapter(provider, eff_cfg)
+    adapter.on_use = store.add_cloud_use
     bundle = build_phase2_bundle(
         eff_cfg,
         layout,

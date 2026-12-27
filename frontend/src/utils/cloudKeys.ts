@@ -1,4 +1,4 @@
-import type { CloudService, LoadedModelInfo } from "../api/client";
+import type { CloudSpending, CloudService, LoadedModelInfo } from "../api/client";
 
 /** Names in front of a key, as in `export GEMINI_API_KEY=…`, that differ from the id of the service */
 const ALIASES: Record<string, string> = {
@@ -35,6 +35,22 @@ export function whoseKey(pasted: string, services: CloudService[]): CloudService
 }
 
 const SIGNS: Record<string, string> = { INR: "₹", USD: "$", EUR: "€", CNY: "¥" };
+
+/**
+ * What was spent, such as "₹0.39", or "₹0.39 + $1.20" with services in two countries. Empty when it is nothing,
+ * unless `currency` says in which one to write the zero.
+ */
+export function costWords(spent: CloudSpending | undefined, currency?: string): string {
+  const sums = Object.entries(spent?.costs ?? {}).filter(([, sum]) => sum > 0);
+  if (sums.length === 0) return currency ? `${SIGNS[currency] ?? `${currency} `}0` : "";
+  return sums
+    .map(([name, sum]) => {
+      const sign = SIGNS[name] ?? `${name} `;
+      if (sum < 0.01) return `under ${sign}0.01`;
+      return sign + (sum < 100 ? sum.toFixed(2) : Math.round(sum).toLocaleString("en"));
+    })
+    .join(" + ");
+}
 
 /** What a million tokens cost to read and to write, such as "₹14 / ₹55". */
 export function priceWords(model: Pick<LoadedModelInfo, "price">): string {
