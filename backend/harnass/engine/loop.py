@@ -88,6 +88,7 @@ _STOP_REASONS = {
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
 _MAX_BROKEN_OFF = 5
+_MOST_COUNTS = 4  # how often the steps are counted again, because the app itself found more to do
 _TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_|glm_)?\d+")
 
@@ -151,6 +152,10 @@ _ACT_NOW_TEXT = (
     "If it is made or nothing has to change, say so in one sentence.]"
 )
 _ONLY_THOUGHT_TEXT = "You only thought, and gave no answer and made no call. Make the next call now, or give the answer."
+_LAST_WARNING_TEXT = (
+    "[The same mistake keeps coming back. Read the error word by word, and do something different now. "
+    "If it comes once more, the app stops here.]"
+)
 _VERIFY_EDIT_TEXT = (
     "[Verify changes] You edited code files without running a check after your last edit. "
     "Use `run` once to verify they compile, import, or execute cleanly before finishing."
@@ -821,7 +826,11 @@ class AgentLoop:
         pruned_tool_stubs: dict[str, str] = {}
         seen_call_ids = {tc.id for m in prior_messages for tc in m.tool_calls}
 
-        max_steps = self.config.max_steps_per_turn
+        most_steps = self.config.max_steps_per_turn
+        last_step = most_steps  # moves on when the app gives work back
+        very_last_step = most_steps * _MOST_COUNTS
+        loop_idx = 0
+        warned = False  # that the same call failed again and again
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
         repair_asked = False
         only_thought = False
@@ -831,7 +840,8 @@ class AgentLoop:
         craft_reviewed = False
         craft_changed_lines = 0
         long_from, shorten_to = chat_limits(self.config, engine_context_length)
-        for loop_idx in range(1, max_steps + 1):
+        while loop_idx < last_step:
+            loop_idx += 1
             if cancel_event is not None and cancel_event.is_set():
                 abort_msg = ChatMessage(
                     role="assistant",
@@ -1196,7 +1206,7 @@ class AgentLoop:
                                     break
             except ProviderError as exc:
                 stopped_now = cancel_event is not None and cancel_event.is_set()
-                if exc.passing and away and broken_off < _MAX_BROKEN_OFF and loop_idx < max_steps and not stopped_now:
+                if exc.passing and away and broken_off < _MAX_BROKEN_OFF and loop_idx < last_step and not stopped_now:
                     # Half an answer is no use, and nothing of it was carried out. So the same question again
                     broken_off += 1
                     if shown:
@@ -1391,7 +1401,7 @@ class AgentLoop:
 
             if parsed.thinking.strip() and not (parsed.tool_calls or parsed.content.strip() or cut_off):
                 # Otherwise the message would just end, and the user would not know why
-                if not only_thought and loop_idx < max_steps:
+                if not only_thought and loop_idx < last_step:
                     only_thought = True
                     note = ChatMessage(role="user", name=ACT_NOW, content=_ONLY_THOUGHT_TEXT, model_id=session.active_model_id)
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
@@ -1416,13 +1426,14 @@ class AgentLoop:
                     yield StreamEvent(type="aborted", data={"reason": "cancelled_by_user"})
                     return
                 yield StreamEvent(type="test_check", data={"good": verdict.good, "for_user": verdict.for_user})
-                if not verdict.good and not repair_asked and loop_idx < max_steps:
+                if not verdict.good and not repair_asked and loop_idx < very_last_step:
                     repair_asked = True
+                    last_step = min(loop_idx + most_steps, very_last_step)
                     content = f"{verdict.for_user}\n\n{verdict.for_model}"
                     note = ChatMessage(role="user", name=TEST_CHECK, content=content, model_id=session.active_model_id)
                     await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                     continue
-            if not parsed.tool_calls and finishing and loop_idx < max_steps:
+            if not parsed.tool_calls and finishing:
                 found = None
                 async with aclosing(finishing.look()) as looks:
                     async for seen_now in looks:
@@ -1436,6 +1447,7 @@ class AgentLoop:
                 unverified_code_files -= finishing.good_files
                 if found:
                     yield await self._give_back(session, paths, turn_idx, found)
+                    last_step = min(loop_idx + most_steps, very_last_step)
                     continue
             if (
                 not parsed.tool_calls
@@ -1447,7 +1459,7 @@ class AgentLoop:
                 and unverified_code_files
                 and not (checking and checking.ready)
                 and not verify_nudged
-                and loop_idx < max_steps
+                and loop_idx < last_step
             ):
                 verify_nudged = True
                 files_list = sorted(unverified_code_files)
@@ -1468,7 +1480,7 @@ class AgentLoop:
                 and not plan_mode
                 and not session.chat_only
                 and not craft_reviewed
-                and loop_idx < max_steps
+                and loop_idx < last_step
                 and (
                     len(steps_so_far.changed_files) >= _CRAFT_REVIEW_MIN_FILES
                     or craft_changed_lines >= _CRAFT_REVIEW_MIN_LINES
@@ -1484,7 +1496,7 @@ class AgentLoop:
                 await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
                 yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
                 continue
-            if not parsed.tool_calls and finishing and finishing.compares and loop_idx < max_steps:
+            if not parsed.tool_calls and finishing and finishing.compares and loop_idx < very_last_step:
                 found = None
                 async with aclosing(finishing.compare(self.adapter, session, engine_context_length)) as looks:
                     async for seen_now in looks:
@@ -1497,18 +1509,19 @@ class AgentLoop:
                     return
                 if found:
                     yield await self._give_back(session, paths, turn_idx, found)
+                    last_step = min(loop_idx + most_steps, very_last_step)
                     continue
-                if left_over := finishing.left_over:
-                    yield await self._record_stop(
-                        session=session,
-                        paths=paths,
-                        turn_index=turn_idx,
-                        stopped_by="rules_left",
-                        steps=loop_idx,
-                        content=parsed.content,
-                        reason=left_over,
-                    )
-                    return
+            if not parsed.tool_calls and finishing and (left_over := finishing.left_over):
+                yield await self._record_stop(
+                    session=session,
+                    paths=paths,
+                    turn_index=turn_idx,
+                    stopped_by="rules_left",
+                    steps=loop_idx,
+                    content=parsed.content,
+                    reason=left_over,
+                )
+                return
             if not parsed.tool_calls:
                 done_data: dict[str, Any] = {
                     "content": parsed.content,
@@ -1584,9 +1597,8 @@ class AgentLoop:
                 if failure_counts.get(sig, 0) >= self.config.doom_loop_threshold:
                     blocked_calls.add(tc.id)
                     msg = (
-                        f"[DOOM LOOP BREAKER: `{tc.name}` failed "
-                        f"{failure_counts[sig]} times with identical arguments. "
-                        "Inspect WORKLOG.md, change strategy, or switch models.]"
+                        f"Not run again: you sent exactly this `{tc.name}` {failure_counts[sig]} times before, and it "
+                        "failed every time. The error is above. Change something: another path, other text or another tool."
                     )
                     results_by_id[tc.id] = ToolExecutionResult(
                         tool_call_id=tc.id,
@@ -1644,6 +1656,7 @@ class AgentLoop:
                 res = results_by_id[tc.id]
                 canon_tool = tool_name(tc.name)
                 if changed_a_file(res):
+                    warned = False
                     written = res.files or [str(tc.argument("path", "file_path") or "").strip()]
                     if finishing:
                         finishing.after_change(written)
@@ -1753,7 +1766,11 @@ class AgentLoop:
                     )
                     and failure_counts.get(sig, 0) >= self.config.doom_loop_threshold
                 ):
-                    doom_tripped = True
+                    if warned:
+                        doom_tripped = True
+                    else:
+                        warned = True
+                        tool_payload += f"\n{_LAST_WARNING_TEXT}"
 
                 if tc is parsed.tool_calls[-1] and steps_so_far.reminder and not session.chat_only:
                     tool_payload += f"\n{steps_so_far.reminder}"
@@ -1787,10 +1804,15 @@ class AgentLoop:
                 )
                 return
 
+        if finishing:  # so that the user knows where it stands, and the model does after "continue"
+            async with aclosing(finishing.look()) as looks:
+                async for seen_now in looks:
+                    is_event = isinstance(seen_now, StreamEvent)
+                    yield seen_now if is_event else await self._give_back(session, paths, turn_idx, seen_now)
         yield await self._record_stop(
             session=session,
             paths=paths,
             turn_index=turn_idx,
             stopped_by="max_steps_per_turn",
-            steps=max_steps,
+            steps=loop_idx,
         )

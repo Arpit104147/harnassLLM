@@ -45,6 +45,9 @@ _BUILD_TOOLS = (
 _MAX_FILES = 500
 _MAX_SAID = 10
 
+#: Said when two plain scripts of a page have the same name, which always stops the second one
+DECLARED_TWICE = "The scripts of a page share their names"
+
 
 class Missing(NamedTuple):
     file: str
@@ -263,7 +266,7 @@ class NameCheck:
                 if other != file and (fixed or name in names.fixed):
                     made = re.search(rf"\b(?:let|const|var|class|function)\b[^;\n]*?(?<![\w$]){re.escape(name)}(?![\w$])", text)
                     line = text[: made.start()].count("\n") + 1 if made else 1
-                    what = f"declares `{name}`, which {other} has too. The scripts of a page share their names"
+                    what = f"declares `{name}`, which {other} has too. {DECLARED_TWICE}"
                     how = "so this script does not run at all. Use the one that is there, or choose another name"
                     found.append(Missing(file, line + before, f"{what}, {how}"))
         return found

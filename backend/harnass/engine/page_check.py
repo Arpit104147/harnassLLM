@@ -30,7 +30,11 @@ MAX_PAGES = 2
 _ALL_SECONDS = 45.0
 _DOES_NOT_START: set[str] = set()
 _SETTLE_SECONDS = 1.2
+_ANSWER_SECONDS = 8.0
+_EMPTY = ("The canvas is empty", "The page is empty")
 _MAX_SAID = 6
+_SAMPLES = 6  # how often a page that hangs is stopped to see where it is
+_LEAVES_SECONDS = 3.0  # one slow function alone can take a second
 _TEMPLATE_RE = re.compile(r"\{\{|\{%|<%|%PUBLIC_URL%|<\?php|\$\{")
 # With the address, if it is a plain text
 _REQUEST_RE = re.compile(
@@ -68,6 +72,11 @@ class PageReport(NamedTuple):
     @property
     def good(self) -> bool:
         return not self.mistakes
+
+    @property
+    def sure(self) -> bool:
+        """An empty page can also wait for something that the app did not do."""
+        return not all(line.startswith(_EMPTY) for line in self.mistakes)
 
     @property
     def for_user(self) -> str:
@@ -162,22 +171,71 @@ class _Visit:
         self.said: list[str] = []
         self.needs_server = False
         self.touched = False
+        self._stopped: asyncio.Future[list[dict[str, Any]]] | None = None
+        self._scripts: dict[str, str] = {}  # the address of each script by its number
         tab.on_event = self._hear
 
     async def open(self, url: str) -> None:
-        for part in ("Runtime", "Log", "Page"):
+        for part in ("Runtime", "Log", "Page", "Debugger"):
             await self.tab.send(f"{part}.enable")
         await self.tab.send("Page.navigate", url=url)
         await asyncio.sleep(_SETTLE_SECONDS)
         if self.needs_server:
             return
         try:
-            await self.tab.evaluate("1", wait=8.0)
+            await self.tab.evaluate("1", wait=_ANSWER_SECONDS)
             await self._touch()
             if empty := await self._is_empty():
                 self.said.append(empty)
         except BrowserError:
-            self.said.append("The page does not answer any more after it was opened. Does a loop never end?")
+            self.said.append(await self._where_it_hangs())
+
+    async def _where_it_hangs(self) -> str:
+        """Stop the page in the middle a few times, and name the function that it never leaves."""
+        text = "The page does not answer any more after it was opened."
+        stacks: list[list[str]] = []
+        never_left = ""
+        with suppress(BrowserError):
+            for _ in range(_SAMPLES):
+                stacks.append(await self._stop_with("pause") or [])
+                await self.tab.send("Debugger.resume", wait=3.0)
+                await asyncio.sleep(0.2)
+            stack = await self._stop_with("pause")
+            while stack:  # leave one function after the other, until one does not come to its end
+                inside, stack = stack[0], await self._stop_with("stepOut")
+                if stack is None:
+                    never_left = inside
+        inner = [stack[0] for stack in stacks if stack]
+        if not never_left and not inner:
+            return f"{text} Does a loop never end?"
+        where = f" It never comes out of {never_left}." if never_left else ""
+        often = Counter(_function(place) for place in inner if _function(place) != _function(never_left))
+        busy = [next(place for place in inner if _function(place) == name) for name, _ in often.most_common(2)]
+        if busy:
+            where += f" Most of the time goes into {' and '.join(busy)}."
+        return (
+            f"{text}{where} Either a loop there has no end, or the work for one picture takes longer than the time it "
+            "stands for, and then the steps pile up. In that case do much less in each step, draw once for each picture "
+            "and not in every step, and never do more than 5 steps for one picture."
+        )
+
+    async def _stop_with(self, command: str) -> list[str] | None:
+        """The functions the page is in, from the inside to the outside. None if it does not stop."""
+        self._stopped = asyncio.get_running_loop().create_future()
+        await self.tab.send(f"Debugger.{command}", wait=3.0)
+        try:
+            frames = await asyncio.wait_for(self._stopped, _LEAVES_SECONDS)
+        except TimeoutError:
+            return None
+        return [self._place(frame) for frame in frames if self._is_ours(self._address_of(frame))]
+
+    def _address_of(self, frame: dict[str, Any]) -> str:
+        return frame.get("url") or self._scripts.get(frame["location"]["scriptId"], "")
+
+    def _place(self, frame: dict[str, Any]) -> str:
+        name = frame.get("functionName")
+        file, line = self._name(self._address_of(frame)), frame["location"]["lineNumber"] + 1
+        return f"{f'`{name}`' if name else 'a function without a name'} in {file} line {line}"
 
     async def _touch(self) -> None:
         """Press the button that starts it, or click in the middle, and press the usual keys. Many mistakes wait there."""
@@ -204,9 +262,9 @@ class _Visit:
         shot = await self.tab.send("Page.captureScreenshot", format="png", clip=clip)
         if not _one_colour(base64.b64decode(shot["data"])):
             return ""
-        what = "canvas is empty: it shows" if place else "page is empty: it has no text and shows"
+        what = f"{_EMPTY[0]}: it shows" if place else f"{_EMPTY[1]}: it has no text and shows"
         return (
-            f"The {what} one single colour, also after a click, Enter and Space. "
+            f"{what} one single colour, also after a click, Enter and Space. "
             "If it waits for something else, that is fine. If not, nothing is drawn."
         )
 
@@ -215,6 +273,13 @@ class _Visit:
     def _hear(self, name: str, data: dict[str, Any]) -> None:
         if name == "Page.javascriptDialogOpening":
             asyncio.ensure_future(self._answer_dialog())
+        elif name == "Debugger.scriptParsed":
+            self._scripts[data["scriptId"]] = data.get("url", "")
+        elif name == "Debugger.paused":
+            if self._stopped is not None and not self._stopped.done():
+                self._stopped.set_result(data.get("callFrames", []))
+            else:  # a `debugger` line in the code
+                asyncio.ensure_future(self._go_on())
         elif name == "Runtime.exceptionThrown":
             facts = data["exceptionDetails"]
             thrown = facts.get("exception", {})
@@ -266,12 +331,20 @@ class _Visit:
         if not any(known.split(" (after a click")[0] == entry.split(" (after a click")[0] for known in self.said):
             self.said.append(entry)
 
+    async def _go_on(self) -> None:
+        with suppress(BrowserError):
+            await self.tab.send("Debugger.resume")
+
     async def _answer_dialog(self) -> None:
         with suppress(BrowserError):
             await self.tab.send("Page.handleJavaScriptDialog", accept=True)
 
     def result(self) -> list[str]:
         return self.said[:_MAX_SAID]
+
+
+def _function(place: str) -> str:
+    return place.rpartition(" line ")[0]
 
 
 def _one_colour(png: bytes) -> bool:

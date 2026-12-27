@@ -28,6 +28,10 @@ _PORTION = 5  # open rules in one note to the model
 _MAX_TRIES = 2  # how often a rule goes back to the model
 _LETTERS_PER_TOKEN = 3.2
 _MIN_QUOTE = 6
+_PIECE = 10  # letters that are compared at once when a line was not copied exactly
+_NO_LINE = "the app found no line that does it"
+# Names as only code has them: `saveBest`, `save_best`, `game.best`, `save(`
+_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+|[a-z$]+[A-Z][\w$]*|[A-Za-z]+_\w+|[A-Za-z_$][\w$]{2,}(?=\()")
 _SMALL_TALK = frozenset(
     "ok okay yes yep no hi hello hey thanks thank you please pls and now just go on continue exactly where stopped "
     "ahead keep going carry next proceed do it the rest again resume finish".split()
@@ -221,54 +225,86 @@ class RuleBook:
         if not shown:
             return
         texts = {name: _squeeze(text) for name, text in shown.items()}
+        through = 0
+        doubtful: list[Rule] = []
         for start in range(0, len(due), _GROUP):
             group = due[start : start + _GROUP]
-            answer = await ask(self._question(code, group))
-            verdicts = {int(m[1]): (m[2].upper(), m[3].strip()) for m in _VERDICT_RE.finditer(answer)}
+            verdicts = self._verdicts(await ask(self._question(code, group)), group)
             if not verdicts and start == 0:
                 return  # this model does not understand the question, so better say nothing
-            for number, rule in enumerate(group, 1):
-                self._read_verdict(rule, *verdicts.get(number, ("SKIP", "no answer")), texts)
+            for rule in group:
+                if not self._read_verdict(rule, verdicts.get(self._number(rule)), texts):
+                    doubtful.append(rule)
             self.save()
-            yield start + len(group)
+            through += len(group)
+            yield through - len(doubtful)
+        # A weak model skips some, or names a line that is not there. It gets one more try for these
+        for start in range(0, len(doubtful), _GROUP):
+            group = doubtful[start : start + _GROUP]
+            verdicts = self._verdicts(await ask(self._question(code, group, again=True)), group)
+            for rule in group:
+                self._read_verdict(rule, verdicts.get(self._number(rule)), texts)
+            self.save()
+            yield through - len(doubtful) + start + len(group)
+
+    def _number(self, rule: Rule) -> int:
+        """Counted through the whole task, so that the numbers of two questions are never the same."""
+        return next(at for at, known in enumerate(self.rules, 1) if known is rule)
+
+    def _verdicts(self, answer: str, group: list[Rule]) -> dict[int, tuple[str, str]]:
+        """The first verdict for each rule. Some models begin to count again further down."""
+        said: dict[int, tuple[str, str]] = {}
+        for found in _VERDICT_RE.finditer(answer):
+            said.setdefault(int(found[1]), (found[2].upper(), found[3].strip()))
+        numbers = [self._number(rule) for rule in group]
+        from_one = range(1, len(group) + 1)
+        complete = said.keys() == set(from_one)
+        if numbers != list(from_one) and (complete or not said.keys() & set(numbers)):
+            return {number: said[at] for at, number in enumerate(numbers, 1) if at in said}  # it counted from one
+        return {number: verdict for number, verdict in said.items() if number in numbers}
 
     @staticmethod
-    def _read_verdict(rule: Rule, verdict: str, said: str, texts: dict[str, str]) -> None:
+    def _read_verdict(rule: Rule, said: tuple[str, str] | None, texts: dict[str, str]) -> bool:
+        """Note what was said about a rule. Returns whether it can be believed."""
         rule.seen, rule.given = True, False
-        said = said.strip(" |")
+        verdict, words = said or ("SKIP", "no answer")
+        words = words.strip(" |")
         if verdict == "MISSING":
-            rule.state, rule.why = "open", said[:240]
+            rule.state, rule.why = "open", words[:240]
         elif verdict == "SKIP":
-            rule.state, rule.why = "unclear", said[:160]
+            rule.state, rule.why = "unclear", words[:160]
         else:
-            file, _, line = said.partition("|")
-            if not line:
-                file, line = "", said
-            quote = _squeeze(line.strip().strip("`"))
-            home = next((name for name, text in texts.items() if len(quote) >= _MIN_QUOTE and quote[:60] in text), "")
-            if home:
-                rule.state, rule.why, rule.file, rule.line = "done", "", home, line.strip().strip("`")[:300]
-            else:
-                rule.state, rule.why = "open", "no line was found that does it"
+            file, _, line = words.partition("|")
+            file = file.strip(" `*")
+            if file not in texts:  # the name of the file was left out, and the line can hold a | itself
+                file, line = "", words
+            line = line.strip().strip("`")
+            home = _home_of(line, texts, file)
+            if not home:
+                rule.state, rule.why = "open", _NO_LINE
+                return False
+            rule.state, rule.why, rule.file, rule.line = "done", "", home, line[:300]
+        return said is not None
 
-    def _question(self, code: str, group: list[Rule]) -> str:
-        lines: list[str] = []
-        about = ""
-        for number, rule in enumerate(group, 1):
-            if rule.about and rule.about != about:
-                about = rule.about
-                lines.append(f"({about})")
-            lines.append(f"{number}. {rule.text}")
+    def _question(self, code: str, group: list[Rule], again: bool = False) -> str:
+        lines = [f"{self._number(r)}. {f'{r.about}: ' if r.about else ''}{r.text}" for r in group]
         later = "".join(f"\n- {text}" for text in self.later)
         changed = f"\n\nLater the user also wrote this. It counts more than the rules:{later}" if later else ""
+        first = (
+            "You were asked about these rules before. There was no answer, or the line of code you named is not in the "
+            "code above. Look again.\n"
+            if again
+            else ""
+        )
         return (
             "You check finished work against the task. Somebody else wrote this code. Do not trust names and "
             "comments, look at what the code really does.\n\n"
-            f"{code}{changed}\n\nRules of the task:\n" + "\n".join(lines) + "\n\n"
-            "Write one line for each rule, and nothing else:\n"
+            f"{code}{changed}\n\n{first}Rules of the task:\n" + "\n".join(lines) + "\n\n"
+            "Write one line for each rule, with the number it has above, and nothing else:\n"
             "number | DONE | file | the line of code that does it, copied exactly\n"
             "number | MISSING | what is missing or wrong, in a few words\n"
-            "number | SKIP | for a sentence that asks for nothing, or that no code can show, such as how fast it runs\n"
+            "number | SKIP | for a sentence that only names the whole work, that asks for nothing, or that no code can "
+            "show, such as how fast it runs\n"
             "A rule is only DONE if the code does all of it. If you cannot find the line, it is MISSING."
         )
 
@@ -296,7 +332,8 @@ class RuleBook:
 
     def next_note(self) -> Note | None:
         """Give the model the next open rules, or nothing when none is left that it may still try."""
-        left = sorted((rule for rule in self.open if rule.tries < _MAX_TRIES), key=lambda rule: rule.tries)
+        # What is surely missing comes before what the app only could not find
+        left = sorted((r for r in self.open if r.tries < _MAX_TRIES), key=lambda r: (r.tries, r.why == _NO_LINE))
         portion = left[:_PORTION]
         if not portion:
             return None
@@ -330,6 +367,25 @@ class RuleBook:
         names = [rule.text if len(rule.text) <= 90 else rule.text[:88].rsplit(" ", 1)[0] + " …" for rule in self.open]
         more = f" And {len(names) - 5} more." if len(names) > 5 else ""
         return f"{len(names)} of {len(self.rules)} rules of your task are still open: {' '.join(names[:5])}{more}"
+
+
+def _home_of(line: str, texts: dict[str, str], file: str = "") -> str:
+    """Return the file that holds this line. Weak models join lines, shorten them, or only name the functions."""
+    quote = _squeeze(line)[:400]
+    if len(quote) < _MIN_QUOTE:
+        return ""
+    places = [file, *(name for name in texts if name != file)] if file else list(texts)
+    if exact := next((name for name in places if quote[:60] in texts[name]), ""):
+        return exact
+    pieces = [quote[at : at + _PIECE] for at in range(max(len(quote) - _PIECE + 1, 0))]
+    names = set(_NAME_RE.findall(line))
+    for name in places:
+        text = texts[name]
+        if pieces and sum(piece in text for piece in pieces) >= len(pieces) * 0.6:
+            return name
+        if len(names) >= 2 and all(known in text for known in names):
+            return name
+    return ""
 
 
 def _squeeze(text: str) -> str:

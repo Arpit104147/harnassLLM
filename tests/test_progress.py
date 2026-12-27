@@ -229,7 +229,14 @@ async def test_the_limit_can_be_set(project: Project) -> None:
 
 async def test_an_error_that_keeps_coming_back_is_saved_as_the_reason(project: Project) -> None:
     _, events = await _say(project, *[("read", {"path": "missing.txt"})] * 5)
-    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 3)
+    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 4)
+
+
+async def test_after_the_warning_a_model_that_finds_another_way_goes_on(project: Project) -> None:
+    wrong = ("read", {"path": "missing.txt"})
+    engine, events = await _say(project, wrong, wrong, wrong, _read(0), _edit("text 0", "text 1"), wrong, _read(1))
+    assert events[-1].data["content"] == "ok" and "stopped_by" not in events[-1].data
+    assert (project.root / "f0.txt").read_text() == "text 1\n"
 
 
 WRITTEN = ["I will fix it.\n\n", "```python\n", 'edit("f0.txt", "text 0", "text 1")\n', "``", "`\n", "Done!", *["And so on."] * 50]
@@ -269,7 +276,7 @@ async def test_a_failing_test_may_run_again_after_every_edit(project: Project) -
 async def test_an_edit_that_changes_nothing_does_not_excuse_the_same_error(project: Project) -> None:
     nothing = _edit("text 0", "text 0")
     _, events = await _say(project, _read(0), CHECK, nothing, CHECK, nothing, CHECK, nothing, CHECK)
-    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 6)
+    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 8)
 
 
 async def test_chat_mode_has_no_reminder_to_change_something(project: Project) -> None:

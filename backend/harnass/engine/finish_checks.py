@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 from collections.abc import AsyncIterator, Coroutine, Iterable
 from contextlib import aclosing
 from datetime import datetime
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, NamedTuple, TypeVar
 
 from harnass.config import HarnessConfig
 from harnass.engine import name_check, page_check
@@ -28,12 +29,27 @@ _T = TypeVar("_T")
 #: Set by tests and evals to leave these checks out
 OFF_ENV = "HARNASS_NO_FINISH_CHECKS"
 _MAX_ROUNDS = 8  # mistakes often hide behind each other, so one look is not enough
+_MOST_TELLS = 2  # a weak model can take its own explanation for the repair
 _CLOUD_TOKENS = 24_000  # code in one question to a model at a service
 _ANSWER_TOKENS = 1_600
 _ASK_SECONDS = 600
 _MAX_IDLE = 2
 _MAX_TASK_FILES = 60
 _MAX_OPEN = 12
+
+
+class _Found(NamedTuple):
+    """What one look at the work has found."""
+
+    for_user: str
+    for_model: str
+    mistakes: tuple[str, ...]
+    sure: bool  # and no guess, which the model may know better
+
+    @property
+    def key(self) -> tuple[str, ...]:
+        """The same for the same mistakes, also when a line has moved or a page hangs at another moment."""
+        return tuple(re.sub(r" line \d+", "", line).split(" Most of the time")[0] for line in self.mistakes)
 
 
 class FinishChecks:
@@ -54,7 +70,8 @@ class FinishChecks:
         self.good_files: set[str] = set()  # what a page used that ran without a mistake
         self._before: dict[str, str | None] = {}
         self._news = False  # something changed since the last look
-        self._told: set[str] = set()
+        self._told: dict[tuple[str, ...], int] = {}
+        self._wrong: _Found | None = None  # what the last look found
         self._rounds = 0
         self._goes_on = False
         self._compared = False
@@ -100,7 +117,7 @@ class FinishChecks:
         lines = [*missing, *self.book.page, *rules][:_MAX_OPEN]
         if not lines:
             return ""
-        return "[Still open. The app found this in your work so far. Begin with it]\n" + "\n".join(f"- {line}" for line in lines)
+        return f"[Still open. The app found this in your work so far. Begin with it]\n{_as_points(lines)}"
 
     # ------------------------------------------------------------------ what was changed
 
@@ -135,22 +152,41 @@ class FinishChecks:
 
     async def look(self) -> AsyncIterator[StreamEvent | Note]:
         """Look for names that are missing, and open the page. Yields a note if something is wrong."""
-        if not self._news or self._rounds >= _MAX_ROUNDS or os.environ.get(OFF_ENV):
+        if os.environ.get(OFF_ENV):
             return
-        self._news = False
-        self._rounds += 1
+        fresh, self._news = self._news, False
+        if fresh:
+            self._rounds += 1
+            self._wrong = None
+            async with aclosing(self._look()) as steps:
+                async for seen in steps:
+                    if isinstance(seen, StreamEvent):
+                        yield seen
+                    else:
+                        self._wrong = seen
+        if self._wrong is None:
+            return
+        if note := self._tell(self._wrong, fresh):
+            yield note
+        elif fresh:  # the model could not repair it, but the user has to know
+            data = {"good": False, "for_user": self._wrong.for_user, "detail": _as_points(self._wrong.mistakes)}
+            yield StreamEvent(type="test_check", data=data)
+
+    async def _look(self) -> AsyncIterator[StreamEvent | _Found]:
         files = await asyncio.to_thread(self._files)
         missing = await asyncio.to_thread(self._missing, files)
-        if missing and self._is_new(missing):
+        names = None
+        if missing:
             count = "1 mistake" if len(missing) == 1 else f"{len(missing)} mistakes"
-            said = "\n".join(f"- {line}" for line in missing)
-            text = f"The app read the files of this task. They cannot run like this:\n{said}\n\nRepair that now."
-            yield Note(f"Checked the names: {count}", text)
-            return
-        if not self.config.page_check:
-            return
+            text = f"The app read the files of this task. They cannot run like this:\n{_as_points(missing)}\n\nRepair that now."
+            sure = any(name_check.DECLARED_TWICE in line for line in missing)
+            names = _Found(f"Checked the names: {count}", text, tuple(missing), sure)
+            if self._may_tell(names):  # with these the page cannot run, so they come first
+                yield names
+                return
         check = await asyncio.to_thread(name_check.NameCheck, self.root, [*sorted(self.changed), *files])
-        for page in page_check.pages_to_open(check, self.changed):
+        pages = page_check.pages_to_open(check, self.changed) if self.config.page_check else []
+        for page in pages:
             if self.cancel.is_set():
                 return
             yield StreamEvent(type="status", data={"stage": "tests", "label": f"Opening {page}"})
@@ -158,12 +194,34 @@ class FinishChecks:
             if report is None:
                 return
             self.book.note_page(report.mistakes)
-            if not report.good and self._is_new(report.mistakes):
-                yield Note(report.for_user, report.for_model)
+            if not report.good:
+                yield _Found(report.for_user, report.for_model, tuple(report.mistakes), report.sure)
                 return
-            if report.good:
-                self.good_files |= {page} | check.used_by(page)
-                yield StreamEvent(type="test_check", data={"good": True, "for_user": report.for_user})
+            self.good_files |= {page} | check.used_by(page)
+            yield StreamEvent(type="test_check", data={"good": True, "for_user": report.for_user})
+        if names and names.sure and not pages:  # a page that runs is a better proof
+            yield names
+
+    def _may_tell(self, found: _Found) -> bool:
+        """What stays after that is something the model cannot do, or knows better."""
+        return self._rounds <= _MAX_ROUNDS and self._told.get(found.key, 0) < (_MOST_TELLS if found.sure else 1)
+
+    def _tell(self, found: _Found, changed: bool) -> Note | None:
+        if not self._may_tell(found):
+            return None
+        times = self._told[found.key] = self._told.get(found.key, 0) + 1
+        if times == 1:
+            return Note(found.for_user, found.for_model)
+        began = (
+            "The app looked again after your last change. Exactly the same is still wrong, so that was not the cause:"
+            if changed
+            else "You explained this, but you changed nothing. The app looked, and it is still wrong:"
+        )
+        return Note(
+            found.for_user,
+            f"{began}\n{_as_points(found.mistakes)}\n\n"
+            "Read the lines named here once more, look for another cause, and change the code.",
+        )
 
     async def _unless_stopped(self, work: Coroutine[Any, Any, _T]) -> _T | None:
         """Wait for something, but not after the user has pressed Stop."""
@@ -185,14 +243,6 @@ class FinishChecks:
         except Exception:  # the check must never get in the way of the work
             return []
 
-    def _is_new(self, lines: list[str]) -> bool:
-        """The same thing is said only once. If it stays, the model has a reason, or cannot do it."""
-        text = "\n".join(lines)
-        if text in self._told:
-            return False
-        self._told.add(text)
-        return True
-
     # ------------------------------------------------------------------ the rules
 
     @property
@@ -207,9 +257,15 @@ class FinishChecks:
 
     @property
     def left_over(self) -> str:
-        """Say which rules the model could not do, once it has had its tries, or does nothing any more."""
+        """Say what the model could not do, once it has had its tries, or does nothing any more."""
+        said = []
+        if self._wrong and self._wrong.sure:
+            first = self._wrong.mistakes[0].split(" Either a loop")[0]
+            said.append(f"{self._wrong.for_user}. {first if len(first) <= 260 else first[:258].rsplit(' ', 1)[0] + ' …'}")
         done_trying = self._idle >= _MAX_IDLE or not self.book.active
-        return self.book.still_open if self._compared and self.book.open and done_trying else ""
+        if self._compared and self.book.open and done_trying:
+            said.append(self.book.still_open)
+        return " ".join(said)
 
     async def compare(
         self, adapter: BaseProviderAdapter, session: SessionInfo, context_length: int | None
@@ -278,3 +334,7 @@ class FinishChecks:
             return ""
         answer = "".join(written)
         return parse_model_output(answer, dialect=dialect).content or answer
+
+
+def _as_points(lines: Iterable[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines)

@@ -162,9 +162,10 @@ async def test_the_work_is_compared_with_the_task(shop: Project) -> None:
         _writes("game.js", SPEED + "\n"),
         _says("Everything is finished."),
         _says(f"1 | DONE | game.js | {SPEED}\n2 | MISSING | no tank\n3 | DONE | game.js | const LITRES = 100;"),
+        _says("3 | DONE | game.js | const LITRES = 100;"),
         _writes("game.js", f"{SPEED}\n{TANK}\n{BAG}\n"),
         _says("Now it is finished."),
-        _says(f"1 | DONE | game.js | {TANK}\n2 | DONE | game.js | {BAG}"),
+        _says(f"2 | DONE | game.js | {TANK}\n3 | DONE | game.js | {BAG}"),
     )
     assert _checks(events) == [
         (False, "Compared with your task: 1 of 3 rules are done, 2 missing"),
@@ -173,16 +174,16 @@ async def test_the_work_is_compared_with_the_task(shop: Project) -> None:
     assert events[-1].data["content"] == "Now it is finished." and "stopped_by" not in events[-1].data
     asked = engine.requests[2]
     assert asked.tools == [] and len(asked.messages) == 1 and asked.session_id == shop.session.id
-    assert "=== game.js" in asked.messages[0]["content"] and "2. a full tank lasts 3 minutes" in asked.messages[0]["content"]
-    told = engine.requests[3].messages[-1]["content"]
-    assert "- a full tank lasts 3 minutes (no tank)" in told and "- the bag holds 100 litres (no line was found that does it)" in told
+    assert "=== game.js" in asked.messages[0]["content"] and "2. Write game.js: a full tank lasts 3 minutes" in asked.messages[0]["content"]
+    told = engine.requests[4].messages[-1]["content"]
+    assert "- a full tank lasts 3 minutes (no tank)" in told and "- the bag holds 100 litres (the app found no line that does it)" in told
     labels = [e.data["label"] for e in events if e.type == "status" and e.data.get("stage") == "tests"]
-    assert labels[:2] == ["Comparing with your task: 0 of 3 rules", "Comparing with your task: 3 of 3 rules"]
+    assert labels[:3] == [f"Comparing with your task: {n} of 3 rules" for n in (0, 2, 3)]
 
 
 async def test_what_the_model_cannot_do_is_told_to_the_user(shop: Project) -> None:
     verdict = f"1 | DONE | game.js | {SPEED}\n2 | MISSING | no tank\n3 | SKIP | cannot tell"
-    again = "1 | MISSING | still no tank"
+    again = "2 | MISSING | still no tank"
     _, events = await _send(
         shop, TASK, _writes("game.js", SPEED), _says("Done."), _says(verdict), _says("It is done."), _says(again), _says("Really."), _says(again)
     )
@@ -199,7 +200,7 @@ async def test_what_the_model_cannot_do_is_told_to_the_user(shop: Project) -> No
 
 async def test_a_model_that_changes_nothing_any_more_is_not_asked_for_ever(shop: Project) -> None:
     task = "Do this:\n" + "\n".join(f"- The rule number {n} has to hold" for n in range(1, 18))
-    missing = "\n".join(f"{n} | MISSING | no" for n in range(1, 9))
+    missing = "\n".join(f"{n} | MISSING | no" for n in range(1, 18))
     rounds = [step for _ in range(9) for step in (_says("I cannot do more."), _says(missing))]
     engine, events = await _send(shop, task, _writes("game.js", SPEED), _says("Done."), *[_says(missing)] * 3, *rounds)
     done = events[-1].data
@@ -255,3 +256,78 @@ async def test_a_benchmark_leaves_these_two_out() -> None:
 
     cfg = HarnessConfig.load_with_user_settings(benchmark_mode=True)
     assert (cfg.page_check, cfg.rule_check) == (False, False)
+
+
+HANGS = "The page does not answer any more after it was opened. It never comes out of `loop` in a.js line 1."
+PAGE = '<h1>Hi</h1><script src="a.js"></script>'
+
+
+def _opens(monkeypatch: pytest.MonkeyPatch, *reports: list[str]) -> None:
+    left = list(reports)
+
+    async def look(root: Any, page: str) -> PageReport:
+        return PageReport("index.html", left.pop(0) if len(left) > 1 else left[0])
+
+    monkeypatch.setattr(page_check, "look", look)
+
+
+async def test_an_explanation_is_not_a_repair(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sarvam 105B explained why its page hangs, changed nothing there, and wrote "All checks pass"."""
+    _opens(monkeypatch, [HANGS])
+    engine, events = await _send(
+        shop, "go", _writes("index.html", PAGE), _writes("a.js", "var a = 1;\n"), _says("Done."), _says("That was another mistake."), _says("All checks pass.")
+    )
+    second = engine.requests[4].messages[-1]["content"]
+    assert f"You explained this, but you changed nothing. The app looked, and it is still wrong:\n- {HANGS}" in second
+    assert _checks(events) == [(False, "Opened index.html: 1 mistake")] * 2
+    done = events[-1].data
+    assert done["stopped_by"] == "rules_left" and done["message"] == f"Opened index.html: 1 mistake. {HANGS}"
+    assert done["content"] == "All checks pass."
+
+
+async def test_a_change_that_did_not_help(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Stopped at another moment, so another line and another function inside
+    moved = [HANGS.replace("line 1", f"line {n}") + f" Most of the time goes into `f{n}` in a.js line 9." for n in (7, 8)]
+    _opens(monkeypatch, [HANGS], [moved[0]], [moved[1]], [])
+    writes = [_writes("a.js", f"var a = {n};\n") for n in range(4)]
+    engine, events = await _send(shop, "go", _writes("index.html", PAGE), writes[0], _says("1"), writes[1], _says("2"), writes[2], _says("3"))
+    assert "Exactly the same is still wrong, so that was not the cause" in engine.requests[5].messages[-1]["content"]
+    assert [good for good, _ in _checks(events)] == [False] * 3 and events[-1].data["stopped_by"] == "rules_left"
+    last = [e for e in events if e.type == "test_check"][-1]
+    assert last.data["detail"] == f"- {moved[1]}"  # the third time only the user hears it
+
+
+async def test_an_empty_page_can_be_meant_like_that(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    _opens(monkeypatch, ["The canvas is empty: it shows one single colour. If it waits for something else, that is fine."])
+    _, events = await _send(shop, "go", _writes("index.html", PAGE), _writes("a.js", "var a = 1;\n"), _says("Done."), _says("It waits for a file."))
+    assert len(_checks(events)) == 1 and events[-1].data["content"] == "It waits for a file." and "stopped_by" not in events[-1].data
+
+
+async def test_the_steps_are_counted_again_when_the_app_finds_something(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The last answer of a long message came at its last step, and nobody looked at the work."""
+    shop.cfg.max_steps_per_turn = 3
+    _opens(monkeypatch, [HANGS], [])
+    repair = [_writes("a.js", "var a = 2;\n"), _writes("a.js", "var a = 3;\n"), _says("Now it runs.")]
+    engine, events = await _send(shop, "go", _writes("index.html", PAGE), _writes("a.js", "var a = 1;\n"), _says("Done."), *repair)
+    assert [good for good, _ in _checks(events)] == [False, True]
+    assert events[-1].data["content"] == "Now it runs." and len(engine.requests) == 6
+
+
+async def test_the_counting_has_an_end(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop.cfg.max_steps_per_turn = 3
+    left = [[f"a.js line 1: x{n} is not defined"] for n in range(20)]  # always something else
+    _opens(monkeypatch, *left)
+    steps = [step for n in range(12) for step in (_writes("a.js", f"var a = {n};\n"), _says("Done."))]
+    engine, events = await _send(shop, "go", _writes("index.html", PAGE), *steps)
+    assert events[-1].data["stopped_by"] == "max_steps_per_turn" and events[-1].data["message"] == "Stopped after 12 steps."
+    assert len(engine.requests) == 12
+    assert [e.type for e in events[-3:]].count("test_check") == 1  # the last word is what the app has seen
+
+
+async def test_a_message_that_ends_in_the_middle_of_the_work_is_looked_at_too(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    shop.cfg.max_steps_per_turn = 2
+    _opens(monkeypatch, [HANGS])
+    _, events = await _send(shop, "go", _writes("index.html", PAGE), _writes("a.js", "var a = 1;\n"), _says("never asked"))
+    assert _checks(events) == [(False, "Opened index.html: 1 mistake")] and events[-1].data["message"] == "Stopped after 2 steps."
+    saved = await shop.store.get_active_messages(shop.session.id)
+    assert HANGS in saved[-2].content and saved[-1].content == "[Stopped after 2 steps.]"  # so "continue" begins with it

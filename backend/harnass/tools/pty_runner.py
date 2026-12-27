@@ -27,6 +27,7 @@ from harnass.permissions.policy import is_elevated_package_command, uses_only_sy
 from harnass.permissions.shell_parse import parse_shell
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
+from harnass.tools.exit_codes import what_went_wrong
 
 
 _ANSI_ESCAPE_RE = re.compile(
@@ -546,14 +547,12 @@ class PtyTerminalRunner:
 
         code = 0 if exit_code is None else exit_code
         if code != 0:
-            nonempty = [ln.strip() for ln in preview.splitlines() if ln.strip()]
-            tail_hint = " | ".join(nonempty[-2:])[:240] if nonempty else "no output"
             return ToolExecutionResult(
                 tool_call_id=tc.id,
                 tool_name=tc.name,
                 ok=False,
                 output=preview,
-                error=f"Command exited with code {code} ({tail_hint}).",
+                error=f"Command exited with code {code} ({what_went_wrong(preview)}).",
                 exit_code=code,
                 scratch_path=scratch_path,
                 is_mutating=True,
@@ -685,11 +684,9 @@ class PtyTerminalRunner:
             )
         code = 0 if exit_code is None else exit_code
         if code != 0:
-            nonempty = [ln.strip() for ln in preview.splitlines() if ln.strip()]
-            tail_hint = " | ".join(nonempty[-2:])[:240] if nonempty else "no output"
             return ToolExecutionResult(
                 tool_call_id=tc.id, tool_name=tc.name, ok=False, output=preview,
-                error=f"Command exited with code {code} ({tail_hint}).", exit_code=code,
+                error=f"Command exited with code {code} ({what_went_wrong(preview)}).", exit_code=code,
                 scratch_path=scratch_path, is_mutating=True,
             )
         return ToolExecutionResult(

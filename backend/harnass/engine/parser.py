@@ -52,6 +52,12 @@ _QWEN_PARAM_TAG_RE = re.compile(
 # GLM models write `<tool_call>run<arg_key>command</arg_key><arg_value>ls</arg_value></tool_call>`
 _GLM_CALL_RE = re.compile(r"([A-Za-z_][\w.\-]*)\s*(<arg_key>.*)?", re.DOTALL)
 _GLM_ARG_RE = re.compile(r"<arg_key>(.*?)</arg_key>\s*<arg_value>(.*?)</arg_value>", re.DOTALL)
+# How an argument begins, how it ends, and what comes before the next one
+_LEFTOVER_FORMS = (
+    ("<arg_value>", "</arg_value>", re.compile(r"\s*<arg_key>([^<]*)</arg_key>\s*<arg_value>")),
+    ("<parameter", "</parameter>", re.compile(r"\s*<parameter=([^>]*)>")),
+)
+_END_OF_CALL_RE = re.compile(r"\s*(?:</function>)?\s*(?:</tool_call>)?\s*")
 # Whole calls at the very end of the thinking
 _CALLS_AT_THE_END_RE = re.compile(
     r"(?:(?:<tool_call>(?:(?!</?tool_call>).)*</tool_call>|<\|tool_call>(?:(?!<tool_call\|>).)*<tool_call\|>)\s*)+\Z",
@@ -578,18 +584,58 @@ def extract_intent_and_diagnosis(visible_text: str) -> tuple[str | None, str | N
     return intent, diagnosis
 
 
-def _call_of_glm(name: str, body: str, number: int, raw: str) -> ToolCall:
-    """Read one call the way GLM models write it. Only what is not text is JSON."""
-    arguments: dict[str, Any] = {}
-    for found in _GLM_ARG_RE.finditer(body):
-        key, value = found[1].strip(), found[2]
-        if key in TEXT_ARGUMENTS:
-            arguments[key] = value
+def _split_leftovers(value: str) -> tuple[str, dict[str, str]] | None:
+    """Cut `app.js</arg_value><arg_key>limit</arg_key><arg_value>20` into `app.js` and what follows."""
+    for opening, closing, next_one in _LEFTOVER_FORMS:
+        own, found, rest = value.partition(closing)
+        if not found or opening in own:
+            continue  # in a file about such calls, every tag has its counterpart
+        more: dict[str, str] = {}
+        while following := next_one.match(rest):
+            text, _, rest = rest[following.end() :].partition(closing)
+            if opening in text:
+                return None
+            if opening == "<parameter":  # here the line breaks next to the tags are not part of it
+                text = text.removeprefix("\n").removesuffix("\n")
+            more[following[1].strip()] = text
+        return (own, more) if _END_OF_CALL_RE.fullmatch(rest) else None
+    return None
+
+
+def _without_leftovers(call: ToolCall) -> ToolCall:
+    """Repair a call whose arguments hold tags of the way GLM or Qwen models write one.
+
+    A service hands them over like that when its own reader misses the first tag.
+    """
+    clean: dict[str, Any] = {}
+    for key, value in call.arguments.items():
+        parts = _split_leftovers(value) if isinstance(value, str) and "</" in value else None
+        if parts is None:
+            clean[key] = value
             continue
-        try:
-            arguments[key] = json.loads(value)
-        except json.JSONDecodeError:
-            arguments[key] = value.strip()
+        own, more = parts
+        clean[key] = own if key in TEXT_ARGUMENTS else own.strip()
+        for name, text in more.items():
+            if name not in call.arguments:
+                clean[name] = _glm_value(name, text)
+    if clean != call.arguments:
+        call.arguments, call.repaired, call.repair_reason = clean, True, "leftover_tags"
+    return call
+
+
+def _glm_value(key: str, value: str) -> Any:
+    """Only what is not text is JSON."""
+    if key in TEXT_ARGUMENTS:
+        return value
+    try:
+        return json.loads(value)
+    except json.JSONDecodeError:
+        return value.strip()
+
+
+def _call_of_glm(name: str, body: str, number: int, raw: str) -> ToolCall:
+    """Read one call the way GLM models write it."""
+    arguments = {found[1].strip(): _glm_value(found[1].strip(), found[2]) for found in _GLM_ARG_RE.finditer(body)}
     return ToolCall(
         id=f"call_glm_{number}", name=name, arguments=arguments, raw_text=raw, repaired=True, repair_reason="glm_tool_call"
     )
@@ -732,7 +778,7 @@ def parse_model_output(
     return ParsedModelOutput(
         thinking=combined_think,
         content=cleaned_visible,
-        tool_calls=tool_calls,
+        tool_calls=[_without_leftovers(call) for call in tool_calls],
         intent=intent,
         mistake_diagnosis=diagnosis,
         raw_content=raw_content,

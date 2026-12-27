@@ -177,3 +177,36 @@ async def test_with_the_real_browser_of_this_computer(tmp_path: Path, monkeypatc
     (tmp_path / "index.html").write_text(f'<!doctype html><title>x</title><h1>Hi</h1><canvas width="900" height="600"></canvas><script>{draw}c.clearRect(50,50,99,99)</script>')
     good = await look(tmp_path, "index.html")
     assert good and good.good, good
+
+
+@pytest.mark.parametrize(
+    ("script", "said"),
+    [
+        (
+            "function free(taken) {\n  let x = 0;\n  while (taken.has(x)) x = 1 - x;\n  return x;\n}\nfree(new Set([0, 1]));",
+            "It never comes out of `free` in a.js line 3. Either",
+        ),
+        (  # every step takes longer than the time it stands for
+            "function wait(ms) { const t = performance.now(); while (performance.now() - t < ms); }\n"
+            "let last = performance.now(), left = 0;\nfunction loop(now) {\n  left += now - last; last = now;\n"
+            "  while (left > 16) { wait(60); left -= 16; }\n  requestAnimationFrame(loop);\n}\n"
+            "setTimeout(() => { left = 60000; requestAnimationFrame(loop); }, 100);",
+            "It never comes out of `loop` in a.js line 5. Most of the time goes into `wait` in a.js line 1. Either",
+        ),
+        ("debugger;\ndocument.title = 'goes on';", ""),
+    ],
+)
+async def test_where_a_page_hangs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, said: str) -> None:
+    monkeypatch.delenv("HARNASS_BROWSER")
+    monkeypatch.setattr(page_check, "_ANSWER_SECONDS", 1.5)
+    monkeypatch.setattr(page_check, "_LEAVES_SECONDS", 1.0)
+    (tmp_path / "index.html").write_text("<!doctype html><title>x</title><h1>Hi</h1><script src=a.js></script>")
+    (tmp_path / "a.js").write_text(script)
+    report = await look(tmp_path, "index.html")
+    if report is None:
+        pytest.skip("no browser here that can be started hidden")
+    if not said:
+        assert report.good, report
+        return
+    assert report.sure and len(report.mistakes) == 1
+    assert report.mistakes[0].startswith(f"The page does not answer any more after it was opened. {said}"), report.mistakes[0]

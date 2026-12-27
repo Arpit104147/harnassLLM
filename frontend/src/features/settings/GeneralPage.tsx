@@ -7,7 +7,7 @@ import { SettingRow } from "./SettingRow";
 
 const NUMBERS = [
   ["max_output_tokens", "Longest answer, in tokens", "One token is about three quarters of a word.", 256, undefined],
-  ["max_steps_per_turn", "Most steps for one message", "A step reads, changes or runs something.", 10, 500],
+  ["max_steps_per_turn", "Most steps for one message", "A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", 10, 500],
 ] as const;
 
 const CHECKS = [

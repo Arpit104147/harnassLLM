@@ -1,4 +1,4 @@
-"""Tells a search that found nothing from a command that failed.
+"""Tells a search that found nothing from a command that failed, and says in one line why it failed.
 
 `grep` ends with 1 when there is no match. A model that reads "error" there looks for a mistake it
 did not make, and three of those in a row even ended the message.
@@ -17,6 +17,14 @@ _SEARCHES = frozenset(
 _QUESTIONS = frozenset({"test", "[", "[["})  # they answer with their exit code alone
 _WRAPPERS = frozenset({"sudo", "time", "nice", "env", "command", "xargs"})
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
+_NAMED_ERROR_RE = re.compile(r"(?:[\w.]+\.)?\w*(?:Error|Exception)(?: \[\w+\])?: \S")
+
+
+def what_went_wrong(output: str) -> str:
+    """The line that names the error, or else the last two lines. Node puts a long list of places after it."""
+    lines = [line.strip() for line in output.splitlines() if line.strip()]
+    named = [line for line in lines if _NAMED_ERROR_RE.match(line)]
+    return (named[-1] if named else " | ".join(lines[-2:]))[:240] or "no output"
 
 
 def said_no(command: str, code: int, output: str) -> str:

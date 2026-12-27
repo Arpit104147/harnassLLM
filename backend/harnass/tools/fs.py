@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zlib
 from collections.abc import Iterator
@@ -133,6 +134,39 @@ def _find_ignoring_spaces(lines: list[str], wanted: list[str]) -> list[int]:
     return [at for at in range(len(have) - len(want) + 1) if have[at : at + len(want)] == want]
 
 
+def _find_ignoring_empty_lines(lines: list[str], wanted: list[str]) -> list[tuple[int, int]]:
+    """Return where `wanted` begins and ends when it also does not matter which empty lines it has."""
+    have = [(at, ln.strip()) for at, ln in enumerate(lines) if ln.strip()]
+    want = [ln.strip() for ln in wanted if ln.strip()]
+    if len(want) < 2:
+        return []
+    texts, size = [text for _, text in have], len(want)
+    return [(have[at][0], have[at + size - 1][0] + 1) for at in range(len(have) - size + 1) if texts[at : at + size] == want]
+
+
+def _keep_empty_lines(replaced: list[str], new: list[str]) -> list[str]:
+    """Put back the empty lines that the model left out, as far as it is clear where they belong."""
+    solid = [ln.strip() for ln in replaced if ln.strip()]
+    gaps: dict[int, list[str]] = {}  # after how many lines with text
+    count = 0
+    for line in replaced:
+        if line.strip():
+            count += 1
+        else:
+            gaps.setdefault(count, []).append(line)
+    line_by_line = len(solid) == sum(bool(ln.strip()) for ln in new)
+    between = {(solid[at - 1], solid[at]): gap for at, gap in gaps.items() if 0 < at < len(solid)}
+    kept: list[str] = []
+    count = 0
+    for line, following in zip(new, [*new[1:], ""]):
+        kept.append(line)
+        count += bool(line.strip())
+        if line.strip() and following.strip():
+            gap = gaps.get(count) if line_by_line else between.get((line.strip(), following.strip()))
+            kept += gap or []
+    return kept
+
+
 def _indent(lines: list[str]) -> str:
     first = next((ln for ln in lines if ln.strip()), "")
     return first[: len(first) - len(first.lstrip())]
@@ -155,8 +189,30 @@ def _closest_part(lines: list[str], wanted: list[str]) -> str:
     return "\n".join(ln[:300] for ln in lines[first : first + min(len(wanted), 20) + 2])
 
 
+def _first_difference(near: str, wanted: list[str]) -> str:
+    """Name the line that was copied wrongly. A small model does not see it in twenty lines that look alike."""
+    have, want = ([ln.strip() for ln in part if ln.strip()] for part in (near.split("\n"), wanted))
+    for kind, a, b, c, d in difflib.SequenceMatcher(None, have, want, autojunk=False).get_opcodes():
+        if kind == "replace" and c < len(want):
+            sent = want[c]
+            close = max(have[a:b], key=lambda ln: difflib.SequenceMatcher(None, ln, sent).ratio())
+            if difflib.SequenceMatcher(None, close, sent).ratio() >= 0.6:
+                return f" You sent the line `{sent[:200]}`, but the file has `{close[:200]}`."
+    return ""
+
+
 def _unescape(text: str) -> str:
     return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), text)
+
+
+def _is_one_long_line(path: Path, old: str, new: str) -> bool:
+    """Return whether several lines would become a single one, in a file where nobody writes a line break as \\n."""
+    suffix = path.suffix.lower()
+    if old.count("\n") < 2 or new.count("\\n") < 2:
+        return False
+    if suffix in (".html", ".htm", ".svg", ".xml"):
+        return bool(re.search(r"\\n\s*<", new))
+    return suffix in (".css", ".scss", ".less", ".md", ".txt")
 
 
 def _with_real_lines(path: Path, text: str, old: str, new: str) -> tuple[str, str]:
@@ -164,14 +220,14 @@ def _with_real_lines(path: Path, text: str, old: str, new: str) -> tuple[str, st
 
     Some models escape them twice. That is only certain if the edit does not work as it was sent.
     """
-    if "\n" in old + new or "\\n" not in old + new:
+    if "\n" in new or "\\n" not in old + new:
         return old, new
     if old and old not in text:
-        return _unescape(old), _unescape(new)
+        return (old, new) if "\n" in old else (_unescape(old), _unescape(new))
     as_sent, repaired = ((text.replace(old, part, 1) if old else part) for part in (new, _unescape(new)))
     if check_syntax(path, as_sent) and not check_syntax(path, repaired):
         return old, _unescape(new)
-    return old, new
+    return old, _unescape(new) if _is_one_long_line(path, old, new) else new
 
 
 def _large_overwrite_ratio(old_text: str, new_text: str) -> float:
@@ -295,14 +351,23 @@ def _display_path(target: Path, ws_root: Path) -> str:
         return str(target)
 
 
+def _windows_path(text: str) -> str:
+    """Models write /c/Users/me/app.py on Windows too, because Git Bash shows paths like that."""
+    return re.sub(r"^/(?:mnt/)?([A-Za-z])(?=/|$)", lambda m: f"{m[1].upper()}:", text) if text.startswith("/") else text
+
+
 def _meant_in_project(path: Path, root: Path) -> Path | None:
     """Find what a made-up path means, such as `/workspace/src/app.py` for `src/app.py`."""
     parts = path.parts[1:]
     for skipped in range(1, len(parts)):
         if (found := root.joinpath(*parts[skipped:])).exists():
             return found
-    if parts[0] in (root.name, "workspace", "app", "project", "repo") and not Path("/", parts[0]).exists():
+    if Path(path.anchor, parts[0]).exists():
+        return None
+    if parts[0] in (root.name, "workspace", "app", "project", "repo"):
         return root.joinpath(*parts[1:])
+    if root.name in parts[:-1]:  # a slip in the long way to the project, such as /home.me/work/project/app.py
+        return root.joinpath(*parts[parts.index(root.name) + 1 :])
     return None
 
 
@@ -339,9 +404,9 @@ def check_syntax(abs_path: Path, new_text: str) -> str | None:
     if suffix in (".js", ".mjs", ".cjs") and shutil.which("node"):
         # An older Node takes `import` in a .js file outside of its project for a mistake
         kind = ".mjs" if suffix == ".js" and _MODULE_RE.search(new_text) else suffix
-        with tempfile.NamedTemporaryFile(mode="w", suffix=kind, encoding="utf-8", delete=True) as tf:
+        with tempfile.NamedTemporaryFile(mode="w", suffix=kind, encoding="utf-8", delete_on_close=False) as tf:
             tf.write(new_text)
-            tf.flush()
+            tf.close()  # on Windows no other program can read a file that is still open here
             try:
                 proc = subprocess.run(
                     ["node", "--check", tf.name],
@@ -437,8 +502,9 @@ class FileSystemTools:
 
     @staticmethod
     def _resolve_path(raw_path: str, workspace_root: Path) -> Path:
-        path = Path(raw_path).expanduser()
-        if path.is_absolute() and not path.exists() and not is_within_workspace(path, workspace_root):
+        path = Path(_windows_path(raw_path) if sys.platform == "win32" else raw_path).expanduser()
+        rooted = path.is_absolute() or raw_path.startswith("/")  # on Windows, only a drive makes a path absolute
+        if rooted and not path.exists() and not is_within_workspace(path, workspace_root):
             path = _meant_in_project(path, workspace_root) or path
         return (workspace_root / path).resolve()
 
@@ -532,9 +598,12 @@ class FileSystemTools:
             return _failure(tc, f"`{rel_display}` appears to be a binary file.")
 
         first, last = tc.argument("start", "start_line", "offset"), tc.argument("end", "end_line")
+        count = tc.argument("limit", "line_count")
         try:
             first = None if first is None else int(first)
             last = None if last is None else int(last)
+            if last is None and count is not None and int(count) > 0:
+                last = max(first or 1, 1) + int(count) - 1
         except (TypeError, ValueError):
             return _failure(tc, "start and end must be line numbers.")
 
@@ -706,9 +775,18 @@ class FileSystemTools:
                 *_with_line_endings(new_lines, raw_lines[at : at + size], default_eol),
                 *raw_lines[at + size :],
             ], None
+        if len(parts := _find_ignoring_empty_lines(lines, old_lines)) == 1:
+            at, end = parts[0]
+            new_lines = _with_indent_of(lines[at:end], old_lines, new.strip("\n").split("\n") if new else [])
+            new_lines = _keep_empty_lines(lines[at:end], new_lines)
+            return [
+                *raw_lines[:at],
+                *_with_line_endings(new_lines, raw_lines[at:end], default_eol),
+                *raw_lines[end:],
+            ], None
         advice = "Read the file again and copy the text exactly."
         if may_quote and (near := _closest_part(lines, old_lines)):
-            advice = f"The closest part is this. Copy from it exactly:\n{near}"
+            advice = f"{_first_difference(near, old_lines)} The closest part is this. Copy from it exactly:\n{near}".strip()
         return raw_lines, f"old is not in the file. {advice}"
 
     async def fs_edit(

@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from harnass.engine.rule_check import Rule, RuleBook, is_small_talk, split_rules
+from harnass.engine.rule_check import RuleBook, is_small_talk, split_rules
 
 TASK = """Build a lawn mower game in this folder.
 
@@ -74,11 +74,15 @@ async def test_only_a_line_that_is_really_there_counts(tmp_path: Path) -> None:
         "4. | DONE | game.js | const bagSize = 100 * litres;\n"  # invented
         "5 | done | const bag = 100;\n"  # without the file
         "6 | MISSING | there is no tank",
+        "4 | DONE | game.js | const bagSize = 100 * litres;",
     )
-    assert "=== game.js\nconst TOP = 2.5; // m/s" in asked[0] and "(THE MOWER)\n2. Top speed" in asked[0]
+    assert "=== game.js\nconst TOP = 2.5; // m/s" in asked[0] and "\n2. THE MOWER: Top speed" in asked[0]
     assert [r.state for r in book.rules] == ["unclear", "done", "open", "open", "done", "open", "unclear", "unclear"]
     assert (book.rules[1].file, book.rules[1].line) == ("game.js", "const TOP = 2.5;   // m/s")
-    assert book.rules[3].why == "no line was found that does it"
+    assert book.rules[3].why == "the app found no line that does it"
+    # What was left out or could not be found is asked once more, and nothing else
+    again = asked[1].split("Rules of the task:")[1]
+    assert "You were asked about these rules before" in asked[1] and [n for n in range(1, 9) if f"\n{n}. " in again] == [4, 7, 8]
     assert book.for_user == "Compared with your task: 2 of 8 rules are done, 3 missing, 3 cannot be seen in the code"
     note = book.next_note()
     assert note and "- A full tank lasts 3 minutes. (there is no tank)" in note.for_model and "Do them now" in note.for_model
@@ -91,12 +95,13 @@ async def test_open_rules_come_back_in_small_portions_and_not_for_ever(tmp_path:
     first = book.next_note()
     assert first and first.for_model.count("- The rule") == 5 and "2 more follow after these" in first.for_model
     asked = await _compare(book, tmp_path, "\n".join(f"{n} | {'DONE | game.js | const bag = 100;' if n < 5 else 'MISSING | no'}" for n in range(1, 6)))
+    assert len(asked) == 1
     assert asked[0].count("has to hold") == 5  # only what the model has worked on
     second = book.next_note()
     assert second and second.for_model.count("- The rule") == 3
     rounds = 0
     while any(rule.given for rule in book.rules):
-        await _compare(book, tmp_path, "1 | MISSING | no\n2 | MISSING | no\n3 | MISSING | no")
+        await _compare(book, tmp_path, "5 | MISSING | no\n6 | MISSING | no\n7 | MISSING | no")
         book.next_note()
         rounds += 1
     assert rounds == 2 and not book.active and book.next_note() is None
@@ -131,7 +136,7 @@ def test_the_list_stays_after_a_restart_and_hears_later_words(tmp_path: Path) ->
     book.take("The tank should last 5 minutes instead.")
     again = RuleBook.load(tmp_path / "rules.json")
     assert [r.text for r in again.rules] == [r.text for r in book.rules] and again.later == ["The tank should last 5 minutes instead."]
-    assert "It counts more than the rules:\n- The tank should last 5 minutes" in again._question("", [Rule("A full tank lasts 3 minutes.")])
+    assert "It counts more than the rules:\n- The tank should last 5 minutes" in again._question("", again.rules[:1])
     (tmp_path / "rules.json").write_text("{broken")
     assert RuleBook.load(tmp_path / "rules.json").rules == []
 
@@ -204,3 +209,78 @@ def test_big_files_are_named_and_not_shown(tmp_path: Path) -> None:
     assert list(shown) == ["game.js", "game.test.js"]
     assert "Not shown: big.js. If a rule can be done there, write SKIP." in code
     assert json.loads((tmp_path / "rules.json").read_text())["rules"]
+
+
+GARDEN = """Build a garden game in this folder.
+
+THE GARDEN
+- The garden is 24 x 18 metres.
+- The sun throws real shadows.
+- There are 60,000 blades of grass.
+
+THE MOWER
+- B switches the blades on and off.
+- My best time is still there after I close the page.
+- The bag holds 100 litres.
+"""
+_CODE = """const GAME = { best: null };
+function saveBest() { localStorage.setItem("best", GAME.best); }
+function setInput(mower, keys) {
+  const blade = keys["b"] || keys["B"] ? true : false;
+  mower.bladesOn = blade;
+}
+"""
+
+
+async def test_a_model_that_begins_to_count_again_at_every_heading(tmp_path: Path) -> None:
+    """Sarvam 105B did this, and three rules got the reasons of other rules."""
+    book = _book(tmp_path, GARDEN)
+    await _compare(
+        book,
+        tmp_path,
+        "1 | SKIP | the whole work\n2 | DONE | game.js | const TOP = 2.5;\n3 | MISSING | no shadows\n4 | MISSING | 300 blades\n"
+        "5 | MISSING | no B key\n6 | MISSING | not kept\n7 | DONE | game.js | const bag = 100;\n\n"
+        "THE GARDEN\n1 | DONE | game.js | const TOP = 2.5;\n2 | MISSING | no shadows\n3 | MISSING | 300 blades",
+    )
+    assert [(r.state, r.why) for r in book.rules[:4]] == [("unclear", "the whole work"), ("done", ""), ("open", "no shadows"), ("open", "300 blades")]
+
+
+@pytest.mark.parametrize("numbers", [range(9, 12), range(1, 4)])
+async def test_the_numbers_go_on_in_the_second_question(tmp_path: Path, numbers: range) -> None:
+    task = "Do this:\n" + "\n".join(f"- The rule number {n} has to hold" for n in range(1, 12))
+    book = _book(tmp_path, task)
+    first = "\n".join(f"{n} | DONE | game.js | const bag = 100;" for n in range(1, 9))
+    asked = await _compare(book, tmp_path, first, "\n".join(f"{n} | MISSING | reason {at}" for at, n in enumerate(numbers, 9)))
+    assert len(asked) == 2 and "\n9. Do this: The rule number 9 has to hold" in asked[1]
+    assert [r.why for r in book.rules[8:]] == ["reason 9", "reason 10", "reason 11"]
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ('const blade = keys["b"] || keys["B"] ? true : false; mower.bladesOn = blade;', True),  # two lines as one, with |
+        ("setInput(mower, keys) { ... mower.bladesOn = blade; }", True),  # shortened
+        ("saveBest() keeps it in localStorage", True),  # only the names, and all of them are there
+        ("drawShadows(gl, world, sunDirection)", False),
+        ("mower.toggleBlades(!mower.bladesOn)", False),
+        ("true", False),
+        ("const x", False),
+    ],
+)
+async def test_a_line_that_was_not_copied_exactly(tmp_path: Path, line: str, found: bool) -> None:
+    book = _book(tmp_path, GARDEN)
+    (tmp_path / "game.js").write_text(_CODE)
+    others = "\n".join(f"{n} | SKIP | x" for n in range(1, 8) if n != 5)
+    for said in (f"5 | DONE | game.js | {line}", f"5 | DONE | {line}"):  # with and without the name of the file
+        book.rules[4].state, book.rules[4].seen = "open", False
+        await _compare(book, tmp_path, f"{others}\n{said}" if not book.rules[0].seen else said, said)
+        assert book.rules[4].state == ("done" if found else "open"), said
+        assert book.rules[4].file == ("game.js" if found else "")
+
+
+async def test_what_is_surely_missing_comes_first(tmp_path: Path) -> None:
+    book = _book(tmp_path, GARDEN)
+    invented = "\n".join(f"{n} | DONE | game.js | nothingLikeThis{n}(at, all)" for n in range(1, 7))
+    await _compare(book, tmp_path, f"{invented}\n7 | MISSING | no bag", invented)
+    note = book.next_note()
+    assert note and note.for_model.splitlines()[1] == "- The bag holds 100 litres. (no bag)"
