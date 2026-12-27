@@ -17,6 +17,7 @@ from typing import TypeVar
 
 import uvicorn
 
+import harnass
 from harnass.config import (
     HarnessConfig,
     ProviderType,
@@ -25,6 +26,7 @@ from harnass.config import (
     TerminalMode,
 )
 from harnass.engine.archive import ChunkArchiver
+from harnass.engine.atif import AtifLog
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
@@ -60,6 +62,7 @@ def _build_parser() -> argparse.ArgumentParser:
         prog="harnassllm",
         description="harnassLLM: chat and code with language models that run on your own computer",
     )
+    parser.add_argument("--version", action="version", version=f"harnassllm {harnass.__version__}")
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_models = sub.add_parser("models", help="List your models")
@@ -185,6 +188,37 @@ def _build_parser() -> argparse.ArgumentParser:
         type=int,
         default=None,
         help="Explicitly override long-chat compaction threshold in tokens",
+    )
+    p_run.add_argument(
+        "--context-window",
+        type=int,
+        default=None,
+        metavar="TOKENS",
+        help="How much the model can hold. Without it, the server is asked",
+    )
+    p_run.add_argument(
+        "--max-output",
+        type=int,
+        default=None,
+        metavar="TOKENS",
+        help="The longest reply of the model, with its thinking. Without it, 3,072",
+    )
+    p_run.add_argument(
+        "--effort",
+        default="",
+        help="How much the model thinks, such as low, high or max, sent as reasoning_effort",
+    )
+    p_run.add_argument(
+        "--temperature",
+        type=float,
+        default=None,
+        help="Without it, an OpenAI-compatible server uses its own",
+    )
+    p_run.add_argument(
+        "--atif",
+        default="",
+        metavar="FILE",
+        help="Write the steps of the run as an ATIF file, the format of Harbor, also when it is stopped",
     )
     p_run.add_argument(
         "--trajectory-out",
@@ -878,6 +912,12 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         api_key=args.api_key,
         provider=args.provider,
     )
+    ours: dict[str, object] = {"reasoning_effort": args.effort.strip(), "temperature": args.temperature}
+    if args.max_output:
+        ours["max_output_tokens"] = args.max_output
+    # With --think, the app itself switches the thinking on, which only some servers understand
+    ours["plain_server"] = provider == ProviderType.OPENAI_COMPAT and not args.think
+    eff_cfg = eff_cfg.model_copy(update=ours)
 
     ws = eff_cfg.resolve_workspace()
     ws.mkdir(parents=True, exist_ok=True)
@@ -940,6 +980,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     main_prompt_peak = 0
     explore_prompt_total = 0
     created_graph_dir = False
+    atif: AtifLog | None = None
 
     def _write_trajectory() -> None:
         if not args.trajectory_out:
@@ -975,6 +1016,10 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             except ProviderError:
                 pass
 
+        if args.context_window:
+            loaded_ctx = args.context_window
+        if args.atif:
+            atif = AtifLog(Path(args.atif), task=prompt_text, model=model_id, effort=args.effort.strip())
         trajectory["model"] = model_id
         term_mode = TerminalMode.BYPASS if args.full_access else TerminalMode(args.terminal_mode)
         session = await store.create_session(
@@ -1040,6 +1085,8 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 cancel_event=cancel_ev,
                 engine_context_length=loaded_ctx,
             ):
+                if atif is not None:
+                    atif.see(ev.type, ev.data)
                 if ev.type == "content_delta":
                     delta = str(ev.data.get("delta", ""))
                     final_parts.append(delta)
@@ -1166,6 +1213,9 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         return 1
     finally:
         _write_trajectory()
+        if atif is not None:
+            atif.extra["exit_code"] = exit_code
+            atif.save()
         if created_graph_dir:
             shutil.rmtree(ws / "graphify-out", ignore_errors=True)
         await bundle.close()

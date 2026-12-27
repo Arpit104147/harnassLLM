@@ -76,7 +76,14 @@ class ProviderRequest:
 
 
 class ProviderError(RuntimeError):
-    """Raised when a local inference server returns an HTTP or transport error."""
+    """Raised when a local inference server returns an HTTP or transport error.
+
+    `passing` says that the same request can work a little later, such as after "too many requests".
+    """
+
+    def __init__(self, message: str = "", *, passing: bool = False) -> None:
+        super().__init__(message)
+        self.passing = passing
 
 
 def long_context_warning(context_length: int | None, limit: int) -> str | None:

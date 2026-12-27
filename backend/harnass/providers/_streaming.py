@@ -19,6 +19,10 @@ from harnass.providers.base import (
 )
 
 
+# Too much to do, or a hiccup on the way
+_PASSING_STATUS = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
+
+
 def diagnose_provider_error(raw_msg: str) -> str:
     """Attach clear remediation hints for common local Vulkan/iGPU/timeout/OOM/auth failures."""
     msg = (raw_msg or "Unknown provider stream error").strip()
@@ -91,7 +95,8 @@ async def _raise_for_stream_status(resp: httpx.Response, url: str) -> None:
     if resp.status_code >= 400:
         body = (await resp.aread()).decode("utf-8", errors="replace")
         raise ProviderError(
-            diagnose_provider_error(f"HTTP {resp.status_code} from {url}: {body[:400]}")
+            diagnose_provider_error(f"HTTP {resp.status_code} from {url}: {body[:400]}"),
+            passing=resp.status_code in _PASSING_STATUS,
         )
 
 
@@ -392,7 +397,7 @@ async def stream_openai_chat(
                     finish_reason=choice.get("finish_reason"),
                 )
     except httpx.HTTPError as exc:
-        raise ProviderError(_format_stream_http_error(exc)) from exc
+        raise ProviderError(_format_stream_http_error(exc), passing=True) from exc
 
 
 async def stream_anthropic_messages(
@@ -469,4 +474,4 @@ async def stream_anthropic_messages(
                         finish_reason=delta.get("stop_reason"),
                     )
     except httpx.HTTPError as exc:
-        raise ProviderError(_format_stream_http_error(exc)) from exc
+        raise ProviderError(_format_stream_http_error(exc), passing=True) from exc

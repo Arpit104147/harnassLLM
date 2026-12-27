@@ -37,7 +37,7 @@ class ReasoningMode(StrEnum):
     THINK = "think"
 
 
-BENCHMARK_MAX_STEPS = 150
+BENCHMARK_MAX_STEPS = 1_000  # the task's own time limit ends a run, not the number of its steps
 BENCHMARK_SOFT_TOKEN_CAP = 40_000
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
 
@@ -183,6 +183,11 @@ class HarnessConfig(BaseModel):
     checkpoint_floor_tokens: int = 1_500
     max_output_tokens: int = 3_072
     cache_prompt: bool = True
+    # For a headless run on somebody's server: ask only for what every OpenAI compatible server knows, and
+    # leave temperature and thinking to it. Never saved
+    plain_server: bool = False
+    reasoning_effort: str = ""
+    temperature: float | None = None
     igpu_ctx_warn_threshold: int = 32_768
     recommended_ctx_min: int = 16_384
     recommended_ctx_max: int = 24_576

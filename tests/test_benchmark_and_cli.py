@@ -90,7 +90,7 @@ def test_normal_vs_benchmark_mode_config_defaults(tmp_path: Path, monkeypatch: p
     monkeypatch.setenv("HARNASS_BENCHMARK_MODE", "1")
     bench = HarnessConfig.load_with_user_settings(workspace_root=tmp_path, global_config_dir=tmp_path / "cfg")
     assert bench.benchmark_mode is True
-    assert bench.max_steps_per_turn == BENCHMARK_MAX_STEPS == 150
+    assert bench.max_steps_per_turn == BENCHMARK_MAX_STEPS == 1_000
     assert bench.soft_token_cap == BENCHMARK_SOFT_TOKEN_CAP == 40_000
     assert bench.test_after_answer is True
     assert bench.verify_after_edit is True
@@ -260,7 +260,7 @@ async def test_cli_run_non_interactive_success_and_trajectory(
     assert data["status"] == "completed"
     assert data["exit_code"] == 0
     assert data["benchmark_mode"] is True
-    assert data["max_steps_per_turn"] == 150
+    assert data["max_steps_per_turn"] == 1_000
     assert data["soft_token_cap"] == 40_000
     assert data["prompt_tokens"] == 220
     assert data["completion_tokens"] == 30

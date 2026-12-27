@@ -273,6 +273,8 @@ async def run_explore(
     max_steps = EXPLORE_BENCHMARK_STEPS if config.benchmark_mode else EXPLORE_NORMAL_STEPS
 
     async def _run_loop() -> ExploreResult:
+        # On somebody's server, the thinking counts as well, and nobody knows how much of it comes
+        most = config.max_output_tokens if config.plain_server else EXPLORE_MAX_SUB_TOKENS
         quick_body = ModelDialectRegistry.build_reasoning_extra_body(
             session.active_model_id,
             session.reasoning_mode,
@@ -289,7 +291,7 @@ async def run_explore(
                 model_id=session.active_model_id,
                 messages=list(messages),
                 tools=tools,
-                max_tokens=EXPLORE_MAX_SUB_TOKENS,
+                max_tokens=most,
                 reasoning_mode=session.reasoning_mode,
                 dialect=dialect,
                 use_anthropic_endpoint=config.prefer_anthropic_endpoint,
@@ -414,7 +416,7 @@ async def run_explore(
                 model_id=session.active_model_id,
                 messages=list(messages),
                 tools=[],
-                max_tokens=EXPLORE_MAX_SUB_TOKENS,
+                max_tokens=most,
                 reasoning_mode=session.reasoning_mode,
                 dialect=dialect,
                 use_anthropic_endpoint=config.prefer_anthropic_endpoint,
