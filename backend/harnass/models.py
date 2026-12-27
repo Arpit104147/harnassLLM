@@ -53,6 +53,14 @@ class ModelProfile(BaseModel):
     supports_preserve_thinking: bool = True
 
 
+class ModelPrice(BaseModel):
+    """What a service asks for a million tokens, without taxes."""
+
+    currency: str = "USD"
+    read: float
+    write: float
+
+
 class LoadedModelInfo(BaseModel):
     """Discovered model instance from LM Studio or Unsloth Studio."""
 
@@ -74,7 +82,12 @@ class LoadedModelInfo(BaseModel):
     level_variables: dict[str, dict[str, Any]] = Field(default_factory=dict, exclude=True)
     supports_preserve_thinking: bool = True
     supports_vision: bool | None = None  # None when the engine does not say
+    supports_tools: bool | None = None  # only services say it
     display_name: str | None = None
+    # Only for a model on the internet: who runs it, how long an answer may be, and what it costs
+    service: str = ""
+    max_answer_tokens: int | None = None
+    price: ModelPrice | None = None
 
 
 class PreflightReport(BaseModel):

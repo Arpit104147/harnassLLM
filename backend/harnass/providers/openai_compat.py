@@ -1,10 +1,13 @@
-"""Any other server that offers OpenAI's chat interface, such as your own llama-server or vLLM."""
+"""Any other server that speaks OpenAI's language: your own, one on the internet, and all connected services."""
 
 from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+import ipaddress
+import re
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -22,14 +25,38 @@ from harnass.providers.base import (
     ProviderRequest,
     ProviderStreamChunk,
 )
+from harnass.providers.cloud import CloudConnection
+from harnass.providers.cloud_services import BY_ID, PREFIX, SERVICES, Service, split_id
 
 
 # Seconds before each new try, when a headless run meets a server that is busy
 _WAITS = (2, 5, 15, 30, 60)
 
 
+def is_nearby(address: str) -> bool:
+    """Whether an address is this computer or one in the same network, and not on the internet."""
+    host = urlsplit(address if "://" in address else f"//{address}").hostname or ""
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".localhost", ".lan", ".internal", ".test"))
+
+
+def service_at(address: str) -> Service:
+    """Describe the server at an address that the user typed, with or without its version or a path."""
+    base = re.sub(r"/(chat/completions|completions|models|messages)$", "", address.strip().rstrip("/"))
+    base = base if "://" in base else f"https://{base}"
+    if not re.search(r"/(v\d\w*|openai)$", base):
+        base += "/v1"
+    host = urlsplit(base).hostname or base
+    known = next((s for s in SERVICES if urlsplit(s.url).hostname == host), None)
+    if known:
+        return replace(known, id="own", url=known.url if known.style == "anthropic" else base)
+    return Service("own", host, base, "", "")
+
+
 class OpenAICompatAdapter(BaseProviderAdapter):
-    """Talks to the address the user entered, with the user's own key."""
+    """Talks to the address the user entered and to every connected service, each with its own key."""
 
     def __init__(self, config: HarnessConfig, client: httpx.AsyncClient | None = None) -> None:
         self.base_url = normalize_openai_base_url(config.custom_url)
@@ -40,6 +67,15 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         self._client = client or httpx.AsyncClient(
             timeout=build_stream_timeout(config.stream_read_timeout_s)
         )
+        # A server on the internet gets only the fields that all know. A run from the command line has its own rules
+        away = bool(self.base_url) and not config.plain_server and not is_nearby(self.base_url)
+        self._own_away = CloudConnection(service_at(config.custom_url), self._key, self._client) if away else None
+
+    def _services(self) -> list[CloudConnection]:
+        if self._config.plain_server:
+            return []
+        keys = self._config.cloud_keys
+        return [CloudConnection(BY_ID[name], key, self._client) for name, key in keys.items() if name in BY_ID and key]
 
     async def close(self) -> None:
         """Close the connection."""
@@ -50,7 +86,23 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         return {"Authorization": f"Bearer {self._key}"} if self._key else {}
 
     async def list_models(self) -> list[LoadedModelInfo]:
-        """Return the models the server offers."""
+        """Return the models of the user's own server and of all connected services."""
+        services = self._services()
+        own, *others = await asyncio.gather(
+            self._own_models(), *(s.list_models() for s in services), return_exceptions=True
+        )
+        found = [model for answer in (own, *others) if isinstance(answer, list) for model in answer]
+        if not found:
+            # With services connected, nobody misses the server of their own
+            problems = [a for a in ((*others, own) if services else (own,)) if isinstance(a, BaseException)]
+            if problems:
+                raise problems[0]
+        return found
+
+    async def _own_models(self) -> list[LoadedModelInfo]:
+        if self._own_away:
+            start = f"{PREFIX}own/"
+            return [m.model_copy(update={"model_id": m.model_id.removeprefix(start)}) for m in await self._own_away.list_models()]
         url = f"{self.base_url}/v1/models"
         try:
             response = await self._client.get(url, headers=self._headers(), timeout=10)
@@ -92,7 +144,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
 
     async def count_tokens(self, request: ProviderRequest) -> int | None:
         """Let the server count if it is a llama-server. Others are asked only once."""
-        if not self._can_count:
+        if not self._can_count or self._own_away or split_id(request.model_id):
             return None
         count = await count_prompt_tokens(self._client, self.base_url, self._headers(), request)
         self._can_count = count is not None
@@ -101,7 +153,17 @@ class OpenAICompatAdapter(BaseProviderAdapter):
     async def stream_chat(
         self, request: ProviderRequest, cancel_event: asyncio.Event | None = None
     ) -> AsyncIterator[ProviderStreamChunk]:
-        """Stream an answer from the server."""
+        """Stream an answer from the server, or from the service in the name of the model."""
+        away = self._own_away and (self._own_away, request.model_id)
+        if found := split_id(request.model_id):
+            service, name = found
+            if not (key := self._config.cloud_keys.get(service.id)):
+                raise ProviderError(f"{service.name} is not connected. Add your key under Settings, Model source.")
+            away = CloudConnection(service, key, self._client), name
+        if away:
+            async for chunk in away[0].stream_chat(request, away[1], cancel_event):
+                yield chunk
+            return
         url = f"{self.base_url}/v1/chat/completions"
         if not self._config.plain_server:
             async for chunk in stream_openai_chat(self._client, url, self._headers(), request, cancel_event):

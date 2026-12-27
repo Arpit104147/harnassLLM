@@ -1,0 +1,367 @@
+"""Talks to one service on the internet with the user's key, and learns what that service does not accept.
+
+Every service says that it speaks OpenAI's language, and each one leaves out something else. So only the
+fields that all know are sent, and when a service refuses one, its own words say which one to change. That is
+kept in memory, so it happens once for each model.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections import OrderedDict
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field, replace
+import hashlib
+import re
+import time
+from typing import Any
+
+import httpx
+
+from harnass.models import LoadedModelInfo
+from harnass.providers._streaming import (
+    _extract_sse_error,
+    _iter_sse_json,
+    build_anthropic_payload,
+    read_anthropic_events,
+    read_openai_chunk,
+)
+from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
+from harnass.providers.cloud_services import PREFIX, Service, describe
+
+LIST_MINUTES = 15
+WAITS = (3, 10, 25)  # seconds, when a service is busy and does not say how long
+ROOM_TO_THINK = 12_000  # tokens on top of the longest answer, because thinking counts as answer
+_BUSY = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529})
+_OPTIONAL = ("stream_options", "reasoning_effort", "tool_choice", "response_format", "cache_control", "output_config")
+
+
+@dataclass
+class _Learned:
+    """What one model of one service taught us."""
+
+    left_out: set[str] = field(default_factory=set)
+    new_name_for_length: bool = False  # `max_completion_tokens` in place of `max_tokens`
+    longest: int | None = None
+    thinking_back: bool | None = None
+    no_thinking: bool = False
+    header: int = 0  # which way to send the key works
+
+
+_learned: dict[tuple[str, str], _Learned] = {}
+_lists: dict[str, tuple[float, list[LoadedModelInfo]]] = {}
+# What a service wants back with a tool call, by the id of the call. Only for the running answers, so not on disk
+_kept: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+
+def _keep(call_id: str, **facts: Any) -> None:
+    _kept.setdefault(call_id, {}).update({k: v for k, v in facts.items() if v})
+    while len(_kept) > 500:
+        _kept.popitem(last=False)
+
+
+class _Refused(Exception):
+    """The service answered with an error."""
+
+    def __init__(self, status: int, text: str, wait: float | None = None) -> None:
+        super().__init__(text)
+        self.status, self.text, self.wait = status, text, wait
+
+    @property
+    def said(self) -> str:
+        """The words of the service, without the packaging."""
+        found = re.search(r'"(?:message|detail|error)"\s*:\s*"((?:[^"\\]|\\.)+)"', self.text)
+        words = found[1].encode().decode("unicode_escape", "ignore") if found and "\\" in found[1] else found[1] if found else self.text
+        return " ".join(re.sub(r"<[^>]+>", " ", words).split())[:300]
+
+
+class CloudConnection:
+    """One service with one key."""
+
+    def __init__(self, service: Service, key: str, client: httpx.AsyncClient) -> None:
+        self.service, self._key, self._client = service, key, client
+        self._list_id = hashlib.sha256(f"{service.id} {service.url} {key}".encode()).hexdigest()
+
+    def _headers(self, way: int = 0) -> dict[str, str]:
+        if self.service.style == "anthropic":
+            return {"x-api-key": self._key, "anthropic-version": "2023-06-01"}
+        ways = ({"Authorization": f"Bearer {self._key}"}, {"api-key": self._key}, {"x-api-key": self._key})
+        return ways[way] if self._key else {}
+
+    def _about(self, model: str) -> _Learned:
+        return _learned.setdefault((self.service.url, model), _Learned())
+
+    # ------------------------------------------------------------ models
+
+    async def list_models(self, *, fresh: bool = False) -> list[LoadedModelInfo]:
+        """Return the models that can chat, newest first. Asks the service again after a while."""
+        at, known = _lists.get(self._list_id, (0.0, []))
+        if known and not fresh and time.monotonic() - at < LIST_MINUTES * 60:
+            return known
+        path = f"{self.service.url}/models" + ("?limit=1000" if self.service.style == "anthropic" else "")
+        response = await self._get(path)
+        try:
+            data = response.json()
+            items = data if isinstance(data, list) else data.get("data") or data.get("models") or []
+        except (ValueError, AttributeError) as exc:
+            raise ProviderError(f"{self.service.name} does not list its models the usual way.") from exc
+        items = [i for i in items if isinstance(i, dict)]
+        items.sort(key=lambda i: i["created"] if isinstance(i.get("created"), (int, float)) else 0, reverse=True)
+        found = list({m.model_id: m for m in (describe(self.service, i) for i in items) if m}.values())
+        _lists[self._list_id] = (time.monotonic(), found)
+        return found
+
+    async def _get(self, url: str) -> httpx.Response:
+        about = self._about("")
+        for way in range(about.header, 3 if self.service.id == "own" else about.header + 1):
+            try:
+                response = await self._client.get(url, headers=self._headers(way), timeout=15)
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                raise ProviderError(f"{self.service.name} cannot be reached. Is there a connection to the internet?") from exc
+            if response.status_code < 400:
+                about.header = way
+                return response
+        raise self._in_words(_Refused(response.status_code, response.text))
+
+    async def check(self) -> list[LoadedModelInfo]:
+        """Find out whether the key works, without a question that costs something."""
+        models = await self.list_models(fresh=True)
+        if self.service.public_list and models:
+            name = models[0].model_id.split("/", 2)[2]
+            # Without a message there is nothing to answer. A wrong key is refused before that is noticed
+            try:
+                response = await self._client.post(
+                    f"{self.service.url}/chat/completions", headers=self._headers(), json={"model": name, "messages": []}, timeout=15
+                )
+            except httpx.HTTPError as exc:
+                raise ProviderError(f"{self.service.name} cannot be reached. Is there a connection to the internet?") from exc
+            if response.status_code in (401, 403):
+                raise self._in_words(_Refused(response.status_code, response.text))
+        return models
+
+    # ------------------------------------------------------------ answers
+
+    async def stream_chat(
+        self, request: ProviderRequest, name: str, cancel_event: asyncio.Event | None = None
+    ) -> AsyncIterator[ProviderStreamChunk]:
+        """Stream an answer. Asks again when a field is not accepted or the service is busy."""
+        ids = (request.model_id, f"{PREFIX}own/{name}")
+        facts = next((m for m in _lists.get(self._list_id, (0.0, []))[1] if m.model_id in ids), None)
+        about, waits, changes = self._about(name), iter(WAITS), 0
+        while True:
+            body = self._body(request, name, facts, about)
+            began = False
+            try:
+                async for chunk in self._ask(body, name, cancel_event):
+                    began = True
+                    yield chunk
+                return
+            except _Refused as problem:
+                if began or (cancel_event and cancel_event.is_set()):
+                    raise self._in_words(problem) from problem
+                if changes < 8 and self._learn(problem, body, about):
+                    changes += 1
+                    continue
+                pause = next(waits, None) if problem.status in _BUSY and not _no_credit(problem) else None
+                if pause is None:
+                    raise self._in_words(problem) from problem
+                await _pause(min(problem.wait or pause, 60), cancel_event)
+            except httpx.HTTPError as exc:
+                pause = None if began else next(waits, None)
+                if pause is None or (cancel_event and cancel_event.is_set()):
+                    raise ProviderError(f"The connection to {self.service.name} broke off ({type(exc).__name__}).", passing=True) from exc
+                await _pause(pause, cancel_event)
+
+    def _body(self, request: ProviderRequest, name: str, facts: LoadedModelInfo | None, about: _Learned) -> dict[str, Any]:
+        levels = facts.reasoning_levels if facts else []
+        wish = _wish(request.extra_body)
+        level = wish if wish in levels else ""
+        length = request.max_tokens + (ROOM_TO_THINK if levels and level != "off" and not about.no_thinking else 0)
+        length = min(n for n in (length, facts.max_answer_tokens if facts else None, about.longest) if n)
+        if self.service.style == "anthropic":
+            plain = replace(request, model_id=name, max_tokens=length, temperature=None)
+            body = build_anthropic_payload(plain)
+            body["cache_control"] = {"type": "ephemeral"}  # what was read before costs a tenth
+            if level:
+                body["output_config"] = {"effort": level}
+            if "thinking" not in about.left_out:
+                _give_blocks_back(body["messages"])
+        else:
+            body = {"model": name, "messages": self._messages(request.messages, about), "stream": True}
+            body |= {"stream_options": {"include_usage": True}, "max_tokens": length}
+            if request.tools:
+                body |= {"tools": request.tools, "tool_choice": "auto"}
+            if shape := request.extra_body.get("response_format"):
+                body["response_format"] = shape
+            if about.no_thinking:
+                body["reasoning_effort"] = "none"
+            elif level and level != "on":  # thinking is on unless somebody turns it off
+                body["reasoning_effort"] = "none" if level == "off" else level
+            if about.new_name_for_length:
+                body["max_completion_tokens"] = body.pop("max_tokens")
+        return {k: v for k, v in body.items() if k not in about.left_out}
+
+    def _messages(self, messages: list[dict[str, Any]], about: _Learned) -> list[dict[str, Any]]:
+        back = self.service.thinking_back if about.thinking_back is None else about.thinking_back
+        out = []
+        for message in messages:
+            clean = {k: message[k] for k in ("role", "content", "tool_call_id") if message.get(k) is not None}
+            clean.setdefault("content", "")
+            if calls := message.get("tool_calls"):
+                known = [_kept.get(call.get("id", ""), {}) for call in calls]
+                clean["tool_calls"] = [
+                    {"id": call.get("id"), "type": "function", "function": call.get("function")} | k.get("extra", {})
+                    for call, k in zip(calls, known, strict=True)
+                ]
+                if back:
+                    clean["reasoning_content"] = next((k["thinking"] for k in known if k.get("thinking")), "")
+            out.append(clean)
+        return out
+
+    async def _ask(self, body: dict[str, Any], name: str, cancel_event: asyncio.Event | None) -> AsyncIterator[ProviderStreamChunk]:
+        claude = self.service.style == "anthropic"
+        url = f"{self.service.url}/{'messages' if claude else 'chat/completions'}"
+        async with self._client.stream("POST", url, headers=self._headers(self._about("").header), json=body) as response:
+            if response.status_code >= 400:
+                text = (await response.aread()).decode("utf-8", errors="replace")
+                raise _Refused(response.status_code, text, _seconds(response.headers.get("retry-after")))
+            events = _iter_sse_json(response, cancel_event)
+            if claude:
+                async for chunk in read_anthropic_events(_keeping_blocks(events)):
+                    yield chunk
+                return
+            thinking, calls = "", []
+            async for event, data in events:
+                if problem := _extract_sse_error(event, data):
+                    code = data["error"].get("code") if isinstance(data.get("error"), dict) else None
+                    raise _Refused(code if isinstance(code, int) else 500, problem)
+                if not (chunk := read_openai_chunk(data)):
+                    continue
+                thinking += chunk.thinking_delta
+                for call in chunk.tool_call_deltas:
+                    if call.get("id"):
+                        calls.append(call["id"])
+                        # Google signs its calls and wants the signature back
+                        _keep(call["id"], extra={k: v for k, v in call.items() if k not in ("index", "id", "type", "function")})
+                yield chunk
+            for call_id in calls:
+                _keep(call_id, thinking=thinking)
+
+    # ------------------------------------------------------------ learning and explaining
+
+    def _learn(self, problem: _Refused, body: dict[str, Any], about: _Learned) -> bool:
+        """Change what is sent after a refusal. False when the words of the service do not say how."""
+        text = problem.text.lower()
+        if problem.status not in (400, 404, 415, 422):
+            return False
+        if "reasoning_content" in text and self.service.style == "openai":
+            before = self.service.thinking_back if about.thinking_back is None else about.thinking_back
+            sent = any("reasoning_content" in m for m in body["messages"])
+            if before == sent or not before:
+                about.thinking_back = not before
+                return True
+        if "max_tokens" in body and "max_completion_tokens" in text:
+            about.new_name_for_length = True
+            return True
+        length = body.get("max_tokens") or body.get("max_completion_tokens") or 0
+        if "max_tokens" in text or "max_completion_tokens" in text or "maximum context" in text:
+            smaller = [n for n in map(int, re.findall(r"(?<![\d.])(\d{3,7})(?![\d.])", text.replace(",", ""))) if 256 <= n < length]
+            if smaller:
+                about.longest = max(smaller)
+                return True
+        if "thinking" in text and self.service.style == "anthropic" and "thinking" not in about.left_out:
+            about.left_out.add("thinking")
+            return True
+        if "reasoning_effort" in text and "tools" in body and not about.no_thinking and "none" in text:
+            about.no_thinking = True  # OpenAI's newer models do not think in this interface when they get tools
+            return True
+        for name in _OPTIONAL:
+            if name in body and re.search(rf"\b{name.split('_')[0]}[_ .]{name.split('_', 1)[1]}\b", text):
+                about.left_out.add(name)
+                about.no_thinking &= name != "reasoning_effort"
+                return True
+        return False
+
+    def _in_words(self, problem: _Refused) -> ProviderError:
+        name, said, text = self.service.name, problem.said, problem.text.lower()
+        if problem.status in (401, 403) and not _no_credit(problem):
+            words = f"{name} does not accept your key. Look at it under Settings, Model source."
+        elif _no_credit(problem):
+            words = f"There are no credits left at {name}."
+        elif problem.status == 429:
+            words = f"{name} says that you asked too often or reached a limit. Try again in a while."
+        elif problem.status in _BUSY:
+            words = f"{name} has a problem or is busy."
+        elif re.search(r"tool|function", text) and re.search(r"not support|unsupported|does ?n.t support|no endpoints", text):
+            words = f"This model of {name} cannot use tools. Choose another one for this."
+        elif "image" in text and re.search(r"not support|unsupported|text-only|does ?n.t support", text):
+            words = f"This model of {name} cannot see pictures. Choose one that can."
+        elif re.search(r"context|too long|too many tokens|maximum.{0,20}length", text) and problem.status in (400, 413, 422):
+            words = f"This chat is too long for the model at {name}."
+        elif problem.status == 404:
+            words = f"{name} does not offer this model, or not for your key."
+        else:
+            words = f"{name} did not accept the question."
+        return ProviderError(f"{words} It says: {said}" if said else words, passing=problem.status in _BUSY)
+
+
+def _no_credit(problem: _Refused) -> bool:
+    return problem.status == 402 or bool(
+        re.search(r"insufficient[_ ](quota|balance|credit|fund)|credit balance is too low|exceeded your current quota|no credits", problem.text, re.I)
+    )
+
+
+def _wish(extra: dict[str, Any]) -> str:
+    """How strongly the model shall think, out of what the app would tell a model on this computer."""
+    said = extra.get("chat_template_kwargs") or {}
+    level = extra.get("reasoning_effort") or said.get("reasoning_effort")
+    if said.get("enable_thinking") is False or level == "none":
+        return "off"
+    return level or ("on" if said.get("enable_thinking") else "")
+
+
+def _seconds(value: str | None) -> float | None:
+    return float(value) if value and re.fullmatch(r"\d+(\.\d+)?", value.strip()) else None
+
+
+async def _pause(seconds: float, cancel_event: asyncio.Event | None) -> None:
+    if cancel_event is None:
+        await asyncio.sleep(seconds)
+        return
+    try:
+        await asyncio.wait_for(cancel_event.wait(), seconds)
+    except TimeoutError:
+        pass
+
+
+async def _keeping_blocks(
+    events: AsyncIterator[tuple[str | None, dict[str, Any]]],
+) -> AsyncIterator[tuple[str | None, dict[str, Any]]]:
+    """Pass Claude's events on, and keep its signed thinking for the next step with tools."""
+    blocks: dict[int, dict[str, Any]] = {}
+    calls: list[str] = []
+    async for event, data in events:
+        index, kind = int(data.get("index") or 0), event or data.get("type")
+        if kind == "content_block_start":
+            block = data.get("content_block") or {}
+            if block.get("type") in ("thinking", "redacted_thinking"):
+                blocks[index] = dict(block)
+            elif block.get("type") == "tool_use":
+                calls.append(block.get("id", ""))
+        elif kind == "content_block_delta" and index in blocks:
+            delta = data.get("delta") or {}
+            for key in ("thinking", "signature"):
+                if key in delta:
+                    blocks[index][key] = blocks[index].get(key, "") + delta[key]
+        yield event, data
+    for call_id in calls:
+        _keep(call_id, blocks=[blocks[i] for i in sorted(blocks)])
+
+
+def _give_blocks_back(messages: list[dict[str, Any]]) -> None:
+    for message in messages:
+        if message["role"] != "assistant" or not isinstance(message["content"], list):
+            continue
+        calls = [b.get("id", "") for b in message["content"] if b.get("type") == "tool_use"]
+        if blocks := next((k["blocks"] for c in calls if (k := _kept.get(c)) and k.get("blocks")), None):
+            message["content"] = [*blocks, *message["content"]]

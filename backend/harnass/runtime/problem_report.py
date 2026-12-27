@@ -104,6 +104,8 @@ def _without_private(text: str, config: HarnessConfig) -> str:
         secret = getattr(config, name)
         if secret != type(config).model_fields[name].default:
             text = text.replace(secret, "(key)")
+    for secret in filter(None, config.cloud_keys.values()):
+        text = text.replace(secret, "(key)")
     text = re.sub(r"(?i)\b(bearer|api[-_ ]?key|token|password)(\W{1,3})[\w.+/=-]{8,}", r"\1\2(key)", text)
     home = Path.home()
     return re.sub(rf"(?<=/){re.escape(home.name)}(?=/|\W|$)", "(you)", text.replace(str(home), "~"))

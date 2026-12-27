@@ -3267,6 +3267,117 @@
         }
       }
     },
+    "/cloud": {
+      "get": {
+        "summary": "Services",
+        "description": "Return every known service. The connected ones say how many models they have.",
+        "operationId": "services_cloud_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/CloudService"
+                  },
+                  "type": "array",
+                  "title": "Response Services Cloud Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/cloud/{service_id}": {
+      "put": {
+        "summary": "Connect",
+        "description": "Try a key at the service it is for, and keep it if it works.",
+        "operationId": "connect_cloud__service_id__put",
+        "parameters": [
+          {
+            "name": "service_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Service Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloudKey"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudService"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Disconnect",
+        "description": "Forget the key of a service.",
+        "operationId": "disconnect_cloud__service_id__delete",
+        "parameters": [
+          {
+            "name": "service_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Service Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CloudService"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/setup": {
       "get": {
         "summary": "Setup Status",
@@ -7289,6 +7400,79 @@
         "title": "CheckpointRequest",
         "description": "Optional note for archiving the active subtask via `/checkpoint`."
       },
+      "CloudKey": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "maxLength": 4000,
+            "minLength": 8,
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "CloudKey",
+        "description": "A key as the user pasted it."
+      },
+      "CloudService": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "keys_at": {
+            "type": "string",
+            "title": "Keys At"
+          },
+          "starts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Starts"
+          },
+          "connected": {
+            "type": "boolean",
+            "title": "Connected",
+            "default": false
+          },
+          "key_preview": {
+            "type": "string",
+            "title": "Key Preview",
+            "default": ""
+          },
+          "models": {
+            "type": "integer",
+            "title": "Models",
+            "default": 0
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "note",
+          "keys_at",
+          "starts"
+        ],
+        "title": "CloudService",
+        "description": "One service, and whether it is connected. The key itself never leaves the server again."
+      },
       "CompressRequest": {
         "properties": {
           "mode": {
@@ -9959,6 +10143,17 @@
             ],
             "title": "Supports Vision"
           },
+          "supports_tools": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Supports Tools"
+          },
           "display_name": {
             "anyOf": [
               {
@@ -9969,6 +10164,32 @@
               }
             ],
             "title": "Display Name"
+          },
+          "service": {
+            "type": "string",
+            "title": "Service",
+            "default": ""
+          },
+          "max_answer_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Answer Tokens"
+          },
+          "price": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelPrice"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -10361,6 +10582,30 @@
         ],
         "title": "ModelKind",
         "description": "What a model is for."
+      },
+      "ModelPrice": {
+        "properties": {
+          "currency": {
+            "type": "string",
+            "title": "Currency",
+            "default": "USD"
+          },
+          "read": {
+            "type": "number",
+            "title": "Read"
+          },
+          "write": {
+            "type": "number",
+            "title": "Write"
+          }
+        },
+        "type": "object",
+        "required": [
+          "read",
+          "write"
+        ],
+        "title": "ModelPrice",
+        "description": "What a service asks for a million tokens, without taxes."
       },
       "ModelSettings": {
         "properties": {

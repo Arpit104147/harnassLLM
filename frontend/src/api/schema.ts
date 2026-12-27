@@ -1166,6 +1166,50 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/cloud": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Services
+         * @description Return every known service. The connected ones say how many models they have.
+         */
+        get: operations["services_cloud_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/cloud/{service_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Connect
+         * @description Try a key at the service it is for, and keep it if it works.
+         */
+        put: operations["connect_cloud__service_id__put"];
+        post?: never;
+        /**
+         * Disconnect
+         * @description Forget the key of a service.
+         */
+        delete: operations["disconnect_cloud__service_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup": {
         parameters: {
             query?: never;
@@ -2823,6 +2867,50 @@ export interface components {
             note: string;
         };
         /**
+         * CloudKey
+         * @description A key as the user pasted it.
+         */
+        CloudKey: {
+            /** Key */
+            key: string;
+        };
+        /**
+         * CloudService
+         * @description One service, and whether it is connected. The key itself never leaves the server again.
+         */
+        CloudService: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Note */
+            note: string;
+            /** Keys At */
+            keys_at: string;
+            /** Starts */
+            starts: string[];
+            /**
+             * Connected
+             * @default false
+             */
+            connected: boolean;
+            /**
+             * Key Preview
+             * @default
+             */
+            key_preview: string;
+            /**
+             * Models
+             * @default 0
+             */
+            models: number;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+        };
+        /**
          * CompressRequest
          * @description Parameters for manual `/compress` or `/fast-compress` summarization + archive.
          */
@@ -4240,8 +4328,18 @@ export interface components {
             supports_preserve_thinking: boolean;
             /** Supports Vision */
             supports_vision?: boolean | null;
+            /** Supports Tools */
+            supports_tools?: boolean | null;
             /** Display Name */
             display_name?: string | null;
+            /**
+             * Service
+             * @default
+             */
+            service: string;
+            /** Max Answer Tokens */
+            max_answer_tokens?: number | null;
+            price?: components["schemas"]["ModelPrice"] | null;
         };
         /**
          * McpKeyInfo
@@ -4463,6 +4561,21 @@ export interface components {
          * @enum {string}
          */
         ModelKind: "chat" | "embedding" | "decision" | "drafter";
+        /**
+         * ModelPrice
+         * @description What a service asks for a million tokens, without taxes.
+         */
+        ModelPrice: {
+            /**
+             * Currency
+             * @default USD
+             */
+            currency: string;
+            /** Read */
+            read: number;
+            /** Write */
+            write: number;
+        };
         /**
          * ModelSettings
          * @description Everything the user chose for one model.
@@ -8763,6 +8876,92 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ArgumentOverride"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    services_cloud_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudService"][];
+                };
+            };
+        };
+    };
+    connect_cloud__service_id__put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CloudKey"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudService"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    disconnect_cloud__service_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                service_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CloudService"];
                 };
             };
             /** @description Validation Error */

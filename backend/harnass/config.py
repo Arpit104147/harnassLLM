@@ -63,6 +63,7 @@ USER_SETTINGS = (
     "unsloth_api_key",
     "custom_url",
     "custom_api_key",
+    "cloud_keys",
     "model_folders",
     "download_folder",
     "default_engine",
@@ -118,6 +119,11 @@ def read_json_object(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def mask_key(secret: str) -> str:
+    """Show just enough of a key to recognise it."""
+    return f"{secret[:4]}...{secret[-4:]}" if len(secret) > 8 else "*" * len(secret)
+
+
 def write_private(path: Path, text: str) -> None:
     """Replace a file in one step. Only the user can read it, because it can hold keys."""
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -155,6 +161,7 @@ class HarnessConfig(BaseModel):
     unsloth_api_key: str = ""
     custom_url: str = "http://127.0.0.1:8080"  # any other server that speaks OpenAI's language
     custom_api_key: str = ""
+    cloud_keys: dict[str, str] = Field(default_factory=dict)  # by service, see providers/cloud_services.py
     prefer_anthropic_endpoint: bool = False
 
     # Built-in engine

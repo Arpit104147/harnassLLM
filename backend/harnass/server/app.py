@@ -23,6 +23,7 @@ from pydantic import BaseModel, Field, StringConstraints, field_validator
 
 from harnass import __version__
 from harnass.config import (
+    mask_key,
     USER_SETTINGS,
     HarnessConfig,
     ProviderType,
@@ -63,6 +64,7 @@ from harnass.runtime.manager import EngineManager
 from harnass.runtime.problem_report import LastErrors
 from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_chats import build_chat_router, load_attachments
+from harnass.server.routes_cloud import build_cloud_router
 from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
 from harnass.server.routes_git import build_git_router
@@ -88,14 +90,6 @@ from harnass.tools import (
     wire_code_loop,
 )
 from harnass.tools.save_points import SavePointError, SavePoints
-
-
-def _mask_key(secret: str) -> str:
-    if not secret:
-        return ""
-    if len(secret) <= 8:
-        return "*" * len(secret)
-    return f"{secret[:4]}...{secret[-4:]}"
 
 
 class CreateSessionRequest(BaseModel):
@@ -719,9 +713,9 @@ def create_app(
         shown = set(USER_SETTINGS) & RuntimeSettingsResponse.model_fields.keys()
         return RuntimeSettingsResponse(
             **cfg.model_dump(include=shown),
-            lmstudio_api_key_preview=_mask_key(cfg.lmstudio_api_key),
-            unsloth_api_key_preview=_mask_key(cfg.unsloth_api_key),
-            custom_api_key_preview=_mask_key(cfg.custom_api_key),
+            lmstudio_api_key_preview=mask_key(cfg.lmstudio_api_key),
+            unsloth_api_key_preview=mask_key(cfg.unsloth_api_key),
+            custom_api_key_preview=mask_key(cfg.custom_api_key),
             settings_path=str(cfg.settings_json_path),
             profile_tokens=estimate_tokens(profile_text(cfg)),
         )
@@ -745,6 +739,17 @@ def create_app(
         known = _dedupe_workspaces([default_ws, *cfg.saved_workspaces, *session_ws])
         return [ws for ws in known if ws != str(cfg.chats_dir)]
 
+    async def _forget_adapters() -> None:
+        """Connect anew with the next question, because an address or a key has changed."""
+        for prov, adp in list(adapters.items()):
+            if prov not in override_map and prov != ProviderType.LLAMA_CPP:
+                adapters.pop(prov, None)
+                close_fn = getattr(adp, "close", None)
+                if callable(close_fn):
+                    res = close_fn()
+                    if asyncio.iscoroutine(res):
+                        await res
+
     @app.get("/settings", response_model=RuntimeSettingsResponse)
     async def get_settings() -> RuntimeSettingsResponse:
         return _settings_response()
@@ -761,7 +766,7 @@ def create_app(
             changed is not None for changed in (body.model_folders, body.custom_engines, body.download_folder)
         )
         for field_name in USER_SETTINGS:
-            val = getattr(body, field_name)
+            val = getattr(body, field_name, None)  # the keys of services have a page of their own
             if val is None:
                 continue
             if field_name == "saved_workspaces":
@@ -773,14 +778,7 @@ def create_app(
         if library_changed:
             await engine_manager.rescan()
         if endpoint_changed:
-            for prov, adp in list(adapters.items()):
-                if prov not in override_map and prov != ProviderType.LLAMA_CPP:
-                    adapters.pop(prov, None)
-                    close_fn = getattr(adp, "close", None)
-                    if callable(close_fn):
-                        res = close_fn()
-                        if asyncio.iscoroutine(res):
-                            await res
+            await _forget_adapters()
         return _settings_response()
 
     def _resolve_ws(raw: str | None) -> Path:
@@ -1768,6 +1766,7 @@ def create_app(
         build_research_router(cfg, store, bundle, get_adapter, research_web, _start_research, lambda sid: sid in live_turns)
     )
     app.include_router(build_engine_router(engine_manager))
+    app.include_router(build_cloud_router(cfg, _forget_adapters))
     app.include_router(build_setup_router(first_setup))
     app.include_router(build_app_updates_router(app_updates, app_installer, lambda: bool(live_turns)))
     app.include_router(build_read_chats_router(engine_manager))

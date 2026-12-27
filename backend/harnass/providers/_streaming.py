@@ -335,6 +335,34 @@ async def count_prompt_tokens(
         return None
 
 
+def read_openai_chunk(data: dict[str, Any]) -> ProviderStreamChunk | None:
+    """Read one piece of an answer in OpenAI's format. None when it says nothing."""
+    usage = data.get("usage") or {}
+    details = usage.get("completion_tokens_details") or {}
+    thinking_tokens = details.get("reasoning_tokens")
+    if thinking_tokens is None:
+        thinking_tokens = usage.get("reasoning_tokens")
+    counts: dict[str, Any] = {
+        "prompt_tokens": usage.get("prompt_tokens"),
+        "cached_tokens": (usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+        "completion_tokens": usage.get("completion_tokens"),
+        "thinking_tokens": thinking_tokens,
+    }
+    choices = data.get("choices") or []
+    if not choices:
+        told = any(counts[name] is not None for name in ("prompt_tokens", "completion_tokens", "thinking_tokens"))
+        return ProviderStreamChunk(**counts) if told else None
+    choice = choices[0]
+    delta = choice.get("delta") or {}
+    return ProviderStreamChunk(
+        content_delta=delta.get("content") or "",
+        thinking_delta=delta.get("reasoning") or delta.get("reasoning_content") or "",
+        tool_call_deltas=delta.get("tool_calls") or [],
+        finish_reason=choice.get("finish_reason"),
+        **counts,
+    )
+
+
 async def stream_openai_chat(
     client: httpx.AsyncClient,
     url: str,
@@ -359,45 +387,71 @@ async def stream_openai_chat(
                     yield ProviderStreamChunk(prompt_progress=progress)
                 if timing := _parse_timing(data):
                     yield ProviderStreamChunk(timing=timing)
-                usage = data.get("usage") or {}
-                cached = (usage.get("prompt_tokens_details") or {}).get("cached_tokens")
-                p_tok = usage.get("prompt_tokens")
-                c_tok = usage.get("completion_tokens")
-                comp_details = usage.get("completion_tokens_details") or {}
-                r_tok = comp_details.get("reasoning_tokens")
-                if r_tok is None:
-                    r_tok = usage.get("reasoning_tokens")
-                choices = data.get("choices") or []
-                if not choices:
-                    if p_tok is not None or c_tok is not None or r_tok is not None:
-                        yield ProviderStreamChunk(
-                            prompt_tokens=p_tok,
-                            cached_tokens=cached,
-                            completion_tokens=c_tok,
-                            thinking_tokens=r_tok,
-                        )
-                    continue
-                choice = choices[0]
-                delta = choice.get("delta") or {}
-                thinking = (
-                    delta.get("reasoning")
-                    or delta.get("reasoning_content")
-                    or ""
-                )
-                content = delta.get("content") or ""
-                tool_deltas = delta.get("tool_calls") or []
-                yield ProviderStreamChunk(
-                    content_delta=content,
-                    thinking_delta=thinking,
-                    tool_call_deltas=tool_deltas,
-                    prompt_tokens=p_tok,
-                    cached_tokens=cached,
-                    completion_tokens=c_tok,
-                    thinking_tokens=r_tok,
-                    finish_reason=choice.get("finish_reason"),
-                )
+                if chunk := read_openai_chunk(data):
+                    yield chunk
     except httpx.HTTPError as exc:
         raise ProviderError(_format_stream_http_error(exc), passing=True) from exc
+
+
+async def read_anthropic_events(
+    events: AsyncIterator[tuple[str | None, dict[str, Any]]],
+) -> AsyncIterator[ProviderStreamChunk]:
+    """Turn the events of an answer in Anthropic's format into chunks."""
+    active_tools: dict[int, dict[str, Any]] = {}
+    async for event_name, data in events:
+        sse_err = _extract_sse_error(event_name, data)
+        if sse_err:
+            raise ProviderError(diagnose_provider_error(sse_err))
+        etype = event_name or data.get("type")
+        if etype == "message_start":
+            msg = data.get("message") or {}
+            usage = msg.get("usage") or {}
+            if "input_tokens" in usage:
+                cached = int(usage.get("cache_read_input_tokens") or 0)
+                total_in = (
+                    int(usage["input_tokens"])
+                    + cached
+                    + int(usage.get("cache_creation_input_tokens") or 0)
+                )
+                yield ProviderStreamChunk(
+                    prompt_tokens=total_in, cached_tokens=cached or None
+                )
+        elif etype == "content_block_start":
+            idx = int(data.get("index", 0))
+            block = data.get("content_block") or {}
+            if block.get("type") == "tool_use":
+                active_tools[idx] = {
+                    "index": idx,
+                    "id": block.get("id", f"call_{idx}"),
+                    "type": "function",
+                    "function": {"name": block.get("name", ""), "arguments": ""},
+                }
+                yield ProviderStreamChunk(tool_call_deltas=[active_tools[idx]])
+        elif etype == "content_block_delta":
+            idx = int(data.get("index", 0))
+            delta = data.get("delta") or {}
+            dtype = delta.get("type")
+            if dtype == "text_delta":
+                yield ProviderStreamChunk(content_delta=delta.get("text", ""))
+            elif dtype == "thinking_delta":
+                yield ProviderStreamChunk(thinking_delta=delta.get("thinking", ""))
+            elif dtype == "input_json_delta":
+                partial = delta.get("partial_json", "")
+                yield ProviderStreamChunk(
+                    tool_call_deltas=[
+                        {
+                            "index": idx,
+                            "function": {"arguments": partial},
+                        }
+                    ]
+                )
+        elif etype == "message_delta":
+            usage = data.get("usage") or {}
+            delta = data.get("delta") or {}
+            yield ProviderStreamChunk(
+                completion_tokens=usage.get("output_tokens"),
+                finish_reason=delta.get("stop_reason"),
+            )
 
 
 async def stream_anthropic_messages(
@@ -418,60 +472,7 @@ async def stream_anthropic_messages(
         async with client.stream("POST", url, **stream_kwargs) as resp:
             await _raise_for_stream_status(resp, url)
 
-            active_tools: dict[int, dict[str, Any]] = {}
-            async for event_name, data in _iter_sse_json(resp, cancel_event):
-                sse_err = _extract_sse_error(event_name, data)
-                if sse_err:
-                    raise ProviderError(diagnose_provider_error(sse_err))
-                etype = event_name or data.get("type")
-                if etype == "message_start":
-                    msg = data.get("message") or {}
-                    usage = msg.get("usage") or {}
-                    if "input_tokens" in usage:
-                        cached = int(usage.get("cache_read_input_tokens") or 0)
-                        total_in = (
-                            int(usage["input_tokens"])
-                            + cached
-                            + int(usage.get("cache_creation_input_tokens") or 0)
-                        )
-                        yield ProviderStreamChunk(
-                            prompt_tokens=total_in, cached_tokens=cached or None
-                        )
-                elif etype == "content_block_start":
-                    idx = int(data.get("index", 0))
-                    block = data.get("content_block") or {}
-                    if block.get("type") == "tool_use":
-                        active_tools[idx] = {
-                            "index": idx,
-                            "id": block.get("id", f"call_{idx}"),
-                            "type": "function",
-                            "function": {"name": block.get("name", ""), "arguments": ""},
-                        }
-                        yield ProviderStreamChunk(tool_call_deltas=[active_tools[idx]])
-                elif etype == "content_block_delta":
-                    idx = int(data.get("index", 0))
-                    delta = data.get("delta") or {}
-                    dtype = delta.get("type")
-                    if dtype == "text_delta":
-                        yield ProviderStreamChunk(content_delta=delta.get("text", ""))
-                    elif dtype == "thinking_delta":
-                        yield ProviderStreamChunk(thinking_delta=delta.get("thinking", ""))
-                    elif dtype == "input_json_delta":
-                        partial = delta.get("partial_json", "")
-                        yield ProviderStreamChunk(
-                            tool_call_deltas=[
-                                {
-                                    "index": idx,
-                                    "function": {"arguments": partial},
-                                }
-                            ]
-                        )
-                elif etype == "message_delta":
-                    usage = data.get("usage") or {}
-                    delta = data.get("delta") or {}
-                    yield ProviderStreamChunk(
-                        completion_tokens=usage.get("output_tokens"),
-                        finish_reason=delta.get("stop_reason"),
-                    )
+            async for chunk in read_anthropic_events(_iter_sse_json(resp, cancel_event)):
+                yield chunk
     except httpx.HTTPError as exc:
         raise ProviderError(_format_stream_http_error(exc), passing=True) from exc

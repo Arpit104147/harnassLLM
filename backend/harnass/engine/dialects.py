@@ -98,6 +98,8 @@ class ModelDialectRegistry:
     @staticmethod
     def detect(model_id: str) -> ModelDialect:
         """Infer ModelDialect from a loaded LM Studio / Unsloth Studio model ID."""
+        if model_id.startswith("cloud/"):  # a service translates for its models itself
+            return ModelDialect.GENERIC_OPENAI
         lower = model_id.lower()
         if "gemma-4" in lower or "gemma4" in lower:
             return ModelDialect.GEMMA4
