@@ -108,6 +108,8 @@ class CloudConnection:
         items = [i for i in items if isinstance(i, dict)]
         items.sort(key=lambda i: i["created"] if isinstance(i.get("created"), (int, float)) else 0, reverse=True)
         found = list({m.model_id: m for m in (describe(self.service, i) for i in items) if m}.values())
+        if self.service.id == "own":
+            await self._try_key(found)
         _lists[self._list_id] = (time.monotonic(), found)
         return found
 
@@ -123,20 +125,26 @@ class CloudConnection:
                 return response
         raise self._in_words(_Refused(response.status_code, response.text))
 
+    async def _try_key(self, models: list[LoadedModelInfo]) -> None:
+        """Raise when the key is wrong. A list that everybody may read does not tell."""
+        if not (self.service.public_list and models):
+            return
+        name = models[0].model_id.split("/", 2)[2]
+        # Without a message there is nothing to answer. A wrong key is refused before that is noticed
+        try:
+            response = await self._client.post(
+                f"{self.service.url}/chat/completions", headers=self._headers(), json={"model": name, "messages": []}, timeout=15
+            )
+        except httpx.HTTPError as exc:
+            raise ProviderError(f"{self.service.name} cannot be reached. Is there a connection to the internet?") from exc
+        if response.status_code in (401, 403):
+            raise self._in_words(_Refused(response.status_code, response.text))
+
     async def check(self) -> list[LoadedModelInfo]:
         """Find out whether the key works, without a question that costs something."""
         models = await self.list_models(fresh=True)
-        if self.service.public_list and models:
-            name = models[0].model_id.split("/", 2)[2]
-            # Without a message there is nothing to answer. A wrong key is refused before that is noticed
-            try:
-                response = await self._client.post(
-                    f"{self.service.url}/chat/completions", headers=self._headers(), json={"model": name, "messages": []}, timeout=15
-                )
-            except httpx.HTTPError as exc:
-                raise ProviderError(f"{self.service.name} cannot be reached. Is there a connection to the internet?") from exc
-            if response.status_code in (401, 403):
-                raise self._in_words(_Refused(response.status_code, response.text))
+        if self.service.id != "own":  # there it was tried already
+            await self._try_key(models)
         return models
 
     # ------------------------------------------------------------ answers

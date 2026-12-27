@@ -70,6 +70,9 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         # A server on the internet gets only the fields that all know. A run from the command line has its own rules
         away = bool(self.base_url) and not config.plain_server and not is_nearby(self.base_url)
         self._own_away = CloudConnection(service_at(config.custom_url), self._key, self._client) if away else None
+        # The same service can also be connected with a key. Then that one counts, or every model would be there twice
+        host = urlsplit(self._own_away.service.url).hostname if self._own_away else ""
+        self._same = next((s for s in SERVICES if urlsplit(s.url).hostname == host and config.cloud_keys.get(s.id)), None)
 
     def _services(self) -> list[CloudConnection]:
         if self._config.plain_server:
@@ -100,6 +103,8 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         return found
 
     async def _own_models(self) -> list[LoadedModelInfo]:
+        if self._same:
+            return []
         if self._own_away:
             start = f"{PREFIX}own/"
             return [m.model_copy(update={"model_id": m.model_id.removeprefix(start)}) for m in await self._own_away.list_models()]
@@ -160,6 +165,8 @@ class OpenAICompatAdapter(BaseProviderAdapter):
             if not (key := self._config.cloud_keys.get(service.id)):
                 raise ProviderError(f"{service.name} is not connected. Add your key under Settings, Model source.")
             away = CloudConnection(service, key, self._client), name
+        elif self._same:  # a chat that was begun with the address
+            away = CloudConnection(self._same, self._config.cloud_keys[self._same.id], self._client), request.model_id
         if away:
             async for chunk in away[0].stream_chat(request, away[1], cancel_event):
                 yield chunk

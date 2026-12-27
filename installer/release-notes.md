@@ -5,6 +5,7 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 **0.8.1 repairs the message box with cloud models.**
 
 - A long name, such as "DeepSeek V4.1 Flash 1017", ran over the microphone and the send button. It is shortened now, and the whole name shows when you point at it.
+- A service that is connected with a key and also typed as an address had each model twice in the menu, and one of the two used the wrong key. Now each model is there once, with the key that works. A wrong key for an address is noticed at once.
 
 Earlier highlights:
 

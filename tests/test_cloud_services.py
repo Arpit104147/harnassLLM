@@ -327,3 +327,25 @@ def test_a_key_is_tried_before_it_is_kept(tmp_path: Path, monkeypatch: pytest.Mo
         app.patch("/settings", json={"max_output_tokens": 4096})
         assert config.cloud_keys == {"sarvam": KEY}  # other settings leave it alone
         assert app.delete("/cloud/sarvam").json()["connected"] is False and config.cloud_keys == {}
+
+
+async def test_the_same_service_by_address_and_by_key_is_there_once() -> None:
+    """The person had typed Sarvam's address with an old key, and later connected Sarvam with the right one."""
+
+    def sarvam(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"data": [{"id": "deepseek"}]})
+        if request.headers.get("authorization") != f"Bearer {KEY}":
+            return refuse("Invalid or missing authentication credentials", 403)
+        return says("right key") if json.loads(request.content)["messages"] else refuse("no messages")
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(sarvam))
+    config = HarnessConfig(custom_url="https://api.sarvam.ai/v2", custom_api_key="old-wrong-key")
+    with pytest.raises(ProviderError, match="does not accept your key"):  # also a list that everybody may read
+        await OpenAICompatAdapter(config, client).list_models()
+    config.cloud_keys = {"sarvam": KEY}
+    adapter = OpenAICompatAdapter(config, client)
+    assert [m.model_id for m in await adapter.list_models()] == ["cloud/sarvam/deepseek"]
+    for model in ("cloud/sarvam/deepseek", "deepseek"):  # the second one is a chat from before
+        request = ProviderRequest(model_id=model, messages=[{"role": "user", "content": "hi"}])
+        assert text_of([c async for c in adapter.stream_chat(request)]) == "right key"
