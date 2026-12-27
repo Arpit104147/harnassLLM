@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, KeyRound, LoaderCircle, Search, Trash2 } from "lucide-react";
 import type { CloudService, HarnassClient } from "../../api/client";
 import { bareKey, whoseKey } from "../../utils/cloudKeys";
@@ -58,8 +58,7 @@ export function CloudServices({
     setServices(list);
     onChanged(list.filter((s) => s.connected).length);
   };
-  const connect = async (e: FormEvent) => {
-    e.preventDefault();
+  const connect = async () => {
     if (!service || !enough || busy) return;
     setBusy(service.id);
     setStatus(null);
@@ -95,7 +94,8 @@ export function CloudServices({
 
   return (
     <div className="cloud">
-      <form className="cloud-connect" onSubmit={(e) => void connect(e)}>
+      {/* No form of its own: the page of the settings already is one */}
+      <div className="cloud-connect">
         <label htmlFor="cloud-key">{service && !enough ? `Your key for ${service.name}` : "Paste a key of any service"}</label>
         <div className="cloud-field">
           <KeyRound size={16} aria-hidden="true" />
@@ -110,8 +110,18 @@ export function CloudServices({
               setPasted(e.target.value);
               setStatus(null);
             }}
+            onKeyDown={(e) => {
+              if (e.key !== "Enter") return;
+              e.preventDefault(); // or the settings would be saved
+              void connect();
+            }}
           />
-          <button type="submit" className="btn primary" disabled={!service || !enough || busy !== ""}>
+          <button
+            type="button"
+            className="btn primary"
+            disabled={!service || !enough || busy !== ""}
+            onClick={() => void connect()}
+          >
             {service ? `Connect ${service.name}` : "Connect"}
           </button>
         </div>
@@ -146,7 +156,7 @@ export function CloudServices({
             ))}
           </div>
         )}
-      </form>
+      </div>
 
       {connected.length > 0 && (
         <section aria-label="Connected services">

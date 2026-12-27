@@ -16,8 +16,9 @@ import tempfile
 
 import uvicorn
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.fakes import llama_server  # noqa: E402
+# The code of this checkout, also when another copy is installed
+sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("backend", "")]
+from tests.fakes import cloud, llama_server  # noqa: E402
 from tests.fakes.github import FakeGitHub  # noqa: E402
 from tests.fakes.hub import FakeHub  # noqa: E402
 from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
@@ -159,7 +160,8 @@ from harnass.providers.base import (  # noqa: E402
     ProviderStreamChunk,
 )
 from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
-from harnass.server import create_app  # noqa: E402
+from harnass.providers.openai_compat import OpenAICompatAdapter  # noqa: E402
+from harnass.server import create_app, routes_cloud  # noqa: E402
 
 
 _TREE = "kind: tree\nvalues: 50 30 70 20 40\ninsert: 45\n"
@@ -602,9 +604,11 @@ def main() -> None:
         releases_url=github.url,
         app_releases_url=f"{github.address}/app/latest",  # no newer version of the app
     )
+    routes_cloud._client = cloud.client  # nobody on the internet is asked
     app = create_app(
         cfg,
         adapter_overrides={
+            ProviderType.OPENAI_COMPAT: OpenAICompatAdapter(cfg, cloud.client()),
             ProviderType.LM_STUDIO: _E2EMockAdapter(),
             ProviderType.UNSLOTH_STUDIO: _E2EMockAdapter(),
         },

@@ -346,6 +346,36 @@ test("the message box holds its buttons in every window size and design", async 
   }
 });
 
+test("a service on the internet answers with its own key, for one chat", async ({ page, request }) => {
+  const { box, chat, modelButton } = parts(page);
+  const backend = "http://127.0.0.1:18765";
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  const wrong = await request.put(`${backend}/cloud/groq`, { headers, data: { key: "gsk_wrong12345" } });
+  expect([wrong.status(), (await wrong.json()).detail]).toEqual([422, expect.stringContaining("Groq does not accept your key")]);
+  expect((await request.put(`${backend}/cloud/sarvam`, { headers, data: { key: "sk_demo1234567890" } })).ok()).toBe(true);
+
+  await start(page, "Chat");
+  await modelButton.click();
+  await page.getByRole("menuitem", { name: /^Models from/ }).click();
+  await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
+  await expect(modelButton).toHaveAccessibleName(/at Sarvam, on the internet/);
+  await modelButton.click();
+  await page.getByRole("menuitemradio", { name: /^GLM 5.3 Flash/ }).click();
+  await expect(modelButton).toContainText("GLM 5.3 Flash");
+  await box.fill("hello there");
+  await box.press("Enter");
+  await expect(chat.getByText("Hello from glm5.3-flash.")).toBeVisible(); // the stand-in refuses every field it does not know
+
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Model source" }).click();
+  await expect(settings.getByRole("radio", { name: "Cloud services" })).toBeChecked();
+  await expect(settings.getByText("4 models · sk_d...7890")).toBeVisible();
+  await settings.getByLabel("Paste a key of any service").fill("gsk_abcdefgh1234");
+  await expect(settings.getByText(/This looks like a key of Groq/)).toBeVisible();
+  expect(await page.content()).not.toContain("sk_demo1234567890");
+});
+
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {
   const { box, chat } = parts(page);
   await start(page, "Code"); // without a session of its own it would write into one of another test

@@ -134,6 +134,23 @@ test("designs", async ({ page }) => {
   await picture(page, "designs");
 });
 
+test("cloud services", async ({ page, request }) => {
+  const headers = { Authorization: "Bearer e2e-secret-token" };
+  for (const [service, key] of [["sarvam", "sk_demo1234567890"], ["groq", "gsk_demo1234567890"]]) {
+    await request.put(`http://127.0.0.1:18765/cloud/${service}`, { headers, data: { key } });
+  }
+  await open(page, "Chat");
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  await page.getByRole("button", { name: /^Model:/ }).click();
+  await page.getByRole("menuitem", { name: /^Models from/ }).click();
+  await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await settings.getByRole("tab", { name: "Model source" }).click();
+  await expect(settings.getByRole("region", { name: "Connected services" }).getByText("Groq")).toBeVisible();
+  await picture(page, "model-source");
+});
+
 test("profile", async ({ page }) => {
   await open(page, "Chat");
   await page.getByRole("button", { name: "Switch to dark theme" }).click();

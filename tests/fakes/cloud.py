@@ -1,0 +1,60 @@
+"""Stand-ins for services on the internet, so that no test ever leaves the computer. A key with "demo" in it is right."""
+
+from __future__ import annotations
+
+import json
+from typing import Any
+
+import httpx
+
+_THINKS = {"can_disable": True, "efforts": ["low", "high", "max"], "default_effort": "high"}
+
+
+def _model(name: str, title: str, context: int, read: float, write: float, *, sees: bool, thinks: Any = None) -> dict[str, Any]:
+    return {
+        "id": name, "type": "chat", "display_name": title, "context_length": context, "supports_image_input": sees,
+        "supports_tools": True, "reasoning": thinks, "pricing": {"currency": "INR", "input": read, "output": write},
+    }  # fmt: skip
+
+
+LISTS: dict[str, list[dict[str, Any]]] = {
+    "api.sarvam.ai": [
+        _model("deepseekv4.1-flash-1214", "DeepSeek V4.1 Flash", 1_048_576, 14, 55, sees=True, thinks=_THINKS),
+        _model("glm5.3-flash", "GLM 5.3 Flash", 1_048_576, 13.5, 45, sees=True, thinks={**_THINKS, "can_disable": False}),
+        _model("gemma4", "Gemma 4 31B", 262_144, 35, 90, sees=True),
+        _model("sarvam-105b", "Sarvam 105B", 128_000, 10, 25, sees=False, thinks=_THINKS),
+        {"id": "embeddinggemma-2", "type": "embedding"},
+    ],
+    "api.groq.com": [
+        {"id": "openai/gpt-oss-120b", "context_window": 131_072, "active": True},
+        {"id": "moonshotai/kimi-k3.2-flash", "context_window": 262_144, "active": True},
+        {"id": "whisper-large-v4", "active": True},
+    ],
+}
+
+
+def answer(request: httpx.Request) -> httpx.Response:
+    """Answer like the service at this address, which only knows the fields of OpenAI's format."""
+    right = "demo" in request.headers.get("authorization", "")
+    refused = httpx.Response(401, json={"error": {"message": "Invalid API Key"}})
+    if request.method == "GET":
+        public = request.url.host == "api.sarvam.ai"
+        return httpx.Response(200, json={"data": LISTS.get(request.url.host, [])}) if right or public else refused
+    if not right:
+        return refused
+    body = json.loads(request.content)
+    if odd := set(body) - {"model", "messages", "stream", "stream_options", "max_tokens", "tools", "tool_choice", "reasoning_effort"}:
+        return httpx.Response(400, json={"error": {"message": f"Unsupported parameter(s): {', '.join(sorted(odd))}"}})
+    if not body["messages"]:
+        return httpx.Response(400, json={"error": {"message": "messages must not be empty"}})
+    events = [
+        {"choices": [{"delta": {"content": f"Hello from {body['model']}."}}]},
+        {"choices": [], "usage": {"prompt_tokens": 40, "completion_tokens": 6}},
+    ]
+    text = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
+    return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text)
+
+
+def client() -> httpx.AsyncClient:
+    """A connection that only reaches the stand-ins."""
+    return httpx.AsyncClient(transport=httpx.MockTransport(answer))

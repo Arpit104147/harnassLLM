@@ -1130,7 +1130,7 @@ describe("settings", () => {
       ["Built-in engine", false],
       ["LM Studio", true],
       ["Unsloth Studio", false],
-      ["Another server or a cloud service", false],
+      ["Cloud services", false],
     ]);
     expect(screen.getByRole("status")).toHaveTextContent("2 models");
     expect(screen.getByLabelText("Address")).toHaveValue("http://localhost:1234");
