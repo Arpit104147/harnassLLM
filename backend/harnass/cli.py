@@ -917,12 +917,18 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         ours["max_output_tokens"] = args.max_output
     # With --think, the app itself switches the thinking on, which only some servers understand
     ours["plain_server"] = provider == ProviderType.OPENAI_COMPAT and not args.think
+    if eff_cfg.benchmark_mode:  # no task may learn from another one
+        ours["memory_enabled"] = False
     eff_cfg = eff_cfg.model_copy(update=ours)
 
     ws = eff_cfg.resolve_workspace()
     ws.mkdir(parents=True, exist_ok=True)
     layout = WorkspaceLayout(ws, eff_cfg.global_config_dir)
+    # Who judges the folder afterwards must only find the work in it, not the app's own notes
+    clean_up_notes = eff_cfg.benchmark_mode and not layout.harness_dir.exists()
     layout.ensure_initialized()
+    if clean_up_notes:
+        (layout.harness_dir / ".gitignore").write_text("*\n", encoding="utf-8")
     store = SessionStore(layout.sessions_db_path)
     await store.initialize()
 
@@ -1220,6 +1226,8 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             shutil.rmtree(ws / "graphify-out", ignore_errors=True)
         await bundle.close()
         await store.close()
+        if clean_up_notes:
+            shutil.rmtree(layout.harness_dir, ignore_errors=True)
         close_fn = getattr(adapter, "close", None)
         if callable(close_fn):
             await close_fn()

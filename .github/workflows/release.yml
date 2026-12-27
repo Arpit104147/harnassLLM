@@ -42,6 +42,11 @@ jobs:
           uv run --no-sync pyinstaller installer/harnassllm.spec
       - name: Check that nothing was left out of it
         run: uv run --no-sync python installer/check_backend.py dist/harnassllm/harnassllm
+      - name: Pack the command line by itself, and use it in empty systems
+        run: |
+          version=$(jq -r .version frontend/src-tauri/tauri.conf.json)
+          tar -czf "harnassllm-cli-$version-linux-x86_64.tar.gz" -C dist harnassllm
+          python3 installer/check_cli.py "harnassllm-cli-$version-linux-x86_64.tar.gz"
       - run: npm ci
         working-directory: frontend
       - name: Build the .deb and the AppImage
@@ -55,12 +60,14 @@ jobs:
           subject-path: |
             *.deb
             *.AppImage
+            *.tar.gz
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: packages
           path: |
             *.deb
             *.AppImage
+            *.tar.gz
           if-no-files-found: error
 
   build-macos:

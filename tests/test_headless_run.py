@@ -164,7 +164,7 @@ def slow_server() -> Iterator[str]:
 def test_a_run_that_is_stopped_leaves_its_steps(tmp_path: Path, slow_server: str) -> None:
     """The time limit of a task ends the run like this, and without the file nobody can look at it."""
     log = tmp_path / "logs" / "trajectory.json"
-    command = [sys.executable, "-m", "harnass", "run", "--full-access", "--no-graph", "--base-url", slow_server]
+    command = [sys.executable, "-m", "harnass", "run", "--full-access", "--benchmark-mode", "--no-graph", "--base-url", slow_server]
     command += ["--model", "m", "--effort", "max", "--workspace", str(tmp_path / "task"), "--prompt", "Say 5", "--atif", str(log)]
     env = {**os.environ, "HARNASS_CONFIG_DIR": str(tmp_path / "config"), "HOME": str(tmp_path)}
     run = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
@@ -180,3 +180,4 @@ def test_a_run_that_is_stopped_leaves_its_steps(tmp_path: Path, slow_server: str
     assert steps["steps"][0]["message"] == "Say 5"
     assert "5" in steps["steps"][1]["observation"]["results"][0]["content"]
     assert steps["extra"] == {"ended": "aborted", "exit_code": 2}
+    assert list((tmp_path / "task").iterdir()) == []  # the folder holds the work and nothing else
