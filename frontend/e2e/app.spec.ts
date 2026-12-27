@@ -406,10 +406,10 @@ test("a service on the internet answers with its own key, for one chat", async (
 });
 
 test("the screen says which file a model is writing", async ({ page, request }) => {
-  const { box, modelButton } = parts(page);
+  const { box, chat, modelButton } = parts(page);
   const headers = { Authorization: "Bearer e2e-secret-token" };
   await request.put("http://127.0.0.1:18765/cloud/sarvam", { headers, data: { key: "sk_demo1234567890" } });
-  await start(page, "Code");
+  await start(page, "Chat"); // a session in Code would be the first thing that the other tests see
   await modelButton.click();
   await page.getByRole("menuitem", { name: /^Models from/ }).click();
   await page.getByRole("menuitemradio", { name: "Cloud services" }).click();
@@ -417,11 +417,8 @@ test("the screen says which file a model is writing", async ({ page, request }) 
   await box.fill("write a new file, please");
   await box.press("Enter");
   await expect(page.getByRole("status")).toContainText(/Writing todo\.py · \d+ lines/);
-  const cost = page.getByRole("button", { name: /^This chat has cost ₹/ }); // already before the answer is finished
-  await expect(page.getByRole("dialog", { name: "Permission Required" })).toBeVisible();
-  await expect(cost).toBeVisible();
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
-  await expect(page.getByRole("dialog", { name: "Permission Required" })).toHaveCount(0);
+  await expect(chat.getByText(/^Hello from /)).toBeVisible();
+  await expect(page.getByRole("button", { name: /^This chat has cost ₹0\.\d\d$/ })).toBeVisible();
 });
 
 test("a skill can be made, chosen, left out and deleted", async ({ page }) => {

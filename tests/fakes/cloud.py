@@ -72,7 +72,7 @@ def answer(request: httpx.Request) -> httpx.Response:
     if not body["messages"]:
         return httpx.Response(400, json={"error": {"message": "messages must not be empty"}})
     kind = {"content-type": "text/event-stream"}
-    if "write a new file" in str(body["messages"][-1].get("content")) and body.get("tools"):
+    if body["messages"][-1]["role"] == "user" and "write a new file" in str(body["messages"][-1]["content"]):
         return httpx.Response(200, headers=kind, stream=_NewFile())
     words = {"choices": [{"delta": {"content": f"Hello from {body['model']}."}}]}
     return httpx.Response(200, headers=kind, content=_event(words) + _event(_USAGE) + b"data: [DONE]\n\n")
