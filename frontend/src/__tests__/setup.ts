@@ -13,6 +13,10 @@ HTMLDialogElement.prototype.close ??= function (this: HTMLDialogElement) {
   this.open = false;
 };
 
+// jsdom has no addresses for files
+URL.createObjectURL ??= () => "blob:file";
+URL.revokeObjectURL ??= () => {};
+
 afterEach(() => {
   cleanup();
 });

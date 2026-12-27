@@ -163,7 +163,7 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
   await expect(settings.getByRole("tab", { name: "Long chats" })).toHaveAttribute("aria-selected", "true");
   await page.keyboard.press("Escape");
   await details.getByRole("tab", { name: "Notes" }).click();
-  await expect(details.getByText("What was done")).toBeVisible();
+  await expect(details.getByText(/^What was done/)).toBeVisible();
   await details.getByRole("tab", { name: "Terminal" }).click();
   await details.getByRole("textbox", { name: "Command" }).fill("ls");
   await details.getByRole("button", { name: "Run" }).click();
@@ -1335,4 +1335,27 @@ test("a table becomes a chart in the chat", async ({ page }) => {
   await expect(chat.getByText("Total 455")).toBeVisible();
   await page.reload();
   await expect(chart).toBeVisible();
+});
+
+test("a file dropped on the message box is added once, and a WebP picture arrives as a PNG", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await start(page, "Chat");
+  const dropped = await page.evaluateHandle(async () => {
+    const canvas = document.createElement("canvas");
+    [canvas.width, canvas.height] = [40, 30];
+    canvas.getContext("2d")!.fillRect(0, 0, 40, 30);
+    const picture = await new Promise<Blob>((done) => canvas.toBlob((blob) => done(blob!), "image/webp"));
+    const data = new DataTransfer();
+    data.items.add(new File([picture], "holiday.webp", { type: "image/webp" }));
+    return data;
+  });
+  for (const step of ["dragenter", "dragover", "drop"]) await box.dispatchEvent(step, { dataTransfer: dropped });
+  const waiting = page.locator(".composer").getByRole("img");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toHaveAccessibleName("holiday.png");
+  await expect(page.getByText("Drop files to attach")).toBeHidden();
+  await box.fill("what is in the picture");
+  await box.press("Enter");
+  await expect(chat.getByText("I can see 1 picture.")).toBeVisible();
+  await expect(chat.getByRole("img", { name: "holiday.png" })).toBeVisible();
 });

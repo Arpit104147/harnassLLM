@@ -254,12 +254,14 @@ describe("message box", () => {
     expect(box).toHaveValue("look at @src/app.py ");
   });
 
-  it("attaches files, and warns when the model cannot see pictures", () => {
+  it("attaches files, and warns when the model cannot see pictures", async () => {
     const { props, enter } = setup({ canSeeImages: false });
     const picture = new File(["x"], "cat.png", { type: "image/png" });
     const notes = new File(["y"], "notes.txt", { type: "text/plain" });
     fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [picture, notes] } });
-    expect(screen.getByText(/cannot see pictures/)).toBeInTheDocument();
+    expect(await screen.findByText(/cannot see pictures/)).toBeInTheDocument();
+    expect(await screen.findByRole("img", { name: "cat.png" })).toBeInTheDocument(); // the picture itself, not only its name
+    await waitFor(() => expect(screen.getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Remove cat.png" }));
     expect(screen.queryByText(/cannot see pictures/)).toBeNull();
     enter();
@@ -305,7 +307,7 @@ describe("message box", () => {
     expect(chip).toHaveAttribute("aria-pressed", "false");
   });
 
-  it("has no long job in Chat, with files, or while another one is not done", () => {
+  it("has no long job in Chat, with files, or while another one is not done", async () => {
     setup({ mode: "chat" });
     expect(screen.queryByRole("button", { name: "Long job" })).toBeNull();
     cleanup();
@@ -322,7 +324,7 @@ describe("message box", () => {
     fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [notes] } });
     type("Build a shop");
     fireEvent.click(screen.getByRole("button", { name: "Long job" }));
-    expect(screen.getByText(/^A long job begins with text only/)).toBeInTheDocument();
+    expect(await screen.findByText(/^A long job begins with text only/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send" })).toBeDisabled();
   });
 

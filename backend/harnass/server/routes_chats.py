@@ -39,7 +39,7 @@ DOCUMENT_MIMES = {
     "odt": "application/vnd.oasis.opendocument.text",
     "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
 }
-WHAT_WORKS = "Only PDF, Word, LibreOffice, Excel (.xlsx), pictures (PNG, JPEG, GIF, BMP) and text files work here."
+WHAT_WORKS = "Only PDF, Word, LibreOffice, Excel (.xlsx), pictures (PNG, JPEG, WebP, GIF, BMP) and text files work here."
 
 
 class FileFacts(BaseModel):

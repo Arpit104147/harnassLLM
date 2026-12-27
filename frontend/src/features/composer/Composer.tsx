@@ -1,9 +1,11 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, FileText, Globe, Image as ImageIcon, ListTodo, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, BookOpen, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
 import type { FileFacts, SkillDocument, SkillTry, TerminalMode } from "../../api/client";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
 import { FileCard, type FileUse } from "./FileCard";
+import { PictureChip } from "./PictureChip";
+import { pastedFiles, pictureType, ready } from "../../utils/outsideFiles";
 import { PermissionMenu } from "./PermissionMenu";
 import { type Choices, ResearchChoices } from "../research/ResearchChoices";
 
@@ -106,11 +108,14 @@ export function Composer({
   onStop,
   onSlash,
   onInspectFile,
+  onProblem,
   voice,
 }: {
   voice?: { active: boolean; onToggle: () => void };
   /** Says how large a file is before it is sent */
   onInspectFile?: (file: File) => Promise<FileFacts>;
+  /** Shows why a file could not be added */
+  onProblem?: (text: string) => void;
   mode: AppMode;
   busy: boolean;
   placeholder: string;
@@ -126,7 +131,7 @@ export function Composer({
   research?: { value: Choices; onChange: (value: Choices) => void };
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
-  /** Files dropped on the full chat window outside the composer */
+  /** Files dropped on the chat window, the message box included */
   incomingFiles?: { id: number; files: File[] } | null;
   /** Kept by the app, because the message box is gone while another page is open */
   unsent: RefObject<Unsent>;
@@ -142,13 +147,14 @@ export function Composer({
 }) {
   const [text, setText] = useState(() => unsent.current.text);
   const [files, setFiles] = useState<File[]>([]);
+  /** How many times something was pasted or picked that is not here yet */
+  const [arriving, setArriving] = useState(0);
   const [facts, setFacts] = useState<Map<File, FileFacts>>(new Map());
   const [uses, setUses] = useState<Map<File, FileUse>>(new Map());
   const [slashClosed, setSlashClosed] = useState(false);
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
-  const [dragging, setDragging] = useState(false);
   /** What the user decided about the skill: a name, "none", or null for the one that fits */
   const [skillChoice, setSkillChoice] = useState<string | null>(null);
   const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob ?? false);
@@ -183,21 +189,20 @@ export function Composer({
   const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
   const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
   const problem = !longJob
-    ? research && files.some((f) => f.type.startsWith("image/"))
+    ? research && files.some(pictureType)
       ? "Pictures cannot be used as sources. Attach PDF, Word or text files."
       : null
     : files.length > 0
       ? "A long job begins with text only. Put the files into the project and name them here."
       : jobProblem;
   const unreadable = files.some((f) => facts.get(f)?.problem);
-  const canSend = !busy && !problem && !unreadable && (text.trim().length > 0 || (files.length > 0 && !research));
-  const hasPicture = files.some((f) => f.type.startsWith("image/"));
+  const canSend = !busy && !problem && !unreadable && !arriving && (text.trim().length > 0 || (files.length > 0 && !research));
+  const hasPicture = files.some(pictureType);
 
   // Again for another model, because what fits whole depends on it
   useEffect(() => {
     let current = true;
     for (const file of files) {
-      if (file.type.startsWith("image/")) continue;
       void onInspectFile?.(file)
         .then((found) => current && setFacts((prev) => new Map(prev).set(file, found)))
         .catch(() => {}); // sending says what is wrong
@@ -317,7 +322,29 @@ export function Composer({
   const addFiles = (list: FileList | File[] | null | undefined) => {
     // Copied at once: the list of the picker is emptied before React gets to it
     const added = [...(list ?? [])];
-    if (added.length) setFiles((prev) => [...prev, ...added].slice(0, 20));
+    if (added.length) void wait(Promise.all(added.map(ready)).then((good) => setFiles((prev) => [...prev, ...good].slice(0, 20))));
+  };
+  /** Nothing is sent before it is here, or the picture would be missing */
+  const wait = (work: Promise<void>) => {
+    setArriving((n) => n + 1);
+    return work
+      .catch((err) => onProblem?.(err instanceof Error ? err.message : String(err)))
+      .finally(() => setArriving((n) => n - 1));
+  };
+  const paste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const pasted = pastedFiles(e.clipboardData);
+    if (!pasted) return;
+    e.preventDefault();
+    const words = e.clipboardData.getData("text/plain") || e.clipboardData.getData("text/uri-list");
+    const { selectionStart: from, selectionEnd: to } = e.currentTarget;
+    void wait(
+      pasted.then(({ files: found, problem: why }) => {
+        addFiles(found);
+        if (why) onProblem?.(why);
+        // It was no file after all, such as the address of a page
+        if (!found.length && !why && words) setText((now) => now.slice(0, from) + words + now.slice(to));
+      }),
+    );
   };
 
   useEffect(() => {
@@ -327,20 +354,7 @@ export function Composer({
   }, [incomingFiles?.id]);
 
   return (
-    <div
-      className={`composer ${dragging ? "dragging" : ""}`}
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes("Files")) return;
-        e.preventDefault();
-        setDragging(true);
-      }}
-      onDragLeave={() => setDragging(false)}
-      onDrop={(e) => {
-        e.preventDefault();
-        setDragging(false);
-        addFiles(e.dataTransfer.files);
-      }}
-    >
+    <div className="composer">
       {slashMatches.length > 0 && (
         <div className="menu composer-menu" role="listbox" aria-label="Commands">
           {slashMatches.map((c, idx) => (
@@ -381,7 +395,7 @@ export function Composer({
         </div>
       )}
 
-      {files.length > 0 && (
+      {(files.length > 0 || arriving > 0) && (
         <div className="attachments">
           {files.map((file, idx) => {
             const known = facts.get(file);
@@ -395,11 +409,18 @@ export function Composer({
               </button>
             );
             const key = `${file.name}_${idx}`;
+            if (pictureType(file) && !known?.problem) {
+              return (
+                <PictureChip key={key} file={file}>
+                  {remove}
+                </PictureChip>
+              );
+            }
             if (!known || (!known.tokens && !known.problem)) {
               const inspectingPdf = !known && file.name.toLowerCase().endsWith(".pdf");
               return (
                 <span key={key} className="file-chip">
-                  {file.type.startsWith("image/") ? <ImageIcon size={14} /> : <FileText size={14} />}
+                  <FileText size={14} />
                   {file.name}
                   {inspectingPdf && <span className="muted"> · Reading scanned pages…</span>}
                   {remove}
@@ -432,6 +453,12 @@ export function Composer({
               </FileCard>
             );
           })}
+          {arriving > 0 && (
+            <span className="file-chip" role="status">
+              <LoaderCircle size={14} className="spin" aria-hidden="true" />
+              Adding
+            </span>
+          )}
         </div>
       )}
       {hasPicture && canSeeImages === false && (
@@ -447,12 +474,7 @@ export function Composer({
         aria-activedescendant={activeOptionId}
         value={text}
         onChange={(e) => change(e.target.value)}
-        onPaste={(e) => {
-          if (e.clipboardData.files.length) {
-            e.preventDefault();
-            addFiles(e.clipboardData.files);
-          }
-        }}
+        onPaste={paste}
         onKeyDown={(e) => {
           if (menuKind && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();

@@ -1163,8 +1163,7 @@ textarea.input-line {
   background: var(--bg-elevated);
   box-shadow: var(--shadow-box);
 }
-.composer:focus-within,
-.composer.dragging {
+.composer:focus-within {
   border-color: var(--accent);
 }
 .composer textarea {
@@ -1366,6 +1365,32 @@ textarea.input-line {
 .file-chip button {
   display: inline-flex;
 }
+.picture-chip {
+  position: relative;
+  display: inline-flex;
+}
+.picture-chip img {
+  height: 64px;
+  min-width: 40px;
+  max-width: 150px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-control);
+  background: var(--bg-surface);
+  object-fit: cover;
+}
+.picture-chip button {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
 .picture {
   overflow: hidden;
   border-radius: var(--r-control);
@@ -1390,6 +1415,10 @@ textarea.input-line {
   padding: 16px;
   overflow-y: auto;
   font-size: 13.5px;
+}
+/* Or a long text squeezes the short one above it into a single line */
+.details-body > .text-box {
+  flex: none;
 }
 .details-body strong {
   font-weight: 600;

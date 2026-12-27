@@ -19,3 +19,7 @@ serde_json = "1"
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 uuid = { version = "1", features = ["v4"] }
+
+# The same one that Tauri uses, to read pictures from the clipboard
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"

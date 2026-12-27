@@ -1,3 +1,6 @@
+mod files;
+
+use files::FromOutside;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::OsString;
@@ -8,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 use tauri::webview::{PermissionKind, PermissionResponse};
-use tauri::{AppHandle, Manager, RunEvent, State};
+use tauri::{AppHandle, DragDropEvent, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
@@ -464,6 +467,12 @@ pub fn run() {
                 PermissionResponse::Default
             }
         })
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                window.state::<FromOutside>().drop_files(paths);
+            }
+        })
+        .manage(FromOutside::default())
         .manage(sidecar)
         .manage(OwnProgram(program))
         .invoke_handler(tauri::generate_handler![
@@ -471,6 +480,9 @@ pub fn run() {
             pick_workspace_folder,
             open_link,
             restart_app,
+            files::dropped_files,
+            files::pasted_files,
+            files::file_content,
         ])
         .build(context)
         .expect("error building harnassLLM Tauri application")
