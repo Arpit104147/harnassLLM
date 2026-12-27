@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Power } from "lucide-react";
+import { Cloud, Power } from "lucide-react";
 import type { EngineOverview, ProviderType } from "../../api/client";
 import type { ModelState } from "../../components/BrandMark";
 import type { Harness } from "../../state/useHarness";
@@ -7,6 +7,8 @@ import { modelName } from "../../utils/describe";
 import { formatContext } from "../../utils/models";
 
 interface CardState {
+  /** The model runs on the internet, at this service */
+  service?: string;
   dot: "running" | "approval" | "off";
   title: string;
   text: string;
@@ -65,6 +67,14 @@ function external(h: Harness, onSetUp: () => void): CardState {
       action: { label: "Set up", run: onSetUp },
     };
   }
+  if (model?.service) {
+    return {
+      dot: "running",
+      service: model.service,
+      title: model.display_name ?? modelName(model.model_id),
+      text: [`At ${model.service}`, model.context_length && `${formatContext(model.context_length)} context`].filter(Boolean).join(" · "),
+    };
+  }
   const loading = loadingModelId !== null;
   const facts = [
     model?.context_length && `${formatContext(model.context_length)} context`,
@@ -97,6 +107,9 @@ export function modelState(h: Harness, overview: EngineOverview | null): { state
 /** The same in a sentence, for the start page. Empty when there is nothing to say. */
 export function modelSentence(h: Harness, overview: EngineOverview | null): string {
   const { state } = modelState(h, overview);
+  if (h.model?.service && state !== "busy") {
+    return `${h.model.display_name ?? modelName(h.model.model_id)} answers from ${h.model.service}, on the internet.`;
+  }
   const name = (h.provider === "llamacpp" && overview?.status.model_name) || h.model?.display_name || modelName(h.activeModelId);
   if (!name) return "";
   return {
@@ -195,7 +208,11 @@ export function EngineCard({
   return (
     <div className="engine-card">
       <div className="engine-row">
-        <span className={`core ${card.dot}`} aria-hidden="true" />
+        {card.service ? (
+          <Cloud size={16} className="cloud-sign" aria-hidden="true" />
+        ) : (
+          <span className={`core ${card.dot}`} aria-hidden="true" />
+        )}
         <div className="engine-text">
           <strong title={card.title}>{card.title}</strong>
           <span className="engine-state">

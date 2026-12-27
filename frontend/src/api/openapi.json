@@ -11730,6 +11730,11 @@
             "type": "string",
             "title": "Custom Api Key Preview"
           },
+          "cloud_connected": {
+            "type": "integer",
+            "title": "Cloud Connected",
+            "default": 0
+          },
           "model_folders": {
             "anyOf": [
               {

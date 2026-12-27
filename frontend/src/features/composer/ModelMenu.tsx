@@ -1,11 +1,31 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
-import { ChevronDown, ChevronRight, Settings } from "lucide-react";
-import type { LoadedModelInfo } from "../../api/client";
+import { ChevronDown, ChevronRight, Cloud, Settings } from "lucide-react";
+import type { LoadedModelInfo, ProviderType } from "../../api/client";
 import { Choice, focusCurrent, useMenu } from "../../components/Menu";
 import { useStored } from "../models/load/useStored";
+import { priceWords } from "../../utils/cloudKeys";
 import { effortName, modelName } from "../../utils/describe";
 
 const SHORTLIST = 4;
+const SEARCH_FROM = 12;
+const SHOWN = 60;
+const LATELY = "harnass_lately_used";
+const SOURCES: [ProviderType, string][] = [
+  ["llamacpp", "Built-in engine"],
+  ["lmstudio", "LM Studio"],
+  ["unsloth", "Unsloth Studio"],
+  ["openai_compat", "Cloud services"],
+];
+
+/** The models of services that were chosen last, newest first. */
+function readLately(): string[] {
+  try {
+    const saved: unknown = JSON.parse(window.localStorage.getItem(LATELY) ?? "[]");
+    return Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
 
 export interface EffortChoice {
   levels: string[];
@@ -13,9 +33,10 @@ export interface EffortChoice {
   standard: string;
 }
 
-/** Loaded models first, then the rest in the order given. The current one is always listed. */
-export function shortlist(models: LoadedModelInfo[], activeId: string): LoadedModelInfo[] {
-  const ranked = [...models].sort((a, b) => Number(b.is_loaded) - Number(a.is_loaded));
+/** Loaded models first, then those used last, then the rest in the order given. The current one is always listed. */
+export function shortlist(models: LoadedModelInfo[], activeId: string, lately: string[] = []): LoadedModelInfo[] {
+  const place = (m: LoadedModelInfo) => (lately.includes(m.model_id) ? lately.indexOf(m.model_id) : lately.length);
+  const ranked = [...models].sort((a, b) => Number(b.is_loaded) - Number(a.is_loaded) || place(a) - place(b));
   const top = ranked.slice(0, SHORTLIST);
   const active = models.find((m) => m.model_id === activeId);
   if (active && !top.includes(active)) top[top.length - 1] = active;
@@ -34,7 +55,12 @@ export function ModelMenu({
   onToggleKeepThinking,
   onManageModels,
   onLoadSettings,
+  source,
+  onSource,
 }: {
+  /** Where the models come from, and how to change it for this conversation */
+  source?: ProviderType;
+  onSource?: (id: ProviderType) => void;
   models: LoadedModelInfo[];
   activeId: string;
   offline: boolean;
@@ -49,20 +75,28 @@ export function ModelMenu({
   onLoadSettings: (id: string) => void;
 }) {
   const { open, setOpen, close, rootRef, buttonRef, onKeyDown: moveInMenu } = useMenu();
-  const [submenu, setSubmenu] = useState<"effort" | "models" | null>(null);
+  const [submenu, setSubmenu] = useState<"effort" | "models" | "source" | null>(null);
+  const [query, setQuery] = useState("");
 
   const [byHand, setByHand] = useStored("load_by_hand");
   const own = models.some((m) => m.provider === "llamacpp");
 
-  const top = shortlist(models, activeId);
+  const top = shortlist(models, activeId, readLately());
   const others = models.filter((m) => !top.includes(m));
+  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const found = others.filter((m) =>
+    terms.every((t) => `${m.display_name ?? ""} ${m.model_id} ${m.service ?? ""}`.toLowerCase().includes(t)),
+  );
   const onOff = effort?.levels.every((l) => l === "off" || l === "on") ?? false;
   const effortTitle = onOff ? "Thinking" : "Effort";
   // "Off" next to a model name says nothing, so on/off models only show when they do think
   const effortLabel = !effort ? "" : !onOff ? effortName(effort.current) : effort.current === "on" ? "Thinking" : "";
 
   useEffect(() => {
-    if (!open) setSubmenu(null);
+    if (!open) {
+      setSubmenu(null);
+      setQuery("");
+    }
   }, [open]);
   useEffect(() => {
     if (submenu) focusCurrent(rootRef.current?.querySelector(".submenu"));
@@ -76,6 +110,9 @@ export function ModelMenu({
   const choose = (id: string) => {
     const model = models.find((m) => m.model_id === id);
     if (byHand && model?.provider === "llamacpp" && !model.is_loaded) return openSettings(id);
+    if (model?.service) {
+      window.localStorage.setItem(LATELY, JSON.stringify([id, ...readLately().filter((other) => other !== id)].slice(0, 8)));
+    }
     onSelectModel(id);
     close();
   };
@@ -85,7 +122,11 @@ export function ModelMenu({
     const choice = (
       <Choice key={m.model_id} checked={m.model_id === activeId} hint={hint} onChoose={() => choose(m.model_id)}>
         {name}
-        {m.is_loaded && <span className="live-dot" role="img" aria-label="Loaded" title="Loaded" />}
+        {m.service ? (
+          <small className="menu-service">{[m.service, priceWords(m)].filter(Boolean).join(" · ")}</small>
+        ) : (
+          m.is_loaded && <span className="live-dot" role="img" aria-label="Loaded" title="Loaded" />
+        )}
       </Choice>
     );
     if (m.provider !== "llamacpp") return choice;
@@ -143,10 +184,16 @@ export function ModelMenu({
         className="model-button"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={`Model: ${label}${effort ? `, ${effortTitle}: ${effortName(effort.current)}` : ""}`}
+        aria-label={`Model: ${label}${active?.service ? ` at ${active.service}, on the internet` : ""}${effort ? `, ${effortTitle}: ${effortName(effort.current)}` : ""}`}
         onClick={() => (open ? close() : setOpen(true))}
       >
-        <i className={`core ${models.find((m) => m.model_id === activeId)?.is_loaded ? "running" : "off"}`} aria-hidden="true" />
+        {active?.service ? (
+          <span className="cloud-sign" title={`Your messages are sent to ${active.service}`} aria-hidden="true">
+            <Cloud size={15} />
+          </span>
+        ) : (
+          <i className={`core ${active?.is_loaded ? "running" : "off"}`} aria-hidden="true" />
+        )}
         <span>{label}</span>
         {effortLabel && <span className="muted">{effortLabel}</span>}
         <ChevronDown size={14} />
@@ -187,6 +234,20 @@ export function ModelMenu({
               onClick={() => setSubmenu((v) => (v === "models" ? null : "models"))}
             >
               <span className="menu-label">More models</span>
+              <ChevronRight size={14} />
+            </button>
+          )}
+          {onSource && source && (
+            <button
+              type="button"
+              role="menuitem"
+              className="menu-item"
+              aria-haspopup="menu"
+              aria-expanded={submenu === "source"}
+              onClick={() => setSubmenu((v) => (v === "source" ? null : "source"))}
+            >
+              <span className="menu-label">Models from</span>
+              <span className="menu-hint">{SOURCES.find(([id]) => id === source)?.[1]}</span>
               <ChevronRight size={14} />
             </button>
           )}
@@ -256,7 +317,40 @@ export function ModelMenu({
           )}
           {submenu === "models" && (
             <div className="menu submenu scroll" role="menu" aria-label="More models">
-              {others.map((m) => entry(m))}
+              {others.length > SEARCH_FROM && (
+                <input
+                  type="search"
+                  className="input-line menu-search"
+                  placeholder={`Search ${others.length} models`}
+                  aria-label="Search models"
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  // Digits and arrows to the side belong to the text here, not to the menu
+                  onKeyDown={(e) => !["Escape", "ArrowDown", "ArrowUp", "Tab"].includes(e.key) && e.stopPropagation()}
+                />
+              )}
+              {found.slice(0, SHOWN).map((m) => entry(m))}
+              {found.length === 0 && <p className="menu-text">No model matches.</p>}
+              {found.length > SHOWN && <p className="menu-text">{found.length - SHOWN} more. Type a part of the name.</p>}
+              {others.some((m) => m.price) && (
+                <p className="menu-text">Prices: a million tokens read / written, without taxes.</p>
+              )}
+            </div>
+          )}
+          {submenu === "source" && onSource && (
+            <div className="menu submenu" role="menu" aria-label="Models from">
+              {SOURCES.map(([id, name]) => (
+                <Choice
+                  key={id}
+                  checked={id === source}
+                  onChoose={() => {
+                    if (id !== source) onSource(id);
+                    close();
+                  }}
+                >
+                  {name}
+                </Choice>
+              ))}
             </div>
           )}
         </div>

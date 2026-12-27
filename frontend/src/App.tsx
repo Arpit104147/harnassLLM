@@ -979,8 +979,10 @@ export function App() {
                   onSelectModel={h.selectModel}
                   onSelectEffort={(level) => void h.setEffort(level)}
                   onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
-                  onManageModels={() => setPage("all")}
+                  onManageModels={() => (h.provider === "openai_compat" ? openSettings("servers") : setPage("all"))}
                   onLoadSettings={setToLoad}
+                  source={h.provider}
+                  onSource={(id) => void h.changeProvider(id)}
                 />
               }
               research={startsResearch ? { value: h.research.choices, onChange: h.research.setChoices } : undefined}

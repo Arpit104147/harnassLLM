@@ -1,15 +1,19 @@
 import { useState } from "react";
+import { AppWindow, Boxes, Cloud, Cpu } from "lucide-react";
 import type { PreflightReport, ProviderType } from "../../api/client";
 import type { Harness } from "../../state/useHarness";
+import { CloudServices } from "./CloudServices";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
+import "./cloud.css";
 
-const SOURCES: { id: ProviderType; name: string; hint?: string }[] = [
-  { id: "llamacpp", name: "Built-in engine", hint: "Runs models on this computer" },
-  { id: "lmstudio", name: "LM Studio" },
-  { id: "unsloth", name: "Unsloth Studio" },
-  { id: "openai_compat", name: "Another server or a cloud service" },
+const SOURCES: { id: ProviderType; name: string; hint: string; Icon: typeof Cpu }[] = [
+  { id: "llamacpp", name: "Built-in engine", hint: "On this computer", Icon: Cpu },
+  { id: "lmstudio", name: "LM Studio", hint: "On this computer", Icon: Boxes },
+  { id: "unsloth", name: "Unsloth Studio", hint: "On this computer", Icon: AppWindow },
+  { id: "openai_compat", name: "Cloud services", hint: "On the internet, with your key", Icon: Cloud },
 ];
+const NO_SERVER = "http://127.0.0.1:8080"; // what the app starts with
 
 /** Whether what is typed as an address leads away from this computer. */
 function isRemote(address: string) {
@@ -39,6 +43,9 @@ export function ServersPage({
   onEnginePage: () => void;
 }) {
   const [report, setReport] = useState<PreflightReport | null>(null);
+  // Looking at the cloud services does not switch to them yet: first one has to be connected
+  const [looksAt, setLooksAt] = useState<ProviderType | null>(null);
+  const view = looksAt ?? source;
   const found = h.models.length === 1 ? "1 model" : `${h.models.length} models`;
   const state = looking ? "Looking" : h.modelsError ? "Does not answer" : found;
 
@@ -93,12 +100,26 @@ export function ServersPage({
     ),
     openai_compat: (
       <>
-        {address("custom_url")}
-        {secret("custom_api_key", "Leave empty if it needs none")}
-        <p className="model-source-note">
-          Works with everything that speaks the OpenAI format, such as llama-server, vLLM, Ollama and most cloud
-          services.
-        </p>
+        {h.client && (
+          <CloudServices
+            client={h.client}
+            onChanged={(connected) => {
+              setLooksAt(null);
+              // The first one is connected to be used; later ones only add their models
+              if (connected > 0 && source !== "openai_compat") choose("openai_compat");
+              else if (source === "openai_compat") void h.refreshModels();
+              if (connected === 0) setLooksAt("openai_compat");
+            }}
+          />
+        )}
+        <details className="own-server" open={draft.custom_url !== NO_SERVER || !h.client}>
+          <summary>Another server, by its address</summary>
+          {address("custom_url")}
+          {secret("custom_api_key", "Leave empty if it needs none")}
+          <p className="model-source-note">
+            Your own llama-server, vLLM or Ollama, or any service that speaks the OpenAI format. Save to use it.
+          </p>
+        </details>
       </>
     ),
   };
@@ -106,36 +127,35 @@ export function ServersPage({
   return (
     <>
       <fieldset className="model-sources" aria-label="Get models from">
-        {SOURCES.map(({ id, name, hint }) => (
-          <div key={id} className="model-source">
-            <div className="model-source-row">
-              <label>
-                <input
-                  type="radio"
-                  className="ui-radio"
-                  name="model-source"
-                  aria-label={name}
-                  checked={source === id}
-                  onChange={() => {
-                    setReport(null);
-                    choose(id);
-                  }}
-                />
-                <span>
-                  {name}
-                  {hint && <small>{hint}</small>}
-                </span>
-              </label>
-              {source === id && (
-                <span role="status" className={`model-source-state ${state === "Does not answer" ? "error-text" : ""}`}>
-                  {state}
-                </span>
-              )}
-            </div>
-            {source === id && <div className="model-source-more">{more[id]}</div>}
-          </div>
+        {SOURCES.map(({ id, name, hint, Icon }) => (
+          <label key={id} className={`source-card ${view === id ? "on" : ""}`}>
+            <input
+              type="radio"
+              className="ui-radio"
+              name="model-source"
+              aria-label={name}
+              checked={view === id}
+              onChange={() => {
+                setReport(null);
+                const nothingYet = id === "openai_compat" && !h.settings?.cloud_connected && draft.custom_url === NO_SERVER;
+                setLooksAt(nothingYet ? id : null);
+                if (!nothingYet) choose(id);
+              }}
+            />
+            <Icon size={20} strokeWidth={1.7} aria-hidden="true" />
+            <span className="source-name">
+              <strong>{name}</strong>
+              <small>{hint}</small>
+            </span>
+            {source === id && (
+              <span role="status" className={`source-state ${state === "Does not answer" ? "error-text" : ""}`}>
+                {state}
+              </span>
+            )}
+          </label>
         ))}
       </fieldset>
+      <div className="source-more">{more[view]}</div>
       <div>
         <button
           type="button"

@@ -1,0 +1,275 @@
+/* The page "Model source": where the models come from, and the services that are connected with a key */
+.settings-fields.rows > .model-sources {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 14px 0 4px;
+}
+.source-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 13px 13px 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-card);
+  background: var(--bg-elevated);
+  cursor: pointer;
+}
+.source-card:hover {
+  border-color: var(--border-strong);
+}
+.source-card.on {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.source-card:has(input:focus-visible) {
+  outline: 3px solid var(--accent);
+  outline-offset: 2px;
+}
+.source-card .ui-radio {
+  position: absolute;
+  top: 13px;
+  right: 13px;
+}
+.source-card > svg {
+  color: var(--text-muted);
+}
+.source-card.on > svg {
+  color: var(--accent-text);
+}
+.source-name {
+  display: grid;
+  line-height: 1.4;
+}
+.source-name strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.source-name small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.source-state {
+  color: var(--ok);
+  font-size: 12px;
+  font-weight: 550;
+}
+.settings-fields.rows > .source-more {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 0;
+}
+.source-more > .text-link {
+  font-size: 13.5px;
+}
+.cloud {
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+.cloud h3 {
+  margin: 0 0 8px;
+  font-size: 13.5px;
+  font-weight: 640;
+}
+/* The one thing to do here comes first and is the largest */
+.cloud-connect {
+  padding: 15px 16px 12px;
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+}
+.cloud-connect > label {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 15px;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+.cloud-field {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 4px 4px 4px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: calc(var(--r-control) + 2px);
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+}
+.cloud-field:focus-within {
+  border-color: var(--accent);
+}
+.cloud-field input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font: 500 13px var(--font-mono);
+  outline: none;
+}
+.cloud-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  min-height: 20px;
+  margin: 9px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+.cloud-status a {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--accent-text);
+  text-underline-offset: 3px;
+}
+.cloud-guess {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin: 9px 0 3px;
+}
+.cloud-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: var(--r-control);
+  background: var(--bg-hover);
+  color: var(--accent-text);
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.cloud-list {
+  margin: 0;
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-card);
+  list-style: none;
+}
+.cloud-list li {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 10px 12px;
+}
+.cloud-list li + li {
+  border-top: 1px solid var(--border-hairline);
+}
+.cloud-name {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+.cloud-name strong {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.cloud-name small {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.cloud-name small.error-text {
+  color: var(--err);
+}
+.cloud-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  margin-bottom: 10px;
+}
+.cloud-head h3 {
+  margin: 0;
+}
+.cloud-head .search-box {
+  width: 210px;
+}
+.cloud-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.cloud-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding: 9px 11px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-control);
+  background: var(--bg-elevated);
+}
+.cloud-tile:hover {
+  border-color: var(--border-strong);
+}
+.cloud-tile[aria-pressed="true"] {
+  border-color: var(--accent);
+  background: var(--accent-subtle);
+}
+.cloud-tile > span:last-child {
+  display: grid;
+  min-width: 0;
+  line-height: 1.35;
+}
+.cloud-tile strong,
+.cloud-tile small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cloud-tile strong {
+  font-size: 13px;
+  font-weight: 600;
+}
+.cloud-tile small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.cloud-note {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+}
+.own-server {
+  padding-top: 12px;
+  border-top: 1px solid var(--border-hairline);
+}
+.own-server summary {
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.own-server[open] {
+  display: grid;
+  gap: 12px;
+}
+.cloud-sign {
+  display: inline-flex;
+  flex: none;
+  color: var(--accent-text);
+}
+.engine-row > .cloud-sign {
+  margin-top: 2px;
+}
+.menu-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  margin-bottom: 5px;
+}
+@media (max-width: 860px) {
+  .settings-fields.rows > .model-sources {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .cloud-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}

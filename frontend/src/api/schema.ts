@@ -5190,6 +5190,11 @@ export interface components {
             custom_url: string;
             /** Custom Api Key Preview */
             custom_api_key_preview: string;
+            /**
+             * Cloud Connected
+             * @default 0
+             */
+            cloud_connected: number;
             /** Model Folders */
             model_folders: string[] | null;
             /** Download Folder */

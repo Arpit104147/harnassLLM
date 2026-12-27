@@ -56,6 +56,7 @@ export function currentEffort(
 
 /** Short context size: 16384 becomes "16k". */
 export function formatContext(tokens: number): string {
+  if (tokens >= 1_000_000) return `${Math.round(tokens / 100_000) / 10}M`;
   return tokens >= 1000 ? `${Math.round(tokens / (tokens % 1024 === 0 ? 1024 : 1000))}k` : `${tokens}`;
 }
 

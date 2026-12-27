@@ -321,6 +321,7 @@ class RuntimeSettingsResponse(BaseModel):
     unsloth_api_key_preview: str
     custom_url: str
     custom_api_key_preview: str
+    cloud_connected: int = 0  # services on the internet with a key
     model_folders: list[str] | None
     download_folder: str
     default_engine: str
@@ -716,6 +717,7 @@ def create_app(
             lmstudio_api_key_preview=mask_key(cfg.lmstudio_api_key),
             unsloth_api_key_preview=mask_key(cfg.unsloth_api_key),
             custom_api_key_preview=mask_key(cfg.custom_api_key),
+            cloud_connected=len(cfg.cloud_keys),
             settings_path=str(cfg.settings_json_path),
             profile_tokens=estimate_tokens(profile_text(cfg)),
         )

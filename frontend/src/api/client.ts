@@ -9,6 +9,7 @@ export type DocumentSource = Schema["DocumentSource"];
 export type FileFacts = Schema["FileFacts"];
 export type ChatSearchHit = Schema["ChatSearchHit"];
 export type LoadedModelInfo = Schema["LoadedModelInfo"];
+export type CloudService = components["schemas"]["CloudService"];
 export type PreflightReport = Schema["PreflightReport"];
 /** The server sends every field, though its description marks those with a standard as optional. */
 type Complete<T> = T extends (infer U)[]
@@ -647,6 +648,20 @@ export class HarnassClient {
     return this.req<LoadedModelInfo[]>(
       `/models?provider=${encodeURIComponent(provider)}`,
     );
+  }
+
+  /** Services on the internet that can be connected with a key */
+  cloudServices() {
+    return this.req<CloudService[]>("/cloud");
+  }
+
+  /** Tries the key at that service and nowhere else, and keeps it if it works */
+  connectCloud(id: string, key: string) {
+    return this.req<CloudService>(`/cloud/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ key }) });
+  }
+
+  removeCloud(id: string) {
+    return this.req<CloudService>(`/cloud/${encodeURIComponent(id)}`, { method: "DELETE" });
   }
 
   loadModel(provider: ProviderType, modelId: string, contextLength = 24576) {
