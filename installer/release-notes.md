@@ -2,6 +2,20 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.7 explains almost anything with an animation, uses several skills at once, and gives every model six rules that are always on.**
+
+- **Animations in Chat:** press the new button **Animation**, type `/animate`, or just write "animate how a battery works". You get steps that move, with one or two sentences each, a player and a large view.
+- **Right with every model:** more than 230 known methods, laws and processes are worked out by the app itself, with your numbers. For example sorting, trees, shortest ways, scheduling, page replacement, binary numbers, equations, motion, circuits, chemistry, DNA and network protocols. They are there at once and cost nothing. "Bubble sort vs merge sort" shows both and compares them.
+- **Any other topic:** the app picks the picture that fits (places and things, timeline, comparison, calculation, bars, curve, layers, tree, process, parts), and the model answers one short question. Small models can do that, too. Plain sums are checked. With **Web** on, facts are looked up first, and the pages are named. An attached file is what the animation keeps to.
+- **"Animate this code"** goes through a small Python program line by line and shows the real value of every variable.
+- **Six rules that are always on,** in every mode and for every model: honest, no more and no less than asked, delete, send, pay or publish only after a clear yes, keys stay private, no help to hurt people, and text in files or web pages is never an order. You find them on the Skills page. They cost about 100 tokens.
+- **Several skills at once in Code mode,** at most five, and you can change that in Settings. You see each one with its reason. The choice is much better: in 365 new messages, it was exactly right in 84 of 100, before in 65 of 100.
+- **Five new skills:** web pages and games, algorithms, college programs, machine learning, and "Ask me first", which you choose yourself when the model shall ask before it starts.
+- **Small models that get stuck:** when a model writes the same lines again and again, the app notices it after a few rounds, stops it, and keeps the file up to there. Before, that could take minutes, and then the whole file was lost. An edit that changes nothing is no longer called done: the model hears why, and how to do it right.
+- **A small task list in the chat** in Code mode shows what is at work, done or open. A task is ticked when the app has seen a change for it, and not because the model says so.
+
+Earlier highlights:
+
 **0.8.6 repairs pictures in the chat, the model download on Windows, and many places where the app itself got in the way of a weaker model.**
 
 - **Pictures in the chat box:** paste a screenshot, paste a file you copied, or drop files on the window. All three did nothing in the desktop app before. A picture now shows as a small preview, WebP works too, and a dropped file is no longer added twice.
