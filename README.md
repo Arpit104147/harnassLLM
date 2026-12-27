@@ -156,6 +156,17 @@ A skill is a short set of instructions for one kind of work, such as finding the
 
 MCP servers are programs, often made by others, that give the model more tools, such as looking into a calendar or a database. Add them in **Settings**. You are asked before the model uses one, unless you chose Full access or Always allow.
 
+### Models on the internet
+
+Everything runs on your own computer, unless you want something else. In **Settings**, **Model source**, **Cloud services**, you paste a key, and the app recognises whose it is: Sarvam, OpenAI, Anthropic, Google Gemini, OpenRouter, Groq, Mistral, DeepSeek, xAI, Together, Fireworks, Cerebras, NVIDIA, Hugging Face and nine more. Several can be connected at the same time. Every other service that speaks the OpenAI format works with its address.
+
+![The page Model source, with two connected services](docs/pictures/model-source.png)
+
+- The models are in the menu at the message box, with their prices where the service says them. **Models from** in the same menu changes between your own models and those of the services.
+- A key is only tried at the service you confirm. It is kept on your computer, in a file that only you can read.
+- With such a model, your chats and the files it reads are sent to that company, and it can cost money. A small cloud beside the name of the model shows it.
+- Every service leaves out something else of the OpenAI format. The app sends what all of them know, and when one refuses a setting, it changes that and remembers it.
+
 ### Four designs
 
 In **Settings**, then **Design**, you choose how the app looks:
