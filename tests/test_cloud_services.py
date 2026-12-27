@@ -199,7 +199,7 @@ async def test_a_busy_service_is_asked_again_and_an_empty_account_is_not(nothing
     for refusal, words in [
         (refuse("You exceeded your current quota", 429), "no credits left at Sarvam"),
         (refuse("Insufficient Balance", 402), "no credits left at Sarvam"),
-        (refuse("bad key", 401), "does not accept your key"),
+        (refuse(f"Incorrect API key provided: {KEY}", 401), r"does not accept your key.*provided: \(key\)"),
         (refuse("model does not support tools"), "cannot use tools"),
         (refuse("this is a text-only model, image input is not supported"), "cannot see pictures"),
         (refuse("maximum context length is 32000 tokens"), "too long for the model"),

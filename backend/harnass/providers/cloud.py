@@ -283,7 +283,8 @@ class CloudConnection:
         return False
 
     def _in_words(self, problem: _Refused) -> ProviderError:
-        name, said, text = self.service.name, problem.said, problem.text.lower()
+        name, text = self.service.name, problem.text.lower()
+        said = problem.said.replace(self._key, "(key)") if self._key else problem.said  # some repeat it
         if problem.status in (401, 403) and not _no_credit(problem):
             words = f"{name} does not accept your key. Look at it under Settings, Model source."
         elif _no_credit(problem):
