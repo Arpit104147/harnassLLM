@@ -2,6 +2,16 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.2 shows what your chats cost, and which project you are working in.**
+
+- **What it costs:** with a model of a service on the internet, the top of the chat shows what it has cost so far, and the card at the bottom left shows today and this month. The Context panel has all the numbers. The app counts it from the prices the service publishes, without tax.
+- **The project you work in** is marked in the list, with the new session below it. Empty projects no longer look open.
+- **1017 or 1214?** The end of a long model name stays readable in a narrow window.
+- While a model writes a file, the app says which one and how many lines it has so far, in place of "Thinking".
+- Models leave the app's own `.harness` folder alone, "Show all 1 lines" is gone, and the seconds beside a long command stay in one line.
+
+Earlier highlights:
+
 **0.8.1 repairs the message box with cloud models.**
 
 - A long name, such as "DeepSeek V4.1 Flash 1017", ran over the microphone and the send button. It is shortened now, and the whole name shows when you point at it.
