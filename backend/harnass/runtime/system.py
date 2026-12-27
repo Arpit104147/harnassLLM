@@ -169,6 +169,44 @@ def read_memory() -> Memory:
     return Memory(values.get("MemTotal", 0), values.get("MemAvailable", 0))
 
 
+def parse_gpu_memory(fdinfo: list[str]) -> int:
+    """Return how much of the computer's own memory a program uses through the graphics chip, in bytes.
+
+    The kernel lists it for each open connection to the chip, and the same connection can be open more
+    than once. Memory on a graphics card is left out, because it is not the computer's own.
+    """
+    clients: dict[tuple[str, str], int] = {}
+    for text in fdinfo:
+        fields = dict(line.split(":", 1) for line in text.splitlines() if line.startswith("drm-") and ":" in line)
+        if "drm-client-id" not in fields:
+            continue
+        total = 0
+        for name, value in fields.items():
+            region = name.removeprefix("drm-resident-")
+            if region == name or region.startswith(("vram", "local", "stolen")):
+                continue
+            number, _, unit = value.strip().partition(" ")
+            if number.isdigit():
+                total += int(number) * {"KiB": 1024, "MiB": 1024**2}.get(unit.strip(), 1)
+        clients[(fields.get("drm-pdev", "").strip(), fields["drm-client-id"].strip())] = total
+    return sum(clients.values())
+
+
+def _read_gpu_memory(pid: int) -> int:
+    texts = []
+    try:
+        for entry in Path(f"/proc/{pid}/fdinfo").iterdir():
+            try:
+                text = entry.read_text(encoding="ascii", errors="ignore")
+            except OSError:
+                continue  # closed in the meantime
+            if "drm-client-id" in text:
+                texts.append(text)
+    except OSError:
+        return 0
+    return parse_gpu_memory(texts)
+
+
 def process_memory(pid: int) -> int:
     """Return the memory a program holds, in bytes. Zero when it is gone."""
     if sys.platform == "win32":
@@ -179,9 +217,26 @@ def process_memory(pid: int) -> int:
         except ValueError:
             return 0
     try:
-        return int(Path(f"/proc/{pid}/statm").read_text(encoding="ascii").split()[1]) * _PAGE
+        own = int(Path(f"/proc/{pid}/statm").read_text(encoding="ascii").split()[1]) * _PAGE
     except (OSError, ValueError, IndexError):
         return 0
+    return own + _read_gpu_memory(pid)
+
+
+def mapped_memory(pid: int) -> int:
+    """Return the part of `process_memory` that only mirrors files, such as the file of a model.
+
+    The system can take it back at any time, so it counts as free memory in `read_memory`.
+    """
+    if sys.platform in ("win32", "darwin"):
+        return 0
+    try:
+        for line in Path(f"/proc/{pid}/status").read_text(encoding="utf-8").splitlines():
+            if line.startswith("RssFile:"):
+                return int(line.split()[1]) * 1024
+    except (OSError, ValueError, IndexError):
+        pass
+    return 0
 
 
 class CpuMeter:

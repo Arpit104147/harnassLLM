@@ -24,7 +24,7 @@ from harnass.runtime.manager import (
     MemoryEstimate,
 )
 from harnass.runtime.official import OfficialOverview
-from harnass.runtime.system import process_memory, read_memory
+from harnass.runtime.system import mapped_memory, process_memory, read_memory
 from harnass.runtime.tuning import TuningStatus
 
 
@@ -42,12 +42,16 @@ class EngineInfo(BaseModel):
 
 
 class SystemUse(BaseModel):
-    """Memory in bytes and processor use in percent."""
+    """Memory in bytes and processor use in percent.
+
+    `engine_mapped` is the part of `engine_memory` that mirrors the file of the model. `memory_used` leaves it out.
+    """
 
     memory_total: int
     memory_used: int
     cpu_percent: float
     engine_memory: int = 0
+    engine_mapped: int = 0
     engine_cpu_percent: float = 0
 
 
@@ -170,6 +174,7 @@ def build_engine_router(manager: EngineManager) -> APIRouter:
         )
         if manager.process and (pid := manager.process.pid):
             use.engine_memory = process_memory(pid)
+            use.engine_mapped = min(use.engine_memory, mapped_memory(pid))
             use.engine_cpu_percent = manager.cpu.percent(pid)
         return EngineOverview(
             status=manager.status(), system=use, download=manager.download, tuning=manager.tuning

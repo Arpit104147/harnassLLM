@@ -12738,6 +12738,11 @@
             "title": "Engine Memory",
             "default": 0
           },
+          "engine_mapped": {
+            "type": "integer",
+            "title": "Engine Mapped",
+            "default": 0
+          },
           "engine_cpu_percent": {
             "type": "number",
             "title": "Engine Cpu Percent",
@@ -12751,7 +12756,7 @@
           "cpu_percent"
         ],
         "title": "SystemUse",
-        "description": "Memory in bytes and processor use in percent."
+        "description": "Memory in bytes and processor use in percent.\n\n`engine_mapped` is the part of `engine_memory` that mirrors the file of the model. `memory_used` leaves it out."
       },
       "TaskChange": {
         "properties": {

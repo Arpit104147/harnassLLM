@@ -5803,6 +5803,8 @@ export interface components {
         /**
          * SystemUse
          * @description Memory in bytes and processor use in percent.
+         *
+         *     `engine_mapped` is the part of `engine_memory` that mirrors the file of the model. `memory_used` leaves it out.
          */
         SystemUse: {
             /** Memory Total */
@@ -5816,6 +5818,11 @@ export interface components {
              * @default 0
              */
             engine_memory: number;
+            /**
+             * Engine Mapped
+             * @default 0
+             */
+            engine_mapped: number;
             /**
              * Engine Cpu Percent
              * @default 0
