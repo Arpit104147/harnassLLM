@@ -1102,3 +1102,27 @@ test("a picture that is only the copied example is left out, and can be drawn ag
   await expect(chat.getByRole("img", { name: /^Graph/ })).toBeVisible();
   await expect(chat.getByText(/^The model copied an example/)).toHaveCount(0);
 });
+
+test("a web page opens beside the chat and works", async ({ page }) => {
+  const { chat } = parts(page);
+  await start(page, "Chat");
+  await ask(page, "make a small web page that works out a tip");
+  await page.getByRole("button", { name: "Preview html artifact" }).click();
+  const preview = page.getByRole("complementary", { name: "Artifact preview" });
+  const inside = preview.locator("iframe").contentFrame();
+  await inside.getByRole("button", { name: "Work it out" }).click();
+  await expect(inside.getByText("55.00")).toBeVisible();
+
+  for (const [width, height] of [[1360, 850], [1100, 700], [1920, 1040]]) {
+    await page.setViewportSize({ width, height });
+    const [left, right] = [(await chat.boundingBox())!, (await preview.boundingBox())!];
+    expect(right.y).toBe(0);
+    expect(right.height).toBe(height);
+    expect(right.x).toBeGreaterThanOrEqual(left.x + left.width);
+    expect(left.width).toBeGreaterThan(350);
+  }
+  await page.setViewportSize({ width: 800, height: 700 }); // too narrow for both, so it lies over the chat
+  expect((await preview.boundingBox())!.x).toBe(280);
+  await preview.getByRole("button", { name: "Close preview" }).click();
+  await expect(preview).toBeHidden();
+});

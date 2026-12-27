@@ -602,7 +602,11 @@ export function App() {
   );
 
   return (
-    <div className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""}`}>
+    <div
+      className={`app ${sidebarOpen ? "" : "no-sidebar"} ${panel && !page ? "with-details" : ""} ${
+        artifact && !page ? "with-preview" : ""
+      }`}
+    >
       {sidebarOpen && (
         <Sidebar
           mode={mode}

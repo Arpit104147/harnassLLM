@@ -247,7 +247,7 @@ export function ArtifactPane({
   };
 
   return (
-    <aside className="v049-artifact-pane" aria-label="Artifact preview">
+    <aside className="artifact-pane" aria-label="Artifact preview">
       <header className="v049-artifact-head">
         <strong className="v049-artifact-title" title={artifact.url || artifact.title}>
           {artifact.title}

@@ -165,6 +165,11 @@ from harnass.server import create_app  # noqa: E402
 _TREE = "kind: tree\nvalues: 50 30 70 20 40\ninsert: 45\n"
 
 
+_WEB_PAGE = """<!doctype html>
+<h1>Tip calculator</h1>
+<p>Bill <input id="bill" value="50"> Tip in % <input id="tip" value="10" size="3"></p>
+<button onclick="total.textContent = (bill.value * (1 + tip.value / 100)).toFixed(2)">Work it out</button>
+<p>Total: <b id="total">0.00</b></p>"""
 _BREADTH_FIRST = itertools.cycle(
     ("kind: tree\nvalues: 42 17 68\ninsert: 29", "kind: graph\nedges: A-B, A-C, B-D\nstart: A\nshow: breadth")
 )
@@ -439,6 +444,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
         if "breadth first search" in user_text:  # like a small model, it copies an example at first
             block = next(_BREADTH_FIRST)
             yield ProviderStreamChunk(content_delta=f"Here it is.\n\n```picture\n{block}\n```\n", finish_reason="stop")
+            return
+
+        if "small web page" in user_text:
+            yield ProviderStreamChunk(content_delta=f"Here is the page.\n\n```html\n{_WEB_PAGE}\n```\n", finish_reason="stop")
             return
 
         if "formula test" in user_text:
