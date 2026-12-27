@@ -5,7 +5,7 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 **0.6.5 repairs what came too fast.**
 
 - **Python for your tables is really locked in now.** In the versions 0.4.9 to 0.6.4, the Python that a model writes for an attached CSV, Excel or JSON file could read, change and delete your other files, without a question. On Linux 6.2 or newer, the system itself now locks it in. On Mac, Windows and older Linux, the app shows you the code and asks before each run. **Please update if you use such files in Code mode.**
-- Such files can now also be worked with in Chat. Before, the model was offered the tool and then refused.
+- Such files can now also be worked with in Chat, where the model was offered the tool and then refused, and the charts it draws are shown. Nobody could see them before.
 - **Preview** opens beside the chat, not under it.
 - The model is told about the dev servers when you talk about running your app. Before, only you could start them.
 - Small models have to name the text they replace again. That was the biggest help for them when it was measured. Several changes in one step are only offered to models on another server.

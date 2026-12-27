@@ -6,12 +6,14 @@ import { fileSize } from "./fileFacts";
 function Picture({
   item,
   load,
+  startsLarge,
 }: {
   item: Attachment;
   load: (item: Attachment) => Promise<Blob>;
+  startsLarge: boolean;
 }) {
   const [url, setUrl] = useState<string | null>(null);
-  const [large, setLarge] = useState(false);
+  const [large, setLarge] = useState(startsLarge);
   useEffect(() => {
     let made = "";
     let mounted = true;
@@ -47,20 +49,22 @@ function Picture({
   );
 }
 
-/** Files that were sent with a message. */
+/** Files that were sent with a message, or charts that were made for an answer. */
 export function AttachmentList({
   items,
   load,
+  large = false,
 }: {
   items: Attachment[];
   load: (item: Attachment) => Promise<Blob>;
+  large?: boolean;
 }) {
   if (items.length === 0) return null;
   return (
     <div className="attachments">
       {items.map((item) =>
         item.kind === "image" ? (
-          <Picture key={item.id} item={item} load={load} />
+          <Picture key={item.id} item={item} load={load} startsLarge={large} />
         ) : (
           <span key={item.id} className={`file-chip ${item.tokens ? "with-facts" : ""}`}>
             <FileText size={14} />

@@ -78,9 +78,9 @@ def available() -> bool:
 
 def python_files() -> list[Path]:
     """Return where this Python has its own files, which it may read when the code imports something."""
-    # In an installed app, the modules are inside the program file itself
-    packed = [sys.executable, getattr(sys, "_MEIPASS", "")]
-    found = [sys.prefix, sys.base_prefix, sys.exec_prefix, *packed, *sys.path]
+    found = [sys.prefix, sys.base_prefix, sys.exec_prefix, *sys.path]
+    if getattr(sys, "frozen", False):  # an installed app has its modules in a file beside the program
+        found += [str(Path(sys.executable).parent), getattr(sys, "_MEIPASS", "")]
     return [Path(p).resolve() for p in dict.fromkeys(found) if p and Path(p).exists()]
 
 

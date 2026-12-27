@@ -125,6 +125,26 @@ def build_phase2_bundle(
     return bundle
 
 
+async def files_of(store: SessionStore, session: SessionInfo) -> list[Attachment]:
+    """Return the files of a chat: those sent with its messages, and those of its space."""
+    rows = await store.get_all_messages(session.id, include_archived=True)
+    shared = await store.list_space_documents(session.space_id) if session.space_id else []
+    return [
+        *(file for row in rows for file in row.message.attachments),
+        *(
+            Attachment(
+                id=str(d["id"]),
+                name=str(d.get("filename") or "file"),
+                kind="document",
+                mime=str(d.get("mime") or ""),
+                size=int(str(d.get("size") or 0)),
+                path=str(d.get("path") or ""),
+            )
+            for d in shared
+        ),
+    ]
+
+
 def attach_phase2_tools(
     loop: AgentLoop,
     session_or_getter: SessionInfo | Callable[[], SessionInfo],
@@ -223,14 +243,12 @@ def attach_phase2_tools(
         sess = await get_session()
         ws_layout = bundle.for_workspace(sess.workspace_root).layout
         save_dir = ws_layout.session_paths(sess.id).attachments_dir
-        rows = await store.get_all_messages(sess.id, include_archived=True)
-        atts: list[Attachment] = [a for row in rows for a in row.message.attachments]
         code = str(tc.argument("code") or "")
         # Chat has no choice of permissions, so there the question always comes
         mode = TerminalMode.ADVANCED if sess.chat_only else sess.terminal_mode
         return await run_analysis(
             code,
-            attachments=atts,
+            attachments=await files_of(store, sess),
             save_dir=save_dir,
             title=str(tc.argument("title") or "Analysis"),
             tool_call_id=tc.id,

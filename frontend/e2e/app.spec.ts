@@ -1126,3 +1126,25 @@ test("a web page opens beside the chat and works", async ({ page }) => {
   await preview.getByRole("button", { name: "Close preview" }).click();
   await expect(preview).toBeHidden();
 });
+
+test("a table becomes a chart in the chat", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await start(page, "Chat");
+  await page.getByLabel("Add files").setInputFiles([
+    { name: "sales.csv", mimeType: "text/csv", buffer: Buffer.from("month,sales\nJan,120\nFeb,185\nMar,150\n") },
+  ]);
+  await box.fill("make a chart of this table");
+  await box.press("Enter");
+  const chart = chat.getByRole("img", { name: "sales.svg" });
+  const question = page.getByRole("dialog", { name: "Permission Required" });
+  // Where the system cannot lock the code in, the app asks first
+  await expect(chart.or(question)).toBeVisible();
+  if (await question.isVisible()) await question.getByRole("button", { name: "Approve once" }).click();
+  await expect(chart).toBeVisible();
+  await expect(chat.getByText("February was the best month, with 185.")).toBeVisible();
+  await chat.getByRole("button", { name: "Worked with the data in Python" }).click();
+  await chat.getByRole("button", { name: "Work with the data in Python: Sales by month" }).click();
+  await expect(chat.getByText("Total 455")).toBeVisible();
+  await page.reload();
+  await expect(chart).toBeVisible();
+});

@@ -58,7 +58,8 @@ export function toolTarget(item: ToolItem): string {
   }
   if (toolName(item) === "search") return [text(args.pattern), text(args.path)].filter(Boolean).join(" in ");
   if (toolName(item) === "explore") return text(args.question);
-  return text(args.path) || text(args.command) || text(args.query) || text(args.target);
+  if (toolName(item) === "analyze") return text(args.title);
+  return [args.path, args.command, args.query, args.target, args.url, args.server_id].map(text).find(Boolean) ?? "";
 }
 
 const ROW_VERBS: Record<string, string> = {
@@ -70,12 +71,18 @@ const ROW_VERBS: Record<string, string> = {
   explore: "Explore",
   recall: "Look up earlier messages",
   web: "Web",
+  analyze: "Work with the data in Python",
+  server_start: "Start the server",
+  server_logs: "Read the log of the server",
+  server_stop: "Stop the server",
+  inspect_page: "Look at the page",
 };
 
 /** One line for a single step, such as "Read src/app.py". */
 export function describeTool(item: ToolItem): string {
   const verb = ROW_VERBS[toolName(item)] ?? item.call.name;
-  return `${verb} ${toolTarget(item)}`.trim();
+  const target = toolTarget(item);
+  return toolName(item) === "analyze" && target ? `${verb}: ${target}` : `${verb} ${target}`.trim();
 }
 
 const times = (n: number) => (n === 1 ? "once" : n === 2 ? "twice" : `${n} times`);
@@ -111,6 +118,16 @@ export function describeTools(items: ToolItem[]): string {
         return list.length === 1 ? "explored the codebase" : `explored the codebase ${times(list.length)}`;
       case "recall":
         return "looked up earlier messages";
+      case "analyze":
+        return "worked with the data in Python";
+      case "server_start":
+        return `started ${things(list.length, "server")}`;
+      case "server_logs":
+        return "read the log of a server";
+      case "server_stop":
+        return `stopped ${things(list.length, "server")}`;
+      case "inspect_page":
+        return "looked at the page";
       default:
         return `used ${name}`;
     }

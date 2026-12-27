@@ -163,6 +163,16 @@ async def test_the_walls_hold(tmp_path: Path) -> None:
     assert sorted(p.name for p in tmp_path.iterdir()) == ["charts", "mine.txt"]
 
 
+def test_an_installed_app_may_read_its_own_modules(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    program = tmp_path / "backend" / "harnassllm"
+    (tmp_path / "backend" / "_internal").mkdir(parents=True)
+    monkeypatch.setattr(walls.sys, "executable", str(program))
+    assert tmp_path / "backend" not in walls.python_files()
+    monkeypatch.setattr(walls.sys, "frozen", True, raising=False)
+    monkeypatch.setattr(walls.sys, "_MEIPASS", str(tmp_path / "backend" / "_internal"), raising=False)
+    assert {tmp_path / "backend", tmp_path / "backend" / "_internal"} <= set(walls.python_files())
+
+
 async def test_without_walls_nothing_runs_before_the_user_agrees(tmp_path: Path, no_walls: None) -> None:
     code = "open('out/a.txt', 'w').write('x'); print('it ran')"
     for ask, wanted in ((None, "nobody can be asked"), (_answer(False), "The user said no.")):

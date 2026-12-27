@@ -333,12 +333,14 @@ const COMPONENTS: Components = {
     return <CodeBlock lang={lang} code={text} />;
   },
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
-  // Loading a picture tells its server that the chat was read, so it stays a link
-  img: ({ src, alt }) => (
-    <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer">
-      {alt || "picture"}
-    </a>
-  ),
+  // Loading a picture tells its server that the chat was read, so it stays a link.
+  // One without an address is a chart that the model repeats, and that the app has already shown
+  img: ({ src, alt }) =>
+    src ? (
+      <a href={typeof src === "string" ? src : undefined} target="_blank" rel="noreferrer">
+        {alt || "picture"}
+      </a>
+    ) : null,
   table: ({ children }) => (
     <div className="table-scroll">
       <table>{children}</table>

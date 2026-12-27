@@ -71,8 +71,8 @@ def _svg_shell(title: str, body: str, width: int = 720, height: int = 400) -> st
     safe_title = html.escape(str(title or "Chart"))
     return (
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" style="font-family:system-ui,sans-serif;background:#18181b;color:#f4f4f5">'
-        f'<text x="{width // 2}" y="28" text-anchor="middle" fill="#f4f4f5" font-size="16" font-weight="600">{safe_title}</text>'
+        f'viewBox="0 0 {width} {height}" style="font-family:system-ui,sans-serif;background:#ffffff;color:#1c1917">'
+        f'<text x="{width // 2}" y="28" text-anchor="middle" fill="#1c1917" font-size="16" font-weight="600">{safe_title}</text>'
         f"{body}</svg>"
     )
 
@@ -87,7 +87,7 @@ def _save_svg(filename: str, svg: str) -> str:
     return str(target)
 
 
-def bar(labels, values, *, title="Bar chart", filename="chart.svg", color="#d97757"):
+def bar(labels, values, *, title="Bar chart", filename="chart.svg", color="#c2410c"):
     labels = [str(x) for x in labels]
     nums = [float(v) for v in values]
     if not labels or len(labels) != len(nums):
@@ -100,20 +100,20 @@ def bar(labels, values, *, title="Bar chart", filename="chart.svg", color="#d977
     zero_y = pad_t + plot_h * (max_v / span)
     step = plot_w / len(nums)
     bw = max(6.0, step * 0.68)
-    parts = [f'<line x1="{pad_l}" y1="{zero_y:.1f}" x2="{w - pad_r}" y2="{zero_y:.1f}" stroke="#52525b" stroke-width="1"/>']
+    parts = [f'<line x1="{pad_l}" y1="{zero_y:.1f}" x2="{w - pad_r}" y2="{zero_y:.1f}" stroke="#a8a29e" stroke-width="1"/>']
     for i, (lbl, val) in enumerate(zip(labels, nums)):
         x = pad_l + i * step + (step - bw) / 2
         y_val = pad_t + plot_h * ((max_v - val) / span)
         y = min(y_val, zero_y)
         bh = max(1.0, abs(zero_y - y_val))
         parts.append(f'<rect x="{x:.1f}" y="{y:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="3" fill="{html.escape(color)}"/>')
-        parts.append(f'<text x="{x + bw / 2:.1f}" y="{y - 5:.1f}" text-anchor="middle" fill="#e4e4e7" font-size="11">{val:g}</text>')
+        parts.append(f'<text x="{x + bw / 2:.1f}" y="{y - 5:.1f}" text-anchor="middle" fill="#44403c" font-size="11">{val:g}</text>')
         short = html.escape(lbl[:14])
-        parts.append(f'<text x="{x + bw / 2:.1f}" y="{h - pad_b + 18}" text-anchor="middle" fill="#a1a1aa" font-size="11">{short}</text>')
+        parts.append(f'<text x="{x + bw / 2:.1f}" y="{h - pad_b + 18}" text-anchor="middle" fill="#57534e" font-size="11">{short}</text>')
     return _save_svg(filename, _svg_shell(title, "".join(parts), w, h))
 
 
-def line(xs, ys, *, title="Line chart", filename="chart.svg", color="#60a5fa"):
+def line(xs, ys, *, title="Line chart", filename="chart.svg", color="#2563eb"):
     nums = [float(v) for v in ys]
     if not nums:
         raise ValueError("ys must be non-empty")
@@ -130,12 +130,12 @@ def line(xs, ys, *, title="Line chart", filename="chart.svg", color="#60a5fa"):
         pts.append(f"{x:.1f},{y:.1f}")
         parts.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="3.5" fill="{html.escape(color)}"/>')
         if len(nums) <= 12 or i in (0, len(nums) - 1, len(nums) // 2):
-            parts.append(f'<text x="{x:.1f}" y="{h - pad_b + 18}" text-anchor="middle" fill="#a1a1aa" font-size="11">{html.escape(labels[i][:12])}</text>')
+            parts.append(f'<text x="{x:.1f}" y="{h - pad_b + 18}" text-anchor="middle" fill="#57534e" font-size="11">{html.escape(labels[i][:12])}</text>')
     poly = f'<polyline fill="none" stroke="{html.escape(color)}" stroke-width="2.5" points="{" ".join(pts)}"/>'
     return _save_svg(filename, _svg_shell(title, poly + "".join(parts), w, h))
 
 
-def scatter(xs, ys, *, title="Scatter plot", filename="chart.svg", color="#34d399"):
+def scatter(xs, ys, *, title="Scatter plot", filename="chart.svg", color="#059669"):
     fx = [float(v) for v in xs]
     fy = [float(v) for v in ys]
     if not fx or len(fx) != len(fy):
@@ -146,7 +146,7 @@ def scatter(xs, ys, *, title="Scatter plot", filename="chart.svg", color="#34d39
     y_min, y_max = min(fy), max(fy)
     x_span = (x_max - x_min) or 1.0
     y_span = (y_max - y_min) or 1.0
-    parts = [f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#3f3f46"/>']
+    parts = [f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" fill="none" stroke="#d6d3d1"/>']
     for xv, yv in zip(fx, fy):
         x = pad_l + plot_w * ((xv - x_min) / x_span)
         y = pad_t + plot_h * ((y_max - yv) / y_span)
@@ -154,7 +154,7 @@ def scatter(xs, ys, *, title="Scatter plot", filename="chart.svg", color="#34d39
     return _save_svg(filename, _svg_shell(title, "".join(parts), w, h))
 
 
-def histogram(values, *, bins=10, title="Histogram", filename="chart.svg", color="#f59e0b"):
+def histogram(values, *, bins=10, title="Histogram", filename="chart.svg", color="#b45309"):
     nums = [float(v) for v in values]
     if not nums:
         raise ValueError("values must be non-empty")

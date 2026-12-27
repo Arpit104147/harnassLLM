@@ -1,7 +1,8 @@
-import { type ReactNode, memo, useState } from "react";
+import { type ReactNode, memo, useMemo, useState } from "react";
 import {
   Blocks,
   Brain,
+  Calculator,
   ChevronDown,
   ChevronRight,
   Compass,
@@ -13,10 +14,13 @@ import {
   Map as MapIcon,
   RotateCcw,
   Search,
+  Server,
   SquareTerminal,
 } from "lucide-react";
+import type { Attachment } from "../../api/client";
 import type { ToolItem, TurnPart } from "../../state/timeline";
 import { describeTool, describeTools, editOf, formatSeconds, toolName, toolTarget } from "../../utils/describe";
+import { AttachmentList } from "../composer/AttachmentList";
 import { DiffView } from "./DiffView";
 import { Markdown } from "./Markdown";
 
@@ -31,7 +35,36 @@ const ICONS: Record<string, typeof Search> = {
   explore: Compass,
   recall: History,
   web: Globe,
+  analyze: Calculator,
+  server_start: Server,
+  server_logs: Server,
+  server_stop: Server,
+  inspect_page: Globe,
 };
+
+const CHART_RE = /!\[([^\]\n]*)\]\(attachment:(\w+)\)/g;
+
+/** The charts that Python drew from attached data. The app shows them, because a model can forget to. */
+export function Charts({ parts, load }: { parts: WorkPart[]; load: (item: Attachment) => Promise<Blob> }) {
+  const found = parts
+    .flatMap((part) => (part.kind === "tools" ? part.items : []))
+    .filter((item) => toolName(item) === "analyze" && item.result?.ok)
+    .flatMap((item) => [...item.result!.output.matchAll(CHART_RE)].map(([, name, id]) => `${id} ${name}`))
+    .join("\n");
+  // The same list for the same charts, so that none is loaded again with every word of the answer
+  const items = useMemo(
+    () =>
+      found
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => {
+          const [id, ...name] = line.split(" ");
+          return { id, name: name.join(" "), kind: "image" } as Attachment;
+        }),
+    [found],
+  );
+  return <AttachmentList items={items} load={load} large />;
+}
 
 function Fold({ head, children }: { head: ReactNode; children: ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -112,6 +145,9 @@ function ToolRow({
           </div>
         ) : (
           result?.output && <pre className="tool-output">{result.output}</pre>
+        )}
+        {name === "analyze" && result && (
+          <pre className="tool-output">{String(item.call.arguments?.code ?? "").trim()}</pre>
         )}
         {!result && <pre className="tool-output">{JSON.stringify(item.call.arguments, null, 2)}</pre>}
       </Fold>

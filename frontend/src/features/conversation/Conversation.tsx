@@ -21,7 +21,7 @@ import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } fr
 import { SkillName } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TurnStatus } from "./TurnStatus";
-import { WorkBlock, type WorkPart } from "./WorkBlock";
+import { Charts, WorkBlock, type WorkPart } from "./WorkBlock";
 
 const PASTE_COLLAPSE_LINES = 10;
 const PASTE_COLLAPSE_CHARS = 700;
@@ -349,7 +349,10 @@ const Answer = memo(function Answer({
               block.kind === "text" ? (
                 <Markdown key={idx} text={block.text} writing={live} />
               ) : (
-                <WorkBlock key={idx} parts={block.parts} onUndo={actions.undoEdit} onOpenFile={actions.openFile} />
+                <Fragment key={idx}>
+                  <WorkBlock parts={block.parts} onUndo={actions.undoEdit} onOpenFile={actions.openFile} />
+                  <Charts parts={block.parts} load={actions.loadAttachment} />
+                </Fragment>
               ),
             )}
           </CommandRunnerContext.Provider>

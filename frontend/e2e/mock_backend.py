@@ -446,6 +446,21 @@ class _E2EMockAdapter(BaseProviderAdapter):
             yield ProviderStreamChunk(content_delta=f"Here it is.\n\n```picture\n{block}\n```\n", finish_reason="stop")
             return
 
+        if "chart of this table" in user_text:
+            if role == "tool":
+                yield ProviderStreamChunk(content_delta="February was the best month, with 185.", finish_reason="stop")
+                return
+            code = (
+                "import harnass_plot as hp\nrows = hp.load_table('sales.csv')\n"
+                "hp.bar([r['month'] for r in rows], [r['sales'] for r in rows], title='Sales', filename='sales.svg')\n"
+                "print('Total', sum(int(r['sales']) for r in rows))"
+            )
+            call = {"name": "analyze", "arguments": json.dumps({"code": code, "title": "Sales by month"})}
+            yield ProviderStreamChunk(
+                tool_call_deltas=[{"index": 0, "id": "call_chart", "function": call}], finish_reason="tool_calls"
+            )
+            return
+
         if "small web page" in user_text.lower():
             yield ProviderStreamChunk(content_delta=f"Here is the page.\n\n```html\n{_WEB_PAGE}\n```\n", finish_reason="stop")
             return

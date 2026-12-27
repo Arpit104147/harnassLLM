@@ -8,11 +8,13 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import doc_lookup, memory as mem
-from harnass.models import Attachment
+from harnass.models import Attachment, ChatMessage
 from harnass.server import create_app
 from harnass.storage import SessionStore
+from harnass.tools.registry import files_of
+from tests.test_code_accuracy_v064 import _make_env
 
 
 def test_memory_extraction_and_secret_scrubbing() -> None:
@@ -123,4 +125,27 @@ async def test_space_doc_fts_shared_across_chats(tmp_path: Path) -> None:
         assert "Vulkan memory budget" in text
         assert sources and sources[0].file == "guide.txt"
     finally:
+        await store.close()
+
+
+async def test_an_analysis_gets_the_tables_of_the_message_and_of_the_space(tmp_path: Path) -> None:
+    ws, _, _, store, perms, _, _ = await _make_env(tmp_path)
+    try:
+        space = await store.create_space(name="Shop")
+        table = tmp_path / "stored"
+        table.write_text("month,sales\nJan,4\n", encoding="utf-8")
+        await store.add_space_document(
+            space_id=str(space["id"]), doc_id="d1", filename="year.csv", kind="text", mime="text/csv", size=18, path=str(table)
+        )
+        session = await store.create_session(
+            workspace_root=ws, provider=ProviderType.OPENAI_COMPAT, active_model_id="demo-model", chat_only=True, space_id=str(space["id"])
+        )  # fmt: skip
+        sent = Attachment(id="a1", name="week.csv", kind="text", mime="text/csv", size=1, path=str(table))
+        await store.append_message(session.id, ChatMessage(role="user", content="add it up", attachments=[sent]), 1)
+        assert [(f.name, f.path) for f in await files_of(store, session)] == [
+            ("week.csv", str(table)),
+            ("year.csv", str(table)),
+        ]
+    finally:
+        await perms.close()
         await store.close()
