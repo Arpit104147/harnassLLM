@@ -236,138 +236,138 @@ export function Sidebar(props: SidebarProps) {
   if (props.open === false) return rail;
   return (
     <>
-    {rail}
-    <aside className="sidebar" aria-label="Sidebar">
-      <div className="list-head">
-        <h2>{TITLES[props.screen]}</h2>
-        <button
-          type="button"
-          className="ghost-btn"
-          aria-label="Hide the sidebar"
-          title="Hide the sidebar (Ctrl+B)"
-          onClick={props.onHide}
-        >
-          <PanelLeft size={17} />
-        </button>
-      </div>
-      {props.screen === "models" ? (
-        props.modelsNav
-      ) : props.screen === "editor" ? (
-        props.editorNav
-      ) : (
-        <>
-          <button type="button" className="btn primary new-button" onClick={() => props.onNew()}>
-            <Plus size={17} strokeWidth={2.2} />
-            {WORDS[mode].start}
-            {IN_THE_APP && <kbd aria-hidden="true">Ctrl N</kbd>}
+      {rail}
+      <aside className="sidebar" aria-label="Sidebar">
+        <div className="list-head">
+          <h2>{TITLES[props.screen]}</h2>
+          <button
+            type="button"
+            className="ghost-btn"
+            aria-label="Hide the sidebar"
+            title="Hide the sidebar (Ctrl+B)"
+            onClick={props.onHide}
+          >
+            <PanelLeft size={17} />
           </button>
-          <label className="search-box">
-            <Search size={14} />
-            <input
-              type="search"
-              placeholder={WORDS[mode].search}
-              aria-label={WORDS[mode].search}
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-            />
-            {query && (
-              <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
-                <X size={13} />
-              </button>
-            )}
-          </label>
-          <nav className="session-list" aria-label={WORDS[mode].list}>
-            {mode !== "code" ? (
-              <>
-                {mode === "chat" && props.onNewSpace && (
-                  <section className="spaces-section" aria-label="Spaces">
-                    <div className="spaces-head">
-                      <h2 className="list-label spaces-heading">Spaces</h2>
-                      <button
-                        type="button"
-                        className="space-add-btn"
-                        aria-label="New space"
-                        title="Create a shared-document Space"
-                        onClick={props.onNewSpace}
-                      >
-                        <Plus size={14} />
-                      </button>
-                    </div>
-                    {(props.spaces ?? []).length === 0 ? (
-                      <button
-                        type="button"
-                        className="list-link space-empty-btn"
-                        onClick={props.onNewSpace}
-                        title="Group chats around shared PDFs, Excel sheets, and instructions"
-                      >
-                        <Layers size={14} />
-                        <span>New space</span>
-                      </button>
-                    ) : (
-                      <div className="spaces-list">
-                        {(props.spaces ?? []).map((sp) => (
-                          <div
-                            key={sp.id}
-                            className={`space-row ${props.activeSpaceId === sp.id ? "active" : ""}`}
-                          >
-                            <button
-                              type="button"
-                              className="space-open"
-                              onClick={() => props.onOpenSpace?.(sp)}
-                              title={sp.description || `Open ${sp.name}`}
-                            >
-                              <Layers size={13} className="space-row-icon" />
-                              <span className="space-row-name">{sp.name}</span>
-                              {sp.doc_count > 0 && (
-                                <span className="space-row-count" title={`${sp.doc_count} shared file${sp.doc_count === 1 ? "" : "s"}`}>
-                                  {sp.doc_count}
-                                </span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="space-row-act"
-                              aria-label={`Manage ${sp.name}`}
-                              title="Edit Space & shared files"
-                              onClick={() => props.onOpenSpace?.(sp)}
-                            >
-                              <Settings size={12} />
-                            </button>
-                            <button
-                              type="button"
-                              className="space-row-act"
-                              aria-label={`New chat in ${sp.name}`}
-                              title={`New chat in ${sp.name}`}
-                              onClick={() => props.onNewChatInSpace?.(sp.id)}
-                            >
-                              <Plus size={13} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </section>
-                )}
-                <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />
-              </>
-            ) : (
-              <ProjectList
-                projects={props.projects}
-                project={props.project}
-                sessions={mine}
-                query={trimmed}
-                row={row}
-                onNew={(path) => props.onNew(path)}
-                onOpenProject={props.onOpenProject}
-                onDeleteProject={props.onDeleteProject}
+        </div>
+        {props.screen === "models" ? (
+          props.modelsNav
+        ) : props.screen === "editor" ? (
+          props.editorNav
+        ) : (
+          <>
+            <button type="button" className="btn primary new-button" onClick={() => props.onNew()}>
+              <Plus size={17} strokeWidth={2.2} />
+              {WORDS[mode].start}
+              {IN_THE_APP && <kbd aria-hidden="true">Ctrl N</kbd>}
+            </button>
+            <label className="search-box">
+              <Search size={14} />
+              <input
+                type="search"
+                placeholder={WORDS[mode].search}
+                aria-label={WORDS[mode].search}
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
               />
-            )}
-          </nav>
-        </>
-      )}
-      {props.updateNotice}
-      {props.screen === "editor" ? null : props.engineCard}
-    </aside>
+              {query && (
+                <button type="button" aria-label="Clear search" onClick={() => setQuery("")}>
+                  <X size={13} />
+                </button>
+              )}
+            </label>
+            <nav className="session-list" aria-label={WORDS[mode].list}>
+              {mode !== "code" ? (
+                <>
+                  {mode === "chat" && props.onNewSpace && (
+                    <section className="spaces-section" aria-label="Spaces">
+                      <div className="spaces-head">
+                        <h2 className="list-label spaces-heading">Spaces</h2>
+                        <button
+                          type="button"
+                          className="space-add-btn"
+                          aria-label="New space"
+                          title="Create a shared-document Space"
+                          onClick={props.onNewSpace}
+                        >
+                          <Plus size={14} />
+                        </button>
+                      </div>
+                      {(props.spaces ?? []).length === 0 ? (
+                        <button
+                          type="button"
+                          className="list-link space-empty-btn"
+                          onClick={props.onNewSpace}
+                          title="Group chats around shared PDFs, Excel sheets, and instructions"
+                        >
+                          <Layers size={14} />
+                          <span>New space</span>
+                        </button>
+                      ) : (
+                        <div className="spaces-list">
+                          {(props.spaces ?? []).map((sp) => (
+                            <div
+                              key={sp.id}
+                              className={`space-row ${props.activeSpaceId === sp.id ? "active" : ""}`}
+                            >
+                              <button
+                                type="button"
+                                className="space-open"
+                                onClick={() => props.onOpenSpace?.(sp)}
+                                title={sp.description || `Open ${sp.name}`}
+                              >
+                                <Layers size={13} className="space-row-icon" />
+                                <span className="space-row-name">{sp.name}</span>
+                                {sp.doc_count > 0 && (
+                                  <span className="space-row-count" title={`${sp.doc_count} shared file${sp.doc_count === 1 ? "" : "s"}`}>
+                                    {sp.doc_count}
+                                  </span>
+                                )}
+                              </button>
+                              <button
+                                type="button"
+                                className="space-row-act"
+                                aria-label={`Manage ${sp.name}`}
+                                title="Edit Space & shared files"
+                                onClick={() => props.onOpenSpace?.(sp)}
+                              >
+                                <Settings size={12} />
+                              </button>
+                              <button
+                                type="button"
+                                className="space-row-act"
+                                aria-label={`New chat in ${sp.name}`}
+                                title={`New chat in ${sp.name}`}
+                                onClick={() => props.onNewChatInSpace?.(sp.id)}
+                              >
+                                <Plus size={13} />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </section>
+                  )}
+                  <ChatList chats={mine} query={trimmed} hits={hits} empty={WORDS[mode].empty} row={row} />
+                </>
+              ) : (
+                <ProjectList
+                  projects={props.projects}
+                  project={props.project}
+                  sessions={mine}
+                  query={trimmed}
+                  row={row}
+                  onNew={(path) => props.onNew(path)}
+                  onOpenProject={props.onOpenProject}
+                  onDeleteProject={props.onDeleteProject}
+                />
+              )}
+            </nav>
+          </>
+        )}
+        {props.updateNotice}
+        {props.screen === "editor" ? null : props.engineCard}
+      </aside>
     </>
   );
 }

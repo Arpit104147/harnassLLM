@@ -372,7 +372,8 @@ Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and
 - **Code mode**: Gemini 4 Hydrogen, with small fixes in the skills and the testing by Claude Opus 5.6
 - **Versions 0.4.5 to 0.6.4** (spaces, memory, voice, previews, Git, Mac and Windows): Gemini 4 Neon. Repairs in 0.6.5: Claude Opus 5.6
 - **Built-in engine, Models page, extra tools (MCP) and installer**: Claude Opus 5.6
+- **The new layout and the four designs**: Claude Opus 5.6
 
 ## License
 
-[MIT](LICENSE)
+[MIT](LICENSE). The typefaces that come with the app, [Inter](frontend/public/licenses/Inter.txt) and [JetBrains Mono](frontend/public/licenses/JetBrainsMono.txt), are under the SIL Open Font License 1.1.

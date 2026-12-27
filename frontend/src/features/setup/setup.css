@@ -24,7 +24,7 @@
   min-width: 0;
 }
 .setup-steps .spin {
-  animation: turn 1.4s linear infinite;
+  animation: turn 1.2s steps(8) infinite;
 }
 .setup-steps .later,
 .setup-steps .later > svg {

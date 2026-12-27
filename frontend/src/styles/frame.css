@@ -602,14 +602,29 @@
 .main.start .composer textarea {
   min-height: 48px;
 }
-.start-ideas {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+.start-foot {
   width: calc(100% - 40px);
   max-width: 716px;
   margin: 14px auto auto;
   padding-bottom: 44px;
+}
+.start-ideas {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.start-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 9px;
+  margin: 18px 0 0;
+  color: var(--text-muted);
+  font-size: 13px;
+}
+.start-note .quiet {
+  color: var(--text-secondary);
 }
 .start-ideas .idea {
   display: flex;
@@ -838,9 +853,11 @@
   .main.start::after {
     display: none;
   }
+  .start-foot {
+    width: calc(100% - 24px);
+  }
   .start-ideas {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: calc(100% - 24px);
   }
 }
 /* A low window: the ideas go first */

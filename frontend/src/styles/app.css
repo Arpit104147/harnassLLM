@@ -253,7 +253,8 @@ textarea.input-line {
 }
 .progress-track.unknown .progress-fill {
   width: 30%;
-  animation: slide 1.6s ease-in-out infinite alternate;
+  /* In steps, like the ring below: a smooth movement paints all the time and takes a third of a core from the model */
+  animation: slide 1.8s steps(16, jump-none) infinite alternate;
 }
 @keyframes slide {
   from {
@@ -270,7 +271,7 @@ textarea.input-line {
   border: 2px solid var(--border-strong);
   border-top-color: var(--accent);
   border-radius: 50%;
-  animation: turn 0.9s linear infinite;
+  animation: turn 1s steps(8) infinite;
 }
 @keyframes turn {
   to {

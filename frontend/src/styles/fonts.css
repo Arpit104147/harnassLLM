@@ -1,5 +1,5 @@
 /* The typefaces come with the app, so it looks the same on every computer and needs no internet.
- * Inter and JetBrains Mono, both under the SIL Open Font License 1.1 (see src/assets/fonts).
+ * Inter and JetBrains Mono, both under the SIL Open Font License 1.1. Its text is in public/licenses, so it ships with the app.
  * Other scripts, such as Devanagari or Cyrillic, use the typefaces of the computer. */
 
 @font-face {

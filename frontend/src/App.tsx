@@ -610,83 +610,83 @@ export function App() {
       }`}
     >
       <Sidebar
-          mode={mode}
-          screen={screen}
-          open={sidebarOpen}
-          model={modelState(h, overview)}
-          onChangeScreen={changeScreen}
-          editorNav={
-            inEditor && (
-              <Suspense fallback={<div className="grow" />}>
-                <ErrorBoundary title="The files of the editor" onReport={report}>
-                  <EditorNav
-                    editor={editor}
-                    projects={[
-                      ...h.projects,
-                      ...h.sessions.filter((s) => !s.chat_only).map((s) => s.workspace_root),
-                      ...addedProjects,
-                    ]}
-                    onOpenProject={() => void openEditorProject()}
-                    onOpenFile={() => isNarrow() && setSidebarOpen(false)}
-                    onFindFile={findFile}
-                  />
-                </ErrorBoundary>
-              </Suspense>
-            )
-          }
-          modelsNav={
-            <ModelsNav
-              page={modelsPage ?? "all"}
-              search={search}
-              engineUpdate={official.official?.updates}
-              onOpen={(next) => {
-                setWanted(null);
-                setPage(next);
-                if (isNarrow()) setSidebarOpen(false);
-              }}
-            />
-          }
-          sessions={h.sessions}
-          activeSessionId={activeSession?.id ?? null}
-          liveStatus={h.liveStatus}
-          jobProgress={{ ...h.job.progress, ...h.research.progress }}
-          projects={h.projects}
-          project={h.project}
-          engineCard={
-            <EngineCard
-              h={h}
-              overview={overview}
-              showBuiltIn={modelsPage !== null}
-              canStepIn={canStepIn}
-              onSetUp={() => openSettings("servers")}
-              onEngineChanged={askEngine}
-            />
-          }
-          updateNotice={<UpdateNotice updates={updates} />}
-          theme={theme}
-          onSearch={h.searchChats}
-          onOpen={thenShowChat((s) => void h.openSession(s))}
-          onNew={thenShowChat((project) => h.newConversation(project))}
-          onLabel={(id, patch) => void h.labelSession(id, patch)}
-          onDelete={h.deleteSession}
-          onOpenProject={() => void openProject()}
-          onDeleteProject={h.deleteProject}
-          spaces={spaces}
-          activeSpaceId={activeSession?.space_id || undefined}
-          onNewSpace={() => setSpaceDialog({ open: true, space: null })}
-          onOpenSpace={(space) => setSpaceDialog({ open: true, space })}
-          onNewChatInSpace={startChatInSpace}
-          skillsOpen={page === "skills"}
-          onOpenSkills={() => {
-            setPage("skills");
-            if (isNarrow()) setSidebarOpen(false);
-          }}
-          onOpenSettings={() => openSettings("profile")}
-          user={user}
-          onOpenProfile={() => openSettings("profile")}
-          onToggleTheme={toggleTheme}
-          onHide={() => setSidebarOpen(false)}
-        />
+        mode={mode}
+        screen={screen}
+        open={sidebarOpen}
+        model={modelState(h, overview)}
+        onChangeScreen={changeScreen}
+        editorNav={
+          inEditor && (
+            <Suspense fallback={<div className="grow" />}>
+              <ErrorBoundary title="The files of the editor" onReport={report}>
+                <EditorNav
+                  editor={editor}
+                  projects={[
+                    ...h.projects,
+                    ...h.sessions.filter((s) => !s.chat_only).map((s) => s.workspace_root),
+                    ...addedProjects,
+                  ]}
+                  onOpenProject={() => void openEditorProject()}
+                  onOpenFile={() => isNarrow() && setSidebarOpen(false)}
+                  onFindFile={findFile}
+                />
+              </ErrorBoundary>
+            </Suspense>
+          )
+        }
+        modelsNav={
+          <ModelsNav
+            page={modelsPage ?? "all"}
+            search={search}
+            engineUpdate={official.official?.updates}
+            onOpen={(next) => {
+              setWanted(null);
+              setPage(next);
+              if (isNarrow()) setSidebarOpen(false);
+            }}
+          />
+        }
+        sessions={h.sessions}
+        activeSessionId={activeSession?.id ?? null}
+        liveStatus={h.liveStatus}
+        jobProgress={{ ...h.job.progress, ...h.research.progress }}
+        projects={h.projects}
+        project={h.project}
+        engineCard={
+          <EngineCard
+            h={h}
+            overview={overview}
+            showBuiltIn={modelsPage !== null}
+            canStepIn={canStepIn}
+            onSetUp={() => openSettings("servers")}
+            onEngineChanged={askEngine}
+          />
+        }
+        updateNotice={<UpdateNotice updates={updates} />}
+        theme={theme}
+        onSearch={h.searchChats}
+        onOpen={thenShowChat((s) => void h.openSession(s))}
+        onNew={thenShowChat((project) => h.newConversation(project))}
+        onLabel={(id, patch) => void h.labelSession(id, patch)}
+        onDelete={h.deleteSession}
+        onOpenProject={() => void openProject()}
+        onDeleteProject={h.deleteProject}
+        spaces={spaces}
+        activeSpaceId={activeSession?.space_id || undefined}
+        onNewSpace={() => setSpaceDialog({ open: true, space: null })}
+        onOpenSpace={(space) => setSpaceDialog({ open: true, space })}
+        onNewChatInSpace={startChatInSpace}
+        skillsOpen={page === "skills"}
+        onOpenSkills={() => {
+          setPage("skills");
+          if (isNarrow()) setSidebarOpen(false);
+        }}
+        onOpenSettings={() => openSettings("profile")}
+        user={user}
+        onOpenProfile={() => openSettings("profile")}
+        onToggleTheme={toggleTheme}
+        onHide={() => setSidebarOpen(false)}
+      />
 
       {editorSeen.current && (
         <main className="main" hidden={!inEditor}>
@@ -830,8 +830,10 @@ export function App() {
               {mode === "code" && changedFiles > 0 && (
                 <button type="button" className="btn plain" onClick={() => setPanel("changes")}>
                   <FilePen size={15} />
-                  {changedFiles}
-                  <span className="words">{changedFiles === 1 ? " changed file" : " changed files"}</span>
+                  <span>
+                    {changedFiles}
+                    <span className="words">{changedFiles === 1 ? " changed file" : " changed files"}</span>
+                  </span>
                 </button>
               )}
               {use.used > 0 && (
@@ -845,7 +847,9 @@ export function App() {
                   onClick={() => setContextOpen((open) => !open)}
                 >
                   <span className="ring" style={{ "--share": `${use.percent}%` } as CSSProperties} aria-hidden="true" />
-                  {use.percent}%<span className="words"> of context</span>
+                  <span>
+                    {use.percent}%<span className="words"> of context</span>
+                  </span>
                 </button>
               )}
               <ContextPopover
@@ -993,7 +997,13 @@ export function App() {
               onStop={() => void h.stop()}
               onSlash={runCommand}
             />
-            {atStart && <Ideas mode={mode} onIdea={(text) => setDraft({ id: Date.now(), text })} />}
+            {atStart && (
+              <Ideas
+                mode={mode}
+                onIdea={(text) => setDraft({ id: Date.now(), text })}
+                onDesigns={() => openSettings("design")}
+              />
+            )}
           </main>
       )}
 

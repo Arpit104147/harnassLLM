@@ -58,6 +58,14 @@ function useAppearance<T>(get: () => T): T {
 
 export const getLook = (): Look => read(LOOK_KEY, ["rooms", "graphite", "glass", "paper"], "rooms");
 export const setLook = (look: Look): void => write(LOOK_KEY, look);
+/** Whether somebody chose a design, or said that this one is fine */
+export function isLookChosen(): boolean {
+  try {
+    return window.localStorage.getItem(LOOK_KEY) !== null;
+  } catch {
+    return true;
+  }
+}
 
 export const getThemeChoice = (): ThemeChoice => read(THEME_KEY, ["light", "dark", "system"], "system");
 export const setThemeChoice = (theme: ThemeChoice): void => write(THEME_KEY, theme);
@@ -96,6 +104,7 @@ export function applyAppearance(): void {
 }
 
 export const useLook = () => [useAppearance(getLook), setLook] as const;
+export const useLookChosen = () => useAppearance(isLookChosen);
 export const useTheme = () => useAppearance(getTheme);
 export const useThemeChoice = () => [useAppearance(getThemeChoice), setThemeChoice] as const;
 export const useTextSize = () => [useAppearance(getTextSize), setTextSize] as const;

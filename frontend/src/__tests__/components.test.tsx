@@ -745,16 +745,30 @@ describe("first screen", () => {
 
   it("offers ways to begin that fit the mode", () => {
     const onIdea = vi.fn();
-    const { rerender } = render(<Ideas mode="chat" onIdea={onIdea} />);
+    window.localStorage.setItem("harnass_look", "rooms");
+    const { rerender } = render(<Ideas mode="chat" onIdea={onIdea} onDesigns={vi.fn()} />);
+    expect(screen.queryByText("The app comes in four designs.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Quiz me" }));
     expect(onIdea).toHaveBeenCalledWith("Ask me five questions, one by one, about ");
-    rerender(<Ideas mode="code" onIdea={onIdea} />);
+    rerender(<Ideas mode="code" onIdea={onIdea} onDesigns={vi.fn()} />);
     expect(screen.getAllByRole("button").map((b) => b.querySelector(".idea-name")?.textContent)).toEqual([
       "Explain this project",
       "Fix a bug",
       "Add a feature",
       "Write tests",
     ]);
+  });
+
+  it("says that there are designs until one was chosen or kept", () => {
+    window.localStorage.removeItem("harnass_look");
+    const onDesigns = vi.fn();
+    render(<Ideas mode="chat" onIdea={vi.fn()} onDesigns={onDesigns} />);
+    fireEvent.click(screen.getByRole("button", { name: "Choose one" }));
+    expect(onDesigns).toHaveBeenCalledOnce();
+    expect(screen.getByText("The app comes in four designs.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Keep this one" }));
+    expect(screen.queryByText("The app comes in four designs.")).toBeNull();
+    expect(window.localStorage.getItem("harnass_look")).toBe("rooms");
   });
 
   it("shows the notes of the project in Code mode, and the way to another one", () => {

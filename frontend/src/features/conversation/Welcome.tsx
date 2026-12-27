@@ -7,6 +7,7 @@ import {
   GraduationCap,
   Lightbulb,
   Newspaper,
+  Palette,
   PencilLine,
   PlusSquare,
   Route,
@@ -15,6 +16,7 @@ import {
   Waypoints,
 } from "lucide-react";
 import type { AppMode } from "../../state/useHarness";
+import { useLook, useLookChosen } from "../../utils/appearance";
 import { workspaceDisplayName } from "../../utils/workspace";
 
 /** What the card says, a word about it, and the start of the message it puts in the box */
@@ -45,17 +47,42 @@ export function greeting(name: string | undefined, hour = new Date().getHours())
   return name ? `${words}, ${name}` : words;
 }
 
-/** Four ways to begin, below the message box. */
-export function Ideas({ mode, onIdea }: { mode: AppMode; onIdea: (text: string) => void }) {
+/** Four ways to begin, below the message box. Until a design was chosen, a line says that there are some. */
+export function Ideas({
+  mode,
+  onIdea,
+  onDesigns,
+}: {
+  mode: AppMode;
+  onIdea: (text: string) => void;
+  /** Opens the page with the designs */
+  onDesigns: () => void;
+}) {
+  const [look, setLook] = useLook();
+  const chosen = useLookChosen();
   return (
-    <div className="start-ideas" role="group" aria-label="Ways to begin">
-      {IDEAS[mode].map(([Icon, label, hint, text]) => (
-        <button key={label} type="button" className="idea" onClick={() => onIdea(text)}>
-          <Icon size={19} strokeWidth={1.8} />
-          <span className="idea-name">{label}</span>
-          <small aria-hidden="true">{hint}</small>
-        </button>
-      ))}
+    <div className="start-foot">
+      <div className="start-ideas" role="group" aria-label="Ways to begin">
+        {IDEAS[mode].map(([Icon, label, hint, text]) => (
+          <button key={label} type="button" className="idea" onClick={() => onIdea(text)}>
+            <Icon size={19} strokeWidth={1.8} />
+            <span className="idea-name">{label}</span>
+            <small aria-hidden="true">{hint}</small>
+          </button>
+        ))}
+      </div>
+      {!chosen && (
+        <p className="start-note">
+          <Palette size={15} aria-hidden="true" />
+          The app comes in four designs.
+          <button type="button" className="text-link" onClick={onDesigns}>
+            Choose one
+          </button>
+          <button type="button" className="text-link quiet" onClick={() => setLook(look)}>
+            Keep this one
+          </button>
+        </p>
+      )}
     </div>
   );
 }
