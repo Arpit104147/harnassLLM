@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, TypeVar
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode, TerminalMode
-from harnass.engine import chat_grounding, code_craft, doc_lookup, doc_text, memory as mem, token_scale
+from harnass.engine import chat_grounding, code_craft, doc_lookup, doc_text, memory as mem, task_list, token_scale
 from harnass.engine.archive import (
     ChunkArchiver,
     apply_pruned_tool_stubs,
@@ -35,7 +35,9 @@ from harnass.engine.prompt import (
     format_handoff_block,
 )
 from harnass.engine.recall import find_earlier
-from harnass.engine.skill_router import Situation, asks_for_change, choose_skill, last_step_failed
+from harnass.engine.repeats import Brake, mend_call, without_repeats
+from harnass.engine.skill_choice import asks_for_change, choose_skills
+from harnass.engine.skill_router import Situation, last_step_failed
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.worklog import WorklogManager
@@ -83,7 +85,9 @@ _STOP_REASONS = {
     "circling": "Stopped, because it was going in circles.",
     "doom_loop_breaker": "Stopped, because the same error kept coming back.",
     "only_thought": "Stopped, because the model only thought and gave no answer.",
+    "repeats": "Stopped, because the model wrote the same lines again and again.",
 }
+_KEPT_ONCE = "[You wrote the same lines again and again. The app stopped that and kept them once. Look at the end of the file, and go on.]"
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
@@ -150,6 +154,10 @@ async def until_cancelled(
 _ACT_NOW_TEXT = (
     "[If you have not made this change yet, make it now with edit. A description does not reach the files. "
     "If it is made or nothing has to change, say so in one sentence.]"
+)
+_WROTE_THE_SAME_TEXT = (
+    "You wrote the same lines again and again, so the app stopped you. "
+    "Make the next call now, or give a short answer if everything is done."
 )
 _ONLY_THOUGHT_TEXT = "You only thought, and gave no answer and made no call. Make the next call now, or give the answer."
 _LAST_WARNING_TEXT = (
@@ -753,7 +761,8 @@ class AgentLoop:
             part for part in (calc_check.turn_note if calc_check else "", web_turn_note) if part
         )
         turn_web_outputs: list[str] = []
-        routed = choose_skill(
+        by_hand = [name for name in (forced_skill or "").split(",") if name.strip()]
+        routed = choose_skills(
             about or user_text,
             SkillRegistry.load_all(ws_layout, self.config.disabled_skills),
             Situation(
@@ -765,26 +774,25 @@ class AgentLoop:
                 recent_error=last_step_failed(recent_steps) and not in_job,
                 plan_mode=plan_mode,
             ),
-            forced_skill,
+            by_hand,
+            self.config.max_skills,
         )
-        emitted_skill = ""
-        if routed is not None:
-            already_active = not forced_skill and any(
-                m.role == "user" and routed.injected_block in (m.skill_note or "")
-                for m in prior_messages
+        # What the model has read before in this conversation counts on
+        before = "" if by_hand else "\n".join(m.skill_note or "" for m in prior_messages if m.role == "user")
+        fresh = [r for r in routed if r.steps not in before]
+        persisted_skill_note = "\n\n".join(r.injected_block for r in fresh)
+        emitted_skill = ",".join(r.skill.name for r in fresh)
+        for r in fresh:
+            yield StreamEvent(
+                type="skill_routed", data={"name": r.skill.name, "reason": r.reason, "source": r.skill.source}
             )
-            if not already_active:
-                persisted_skill_note = routed.injected_block
-                emitted_skill = routed.skill.name
-                yield StreamEvent(
-                    type="skill_routed",
-                    data={
-                        "name": routed.skill.name,
-                        "reason": routed.reason,
-                        "source": routed.skill.source,
-                    },
-                )
-        persisted_skill_note = "\n\n".join(part for part in (persisted_skill_note, closing) if part)
+        # The user's own words as a list, so that no task gets lost on the way
+        only_talks = in_job or plan_mode or session.chat_only or not asks_for_change(user_text, routed)
+        if tasks := [] if only_talks else task_list.tasks_of(user_text):
+            yield StreamEvent(type="tasks", data={"items": tasks})
+        persisted_skill_note = "\n\n".join(
+            part for part in (persisted_skill_note, task_list.for_model(tasks), closing) if part
+        )
 
         finishing = None if in_job or plan_mode or session.chat_only else self.finish_checks
         still_open = ""
@@ -833,7 +841,7 @@ class AgentLoop:
         warned = False  # that the same call failed again and again
         checking = None if in_job or plan_mode or session.chat_only else self.answer_tests
         repair_asked = False
-        only_thought = False
+        only_thought = looped_before = False
         broken_off = 0  # answers that a lost connection cut in half
         verify_nudged = False
         unverified_code_files: set[str] = set()
@@ -1061,6 +1069,7 @@ class AgentLoop:
             engine_timing: EngineTiming | None = None
 
             finish_reason: str | None = None
+            brake, looped = Brake(), False
 
             t_start = time.perf_counter()
             t_first_token: float | None = None
@@ -1160,6 +1169,12 @@ class AgentLoop:
                                     "seconds_left": progress.seconds_left,
                                 },
                             )
+                        if (
+                            chunk.tool_call_deltas and brake.loops_in_call(chunk.tool_call_deltas)
+                            or chunk.content_delta and brake.loops("answer", chunk.content_delta)
+                            or chunk.thinking_delta and brake.loops("thinking", chunk.thinking_delta)
+                        ):
+                            looped = True
                         if chunk.tool_call_deltas:
                             tool_deltas.extend(chunk.tool_call_deltas)
                             if t_first_token is None:
@@ -1204,6 +1219,8 @@ class AgentLoop:
                                         data={"text": shown.removeprefix(os.path.commonprefix([shown, rest]))},
                                     )
                                     break
+                        if looped:
+                            break
             except ProviderError as exc:
                 stopped_now = cancel_event is not None and cancel_event.is_set()
                 if exc.passing and away and broken_off < _MAX_BROKEN_OFF and loop_idx < last_step and not stopped_now:
@@ -1291,6 +1308,14 @@ class AgentLoop:
                 # In the app's own token count, because the next wait is estimated in it
                 _READ_SPEED[session.active_model_id] = unread_tokens / timing.read_ms * 1000
 
+            mended = None
+            if looped:
+                finish_reason = "length"
+                if tool_deltas and (mended := mend_call(tool_deltas, _EDIT_TOOLS)):
+                    tool_deltas, finish_reason = mended, "tool_calls"
+                elif not tool_deltas and shown and (short := without_repeats(shown)) != shown:
+                    yield StreamEvent(type="content_recalled", data={"text": shown[len(short) :]})
+                    raw_content_parts = [without_repeats("".join(raw_content_parts))]
             parsed = parse_model_output(
                 raw_content="".join(raw_content_parts),
                 api_thinking="".join(api_thinking_parts),
@@ -1340,7 +1365,7 @@ class AgentLoop:
                 thinking_tokens=think_toks if think_toks > 0 else None,
                 tool_calls=parsed.tool_calls,
                 model_id=session.active_model_id,
-                name="cut_off" if cut_off and not parsed.tool_calls else None,
+                name="cut_off" if cut_off and not parsed.tool_calls and not looped else None,
                 timing=timing,
                 routed_skill=emitted_skill,
             )
@@ -1399,7 +1424,19 @@ class AgentLoop:
             )
             yield StreamEvent(type="telemetry", data=telemetry.model_dump())
 
-            if parsed.thinking.strip() and not (parsed.tool_calls or parsed.content.strip() or cut_off):
+            if looped and parsed.content.strip() and not (parsed.tool_calls or session.chat_only or looped_before) and loop_idx < last_step:
+                # In the middle of some work, it can go on when somebody tells it
+                looped_before = True
+                note = ChatMessage(role="user", name=ACT_NOW, content=_WROTE_THE_SAME_TEXT, model_id=session.active_model_id)
+                await self._persist_message(paths.transcript_path, session.id, note, turn_idx)
+                yield StreamEvent(type="content_delta", data={"delta": "\n\n"})
+                continue
+            if looped and not parsed.tool_calls and (parsed.content.strip() or only_thought or loop_idx >= last_step):
+                yield await self._record_stop(
+                    session=session, paths=paths, turn_index=turn_idx, stopped_by="repeats", steps=loop_idx, content=parsed.content
+                )
+                return
+            if parsed.thinking.strip() and not (parsed.tool_calls or parsed.content.strip() or cut_off and not looped):
                 # Otherwise the message would just end, and the user would not know why
                 if not only_thought and loop_idx < last_step:
                     only_thought = True
@@ -1585,7 +1622,10 @@ class AgentLoop:
                     ok=False,
                     output="",
                     error=(
-                        f"Your reply hit the {request.max_tokens}-token limit, so this call was cut "
+                        "You wrote the same text again and again, so the app stopped you, and this call was not run. "
+                        "Send it again, and write every line once."
+                        if looped
+                        else f"Your reply hit the {request.max_tokens}-token limit, so this call was cut "
                         "off and not run. Send it again in smaller parts."
                     ),
                     is_mutating=last.name in MUTATING_TOOLS,
@@ -1739,6 +1779,8 @@ class AgentLoop:
 
                 if res.ok:
                     tool_payload = res.output
+                    if mended and tc is parsed.tool_calls[-1]:
+                        tool_payload += f"\n{_KEPT_ONCE}"
                     # In `python x.py | head` the command counts as done, because `head` worked
                     if tc.name in COMMAND_TOOLS and (right_name := _right_name_hint(res.output)):
                         tool_payload += f"\n[{right_name}]"

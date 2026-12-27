@@ -45,7 +45,7 @@ class GoOnRequest(BaseModel):
 
 
 @dataclass
-class _PublicWeb:
+class PublicWeb:
     """The web search and page reader that the chat uses too."""
 
     fetch: Callable[[str], Awaitable[tuple[str, str]]]
@@ -87,7 +87,7 @@ def build_research_router(
                 layout=layout,
                 store=store,
                 adapter=get_adapter(session.provider),
-                web=web or _PublicWeb(bundle.for_workspace(layout.workspace_root).web_tools.fetch_page),
+                web=web or PublicWeb(bundle.for_workspace(layout.workspace_root).web_tools.fetch_page),
                 cancel=cancel,
                 # A stand-in web of the tests brings its own papers, or none
                 papers=Papers() if web is None else getattr(web, "papers", None),

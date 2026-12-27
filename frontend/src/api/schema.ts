@@ -1525,6 +1525,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/skills/constitution": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Constitution
+         * @description Return the rules that every model gets, in every mode.
+         */
+        get: operations["constitution_skills_constitution_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/skills/try": {
         parameters: {
             query?: never;
@@ -1536,7 +1556,7 @@ export interface paths {
         put?: never;
         /**
          * Try Skills
-         * @description Show which skill a message would get.
+         * @description Show which skills a message would get.
          */
         post: operations["try_skills_skills_try_post"];
         delete?: never;
@@ -2860,6 +2880,8 @@ export interface components {
             plan_mode: boolean;
             /** Skill */
             skill?: string | null;
+            /** Animation */
+            animation?: boolean | null;
             /** Attachments */
             attachments?: string[];
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
@@ -2997,6 +3019,16 @@ export interface components {
             all_turns: boolean;
             /** Keep Recent Turns */
             keep_recent_turns?: number | null;
+        };
+        /**
+         * ConstitutionResponse
+         * @description The rules that are always on, and what they cost.
+         */
+        ConstitutionResponse: {
+            /** Text */
+            text: string;
+            /** Tokens */
+            tokens: number;
         };
         /**
          * ContextBreakdown
@@ -5402,6 +5434,8 @@ export interface components {
             max_output_tokens: number;
             /** Max Steps Per Turn */
             max_steps_per_turn: number;
+            /** Max Skills */
+            max_skills: number;
             /** Fs Read Line Cap */
             fs_read_line_cap: number;
             /** Scratch Line Cap */
@@ -6296,13 +6330,18 @@ export interface components {
         };
         /**
          * TrySkillsResponse
-         * @description The skill a message would get, and the runners-up.
+         * @description The skills a message would get, and the runners-up.
          */
         TrySkillsResponse: {
             /** Chosen */
-            chosen: string;
-            /** Matches */
-            matches: components["schemas"]["SkillMatch"][];
+            chosen: components["schemas"]["SkillMatch"][];
+            /** Others */
+            others: components["schemas"]["SkillMatch"][];
+            /**
+             * Animation
+             * @default false
+             */
+            animation: boolean;
         };
         /**
          * TuningStatus
@@ -6421,6 +6460,8 @@ export interface components {
             max_output_tokens?: number | null;
             /** Max Steps Per Turn */
             max_steps_per_turn?: number | null;
+            /** Max Skills */
+            max_skills?: number | null;
             /** Fs Read Line Cap */
             fs_read_line_cap?: number | null;
             /** Scratch Line Cap */
@@ -9703,6 +9744,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    constitution_skills_constitution_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ConstitutionResponse"];
                 };
             };
         };

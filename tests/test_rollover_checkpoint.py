@@ -7,12 +7,17 @@ import httpx
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
+from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.loop import AgentLoop
-from harnass.engine.prompt import estimate_messages_tokens
+from harnass.engine.prompt import estimate_messages_tokens, estimate_tokens
 from harnass.models import ArchiveChunkRecord, ChatMessage, LoadedModelInfo, ToolCall
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
+
+
+# The rules that stand at the beginning of every prompt
+ALWAYS = estimate_tokens(CONSTITUTION)
 
 
 class _MultiTurnAdapter(BaseProviderAdapter):
@@ -46,8 +51,8 @@ async def test_auto_rollover_compresses_above_soft_cap_and_rebuilds_kv_warm(tmp_
     cfg = HarnessConfig(
         workspace_root=ws,
         global_config_dir=tmp_path / ".global",
-        soft_token_cap=1_280,  # the tools alone are about 330 of them
-        rollover_floor_tokens=860,
+        soft_token_cap=1_280 + ALWAYS,  # the tools alone are about 330 of them
+        rollover_floor_tokens=860 + ALWAYS,
         rollover_keep_recent_turns=1,
     )
     layout = WorkspaceLayout(ws, cfg.global_config_dir)
@@ -377,8 +382,8 @@ async def test_stale_thinking_trimmed_past_80_pct_keeps_active_turn_warm_and_sql
     cfg = HarnessConfig(
         workspace_root=ws,
         global_config_dir=tmp_path / ".global",
-        soft_token_cap=1_200,
-        rollover_floor_tokens=700,
+        soft_token_cap=1_200 + ALWAYS,
+        rollover_floor_tokens=700 + ALWAYS,
     )
     layout = WorkspaceLayout(ws, cfg.global_config_dir)
     layout.ensure_initialized()
@@ -400,7 +405,7 @@ async def test_stale_thinking_trimmed_past_80_pct_keeps_active_turn_warm_and_sql
             self.requests.append(request)
             self.call_idx += 1
             if self.call_idx <= 2:
-                heavy_thought = f"turn_{self.call_idx}_cot " * 95
+                heavy_thought = " ".join(f"turn_{self.call_idx}_cot_{n}" for n in range(75))
                 yield ProviderStreamChunk(
                     thinking_delta=heavy_thought.strip(),
                     content_delta=f"Finished completed turn {self.call_idx}.",

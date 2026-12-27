@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.8.6"
+    "version": "0.8.7"
   },
   "paths": {
     "/health": {
@@ -4036,10 +4036,29 @@
         }
       }
     },
+    "/skills/constitution": {
+      "get": {
+        "summary": "Constitution",
+        "description": "Return the rules that every model gets, in every mode.",
+        "operationId": "constitution_skills_constitution_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConstitutionResponse"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/skills/try": {
       "post": {
         "summary": "Try Skills",
-        "description": "Show which skill a message would get.",
+        "description": "Show which skills a message would get.",
         "operationId": "try_skills_skills_try_post",
         "parameters": [
           {
@@ -7365,6 +7384,17 @@
             ],
             "title": "Skill"
           },
+          "animation": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Animation"
+          },
           "attachments": {
             "items": {
               "type": "string"
@@ -7611,6 +7641,25 @@
         "type": "object",
         "title": "CompressRequest",
         "description": "Parameters for manual `/compress` or `/fast-compress` summarization + archive."
+      },
+      "ConstitutionResponse": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "tokens": {
+            "type": "integer",
+            "title": "Tokens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "tokens"
+        ],
+        "title": "ConstitutionResponse",
+        "description": "The rules that are always on, and what they cost."
       },
       "ContextBreakdown": {
         "properties": {
@@ -12106,6 +12155,10 @@
             "type": "integer",
             "title": "Max Steps Per Turn"
           },
+          "max_skills": {
+            "type": "integer",
+            "title": "Max Skills"
+          },
           "fs_read_line_cap": {
             "type": "integer",
             "title": "Fs Read Line Cap"
@@ -12274,6 +12327,7 @@
           "rollover_keep_recent_turns",
           "max_output_tokens",
           "max_steps_per_turn",
+          "max_skills",
           "fs_read_line_cap",
           "scratch_line_cap",
           "recall_line_cap",
@@ -13647,24 +13701,32 @@
       "TrySkillsResponse": {
         "properties": {
           "chosen": {
-            "type": "string",
-            "title": "Chosen"
-          },
-          "matches": {
             "items": {
               "$ref": "#/components/schemas/SkillMatch"
             },
             "type": "array",
-            "title": "Matches"
+            "title": "Chosen"
+          },
+          "others": {
+            "items": {
+              "$ref": "#/components/schemas/SkillMatch"
+            },
+            "type": "array",
+            "title": "Others"
+          },
+          "animation": {
+            "type": "boolean",
+            "title": "Animation",
+            "default": false
           }
         },
         "type": "object",
         "required": [
           "chosen",
-          "matches"
+          "others"
         ],
         "title": "TrySkillsResponse",
-        "description": "The skill a message would get, and the runners-up."
+        "description": "The skills a message would get, and the runners-up."
       },
       "TuningStatus": {
         "properties": {
@@ -14139,6 +14201,19 @@
               }
             ],
             "title": "Max Steps Per Turn"
+          },
+          "max_skills": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Skills"
           },
           "fs_read_line_cap": {
             "anyOf": [

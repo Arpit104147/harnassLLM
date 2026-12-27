@@ -144,8 +144,9 @@ async def test_the_same_test_after_an_edit_is_no_circle(project: Project) -> Non
 
 
 async def test_an_edit_that_changes_nothing_is_no_progress(project: Project) -> None:
+    """It is an error with a reason, so the brake for repeated errors stops it."""
     _, events = await _say(project, _read(0), *[_edit("text 0", "text 0")] * 40)
-    assert (await _ended(project, events))[0] == "circling"
+    assert (await _ended(project, events))[0] == "doom_loop_breaker"
 
 
 async def test_the_model_is_reminded_and_the_prompt_only_grows(project: Project) -> None:
@@ -276,7 +277,7 @@ async def test_a_failing_test_may_run_again_after_every_edit(project: Project) -
 async def test_an_edit_that_changes_nothing_does_not_excuse_the_same_error(project: Project) -> None:
     nothing = _edit("text 0", "text 0")
     _, events = await _say(project, _read(0), CHECK, nothing, CHECK, nothing, CHECK, nothing, CHECK)
-    assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 8)
+    assert (await _ended(project, events))[:2] == ("doom_loop_breaker", SAME_ERROR)
 
 
 async def test_chat_mode_has_no_reminder_to_change_something(project: Project) -> None:

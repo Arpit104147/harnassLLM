@@ -69,7 +69,7 @@ describe("Composer keyboard navigation and Escape guard", () => {
         draft={null}
         unsent={{ current: { text: "", draftId: 0 } }}
         skills={[]}
-        onFindSkill={vi.fn(async () => null)}
+        onFindSkill={vi.fn(async () => [])}
         onFindFiles={vi.fn(async () => [])}
         onToggleWeb={vi.fn()}
         onToggleShell={vi.fn()}

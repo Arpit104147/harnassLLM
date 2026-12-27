@@ -17,12 +17,10 @@ const SKILLS = [
 function setup(over: Partial<Harness> = {}, answers: Record<string, unknown> = {}) {
   const client = {
     trySkills: vi.fn(async () => ({
-      chosen: "fix-tests",
-      matches: [
-        { name: "fix-tests", reasons: ["tests"], tokens: 60 },
-        { name: "plan-task", reasons: ["first"], tokens: 60 },
-      ],
+      chosen: [{ name: "fix-tests", reasons: ["tests"], tokens: 60 }],
+      others: [{ name: "plan-task", reasons: ["first"], tokens: 60 }],
     })),
+    constitution: vi.fn(async () => ({ text: "Always:\n1. Be honest.\n2. Ask before you delete.", tokens: 101 })),
     saveSkill: vi.fn(async (name: string) => aSkill(name, { source: "workspace" })),
     deleteSkill: vi.fn(async () => ({ deleted: true })),
     switchSkill: vi.fn(async () => ({ enabled: false })),
@@ -59,6 +57,16 @@ describe("skills screen", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Use Fix tests" }));
     expect(client.switchSkill).toHaveBeenCalledWith("fix-tests", false);
     await waitFor(() => expect(h.refreshSkills).toHaveBeenCalled());
+  });
+
+  it("shows the rules that are always on", async () => {
+    setup();
+    const card = (await screen.findByText("Always on: the constitution")).closest("details")!;
+    expect(card).toHaveTextContent("101 tokens");
+    expect(within(card).getAllByRole("listitem", { hidden: true }).map((e) => e.textContent)).toEqual([
+      "Be honest.",
+      "Ask before you delete.",
+    ]);
   });
 
   it("shows which skill a message would get", async () => {

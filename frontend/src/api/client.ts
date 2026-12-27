@@ -251,6 +251,7 @@ export type SseEvent =
   | { type: "permission_request"; data: PermissionPrompt }
   | { type: "terminal_delta"; data: { delta: string } }
   | { type: "rollover"; data: RolloverOutcome }
+  | { type: "tasks"; data: { items: string[] } }
   | { type: "skill_routed"; data: { name: string; reason: string; source: string } }
   | { type: "mistake_reflection"; data: { tool: string; error: string } }
   | { type: "doom_loop"; data: { message: string; recent_errors: string[] } }
@@ -284,7 +285,7 @@ export type SseEvent =
         content?: string;
         thinking?: string;
         /** Why the app ended the answer: a word for programs, and a sentence for people */
-        stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker" | "only_thought" | "rules_left";
+        stopped_by?: "max_steps_per_turn" | "circling" | "doom_loop_breaker" | "only_thought" | "rules_left" | "repeats";
         message?: string;
         cut_off?: boolean;
         grounding?: ChatGroundingInfo;
@@ -859,6 +860,11 @@ export class HarnassClient {
   }
 
   /** Which skill a message would get. Nothing is sent to a model. */
+  /** The rules that every model gets, in every mode */
+  constitution() {
+    return this.req<{ text: string; tokens: number }>("/skills/constitution");
+  }
+
   trySkills(
     text: string,
     where: { sessionId?: string; chatOnly: boolean; web: boolean; workspaceRoot?: string },

@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
+from evals.several_skills import NEW_MESSAGES, SEVERAL_TASKS, is_right, read
 from evals.skill_messages import BY_HAND, BY_MODEL, COVERAGE, EVERYDAY, Case
-from harnass.engine.skill_router import NO_SKILL, Situation, choose_skill, rank_skills
+from harnass.engine.skill_choice import choose_skill, choose_skills
+from harnass.engine.skill_router import NO_SKILL, Situation, rank_skills
 from harnass.engine.skills import builtin_skills, example_messages
 
 
@@ -32,8 +34,17 @@ class SkillRouterBenchmarkReport(BaseModel):
     accuracy_everyday: float
     # Every example message, chosen without knowing this one. The hardest of them
     accuracy_left_out: float
+    # Messages with several tasks, and unusual ones: everything needed is there, and nothing else
+    accuracy_several: float
+    accuracy_new: float
     avg_routed_skill_tokens: float = 0.0
     mismatches: list[SkillProbeCase] = Field(default_factory=list)
+
+
+def _completely_right(lines: str) -> float:
+    rows = read(lines)
+    chosen = [[r.skill.name for r in choose_skills(text, builtin_skills(), Situation())] for text, _, _ in rows]
+    return sum(is_right(c, needed, may) for c, (_, needed, may) in zip(chosen, rows, strict=True)) / len(rows)
 
 
 def _left_out_accuracy() -> float:
@@ -80,6 +91,8 @@ def benchmark_skill_router() -> SkillRouterBenchmarkReport:
         accuracy_coverage=round(1 - len(by_topic) / len(topics), 4),
         accuracy_everyday=round(1 - len(everyday) / len(EVERYDAY), 4),
         accuracy_left_out=round(_left_out_accuracy(), 4),
+        accuracy_several=round(_completely_right(SEVERAL_TASKS), 4),
+        accuracy_new=round(_completely_right(NEW_MESSAGES), 4),
         avg_routed_skill_tokens=round(sum(tokens) / max(1, len(tokens)), 1),
         mismatches=[*by_hand, *by_model, *by_topic, *everyday],
     )

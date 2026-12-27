@@ -14,6 +14,7 @@ from harnass.config import HarnessConfig, ProviderType, ReasoningMode, RolloverM
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.compress import build_fast_summary, build_pre_shrink_digest
 from harnass.engine.loop import AgentLoop
+from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler, estimate_messages_tokens
 from harnass.engine.recall import find_earlier
 from harnass.models import ChatMessage, LoadedModelInfo, ToolCall
@@ -449,7 +450,7 @@ async def test_http_archive_fast_compress_llm_compress_and_clear_endpoints(tmp_p
     base_chat = PromptAssembler.assemble(workspace_root=ws, active_messages=[], chat_only=True)
     assert "[COMPRESSED SESSION SUMMARY]" not in base_code.messages[0]["content"]
     assert base_chat.messages[0]["content"] == CHAT_SYSTEM_PROMPT
-    assert len(SYSTEM_PROMPT.split()) <= 30
+    assert len(SYSTEM_PROMPT.removeprefix(CONSTITUTION).split()) <= 30
 
     async with app.router.lifespan_context(app):
         async with httpx.AsyncClient(

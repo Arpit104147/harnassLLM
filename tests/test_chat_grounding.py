@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import chat_grounding, doc_lookup
+from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT
 from harnass.models import Attachment, DocumentSource, Passage
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
@@ -43,9 +44,9 @@ def _parse_sse_done(raw_sse: str) -> dict:
 
 
 def test_chat_system_prompt_is_completely_unchanged() -> None:
-    assert CHAT_SYSTEM_PROMPT == (
+    assert CHAT_SYSTEM_PROMPT == f"{CONSTITUTION}\n\n" + (
         "Do exactly what the latest message asks, in its language and form. "
-        "Be brief and direct; say if unsure."
+        "Be brief and direct."
     )
 
 

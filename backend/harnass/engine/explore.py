@@ -23,10 +23,11 @@ from harnass.engine.tool_schemas import tool_name
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
 from harnass.tools.fs import FileSystemTools
+from harnass.engine.constitution import with_constitution
 from harnass.tools.graph import GraphManager
 
 
-EXPLORE_SYSTEM_PROMPT = (
+EXPLORE_SYSTEM_PROMPT = with_constitution(
     "Read-only codebase explorer. Use search, map, and read to answer with exact "
     "relative file paths, line numbers, and symbol names. Do not propose edits. Be concise."
 )

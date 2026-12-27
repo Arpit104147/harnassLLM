@@ -22,6 +22,7 @@ from collections import Counter
 from typing import Any, Literal
 
 from harnass.config import ReasoningMode
+from harnass.engine.animation import without_scenes
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import estimate_tokens
 from harnass.engine.tool_schemas import tool_name
@@ -206,7 +207,7 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
         msg = row.message
         if msg.name in _INTERNAL_NAMES:
             continue
-        cleaned = SecretScrubber.scrub(msg.content or "").strip()
+        cleaned = SecretScrubber.scrub(without_scenes(msg.content or "")).strip()
         cleaned = _collapse_code_blocks(cleaned)
 
         for tc in msg.tool_calls:
@@ -390,7 +391,7 @@ def build_pre_shrink_digest(
         msg = row.message
         if msg.name in _INTERNAL_NAMES:
             continue
-        cleaned = _collapse_code_blocks(SecretScrubber.scrub(msg.content or "").strip())
+        cleaned = _collapse_code_blocks(SecretScrubber.scrub(without_scenes(msg.content or "")).strip())
         high = idx < 2 or idx >= len(turns) - 4
 
         if msg.role == "tool":

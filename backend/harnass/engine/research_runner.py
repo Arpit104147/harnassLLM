@@ -12,16 +12,14 @@ import re
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
-from contextlib import aclosing, suppress
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any, Protocol, TypeVar
 
 from harnass.engine import doc_text, research_compare, research_discover, research_files, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
-from harnass.engine.dialects import ModelDialectRegistry
-from harnass.engine.loop import derive_session_title, until_cancelled
-from harnass.engine.parser import parse_model_output
+from harnass.engine.loop import derive_session_title
 from harnass.engine.research import (
     CITE_RE,
     MAX_PAGES,
@@ -37,8 +35,9 @@ from harnass.engine.research import (
     report_text,
 )
 from harnass.engine.research_ending import next_questions
+from harnass.engine.small_jobs import SmallJobs, Stopped
 from harnass.models import Attachment, ChatMessage, SessionInfo, StreamEvent
-from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.providers.base import BaseProviderAdapter, ProviderError
 from harnass.runtime.awake import keep_awake
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
@@ -85,10 +84,6 @@ class _Passage:
     text: str
 
 
-class _Stopped(Exception):
-    """The user pressed Stop."""
-
-
 class _Enough(Exception):
     """The limit of time or pages is reached. The message is written for the user."""
 
@@ -118,7 +113,9 @@ class ResearchRunner:
         self.papers: PaperSearch = papers or NoPapers()
         self.cancel = cancel
         self._events: asyncio.Queue[StreamEvent | None] = asyncio.Queue()
-        self._fixed_forms = True
+        self.jobs = SmallJobs(
+            adapter, session, cancel, lambda: self._doing("The model server did not answer, trying again"), _ERROR_WAITS_S
+        )
         self._offline = False
         self._searched = False  # a search has worked, so the internet is there
         self._worked_before = self.research.worked_seconds
@@ -176,7 +173,7 @@ class ResearchRunner:
         try:
             async with keep_awake():
                 await work()
-        except _Stopped:
+        except Stopped:
             research.settle()
         except ProviderError as exc:
             research.settle()
@@ -216,7 +213,7 @@ class ResearchRunner:
 
     def _check(self) -> None:
         if self.cancel.is_set():
-            raise _Stopped
+            raise Stopped
         if self._seconds() >= MAX_SECONDS:
             raise _Enough(f"The research stopped after {MAX_SECONDS // 60} minutes.")
 
@@ -231,7 +228,7 @@ class ResearchRunner:
             if not task.done():
                 task.cancel()
         if self.cancel.is_set():
-            raise _Stopped
+            raise Stopped
         return task.result()
 
     # ------------------------------------------------------------------------- the model
@@ -246,49 +243,11 @@ class ResearchRunner:
         seed: int | None = None,
     ) -> str:
         """One small job for the model, in a fresh context and without thinking."""
-        model = self.session.active_model_id
-        dialect = ModelDialectRegistry.detect(model)
-        quick = ModelDialectRegistry.build_reasoning_extra_body(
-            model, self.session.reasoning_mode, reasoning_level="off"
-        )
-        if seed is not None:
-            quick = {**quick, "seed": seed}
-        waits = list(_ERROR_WAITS_S)
-        fixed = self._fixed_forms
-        while True:
-            self._check_stop()
-            request = ProviderRequest(
-                model_id=model,
-                messages=[{"role": "user", "content": prompt}],
-                max_tokens=max_tokens,
-                temperature=temperature,
-                dialect=dialect,
-                extra_body={**quick, **({"response_format": shape} if fixed else {})},
-                session_id=self.session.id,
-            )
-            written: list[str] = []
-            stream = self.adapter.stream_chat(request, self.cancel)
-            try:
-                async with aclosing(until_cancelled(stream, self.cancel)) as chunks:
-                    async for chunk in chunks:
-                        written.append(chunk.content_delta)
-            except ProviderError:
-                if fixed:  # not every server knows fixed forms
-                    fixed = False
-                    continue
-                if not waits:
-                    raise
-                self._doing("The model server did not answer, trying again")
-                await self._unless_stopped(asyncio.sleep(waits.pop(0)))
-                continue
-            self._check_stop()
-            self._fixed_forms = fixed
-            answer = "".join(written)
-            return parse_model_output(answer, dialect=dialect).content or answer
+        return await self.jobs.ask(prompt, shape, max_tokens, temperature=temperature, seed=seed)
 
     def _check_stop(self) -> None:
         if self.cancel.is_set():
-            raise _Stopped
+            raise Stopped
 
     # ------------------------------------------------------------------------- the whole
 

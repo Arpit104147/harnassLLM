@@ -6,8 +6,9 @@ import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
 
 const NUMBERS = [
-  ["max_output_tokens", "Longest answer, in tokens", "One token is about three quarters of a word.", 256, undefined],
-  ["max_steps_per_turn", "Most steps for one message", "A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", 10, 500],
+  ["max_output_tokens", "Longest answer, in tokens", "One token is about three quarters of a word.", 256, undefined, 256],
+  ["max_steps_per_turn", "Most steps for one message", "A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", 10, 500, 10],
+  ["max_skills", "Most skills for one message", "In Code. The app takes only those that fit, mostly one to three, and each one is about 80 tokens. Small models work better with few.", 1, 10, 1],
 ] as const;
 
 const CHECKS = [
@@ -31,7 +32,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
       >
         <Switch label="Live token speed" on={liveTokenSpeed} onChange={setLiveTokenSpeed} />
       </SettingRow>
-      {NUMBERS.map(([key, name, hint, min, max]) => (
+      {NUMBERS.map(([key, name, hint, min, max, step]) => (
         <SettingRow key={key} name={name} hint={hint}>
           {(id, hintId) => (
             <input
@@ -41,7 +42,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
               className="input-line number"
               min={min}
               max={max}
-              step={max ? 10 : 256}
+              step={step}
               value={draft[key]}
               onChange={(e) => set({ [key]: Number(e.target.value) })}
             />

@@ -10,6 +10,7 @@ import type {
   ToolCallEventData,
   ToolResultEventData,
 } from "../api/client";
+import { tasksFromNote } from "./tasks";
 
 export interface ToolItem {
   call: ToolCallEventData;
@@ -29,6 +30,8 @@ export interface UserEntry {
   messageId?: number;
   text: string;
   attachments: Attachment[];
+  /** What the app made of the message for the model: one line for each task */
+  tasks?: string[];
   createdAt?: string;
   archived?: boolean;
 }
@@ -43,7 +46,7 @@ export interface AssistantEntry {
   /** SQLite id of the latest assistant row in this turn; needed to fork from it */
   messageId?: number;
   modelId?: string;
-  /** The skill that was added to the question (live or persisted) */
+  /** Names of the skills that went along, with commas between them */
   skill?: string;
   /** The passages of attached files that the app gave the model with the question */
   sources?: DocumentSource[];
@@ -233,6 +236,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         messageId: row.id,
         text: msg.content ?? "",
         attachments: msg.attachments ?? [],
+        ...(note.includes("[TASKS]") && { tasks: tasksFromNote(note) }),
         createdAt: msg.created_at,
         archived: row.is_archived,
       });

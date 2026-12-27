@@ -170,6 +170,7 @@ describe("v0.6.4 Code-mode UI upgrades", () => {
     const draft = {
       max_output_tokens: 3072,
       max_steps_per_turn: 60,
+      max_skills: 5,
       second_look: true,
       test_after_answer: false,
       verify_after_edit: true,

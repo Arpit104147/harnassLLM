@@ -9,7 +9,8 @@ from harnass.engine.prompt import (
     SYSTEM_PROMPT,
     PromptAssembler,
 )
-from harnass.engine.skill_router import Situation, choose_skill, rank_skills
+from harnass.engine.skill_choice import choose_skills
+from harnass.engine.skill_router import Situation, rank_skills
 from harnass.engine.skills import RoutedSkill, SkillDocument, SkillError, SkillRegistry
 from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.engine.worklog import EnginePreflightCheck, WorklogManager
@@ -33,7 +34,7 @@ __all__ = [
     "WorklogManager",
     "build_archive_manifest",
     "build_tool_schemas",
-    "choose_skill",
+    "choose_skills",
     "parse_model_output",
     "rank_skills",
     "repair_json_args",

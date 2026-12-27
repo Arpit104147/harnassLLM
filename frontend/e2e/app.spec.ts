@@ -1283,7 +1283,7 @@ test("an answer can be shown as a picture and stepped through, and formulas are 
 test("a picture that is only the copied example is left out, and can be drawn again", async ({ page }) => {
   const { chat } = parts(page);
   await start(page, "Chat");
-  await ask(page, "animate breadth first search from A on these edges: A-B, A-C, B-D");
+  await ask(page, "draw breadth first search from A on these edges: A-B, A-C, B-D");
   await expect(chat.getByText(/^The model copied an example/)).toBeVisible();
   await expect(chat.locator(".picture")).toHaveCount(0);
   await chat.getByRole("button", { name: "Draw it again" }).click();

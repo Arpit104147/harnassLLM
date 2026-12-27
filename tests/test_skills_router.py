@@ -11,7 +11,8 @@ from evals.skill_messages import BY_HAND, COVERAGE
 from evals.tuning import benchmark_skill_router
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.engine.skill_router import Situation, _read, asks_for_change, choose_skill, rank_skills
+from harnass.engine.skill_choice import asks_for_change, choose_skill, choose_skills
+from harnass.engine.skill_router import Situation, _read, rank_skills
 from harnass.engine.skills import (
     RoutedSkill,
     SkillError,
@@ -85,7 +86,10 @@ def test_most_messages_get_the_right_skill() -> None:
     assert report.accuracy_by_model >= 0.9, wrong
     assert report.accuracy_coverage >= 0.95, wrong
     assert report.accuracy_everyday == 1, wrong
-    assert report.accuracy_left_out >= 0.77
+    assert report.accuracy_left_out >= 0.78
+    # Completely right: every skill that is needed, and none that is not
+    assert report.accuracy_several >= 0.95
+    assert report.accuracy_new >= 0.9
     assert report.avg_routed_skill_tokens <= 100
 
 
@@ -115,8 +119,9 @@ def test_every_example_gets_its_own_skill() -> None:
     for name, found in example_messages().items():
         chat = name != "-" and builtin_skills()[name].mode == "chat"
         for text in found.messages:
-            got = _chosen(text, chat_only=chat, web_enabled=name == "web-research", has_archives=name == "chat-recall")
-            assert got == ("" if name == "-" else name), text
+            now = Situation(chat_only=chat, web_enabled=name == "web-research", has_archives=name == "chat-recall")
+            got = [r.skill.name for r in choose_skills(text, builtin_skills(), now)]
+            assert not got if name == "-" else name in got, text
 
 
 @pytest.mark.parametrize("case", [c for c in BY_HAND if c.right == ("",)], ids=lambda c: c.text)
@@ -336,7 +341,7 @@ def test_long_skills_are_cut_with_a_pointer_to_the_rest(tmp_path: Path) -> None:
     skill = parse_skill(text, fallback_name="long", path=tmp_path / "long.md", source="global")
     block = RoutedSkill(skill=skill, reason="").injected_block
     assert skill.tokens < 420
-    assert block.startswith("[SKILL: long]\n0. A rule") and block.endswith(f"[The rest is in {tmp_path}/long.md. Read it if you need it.]")
+    assert block.startswith("[SKILL: long] (only advice, skip what does not fit)\n0. A rule") and block.endswith(f"[The rest is in {tmp_path}/long.md. Read it if you need it.]")
 
 
 def test_save_import_and_delete(layout: WorkspaceLayout, tmp_path: Path) -> None:
@@ -585,13 +590,23 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         listed = {s["name"]: s for s in (await c.get("/skills")).json()}
         assert listed["debug-verify"]["group"] == "Fix" and listed["debug-verify"]["tokens"] > 0
         tried = (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()
-        assert tried["chosen"] == "debug-verify"
-        assert "crash" in tried["matches"][0]["reasons"] and "teh" not in tried["matches"][0]["reasons"]
+        [chosen] = tried["chosen"]
+        assert chosen["name"] == "debug-verify" and "crash" in chosen["reasons"] and "teh" not in chosen["reasons"]
+        assert "debug-verify" not in [m["name"] for m in tried["others"]]
         asked = (await c.post("/skills/try", json={"text": "why does the login crash?"})).json()
-        assert "?" not in [reason for match in asked["matches"] for reason in match["reasons"]]
+        assert "?" not in [reason for match in asked["chosen"] + asked["others"] for reason in match["reasons"]]
+        both = (await c.post("/skills/try", json={"text": "refactor the parser and write tests for it"})).json()
+        assert [m["name"] for m in both["chosen"]] == ["safe-edit", "write-tests"]
+        await c.patch("/settings", json={"max_skills": 1})
+        both = (await c.post("/skills/try", json={"text": "refactor the parser and write tests for it"})).json()
+        assert [m["name"] for m in both["chosen"]] == ["safe-edit"]
+        assert (await c.patch("/settings", json={"max_skills": 0})).status_code == 422
+        assert json.loads((tmp_path / "global" / "settings.json").read_text())["max_skills"] == 1
+        await c.patch("/settings", json={"max_skills": 5})
 
         await c.put("/skills/debug-verify/enabled", json={"enabled": False})
-        assert (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()["chosen"] != "debug-verify"
+        off = (await c.post("/skills/try", json={"text": "plz fix teh crash"})).json()
+        assert "debug-verify" not in [m["name"] for m in off["chosen"]]
         saved = json.loads((tmp_path / "global" / "settings.json").read_text())
         assert saved["disabled_skills"] == ["debug-verify"]
         await c.put("/skills/debug-verify/enabled", json={"enabled": True})
@@ -607,7 +622,7 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         assert (await c.post(f"/sessions/{session}/skill-draft")).status_code == 409
         await c.post(f"/sessions/{session}/chat", json={"message": "use make check, not pytest"})
         tried = await c.post("/skills/try", json={"text": "plz fix teh crash", "session_id": session})
-        assert tried.json()["chosen"] == "debug-verify"
+        assert [m["name"] for m in tried.json()["chosen"]] == ["debug-verify"]
         draft = await c.post(f"/sessions/{session}/skill-draft")
         assert draft.text == "---\nname: new-skill\n---\n1. Run make check."
         assert "use make check, not pytest" in writer.requests[-1].messages[0]["content"]
@@ -618,8 +633,7 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         # The message box also shows skills that are not chosen by the words of the message
         async def shown(text: str) -> list[str]:
             answer = (await c.post("/skills/try", json={"text": text, "session_id": session})).json()
-            assert not answer["chosen"] or answer["matches"][0]["name"] == answer["chosen"]
-            return [m["name"] for m in answer["matches"][:1]]
+            return [m["name"] for m in answer["chosen"]]
 
         assert await shown("the second option") == []
         step = StepRecord(step_number=1, model_id="m", intent="", action="run", target="x", status="ERROR")
@@ -648,7 +662,7 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
 )
 def test_only_a_plain_request_is_an_order_to_change_files(text: str, wanted: bool) -> None:
     """The app reminds a model that only describes a change, so it must be sure that one was wanted."""
-    assert asks_for_change(text, choose_skill(text, builtin_skills(), Situation())) is wanted
+    assert asks_for_change(text, choose_skills(text, builtin_skills(), Situation())) is wanted
 
 
 @pytest.mark.parametrize(

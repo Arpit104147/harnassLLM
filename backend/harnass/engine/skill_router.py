@@ -18,7 +18,6 @@ from functools import lru_cache
 
 from harnass.engine.skills import (
     Examples,
-    RoutedSkill,
     SkillDocument,
     builtin_skills,
     example_messages,
@@ -58,7 +57,8 @@ _LEAVE_ALONE_RE = re.compile(
     r"|(?:no|without) (?:changes|edits))\b"
     # "Without changing the logic" is how people ask for a clean-up
     r"(?! (?:to |in |of |any )*(?:the |its |my |our |any )?(?:logic|behaviou?r|function|functionality|features?|output|result|api|what|how))"
-    r"|\b(?:only|just) (?:explain|tell|describe|look|show)\b|\bchange nothing\b"
+    r"|\b(?:only|just) (?:explain|tell|describe|look|show(?! me (?:an? |the )?(?:[\w.]+ ){0,3}(?:script|code|example|function|program|query|command)\b))\b"
+    r"|\bchange nothing\b"
 )
 # Something in this project, not programming in general
 _HERE_RE = re.compile(r"\b(?:the|this|these|our|my|we|it|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
@@ -68,7 +68,9 @@ _IN_GENERAL_RE = re.compile(
     r"|\bin (?:python|javascript|typescript|java|rust|go|c\+\+|kotlin|swift|php)\b"
 )
 _THIS_PROJECT_RE = re.compile(r"\b(?:this|these|those|our|my|we|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
-_ASKING_RE = re.compile(r"^(?:what|whats|why|how|where|who|which|when|is|are|does|do|did|was|should|whose)\b")
+_ASKING_RE = re.compile(
+    r"^(?:what|whats|why|how|where|who|which|when|is|are|does|do|did|was|should|whose|explain(?! (?:it |this |that )?in (?:the|a) ))\b"
+)
 _POLITE_RE = re.compile(
     r"^(?:(?:hey|hi|ok|okay|so|now|and|also|pls|plz|please|then|next|just|again|bro|bhai)[, ]+)*"
     r"(?:(?:can|could|would|will) (?:you|u) (?:please |pls |plz )?|i (?:want|need)(?: you)? to |lets |let's |help me )?"
@@ -77,11 +79,37 @@ _POLITE_RE = re.compile(
 _BROKEN_RE = re.compile(
     r"\b(?:errors?|exceptions?|fail(?:s|ed|ing|ures?)?|crash\w*|broken?|breaks|bugs?|buggy|wrong|weird|stuck"
     r"|hang(?:s|ing)?|fr(?:ee|o)z\w*|null|undefined|nan|issues?|problems?|trouble|tim(?:es|ed|ing) ?out"
-    r"|reject(?:s|ed|ing)|(?<!memory )(?<!building )(?<!code )(?<!text )(?<!data )(?<!basic )(?<!new )(?<!free )block(?:s|ed|ing)"
+    r"|reject(?:s|ed|ing)|(?<!memory )(?<!building )(?<!code )(?<!text )(?<!data )(?<!basic )(?<!new )(?<!free )block(?:ed|ing|s(?= (?:the|my|me|it|us|all|every|other|input|requests?|users?)\b))"
     r"|lag(?:s|gy|ging)|slow\w*|leak\w*|missing|invalid|incorrect\w*"
     r"|unexpected\w*|mess(?:ed|ing)? up|struggling|instead of|accidentally|glitch\w*|throw(?:s|ing)"
     r"|not (?:work|show|start|load|updat|match|sav|respond|open|connect)\w*"
     r"|(?:is|are|do|does|did|was|wo|ca|can)n'?t (?!you\b|we\b|i\b)\w+)\b"
+)
+# "The emails end up in spam", "why does the menu jump when I scroll": people say what happens, and mean that it is wrong
+_HAPPENS_RE = re.compile(
+    r"^(?:(?:my|the|our|this|these|its|all|some|every|half of|sometimes|now|when|if|after|since|as soon as) (?:[\w'.-]+ ){0,7}?"
+    r"|it |they |nothing |everything )"
+    r"(?:returns?|shows?|gives?|prints?|says?|looks? (?:like|as|odd|strange|wrong|broken)|comes?|goes|go|ends? up|jumps?|stops?|stays?"
+    r"|keeps?|disappears?|vanish\w*|moves?|opens?|closes?|loads?|sends?|saves?|starts?|appears?|arrives?|flickers?|blinks?|turns?"
+    r"|changes?|counts?|adds?|deletes?|forgets?|ignores?|skips?|repeats?|overlaps?|falls?|flies|gets?|loses?|resets?|only \w+s)\b"
+    r"|^why (?:does|do|is|are|did|has|have) (?:the|my|our|this|it|every|all|some)\b.{1,70}"
+    r"\b(?:when|after|if|every time|each time|always|never|sometimes|so|still|only|again|suddenly|all the time)\b"
+)
+_WISH_RE = re.compile(
+    r"\b(?:should|must|needs?|want\w*|please|pls|could|would|can (?:you|we|i)|let|make|how|add|like to|i'?d|where|which|what|does it|explain)\b"
+)
+# "Use sqlite instead of files" and "stop when the loss does not improve" are orders, and nothing is broken
+_ONLY_A_CONDITION_RE = re.compile(r"\binstead of\b|\b(?:when|if|until|while|unless|so that|in case|whenever)\b.*", re.DOTALL)
+_TESTS_ARE_FINE_RE = re.compile(r"\btests? (?:are |is |all |still )*(?:green|pass\w*|fine|ok|run)\b.{0,20}\bbut\b")
+_SEES_RE = re.compile(
+    r"\b(?:detect|recogni[sz]e|classify|predict|identify|estimate|tell apart)\b.{0,60}\b(?:from|in|on|of|by)\b.{0,30}"
+    r"\b(?:pictures?|images?|photos?|x ?rays?|scans?|audio|recordings?|speech|voices?|reviews?|tweets?|sensor|data|csv|history|past)\b"
+)
+# A whole new thing, and not something for one that is there
+_NEW_APP_RE = re.compile(
+    r"^(?:(?:please|pls|can you|could you|help me(?: to)?|i want(?: you)? to|i need|i want|we need|let'?s) )*"
+    r"(?:(?:make|build|create|write|code|program|develop|design|start|set up)(?: me| us)? )?(?:an?|our own|my own) (?:[\w'-]+ ){0,4}?"
+    r"(?:portal|platform|app|application|system|shop|store|site|website|service|bot|program|game|software|clone|simulator|website builder)\b"
 )
 _RESOLVED_RE = re.compile(
     r"\b(?:(?:code|app|fix|it) (?:works|is working) now|finally fixed|already fixed|fixed (?:it|the \w+ (?:error|bug))\.?\s+(?:can|could|would) you (?:verify|check|review))\b"
@@ -89,20 +117,63 @@ _RESOLVED_RE = re.compile(
 _WRONG_BEHAVIOR_RE = re.compile(
     r"\b(?:keeps (?:showing|returning|appearing|giving|failing|crashing|hanging|freezing)\b"
     r"|appearing twice\b|(?:spinning|running|moving) backwards?\b|dropping \d+%|infinite loop\b"
+    r"|why (?:is|are|does|do) .{1,50}\b(?:return|show|giv|print|display|count)\w* (?:\w+ )?(?:duplicates?|twice|nothing|zero|0|the wrong|only)\b"
     r"|state update is getting stuck\b)"
 )
 _COMMIT_DELIVERABLE_RE = re.compile(
     r"\b(?:commit message|commit msg|changelog|release notes|pr description|pull request text)\b"
 )
 _CONTAINERIZE_EXISTING_RE = re.compile(
-    r"\b(?:containeri[sz]e|dockerfile|docker-compose)\b.*\b(?:my|our|this|existing|the) (?:[\w-]+ ){0,3}(?:app|api|project|service|server|site)\b"
-    r"|\b(?:my|our|this|existing) (?:[\w-]+ ){0,3}(?:app|api|project|service|server|site)\b.*\b(?:containeri[sz]e|dockerfile|docker-compose)\b"
+    r"\b(?:containeri[sz]e|dockerfile|docker-compose)\b.*\b(?:my|our|this|existing|the) (?:[\w.-]+ ){0,3}(?:app|api|project|(?:micro ?)?service|server|site)\b"
+    r"|\b(?:my|our|this|existing) (?:[\w-]+ ){0,3}(?:app|api|project|(?:micro ?)?service|server|site)\b.*\b(?:containeri[sz]e|dockerfile|docker-compose)\b"
 )
 _DB_SCHEMA_RE = re.compile(
     r"\b(?:table|column|migration|foreign key|primary key|sql|postgres(?:ql)?|sqlite|mysql)\b"
 )
+_LEAKED_RE = re.compile(
+    r"\b(?:secrets?|api ?keys?|tokens?|passwords?|credentials?)\b.{0,50}\b(?:push\w*|commit\w*|leak\w*|public|hard ?coded|repo|git\w*|plain text|logged|printed)\b"
+    r"|\b(?:push\w*|commit\w*|leak\w*|publish\w*)\b.{0,30}\b(?:secrets?|api ?keys?|tokens?|passwords?|credentials?)\b"
+)
+_SO_MANY_THINGS_RE = re.compile(
+    r"\b(?:three|four|five|six|seven|eight|nine|ten|several|a few|many|[3-9]|\d\d) (?:small |little |new |more |other )?"
+    r"(?:things|tasks|points|changes|wishes|requests|todos|jobs|bugs|fixes|improvements)\b.{0,30}[:,]"
+)
+_SQL_WANTED_RE = re.compile(r"^(?:(?:please|pls|can you|give me|write|create|show me|i need) )*(?:me )?(?:the |an? |some )?sql\b")
+# A table that people see, not one of a database
+_SHOWN_TABLE_RE = re.compile(r"\b(?:pagination|sort(?:ing|able|ed)|filter\w*|sticky|scroll\w*|per page|column width|rows? colou?r|html table)\b")
+_IN_THE_DATABASE_RE = re.compile(r"\b(?:in|from|into|of|out of) (?:the|our|my) (?:database|db|\w+ table)\b|\bsql\b")
 _CONTRAST_BUG_RE = re.compile(
     r"\b(?:but|however)\b.{0,80}\b(?:fail\w*|null|crash\w*|wrong|stuck|twice|error|bug|broken)\b|\bdebug\b"
+)
+# A page or a game in the browser is something else, and so is a program with a numbered menu
+_NO_PAGE_RE = re.compile(
+    r"\b(?:android|ios|iphone|ipad|mobile app|phone app|flutter|react native|kotlin|swiftui|electron|desktop app|command line|cli"
+    r"|(?:discord|telegram|slack|whatsapp|chat) ?bot|(?:browser|chrome|firefox) (?:extension|plugin)|backend|micro ?service"
+    r"|(?:rest|graphql|express|fastapi|flask|web|json) api|unity|godot|unreal|arduino|esp32|raspberry)\b"
+)
+_NEW_THING_RE = re.compile(
+    r"^(?:(?:please|pls|can you|could you|help me(?: to)?|i want(?: you)? to|i need|let'?s) )*(?:make|build|create|write|code|program|develop|start"
+    r"|set up|generate|scaffold)?(?: me)? ?(?:an?|the|some|my|our) (?!.{0,30}\b(?:page|button|field|screen|endpoint|route|command|flag)\b)"
+)
+# Words that are only said about models that learn
+LEARNS_RE = re.compile(
+    r"\b(?:machine learning|deep learning|neural net\w*|classifiers?|epochs?|overfit\w*|data ?sets?|accuracy|sklearn"
+    r"|(?:test|train|training|validation) (?:set|loss|accuracy|data|loop|run)|(?:my|the) training|scikit ?learn|pytorch"
+    r"|tensorflow|keras|random forest|xgboost|cnn|lstm|transformer|hyperparameters?"
+    r"|(?:my|the|our) (?:ml )?model (?:predict|learn|overfit|always|only)\w*)\b"
+)
+_WEB_STACK_RE = re.compile(
+    r"\b(?:react|vue|angular|svelte|next ?\.?js|nuxt|django|flask|fastapi|spring ?boot|express|laravel|rails|web ?site|web ?page|html)\b"
+)
+# With one of these, somebody starts a project, and a page that opens with a double click is not enough
+_FRAMEWORK_RE = re.compile(
+    r"\b(?:react|vue|angular|svelte|next ?\.?js|nuxt|django|flask|fastapi|spring ?boot|express|laravel|rails|node ?\.?js)\b"
+)
+# "Update the year" has nothing to do with packages
+_PACKAGES_RE = re.compile(
+    r"\b(?:packages?|dependenc\w+|librar\w+|versions?|npm|pnpm|yarn|pip|uv|poetry|cargo|composer|gems?|maven|gradle|nuget"
+    r"|lock ?file|modules?|plugins?|requirements|sdk|outdated|vulnerabilit\w+|deprecated|install\w*|upgrad\w+|node|python"
+    r"|react|vue|angular|django|rails|laravel|spring|typescript|webpack|vite|tailwind|bootstrap|numpy|pandas|lodash)\b"
 )
 _EXPLICIT_PLAN_RE = re.compile(r"\b(?:step-by-step plan|plan to |plan first|before you write)\b")
 _VERIFY_SYNTAX_RE = re.compile(r"\b(?:verify|check) the syntax\b")
@@ -118,7 +189,11 @@ _ADDS = (
     r"|remember|save|store|support|track|validate)"
 )
 _MAKES = r"(?:build|calculate|create|display|draft|export|format|generate|make|play|scaffold|send|show(?! me\b)|sort|write)"
-_ADDS_RE = re.compile(rf"\b{_ASK} {_ADDS}(?:ing)?\b|^{_ADDS}\b")
+_ADDS_RE = re.compile(
+    rf"\b{_ASK} {_ADDS}(?:ing)?\b|^{_ADDS}\b"
+    r"|^(?:show|display|put|list) .{3,60} (?:on|in|under|above|below|next to|beside) (?:the|each|every) "
+    r"|^(?:show|display|warn|tell|notify|hide|disable|lock|remind|send|open|close|stop|play) .{3,60} (?:when|if|before|after|until|while|as long as|as soon as) "
+)
 _MAKES_RE = re.compile(
     rf"\b{_ASK} {_MAKES}(?:ing)?\b|\bi (?:need|want) (?:a|an|some) (?:new|quick|simple|small|custom)?\b"
 )
@@ -128,7 +203,14 @@ _EDITS_RE = re.compile(
     r"|insert|lower|raise|remove|rename|replace|set|swap|switch|turn|update)\b(?! (?:nothing|me)\b)"
 )
 # "Rename total to sum_all". The names themselves say nothing
-_RENAMES_RE = re.compile(r"^(?:rename|change the name of) \S+ (?:to|into) \S")
+_RENAMES_RE = re.compile(r"^(?:rename|change the name of) (?:the )?(?:\S+ ){1,3}(?:to|into) \S")
+# Somebody who asks for questions wants no work yet. Nobody else may get this skill, because it holds everything up
+_ASK_FIRST_RE = re.compile(
+    r"\b(?:ask|question|interview|grill|quiz) me\b.{0,60}\b(?:first|before|unclear|then|questions?|about (?:it|this|my|the))\b"
+    r"|\b(?:first|before)\b.{0,60}\b(?:ask|question|interview|grill) (?:me|us)\b"
+    r"|\bask (?:me )?(?:what|whatever|anything|everything|if|whether)\b.{0,40}\b(?:you need|is unclear|need to know|something is unclear)\b"
+    r"|\bnot sure what i want\b.{0,20}\bask\b|\bclarify the (?:requirements|details|task) (?:with me )?(?:first|before)\b"
+)
 _ACTIONS = frozenset(
     """add build change check clean commit convert connect copy create delete deploy document draft edit
     extract fix format generate get give implement improve increase install integrate let link make
@@ -137,6 +219,7 @@ _ACTIONS = frozenset(
     write""".split()
 )
 # Those that say something should happen, but not that files should change
+_ORDERS = _ACTIONS - {"fix", "check", "debug"} | {"keep", "stop", "store", "save", "take", "switch", "send"}
 _NOT_IN_FILES = frozenset("check commit deploy draft get give let release review run show start test use".split())
 # "Write" is in many messages, but the steps of this skill only fit a text that goes to somebody
 _TO_SOMEBODY_RE = re.compile(
@@ -318,10 +401,18 @@ _SETUP_ERROR, _ERROR, _SEVERAL_TASKS, _ONE_TASK, _ONLY_LOOK = 8.0, 5.0, 16.0, 1.
 _GENERAL_QUESTION, _QUESTION, _NOT_HERE = 2.0, 0.5, 0.5
 # Points for skills that fix when something is broken, and for skills that make something when that is asked
 _FIXES, _NOT_BROKEN = 0.8, 0.4
+# When somebody only tells what happens, it is most often a wrong result
+_SOMETHING_HAPPENS = 0.7
 _ADDS_SOMETHING, _MAKES_SOMETHING, _NOT_TALK = 1.0, 0.5, 1.0
 # More than words can weigh, but an example of the skill still wins
 _NOT_ONLY_LOOK = 10.0
 _RENAMES = 1.5
+# "Remove the old styles" is work on what exists
+_NOT_FROM_NOTHING = 1.0
+# These begin with nothing and say themselves how
+FROM_NOTHING = frozenset("web-and-games algorithm college-program machine-learning".split())
+# An app for a phone is no web page
+_ANOTHER_KIND, _HARDLY = 4.0, 2.0
 # Most new things are features, so without better signs it is one
 _A_FEATURE = 0.5
 # Small calibrated bonus when a built-in Chat skill passes its strict `_CHAT_ASKS_FOR` intent gate
@@ -380,6 +471,10 @@ class Match:
     skill: SkillDocument
     score: float
     reasons: list[str] = field(default_factory=list)
+    # The words of the task it is for, if a message holds several
+    task: str = ""
+    # It only stands beside another skill, because of a single sign
+    extra: bool = False
 
 
 # ---------------------------------------------------------------- words
@@ -454,6 +549,13 @@ def nearest_word(word: str, known: Iterable[str]) -> str | None:
     return found
 
 
+# "In java" and "in python" are said about everything, so a language hardly tells what is wanted
+_LANGUAGE_STEMS = frozenset(
+    stem(word)
+    for word in "java python c c++ cpp c# rust go golang php ruby kotlin swift javascript js typescript ts".split()
+)
+
+
 def _pairs(stems: Sequence[str]) -> list[str]:
     return [f"{a} {b}" for a, b in zip(["^", *stems], [*stems, "$"], strict=True)]
 
@@ -522,6 +624,8 @@ class _Examples:
         total = sum(skills.values())
         spread = -sum(v / total * math.log(v / total) for v in skills.values()) / math.log(len(skills))
         weight = math.sqrt(max(0.0, 1 - spread))
+        if part in _LANGUAGE_STEMS:
+            weight *= 0.25
         # A word from a single example may be chance, and pairs repeat what the words said
         weight *= seen / (seen + 1) * (0.6 if " " in part else 1.0) * (1.0 if part in self.typical else _ORDINARY)
         return {
@@ -582,6 +686,8 @@ class _Message:
     edits: bool
     renames: bool
     asks: bool
+    # It tells what happens, and wishes nothing
+    happens: bool
     # A sentence begins with `fix`, `please add`, `can you rename` and the like
     orders_change: bool
     in_general: bool
@@ -635,19 +741,20 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         failed=failed,
         setup_failed=setup_failed,
         leave_alone=bool(_LEAVE_ALONE_RE.search(plain)),
-        broken=bool(_BROKEN_RE.search(plain)),
+        broken=bool(_BROKEN_RE.search(_ONLY_A_CONDITION_RE.sub(" ", plain) if first in _ORDERS else plain)),
         adds=bool(_ADDS_RE.search(plain)),
         makes=bool(_MAKES_RE.search(plain)),
         edits=bool(_EDITS_RE.match(request)),
         renames=bool(_RENAMES_RE.match(request)),
         asks=asks,
+        happens=bool(_HAPPENS_RE.search(plain.strip())) and not _WISH_RE.search(plain) and not _RESOLVED_RE.search(plain),
         orders_change=any(
             words and words[0] in _ACTIONS - _NOT_IN_FILES
             for words in (_POLITE_RE.sub("", part.strip(), count=1).split() for part in _PART_RE.split(plain))
         ),
         in_general=in_general,
         about_project=bool(_HERE_RE.search(plain)) and not in_general,
-        tasks=_count_tasks("\n".join(lines)[:_MAX_LIST], asks),
+        tasks=max(_count_tasks("\n".join(lines)[:_MAX_LIST], asks), 3 * bool(_SO_MANY_THINGS_RE.search(plain))),
         # Somebody who pastes nothing but an error wants it fixed
         empty=not (plain.strip() or failed or setup_failed) or bool(_SMALL_TALK_RE.match(plain.strip())),
     )
@@ -757,6 +864,7 @@ def rank_skills(
             and (skill.name != "web-research" or now.web_enabled)
             and (skill.name != "chat-recall" or now.has_archives)
             and (skill.name != "write-for-me" or skill.source != "builtin" or _TO_SOMEBODY_RE.search(message.plain))
+            and (skill.name != "ask-first" or skill.source != "builtin" or _ASK_FIRST_RE.search(message.plain))
         )
         match = _match_own_words(skill, stems) if usable and skill.source != "builtin" else Match(skill, 0.0)
         if not match.score:
@@ -829,7 +937,23 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
         plain = message.plain
         resolved = bool(_RESOLVED_RE.search(plain))
         contrast_bug = bool(_CONTRAST_BUG_RE.search(plain))
-        has_db_schema = bool(_DB_SCHEMA_RE.search(plain))
+        has_db_schema = bool(_DB_SCHEMA_RE.search(plain)) and not _SHOWN_TABLE_RE.search(plain)
+        if name == "security-check" and _LEAKED_RE.search(plain):
+            match.score += _HARDLY + 1
+        if name == "database" and _SQL_WANTED_RE.search(plain):
+            match.score += _HARDLY
+        if name == "new-project" and _NO_PAGE_RE.search(plain) and _NEW_THING_RE.search(plain):
+            match.score += _HARDLY
+        if _SEES_RE.search(plain) and name == "machine-learning":
+            match.score += _HARDLY
+        if name == "fix-tests" and _TESTS_ARE_FINE_RE.search(plain):
+            match.score -= _HARDLY
+        if message.edits and not (message.broken or message.happens or message.failed) and match.skill.group == "Fix":
+            match.score -= 0 if re.search(r"\b(?:fix|correct|repair|solve)\b", plain) else _NOT_FROM_NOTHING
+        if name in ("new-project", "build-feature") and _NEW_APP_RE.search(plain):
+            match.score += _NOT_FROM_NOTHING if name == "new-project" else -_HARDLY
+        if LEARNS_RE.search(plain) and name in ("fix-tests", "write-tests", "machine-learning"):
+            match.score += _HARDLY / 2 if name == "machine-learning" else -_HARDLY  # "the test set"
         if _COMMIT_DELIVERABLE_RE.search(plain):
             if name == "commit-and-release":
                 match.score += 4.5
@@ -851,6 +975,13 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
                 match.reasons.insert(0, "unexpected behavior")
             elif name in ("repo-explore", "review-changes", "script-and-data"):
                 match.score -= 0.8
+        if message.happens and not message.adds:
+            if match.skill.group == "Fix":
+                match.score += _FIXES + (_SOMETHING_HAPPENS if name == "wrong-result" else 0)
+            elif name in ("repo-explore", "write-tests", "migrate-code", "new-project", "build-feature"):
+                match.score -= _FIXES
+        if _IN_THE_DATABASE_RE.search(plain):
+            match.score += _HARDLY / 2 * ((name == "database") - (name == "script-and-data"))
         if resolved and (match.skill.group == "Fix" or name == "small-change") and name != "review-changes":
             match.score -= 2.5
         if message.broken and not resolved:
@@ -875,8 +1006,20 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
         only_looks = name in ("repo-explore", "review-changes") or (name == "plan-task" and "plan" not in message.words)
         if message.edits and not message.leave_alone and only_looks and match.skill.source == "builtin":
             match.score -= _NOT_ONLY_LOOK
-        if message.renames and name == "safe-edit":
+        if message.renames and not has_db_schema and name == "safe-edit":
             match.score += _RENAMES
+        if message.edits and name in FROM_NOTHING:
+            match.score -= _NOT_FROM_NOTHING
+        if (name == "web-and-games" and _NO_PAGE_RE.search(plain)) or (
+            name == "college-program" and (_NO_PAGE_RE.search(plain) or _WEB_STACK_RE.search(plain))
+        ):
+            match.score -= _ANOTHER_KIND
+        elif (name == "web-and-games" and _FRAMEWORK_RE.search(plain)) or (
+            name == "dependencies" and match.skill.source == "builtin" and not _PACKAGES_RE.search(plain)
+        ):
+            match.score -= _HARDLY
+        if name == "write-docs" and has_db_schema and (message.adds or message.makes):
+            match.score -= _HARDLY  # "a comments table"
     if message.leave_alone:
         if match.skill.changes:
             match.score -= _NEVER
@@ -890,41 +1033,3 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
             match.score -= _GENERAL_QUESTION
         elif match.skill.changes:
             match.score -= _GENERAL_QUESTION if message.in_general else _QUESTION
-
-
-def asks_for_change(text: str, routed: RoutedSkill | None) -> bool:
-    """Tell whether the user plainly told the model to change files.
-
-    The skill alone does not say that: it is also chosen for a remark with a few fitting words.
-    """
-    if routed is None or not routed.skill.changes:
-        return False
-    message = _read(text, ())
-    return message.orders_change and not message.asks and not message.leave_alone
-
-
-def choose_skill(
-    text: str, skills: dict[str, SkillDocument], now: Situation, wanted: str | None = None
-) -> RoutedSkill | None:
-    """Return the one skill to send along with a message, if any fits."""
-
-    def use(name: str, reason: str, *, by_hand: bool = False) -> RoutedSkill | None:
-        skill = skills.get(name.strip().lower())
-        return RoutedSkill(skill=skill, reason=reason) if skill and (skill.enabled or by_hand) else None
-
-    if wanted == "none":  # how the interface says that the user took the skill away
-        return None
-    if wanted:
-        return use(wanted, "You chose it", by_hand=True)
-    if now.plan_mode:
-        return use("plan-task", "You asked for a plan", by_hand=True)
-    if now.model_switched and not now.chat_only and (handoff := use("model-handoff", "The model was changed")):
-        return handoff
-    best = next(iter(rank_skills(text, skills.values(), now)), None)
-    if best is not None:
-        return RoutedSkill(skill=best.skill, reason=f"Fits: {', '.join(best.reasons[:3])}")
-    if now.recent_error and not now.chat_only and not _SMALL_TALK_RE.match(text.strip().lower()):
-        return use("debug-verify", "The last step failed")
-    return None
-
-

@@ -932,6 +932,8 @@ def format_markdown_report(
                 f"- **Everyday messages in Chat:** {skills.accuracy_everyday:.0%}",
                 f"- **Everyday messages in Chat:** {skills.accuracy_everyday:.0%}",
                 f"- **Examples the app does not know:** {skills.accuracy_left_out:.0%}",
+                f"- **Several tasks in one message, completely right:** {skills.accuracy_several:.0%}",
+                f"- **Unusual messages, completely right:** {skills.accuracy_new:.0%}",
                 f"- **Average size of a chosen skill:** {skills.avg_routed_skill_tokens} tokens",
                 "- **Wrong choices:**",
                 *(

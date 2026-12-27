@@ -385,6 +385,7 @@ class StreamEvent(BaseModel):
         "rollover",
         "checkpoint",
         "skill_routed",
+        "tasks",
         "mistake_reflection",
         "doom_loop",
         "worklog_appended",

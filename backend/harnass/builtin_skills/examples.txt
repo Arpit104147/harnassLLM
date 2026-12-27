@@ -161,6 +161,35 @@ Can you explain the rules that decide who sees the button?
 this file is generated and very long, where is the part about taxes?
 find the method for the login in this big file
 the bundle has 20000 lines, show me where the price is set
+where are the orders saved
+where do the colors come from
+which function sends the email
+how does the login work
+what happens after i press buy
+where does the discount come from
+what does this file do
+explain this function to me
+how are the pages connected
+which files belong to the cart
+is there a test for the upload
+what are all these folders for
+walk me through the code of the game
+who uses this component
+where is the api key read
+how do the enemies find the player in the code
+what does the timer do here
+give me a tour of the project
+where can i change the text of the menu
+how is the report built
+which part is responsible for the notifications
+what does line 40 mean
+why is there a second login function
+tell me how this program works
+which file is the main one
+what file does the program start with
+how do i start this program
+how can i run it
+i do not remember how this is started
 
 [plan-task]
 words: plan, plan first, make a plan, step by step plan, before you start, before coding, how should we
@@ -267,6 +296,25 @@ I have to finish the prototype by Monday. What can I leave out, and in which ord
 Would you split the game logic from the drawing first, or build the levels first?
 Is it worth switching to microservices with a team of three? Give me your opinion before we decide.
 How would you design the permissions so that we can sell the app to companies later?
+make a plan before you code
+how would you build the chat feature
+first the plan, then the code
+list the steps for the payment
+what is the best way to add user roles
+plan the database for a shop
+give me a roadmap for the app
+split the work into small tasks
+think about the structure first
+which order should i do this in
+how should i organize the project
+write a plan, no code yet
+propose a solution for the notifications
+design the architecture of the game
+compare two ways to build the upload and tell me which is better
+what do we need for a login with roles
+draft a concept for the new dashboard
+only a plan please
+before changing anything tell me how you would do it
 
 [build-feature]
 words: add, implement, build a, create a, create an, new feature, feature, endpoint, support for
@@ -376,7 +424,6 @@ add a wishlist
 display the weather on the start page
 make a page where people can book a room
 write a function that checks if a password is strong
-implement binary search in this class
 let me upload several files at once
 add an rss feed
 make the player jump
@@ -477,24 +524,73 @@ How do I let the user undo the last step in the drawing app?
 Can you write a small service class that books a table and sends the confirmation?
 The extension should remember which pages I have already read.
 I need a search that also finds words with small spelling mistakes.
+add a search to the customer list
+add a button that clears the cart
+add a like button to the posts
+add comments under the videos
+add an export button to the report
+add login with email and password
+add a second player
+add sound effects when the ball hits the wall
+add a start screen to the game
+add more levels to the game
+add a settings page
+add a chart to the dashboard
+add a calendar to the booking page
+add an undo button
+add a filter by date and price
+add notifications when an order arrives
+let users delete their account
+let the user change the language
+users should be able to rate the products
+show the last ten orders on the start page
+send an email when the order is shipped
+save the score so that it is still there tomorrow
+i want a page that lists all invoices
+we need roles for admin and normal users
+implement the checkout
+build the endpoint for uploads
+the admin needs a list of all users
+create an api for the mobile app
+remember the last search
+show how many people are online
+warn the user before he leaves the form
+the customer should get a receipt as pdf
+it should also work without internet
+Please add a page where customers can see their old orders and order them again.
+I want the quiz to show the right answer after each question.
+show a warning when the stock is low
+hide the button until the form is complete
+open the chat when a message arrives
+disable the save button while it is saving
+play a sound when the timer ends
+show a map below the address
+ask before an order is deleted
+the app should remember where i stopped reading
+split long texts into several pages
+the export should also work for a single month
+make the results shareable with a link
+allow more than one language
+send a reminder one day before the appointment
+the tool needs a flag that prints the version
+the program needs a new option for the output folder
+save the window size and use it next time
+make the computer opponent smarter
+let the snake come out on the other side
 
 [new-project]
 words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
-words: new app, scaffold, boilerplate, starter, build me a, make me a, make a game, hello world
+words: new app, scaffold, boilerplate, starter, build me a, make me a, hello world
 words: empty project, start a project, first version, basic version, side project, starting point
 words: skeleton, template for a, empty folder, fresh repo, set up a new, create a simple, make a simple
-words: simple website, simple app, homework project, prototype, nothing exists yet, begin with, build me
+words: simple app, prototype, nothing exists yet, begin with, build me
 words: i want to make a, i want to build a, hackathon
 make a todo app in react
 can you bootstrap a simple flask server
 i have an empty folder, set up a node project with typescript
-create a small website for my bakery
 write a telegram bot that sends me the weather
 start me off with a next js app
-i want to make a tic tac toe game
 generate a skeleton for a rest api in go
-build a calculator program
-make a simple landing page for my product
 let's create a discord bot
 begin a new android app for habit tracking
 set up the basics for a python package
@@ -505,78 +601,499 @@ code a password generator from zero
 first version of a budget tracker please
 start a new project with vite and react
 i want to build an app for tracking water
-make me a snake game in python
 create a blog with astro
 set up an express server with a hello route
-build a weather app
 i have an idea for an app, lets start it
-create a portfolio website
-make a small game in the browser
 scaffold a django app with login
-write a program that manages my books
 new repo for a chrome extension, set everything up
 create a fullstack app with next and postgres
 make a rest api for a library from the ground up
 i need a script project with tests and linting set up
 generate a starter for a cli in rust
-can you make a website for my school project
 make a chat app
-build me a simple todo list, html css js
 create an empty flutter project with a home screen
 start a monorepo with two packages
 i want to make a clone of twitter for learning
-develop a simple bank app in java for my homework
-please create a quiz game
 set up a new laravel project
 make a minecraft mod that adds a sword
-make me a calculator in javascript
-create a landing page from scratch
 start a react native app
 set me up with a basic flask app
-build a pomodoro timer
-write a hangman game
 make a discord music bot
-i need a simple crud app for my class
-make a website for my wedding
-create a browser game with phaser
 build a small tool to track my expenses
 write a chat server and client in python
-make a tetris clone
 create a new typescript library with tests and build
 generate a fastapi template
 let's build a recipe app together
-code me a simple website with three pages
 i want to learn go, start a small project with me
 bootstrap a nuxt app
 create an electron app that shows my notes
 make an arduino sketch that blinks a led
-program a tic tac toe with ai opponent
 build an mvp for a food delivery app
 create a node cli that generates passwords
-start a python project for a neural network
 set up the skeleton for a microservice in kotlin
-i want to surprise my girlfriend with a small website about our trip. nothing exists yet, can you make a first version with some photos and text?
 we need a tiny service that receives a webhook and stores the content. please start a new project for it with tests and a dockerfile
-for school i have to write a program that manages a library with books and readers. i have not started, can you set it up in java?
 i have a free weekend and want to try rust. create a little command line game with me from the beginning
 please generate the whole structure for a new express backend with login, users and posts, i will fill in the rest
 make a simple app for android where my father can write down his blood pressure every day
-I have to hand in a small java program for school next week, a library with books and members. Can you set up the basic version?
 Hey, I want to start a side project: an app that tracks my plants and reminds me to water them. Nothing exists yet.
 Can you give me a starting point for a discord bot in python? I have an empty folder and a token.
 We need a small internal tool to book meeting rooms, please create the project with a simple frontend and backend.
 I'd like to learn unity, can you build a tiny platformer that I can play around with?
 Let's begin with a fresh repo for the landing page, next.js and tailwind please.
-My customer needs a simple website for his restaurant with a menu, opening hours and a contact form. Start from zero.
 could you generate the skeleton for a rust cli with subcommands and a config file?
-I want to make a quiz game for my kids that runs in the browser, can you build the first version?
 please set up a new spring boot service with one health endpoint, we will add the rest later
 ek naya project banao react me
 build an express api with login, docker and a pipeline
 I'd like to try rust with something small, maybe a tool that counts words. Can you set it up?
-We have an idea for a browser game with ships, can you make a first playable version?
 I need a tiny web server for my home that shows the temperature. There is no code yet.
 Please start a new repository for the shared components, with a build and an example.
+start a new react native project
+create a new spring boot app
+set up a new python package with tests
+create a new project for a telegram bot
+a new command line tool in go
+empty project with typescript and eslint
+begin a new web api with fastapi and a database
+set up a new expo app
+new android app in kotlin
+build a desktop app with electron
+create a fullstack app with login
+make a telegram bot that reminds me of birthdays
+create a firefox extension that blocks autoplay
+write a phone app that counts my steps
+build a command line tool that shows the weather
+make a desktop app for my notes
+create a slack bot for lunch orders
+i need a backend for a mobile game
+an app for my phone that tracks my sleep
+a rest api for a book shop
+create a portal for teachers and parents
+build a platform where people swap clothes
+make a store for digital downloads
+
+[web-and-games]
+words: website, web site, web page, webpage, homepage, home page, browser game, in the browser, html, css, html css js, html css and js
+words: html css javascript, index.html, single html file, one html file, canvas, webgl, webgl2, three.js, threejs, phaser, p5.js, shader
+words: 2d game, 3d game, arcade game, game with levels, platformer, simulator, simulation, simple website, make a game, build a game
+words: snake game, tetris, pong, pacman, flappy bird, breakout, asteroids, minesweeper, sudoku, connect four, tic tac toe, hangman
+words: space invaders, doodle jump, endless runner, tower defense, racing game, puzzle game, landing page, portfolio website, one page site
+words: site for my, site for our, page for my, website for my, website for a, web app
+create a small website for my bakery
+i want to make a tic tac toe game
+make a simple landing page for my product
+make me a snake game in python
+create a portfolio website
+make a small game in the browser
+can you make a website for my school project
+build me a simple todo list, html css js
+please create a quiz game
+make me a calculator in javascript
+create a landing page from scratch
+build a pomodoro timer
+write a hangman game
+make a website for my wedding
+create a browser game with phaser
+make a tetris clone
+code me a simple website with three pages
+build a weather app
+program a tic tac toe with ai opponent
+i want to surprise my girlfriend with a small website about our trip. nothing exists yet, can you make a first version with some photos and text?
+My customer needs a simple website for his restaurant with a menu, opening hours and a contact form. Start from zero.
+I want to make a quiz game for my kids that runs in the browser, can you build the first version?
+We have an idea for a browser game with ships, can you make a first playable version?
+create a pong game
+build tetris in javascript
+i want a memory card game for kids
+make a website for a restaurant with menu and opening hours
+write a breakout clone with html canvas
+make a page with a countdown to new year
+create a quiz page with ten questions
+build a racing game with three.js
+simple website for my school project about planets
+make an animated clock with css
+can you code a space shooter
+i need a one page site for my photography
+make a 3d cube that rotates in the browser
+build a flight simulator with webgl
+create a typing speed test
+write a platform game with jump and enemies
+make a music player page
+an html page that shows my photos as a gallery
+make a drum machine in the browser
+create a 2048 game
+build a farm game where i can plant things
+code a minesweeper
+make a maze game that generates new mazes
+make a birthday page for my friend with confetti
+create a particle effect on a canvas
+build a kanban board with plain javascript
+website for a gym with prices and a form
+make a stopwatch web app
+create a bouncing ball animation
+build a car driving simulator in 3d
+make a pomodoro timer page
+create a page where people can vote
+write a space invaders game in js
+make a nice login page with html and css
+build an interactive map of my campus
+create a sudoku in the browser
+make a whack a mole game
+build a simple paint program for the browser
+a website with three pages and a menu
+make a 3d city i can walk through
+create an online resume page
+make a bubble shooter with sound and score
+game where a frog crosses the road
+build a unit converter page with html
+make a website for my cafe
+i want a landing page for my startup idea
+create a wedding invitation website
+build a personal blog with plain html
+make a site for our cricket club
+i need a homepage for my tuition classes
+create a product page with a picture slider
+make a solar system animation with orbiting planets
+build a tower defense game
+create a top down zombie shooter
+make a two player ping pong game with keyboard controls
+create an endless runner like the dino game
+build a match three game like candy crush
+make a virtual piano you can play with the keyboard
+make a digital clock that shows the time in three cities
+create a color picker tool in html
+build a bmi calculator page
+make a scientific calculator in html css js
+build a todo list in vanilla js with local storage
+make a notes app that runs in the browser
+create a currency converter web page
+make a weather page with icons
+build a movie search page
+make a fireworks show on a black canvas
+render a terrain with webgl2 and fog
+write a ray marching shader for a glowing sphere
+make a minecraft like world with blocks
+create a marble rolling game with physics
+build a pool billiards game
+make a chess board you can play on in the browser
+make a carrom game
+make a ludo game for four players
+create a snake and ladder game
+make a quiz game with timer and score
+create a word guessing game
+make a rock paper scissors game with animation
+single html file with a game inside
+everything in one html file please, a small racing game
+make a fish tank simulation
+create an ant colony simulation with canvas
+make a gravity simulator with planets
+build a traffic simulation
+simulate a flock of birds on canvas
+make a city builder game
+make a portfolio with my projects and a contact form
+build a responsive website for a travel agency
+create a signup page for our college fest
+make a page for the party where friends can say if they come
+make an event page with a map and a schedule
+build a recipe site with search
+make a flashcard site for learning words
+create a habit tracker page
+make an expense tracker in html css and js
+create a photo booth page with the webcam
+make a drawing app with brush sizes
+make a soundboard with buttons
+build a morse code translator page
+make a periodic table page
+make an interactive story game
+make a point and click adventure
+make a card game against the computer
+create a fighting game with two characters
+make a football penalty game
+create a helicopter game where i avoid walls
+build a jigsaw puzzle from a picture
+make an idle clicker game with upgrades
+can you build me a website
+code me a game
+i want to make a game for the browser
+make some small game i can play
+write a webpage that says hello and changes color
+make a cool landing page with animations and dark theme
+build me a site where i can list my handmade jewellery
+a site for my brothers garage with prices and phone number
+website for my dads shop, just one page with pictures
+the game has cars, coins and three levels, everything in plain javascript
+the player moves with wasd and the camera follows him
+draw everything on one canvas and show the score at the top
+a first person 3d world with grass, wind and a day and night cycle
+i have an idea for a small game with a penguin that slides over ice, can you make it playable in the browser?
+Please create a modern one page website for a yoga studio with a schedule, prices and a form.
+I would like a small 3D game where I drive a tractor over a field, it should run without installing anything.
+Could you build an interactive page that explains how the moon phases work?
+show the news of the day on a page
+simulate the moon and the tides in the browser
+
+[algorithm]
+words: algorithm, leetcode, codeforces, hackerrank, geeksforgeeks, codechef, dsa, data structures, data structure, competitive programming
+words: dynamic programming, memoization, time complexity, space complexity, big o, in o(n), binary tree, binary search tree, linked list, graph traversal
+words: shortest path, spanning tree, two pointers, sliding window, backtracking, greedy, divide and conquer, bubble sort, merge sort, quick sort
+words: binary search, recursion problem, subsequence, substring, subarray, permutations, palindrome, knapsack, cpu scheduling, page replacement
+words: given an array, given a string, given a matrix, given n, longest common, kth largest, stack and queue, priority queue, bfs, dfs, dijkstra
+words: write a function that, function to check, function that returns, write a program to, print all, find all
+words: quicksort, mergesort, heapsort, bubblesort, sorting algorithm, two sum, fizzbuzz
+implement binary search in this class
+implement binary search
+write merge sort in java
+find the maximum subarray sum
+check if two strings are anagrams
+solve n queens
+implement a heap from scratch
+leetcode 146 lru cache
+detect a cycle in a graph
+write bfs and dfs in c++
+find the shortest path in a grid
+coin change problem
+print all permutations of a string
+invert a binary tree
+implement a trie in python
+longest palindromic substring
+solve the tower of hanoi
+kth largest element in an array
+write a program for sjf and round robin
+implement a queue using two stacks
+find duplicates in an array without extra space
+minimum spanning tree with kruskal
+edit distance between two words
+count the number of islands in a matrix
+rotate an array by k steps
+merge overlapping intervals
+topological sort of a course schedule
+implement an avl tree with deletion
+give me the most efficient solution for this problem
+trapping rain water
+sieve of eratosthenes up to one million
+solve sudoku with backtracking
+find the median of two sorted arrays
+matrix chain multiplication
+implement hashing with chaining in c
+fifo and lru page replacement program
+this codeforces problem gives time limit exceeded
+subset sum with memoization
+find the lowest common ancestor in a tree
+write a stack with arrays and all operations
+evaluate a postfix expression
+write quick sort and show the steps
+reverse a singly linked list without extra memory
+check if a linked list has a loop
+merge two sorted lists
+remove the nth node from the end of a linked list
+check if a binary tree is balanced
+print a binary tree level by level
+convert infix to postfix
+longest common prefix of an array of strings
+find all pairs with a given sum
+three sum problem
+container with most water
+product of array except self
+next permutation
+rat in a maze
+knight tour problem
+word break with dynamic programming
+knapsack with a bottom up table
+fractional knapsack using greedy
+activity selection problem
+job sequencing with deadlines
+huffman coding in c++
+floyd warshall for all pairs
+bellman ford with negative edges
+strongly connected components with tarjan
+find bridges in a graph
+bipartite check of a graph
+union find with path compression
+segment tree with range sum queries
+fenwick tree for prefix sums
+kmp pattern matching
+rabin karp string search
+longest substring without repeating characters
+minimum window substring
+maximum sum of a window of size k
+buy and sell stock for maximum profit
+count set bits of a number
+find the missing number from 1 to n
+check if a number is prime
+generate the first n fibonacci numbers
+gcd of two numbers using euclid
+power of a number with fast exponentiation
+spiral order of a matrix
+rotate a matrix by 90 degrees
+search in a rotated sorted array
+find the peak element
+first and last position of an element in a sorted array
+majority element
+move all zeros to the end
+sort an array of 0s 1s and 2s
+valid parentheses
+min stack with constant time
+largest rectangle in a histogram
+next greater element
+sliding window maximum
+clone a graph
+serialize and deserialize a binary tree
+kth smallest element in a bst
+diameter of a binary tree
+zigzag traversal of a tree
+path sum in a binary tree
+house robber problem
+climbing stairs with n steps
+unique paths in a grid
+longest path in a dag
+minimum number of coins for an amount
+travelling salesman with bitmask dp
+bankers algorithm to avoid deadlock
+disk scheduling sstf and scan
+implement a circular queue
+doubly linked list with insert and delete
+write selection sort in c with output
+heap sort step by step with code
+radix sort for large numbers
+solve this in o(n)
+solve this dsa question
+here is a hackerrank problem, solve it
+given a string find the first non repeating character
+given n numbers print the ones that appear twice
+given a binary matrix find the largest square of ones
+you are given an array and a target, return the indices
+solve the advent of code puzzle
+implement the a star algorithm
+write a recursive solution for this problem and then an iterative one
+There are n cities and m roads, find the cheapest way from the first to the last one.
+You are given a list of tasks with deadlines and profits. Return the best total profit.
+Can you solve this leetcode problem in java and explain the approach?
+count pairs whose difference is k
+find the element that appears only once
+sum of digits until one digit is left
+print pascal's triangle
+check whether a string is a palindrome
+longest consecutive sequence in an unsorted array
+write a function that returns the largest of three numbers
+write a function that counts the vowels in a word
+a function to check whether a number is perfect
+write a program to print the multiplication table
+print all numbers divisible by 7 up to 200
+write a program that adds two matrices
+program to swap two numbers without a third variable
+count how often each letter appears in a word
+convert a decimal number to binary
+find the sum of all even numbers in a list
+reverse the words in a sentence
+print a pyramid of stars
+check if two rectangles overlap
+write quicksort
+mergesort in python with comments
+implement a hash table
+remove duplicates from a sorted array
+
+[college-program]
+words: mini project, management system, college project, lab program, lab assignment, lab exam, practical exam, menu driven, menu driven program
+words: assignment for college, my assignment, semester project, course project, console application, console program, billing system, booking system
+words: reservation system, record system, java swing, tkinter, jdbc, file handling, oops concepts, oop concepts, final year project, dbms project
+words: homework project, for my homework, for my class, for my college, for class 12, my professor, my teacher, my lab, my viva, 3rd sem, semester
+words: student records, library management, payroll, using classes, using structures
+develop a simple bank app in java for my homework
+i need a simple crud app for my class
+write a program that manages my books
+build a calculator program
+for school i have to write a program that manages a library with books and readers. i have not started, can you set it up in java?
+I have to hand in a small java program for school next week, a library with books and members. Can you set up the basic version?
+hotel booking system in c++
+write an employee payroll program in java
+make an attendance system for my class
+c program for a phone book with file handling
+i need a project for my java lab
+inventory management system in python with tkinter
+make a quiz program in c for my assignment
+dbms project for an online food order system with mysql
+write a parking lot system using oops concepts
+my teacher wants a console program for result processing
+bus ticket system in c++ with classes
+make a simple atm program in java
+hostel management system with sql
+build an electricity billing system in c
+write a cricket score program with structures in c
+java project with jdbc and a login window
+college assignment about inheritance and polymorphism
+gym membership system in python
+simple banking app in java for my lab exam
+make a contact book that saves to a file
+c++ project for class 12 about a library
+write a movie ticket program with a menu
+payroll system with a database for my semester project
+make a project on file handling in c
+supermarket billing software in c++
+student record system using linked list in c
+create a voting system for my college project
+write a program that manages a pharmacy
+vehicle rental system in java with collections
+time table program for my school
+railway reservation system in java
+airline booking system in python
+school management system with php and mysql
+car showroom management in c++
+blood bank management system dbms project
+e commerce database project for my dbms course
+write a menu driven program for matrix operations
+menu driven calculator in c
+c program with structures to store books
+program to add search and delete records in a binary file
+i have to submit a python project tomorrow
+give me a mini project for 3rd semester
+need a 4th sem java mini project with gui
+complete code for my lab record
+my professor asked for a program that uses threads
+oop assignment with at least four classes
+assignment: write a class for bank accounts with deposit and withdraw
+java swing application for a shop
+tkinter app to manage students
+python project with sqlite for class 12 cs
+computer science project for class 12 with mysql connectivity
+cbse class 12 python project
+bca final year project in java
+btech mini project with code
+make a student result system and explain the code for my viva
+program for my practical exam about file handling
+write a program to calculate the grades of 50 students
+electricity bill calculator program in c
+lexical analyzer in c for the compiler design lab
+producer consumer problem with threads for my os lab
+socket program for client and server for my network lab
+implement a simple shell for the os assignment
+tic tac toe in c for my college assignment
+library fine calculator in c
+write a java program with exception handling and packages
+implement an interface and an abstract class in java for homework
+my homework is to write a program about queues at a bank
+write a console app in c# to manage a pet shop
+a small erp for a shop in python with a menu
+cafe order system in c with bill printing
+water bill system in c++ with file storage
+a simple bank in python using classes
+hospital record program with add, search, update and delete
+We have to build a small program in Java for our second semester, a cinema with seats and tickets. It should store everything in a text file.
+Our teacher wants a program with a menu where you can add, delete and list students, in C please.
+Can you write my DBMS mini project, a gym with members, trainers and payments, with all the SQL?
+
+[ask-first]
+words: ask me first, ask me questions, ask me some questions, interview me, grill me, question me, ask before you build, ask before you start
+ask me first
+ask me questions before you start
+interview me about this app first
+i am not sure what i want, ask me
+before you write code ask what you need to know
+ask me what is unclear and then build it
+grill me about my idea first
+clarify the requirements with me before you code
+dont start yet, ask me things first
+ask me a few questions and then make the site
+question me about the project before you build
+you can ask me anything you need before you start
 
 [use-library]
 words: api to, use the api, sdk, integrate, integration, connect to, connect stripe, hook up, webhook
@@ -691,6 +1208,26 @@ We bought a license for a chart component, please use it for the sales page.
 Can the door sensor send its state to our server over bluetooth?
 How do I use their webhook to find out that a parcel was delivered?
 Is there something ready for drag and drop, or do we have to write it ourselves? Please add it.
+let people pay with paypal
+connect the app to google maps
+send emails with sendgrid
+log in with google
+use the openai api for the chat
+get the weather from an api
+connect to the spotify api
+use redis for the cache
+use chart.js for the report
+integrate firebase login
+use tailwind for the forms
+how do i use zod to check this form
+set up socket.io for the chat
+use the twilio api to send sms
+upload the images to s3
+add google analytics
+use react query for the orders
+use leaflet to show the map
+connect my bot to discord
+which library is good for pdf files
 
 [interface]
 words: ui, ux, css, styling, layout, responsive, mobile, small screens, dark mode, looks bad, look nicer
@@ -834,6 +1371,31 @@ Can you make the table easier to scan, maybe with lighter lines and more space?
 Our logo looks blurry on new screens, what do we need to change?
 The keyboard covers the input field on the phone, how do I keep it visible?
 Buttons and links look the same at the moment, please make them different.
+make the corners rounder
+the page looks boring, make it nicer
+the text is too small on the phone
+center the login form
+the menu does not fit on small screens
+make the table scroll on mobile
+use our colors in the header
+show a spinner while the orders load
+the cards should have the same height
+give the form a better layout
+put the sidebar on the right
+make the dashboard look modern
+the dark theme has black text on black
+add icons to the menu
+a nicer error message under the input
+make the game menu prettier
+the chart needs bigger labels
+two columns on desktop and one on mobile
+style the quiz like a card
+the footer is in the middle of the page
+more space between the photos
+make the popup close with escape
+the login page should look like this picture
+make it beautiful
+make it look good
 
 [safe-edit]
 words: refactor, rename, clean up, cleanup, dead code, unused, duplicated, duplicate code, move the
@@ -847,6 +1409,7 @@ words: same behaviour, without changing what, dry, reuse, reusable, repeated cod
 words: copy pasted, type hints, naming, better names, inline, unused variable, unused imports, linter
 words: eslint, formatter, list comprehension, use recursion, recursive, iterative, async await instead
 words: extract the, simplify this, shorter, more pythonic, idiomatic, modular
+words: clean up, tidy up, too long, easier to read, readable, better names, dead code, unused functions, unused code, unused css, into its own function, into smaller
 this code is a mess, tidy it up but keep the behaviour
 make this neat without changing the logic
 fix all the spaghetti code
@@ -980,6 +1543,49 @@ My loop has six levels of indentation, how can I flatten that?
 Please pull the texts out of the code and put them into one file.
 I'd like to get this script into a shape where somebody else can work on it.
 The two clients share 80 percent of their code, can we give them a common base?
+this file is too long, split it
+clean up this function
+clean up the login code without changing what it does
+the code is messy, make it readable
+make this function shorter and easier to read
+remove the duplicate code in the reports
+extract the price logic into its own function
+move the helpers into a utils file
+rename the variable x to total everywhere
+rename the table class in the whole project
+give the variables better names
+remove all unused functions
+delete the styles nobody uses
+split this component into smaller ones
+use constants instead of magic numbers
+replace the nested ifs with early returns
+put the sql queries into one module
+turn this into a class
+use async await instead of callbacks
+simplify the condition
+make the style the same in all files
+reorganize the folders
+the code works but i am ashamed of it, tidy it up
+refactor the order service
+refactor this without breaking anything
+add type hints to this module
+merge these two components into one
+get the business logic out of the controller
+everything is in one huge file
+all the code is in a single file, make it cleaner
+the whole program is one long function
+how can i shorten this function
+can this be written shorter
+make this code smaller
+make this function do only one thing
+this class does too much
+translate the variable names to english
+use the same names everywhere
+move the constants to a config file
+turn the functions into a class
+convert the loops into comprehensions
+put the files into a better folder structure
+use functions instead of copy and paste
 
 [small-change]
 words: change the value, change the default, set it to, set the value, new value, to true, to false
@@ -1078,6 +1684,43 @@ marketing wants the banner to say summer sale, can you update the text
 the list shows 10 per page and the boss wants 25, please adjust it
 we agreed on a maximum of 5 login attempts, the code still says 3, update it
 the helper takes only the amount now, give it a second argument for the unit and use it in the text
+change the title to my shop
+change the button color to green
+change the port to 8080
+make the font size 16
+set the timeout to 30 seconds
+the text on the button should be buy now
+replace the phone number in the footer
+increase the speed of the ball
+give the player five lives
+remove the last menu item
+change the currency to rupees
+change the email address on the contact page
+hide the banner
+turn off the animation
+set the default language to english
+change the price of the basic plan to 9
+the limit should be 50 and not 20
+the logo should link to the start page
+put my name in the footer
+make the timer 60 seconds instead of 30
+turn debug off
+remove the demo data from the page
+take the test button out
+fix the spelling of the title
+there are spelling mistakes in the text
+correct the typos in the menu
+make the bot speak spanish
+let the jump be a bit higher
+make the snake faster
+use a bigger font for the score
+set the maximum length to 80
+the greeting should say good evening
+make the intro shorter
+turn the volume down
+rename the tab to overview
+call the button next instead of continue
+the menu item should be called archive
 
 [migrate-code]
 words: convert from, convert this project, from javascript to, javascript to typescript, migrate from
@@ -1171,6 +1814,17 @@ The company wants everything in c# in future, can you move this vb tool over?
 I want to get my game from unity to godot, how do we start? Please move the player first.
 Can you move our scripts from bash to python, one after the other?
 We switch from travis to github actions, please move the configuration.
+convert this from python 2 to python 3
+rewrite this script in go
+translate this java class to kotlin
+port the script from bash to python
+change from javascript to typescript
+upgrade from react 17 to 19
+turn the jquery code into plain javascript
+go from rest to graphql
+the same program but in rust
+rewrite it in c++
+from sql server to sqlite
 
 [dependencies]
 words: upgrade, update packages, update all packages, dependencies, dependency, outdated, bump
@@ -1258,6 +1912,9 @@ The charts library has a new major version, is it safe to take it? Please try it
 We use two libraries for dates, can you remove one of them?
 The security scan complains about an old version of the image library.
 Can you check which of our packages have not been updated for years and replace them?
+is the newest version of react compatible with our code
+we still use an old version of the sdk
+install the missing packages
 
 [debug-verify]
 words: error, exception, traceback, stack trace, crash, crashes, throws, segfault, exit code, fix the bug
@@ -1442,6 +2099,34 @@ I get a warning about a failed assertion in the physics engine and then nothing 
 Node prints an unhandled promise rejection when the file does not exist.
 remove the bug in the login
 get rid of this bug
+the app closes when i open the settings
+crash when the list is empty
+the server stops with an exception
+index out of range when the cart is empty
+i get undefined is not a function
+null pointer when i click on save
+segfault when i load the second file
+the upload ends with error 500
+error 404 when i open the profile page
+the login throws an error
+typeerror in the report
+the game crashes when two enemies touch
+exception when the date is missing
+the script dies after 100 files
+the console is full of red errors
+error when i send the form
+the app hangs when i open a big image
+the program freezes after the third input
+unhandled promise rejection in the checkout
+keyerror price in the import
+it says out of memory when i open the video
+the window does not open, only an error in the terminal
+something crashes in the payment, here is the log
+why do i get a 403 when i delete an order
+The server answers with error 502 as soon as somebody uploads a photo.
+My app shows a red screen with a long message when I press back.
+I get this message every time I start the program, what is it?
+handle the case that the user is null, or it crashes
 
 [wrong-result]
 words: wrong, incorrect, incorrectly, instead of, should be, does nothing, nothing happens, not showing
@@ -1459,7 +2144,8 @@ words: flickers, jumps, jitters, jerks, jerky, blank, empty, stays empty, missin
 words: drops rows, dropping, lost, mixed up, does not match, don't match, doesn't match, nan, negative
 words: ignores, ignored, not triggered, never called, never reached, not firing, off by, less than
 words: garbage, garbage data, only the first, only shows, overlapping values, rounding, time zone
-words: timezone, encoding, weird characters, overfits, accuracy
+words: timezone, encoding, weird characters
+words: does nothing, nothing happens, blank page, white page, stays empty, stays white, stays black, shows nothing, wrong number, wrong order, shows the wrong
 why is the output wrong if there are no errors
 the sum is off by a few cents
 it saves but the old value comes back
@@ -1564,7 +2250,6 @@ hey the enemy walks through the wall instead of stopping, what did i miss
 The numbers in the chart don't match the table below it. Which of them is right?
 After the import 200 customers are missing and nobody told us about any problem.
 My timer runs about ten percent too slow, after an hour it is several minutes off.
-The model predicts the same class for every picture. Is there a mistake in my preprocessing?
 When I change the amount the total isn't updated until I reload the page.
 I save the settings but after a restart the old values are back.
 the discount is taken off twice when the customer goes back one step
@@ -1601,7 +2286,6 @@ The camera follows the player but it is always a bit too far to the left.
 Only the first page of the results ends up in the file, the rest is lost.
 The search also finds articles that were deleted long ago.
 The average is wrong when somebody has no grades yet.
-My classifier says 98 percent but on my own photos it is almost always wrong.
 The countdown jumps from 10 to 8 now and never shows 9.
 The guest is asked for his address although he said that he picks it up himself.
 Every second row of my table is missing after the conversion.
@@ -1609,6 +2293,62 @@ The robot turns 80 degrees when I tell it to turn 90.
 The filter for vegetarian dishes also shows some with fish.
 The plus button adds two items to the cart on some pages, always the same ones.
 My translation shows the key and not the text for a few entries.
+the save button does nothing
+clicking on submit does nothing
+i press play and nothing happens
+the screen stays black after loading
+my site only shows a white page
+the page stays empty after i log in
+the search finds nothing although the product is there
+the total in the cart is wrong
+the report shows last month instead of this month
+the chart shows zero for every day
+the timer counts in the wrong direction
+the score goes up by two instead of one
+the enemies do not move
+the ball goes through the paddle
+the player falls through the floor
+the menu opens but the items cannot be clicked
+the filter has no effect
+the upload says done but the file is empty
+the email is sent twice
+the invoice has the wrong date
+the dates are one day off
+the price is rounded wrong
+the form accepts empty names
+it always says invalid password although it is right
+the image is upside down
+the notification never arrives
+the list shows deleted users
+the counter starts at 1 and not at 0
+the program ends without printing anything
+the function returns none
+the output is empty
+the loop stops one step too early
+half of the rows are missing in the export
+the map shows the wrong city
+the discount is not applied
+I added a comment but it does not appear in the list.
+When I delete an order it comes back after a reload.
+My program prints the right sum for small numbers but not for big ones.
+the mails land in the junk folder
+the page scrolls to the top by itself
+the picture is shown twice
+the text runs out of the box
+the wrong tab opens
+it saves the old value
+the clock is one hour behind
+the sum changes when i sort the list
+the program always chooses the first option
+the background music starts again on every page
+the result has an extra space at the end
+the file contains a wrong header line
+the answer has too many digits
+the output is missing the last line
+the list has one element too much
+the text has strange symbols in it
+the table has empty rows
+the total has a wrong sign
 
 [still-broken]
 words: still not, still broken, still wrong, still the same, still fails, same error, same problem
@@ -1716,6 +2456,22 @@ That was not the reason, the numbers are as wrong as before.
 I tried both of your ideas and the page stays white.
 It did help on my computer, but my colleague still has the problem.
 You already changed this twice and the menu is still in the wrong place.
+still the same error
+the login still does not work
+no change, the chart is still empty
+your fix did not help
+now another error comes
+same problem again
+you said it is fixed but it is not
+the button still does nothing
+i tried it and it is still wrong
+that did not solve it
+still not showing
+the error is back
+it did not work, try something else
+now it is even worse
+that answer is wrong
+your answer is not right, check again
 
 [works-sometimes]
 words: sometimes, flaky, randomly, random timeouts, race condition, deadlock, intermittent, now and then
@@ -1725,6 +2481,7 @@ words: at random, random, every now and then, from time to time, most of the tim
 words: works fine but sometimes, once a day, one in ten, every few, only under load, can't reproduce
 words: cannot reproduce, hard to reproduce, depends on timing, timing issue, unstable, unreliable
 words: simultaneously, both at once, at the same moment, out of order, parallel, threads, lock, race
+words: only sometimes, now and then, most of the time, works on my machine, works locally, works for me, not in production, but not on the server
 the test only fails sometimes and i dont know why
 it is intermittent
 every tenth request fails
@@ -1818,6 +2575,25 @@ The measurement is off every now and then, mostly when the wifi is busy.
 The export works for most customers, but for some of them it stops halfway at random.
 On the build machine the browser test hangs from time to time, locally never.
 Two people edited the same page and one text was gone.
+works on my machine but not on the server
+works on my laptop but not on my friends computer
+works locally but not in production
+works in chrome but not in safari
+it works in the browser but not on the phone
+the login fails sometimes
+sometimes the chart is empty
+the upload works only every second time
+sometimes the order is saved twice
+it only happens when many people use it
+the button works most of the time
+the sound plays only sometimes
+once in a while the app freezes
+the app logs me out at random
+the email arrives only now and then
+sometimes the page loads without styles
+works on windows but not on linux
+the import works for me but not for my colleague
+the bug appears only in the release build
 
 [worked-before]
 words: worked yesterday, worked before, used to work, it worked, worked last, broke after
@@ -1903,6 +2679,16 @@ Until last week the sync took a minute, now it never finishes. What have we chan
 I only moved a few files and now the pictures are not found any more.
 Printing worked in version 2.3, in 2.4 the button does nothing.
 Our partner says that they get wrong prices since our release on Tuesday.
+the login worked yesterday
+since the update the menu is gone
+the chart worked until i changed the colors
+after the last change the upload does not work any more
+it worked before you changed the form
+the search is broken since the last commit
+yesterday everything was fine and today the app does not start
+since i installed the new version the sound is missing
+the report worked last week
+after the merge the login page is empty
 
 [fix-tests]
 words: failing tests, tests are failing, tests fail, test fails, failed tests, 2 failed, tests failing
@@ -2238,6 +3024,24 @@ The first request after a break takes 12 seconds, all others are quick.
 How do I get this nested loop to finish in a reasonable time? It is quadratic now.
 Our build takes 25 minutes, where can we save time?
 The simulation gets slower the longer it runs, what could pile up there?
+the page takes 5 seconds to load
+the report takes forever
+the search is slow when the list is long
+loading the orders takes too long
+the game lags with many enemies
+the app uses too much memory
+the chart is slow with 10000 points
+reduce the size of the bundle
+the login takes 3 seconds
+my loop is too slow for big files
+make the images load faster
+the query needs 20 seconds
+the server is at 100 percent cpu
+the app starts slowly
+scrolling stutters in the photo list
+can we cache the report
+the script needs two hours for all files
+low fps on my laptop
 
 [merge-conflict]
 words: merge conflict, merge conflicts, conflicts, conflict, after rebase, both modified
@@ -2387,6 +3191,19 @@ Can you add tests for the case that the server does not answer?
 We changed a lot in the price rules, so I want tests for every kind of discount.
 Please write a few tests for the drag and drop, with the mouse and with the keyboard.
 The helper for time zones has no tests at all, could you take care of that?
+test the login with wrong passwords
+add tests for the upload
+unit tests for this class
+write a test that shows the bug
+test all functions in this file
+write an end to end test for the checkout
+more test cases with strange input
+test the api with pytest
+tests for the report with an empty month
+write tests before we change the price logic
+mock the email in the tests
+how do i test the timer
+check with tests that deleted orders stay deleted
 
 [review-changes]
 words: review, code review, review my, look over my, check my code, check the diff, is this code good
@@ -2491,6 +3308,18 @@ My mentor says the solution is not clean. Can you tell me what he could mean?
 Would you accept this pull request? Please be honest.
 Can you go over the migration I wrote and look for mistakes before we run it?
 I tested it by hand and it seems fine, but please look at the edge cases again.
+check my code
+look over my changes before i push
+review the login code
+what would you improve in this file
+any bugs in this function
+did i forget something in the upload
+give me feedback on my program
+check the last commit
+what do you think of this class
+read the diff and tell me what is wrong
+is my query written well
+check if the code follows the rules of our team
 
 [security-check]
 words: security review, security check, security audit, security, secure, vulnerability, vulnerable
@@ -2585,6 +3414,32 @@ Can visitors run their own code if they upload an svg file?
 We send the password by email after the registration, is that okay?
 How do I make sure that nobody can read the messages of other users through the api?
 The key for the map service is visible in the page, can somebody misuse it?
+is the login safe
+can somebody hack my app
+is it safe to store the token in local storage
+check the upload for security problems
+are there any holes in the payment code
+protect the admin page
+the passwords are stored as plain text, change that
+prevent sql injection in the search
+the api has no login, everybody can read the orders
+remove the secrets from the code
+my key is in the commit, what do i do
+make sure users only see their own invoices
+protect the form against spam and bots
+is this safe against xss
+check who can delete comments
+limit the login attempts
+encrypt the saved notes
+are the permissions right
+audit the app before it goes live
+look for leaks of personal data
+my password is in the git history
+somebody posted our api key
+the token is hardcoded in the script
+are user inputs cleaned before they reach the database
+can users see the data of others
+check that no password ends up in the logs
 
 [commit-and-release]
 words: commit, commit message, commit this, pull request, pr description, changelog, release notes
@@ -2678,6 +3533,11 @@ put the fix into the changelog too
 Please describe the changes of this branch in three sentences for my team lead.
 I want to publish the package on npm, can you prepare the version and the notes?
 Can you turn my ten small commits into one with a proper message?
+commit the login changes
+commit everything and push
+open a pull request for the upload
+make a release with notes
+write a commit message for the new menu
 
 [write-docs]
 words: readme, documentation, docs, document how, document the, docstring, docstrings, comments to
@@ -2766,6 +3626,29 @@ The new colleague starts on Monday, can you write down how to set up the project
 People keep asking how the import file has to look, please describe the format.
 I need a page that explains the error codes of our api to customers.
 Can you explain in a comment why this strange workaround is needed?
+write comments for this file
+explain the functions in comments
+write a readme for my game
+document the api
+write a guide how to install the app
+describe every setting in the readme
+write the help text for the command line
+write down how the login works for new developers
+a manual for the admin page
+update the readme, the commands are old
+write a getting started page
+make a list of all endpoints for the docs
+comment the difficult parts
+add examples to the documentation
+write the installation steps for windows
+add screenshots to the readme
+a short description of the project for github
+translate the readme to hindi
+translate the comments into german
+the readme should say how to start it
+write down what each script is for
+a short documentation of the settings
+explain in the readme how to contribute
 
 [ship-it]
 words: dockerfile, docker, docker compose, kubernetes, deploy, deployment, ci pipeline, github actions to
@@ -2889,6 +3772,28 @@ I want to host my portfolio for free, which steps do I need?
 The release to the test phones takes me an hour by hand, can we automate it?
 Can you write the systemd unit so that the sync starts after a reboot?
 Our customers use an older windows, how do I pack the program for them?
+put the app on a server
+make an exe from my python program
+host my website for free
+deploy the game on github pages
+dockerize the app
+docker compose for the app and the database
+set up ci for this repo
+run the tests on github automatically
+the app should run on a raspberry pi
+how do i put this on the internet
+set up a domain and https
+build an installer for windows
+release the app for android
+run it as a service so it starts by itself
+set up monitoring for the server
+nginx config for two apps
+automatic deploy after every push
+make it run in the cloud
+how do my friends get to the page
+make it reachable from outside
+the server should restart by itself after a crash
+pack everything into one file for windows
 
 [database]
 words: sql, query for, write a query, select all, migration that, create a migration, database migration
@@ -3008,6 +3913,36 @@ The query should also list rooms without any booking, at the moment they are mis
 I need sample data for the shop tables, about 50 customers and 200 orders.
 Can you turn the two queries into one? They read the same table.
 We store json in a text column, how do I filter by a value inside of it?
+store the orders in a database
+create tables for users, orders and products
+add an index on email
+write a query for the sales per month
+give me all customers with more than three orders
+join orders and users
+delete duplicate rows in the table
+which users did not log in this year, as sql
+save the comments in sqlite instead of a file
+seed the database with test users
+back up the postgres database
+the query should group by country
+rename the column name to title with a migration
+set up a one to many relation between posts and comments
+write the schema for a chat app
+sum up the price of all open orders in sql
+turn this sql into an orm query
+create a view for the monthly report
+store the game scores in a table
+how do i update many rows at once
+top 10 products by revenue as a query
+get me the sales numbers of last month
+how much did we sell per quarter
+pull the figures for march out of the database
+which customers bought the most this year
+the sql for a school with classes and teachers
+sql that lists all books nobody borrowed
+emails must not appear twice in the table
+split the name column into two
+which index would help here
 
 [script-and-data]
 words: regex, regular expression, bash script, shell script, python script, script that, one liner
@@ -3017,7 +3952,7 @@ words: all files in, regex pattern, pattern for, pattern that, match the, matche
 words: small script, write a script, a script, bash, powershell, awk, sed, macro, spreadsheet, excel
 words: google sheets, csv, json, xml, yaml file, pdfs, pdf files, dataset, data set, dataframe, pandas
 words: clean the data, preprocessing, preprocess, normalization, normalize the data, split the data
-words: train and test, merge files, merge the files, combine files, convert files, rename files
+words: merge files, merge the files, combine files, convert files, rename files
 words: rename all, resize, all images, sort the files, find duplicates, every file, every line
 words: line by line, each row, extract, scraper, scraping, crawl, crawler, every morning, automate
 words: automatically, generate fake, random data, report from, parse, parser for, log files, timestamps
@@ -3138,6 +4073,165 @@ Can you compare the old and the new export and show me only the rows that change
 I want to convert all my notes from word to markdown, there are about 300 of them.
 How do I read a 5 gb json file piece by piece?
 Please make a small chart from the csv, one line per city.
+put a number in front of all file names
+script that deletes old logs
+merge all csv files in this folder
+turn this json into a csv
+read the excel file and sum the column price
+count how often each word appears in the text file
+a script that downloads all images from a page
+resize all pictures in the folder
+split a big csv into smaller ones
+compare two excel files
+find duplicate photos
+convert all wav files to mp3
+a regex for phone numbers
+copy new files to the usb stick every day with a script
+fill a word template with the names from a table
+read a pdf and put the table into excel
+make a chart from the csv
+scrape the prices from this shop
+automate the monthly report
+remove empty lines from all text files
+show me the average per month from this table
+a quick regex that finds dates
+regex to check an email address
+validate this json with a script
+run a backup every day at 3
+copy the folder to another disk every evening
+download all pictures of a page with python
+turn a folder of images into one pdf
+make a video out of these pictures
+simulate 1000 coin flips and draw the result
+roll two dice many times and plot the sums
+read numbers from a file and show the average
+find lines that appear in both files
+go through the log and count the failed logins per user
+make slides from this text file
+
+[machine-learning]
+words: machine learning, deep learning, ml model, ml project, neural network, neural net, train a model, training data, trained model, classifier
+words: classification, regression model, linear regression, logistic regression, clustering, sklearn, scikit-learn, pytorch, tensorflow, keras
+words: overfits, overfit, overfitting, underfitting, prediction model, confusion matrix, cross validation, feature engineering, kaggle, random forest
+words: decision tree, xgboost, svm, knn, kmeans, k means, cnn, rnn, lstm, gan, fine tune, finetune, transfer learning, validation loss, training loss
+words: train and test, train test split, test accuracy, accuracy of my model, hyperparameters, epochs, sentiment analysis, computer vision, nlp model
+words: transformer, language model, llm from scratch, tokenizer, gpt, embeddings, diffusion model, reinforcement learning
+words: predict, predicts, prediction, predictor, forecast, recognise, recognize, classify
+start a python project for a neural network
+The model predicts the same class for every picture. Is there a mistake in my preprocessing?
+My classifier says 98 percent but on my own photos it is almost always wrong.
+recognise handwritten digits
+do sentiment analysis on movie reviews
+cluster customers by what they buy
+build a decision tree for loan approval
+detect fraud in card payments
+train a small transformer on my text
+predict who will leave the company from this csv
+classify cats and dogs with a cnn
+make a recommendation system for movies
+my model overfits, what can i do
+forecast the sales of next month
+compare logistic regression and random forest on this data
+fine tune bert for my labels
+use kmeans on the mall data
+why is my validation loss going up
+write a notebook that trains and evaluates a model
+detect diseases on plant leaves from pictures
+predict the price of used cars
+build a neural network from scratch with numpy
+tune the hyperparameters with grid search
+stock price prediction with lstm
+split the data and train an svm
+face mask detection project
+classify news articles by topic
+make a kaggle submission for titanic
+anomaly detection on sensor data
+credit score prediction with xgboost
+show me the confusion matrix for this classifier
+reduce the dimensions with pca and plot it
+traffic sign recognition with keras
+train a classifier on the iris dataset
+predict diabetes from the health data
+spam filter for sms messages
+fake news detection with tf idf
+predict customer churn with a neural network
+use naive bayes to sort emails
+make a model that guesses the age from a photo
+object detection with yolo on my own pictures
+train yolo on my dataset
+build an image classifier with transfer learning
+fine tune a language model with lora
+train a chatbot on our faq
+handwriting recognition with a cnn in pytorch
+write the training loop with early stopping
+add dropout and batch normalization to the network
+my training loss does not go down
+the loss is nan after some epochs
+accuracy stays at 50 percent
+the model always predicts the same class
+my classes are unbalanced, how do i handle that
+do feature engineering on this table
+clean the data and train a model
+encode the categorical columns and scale the numbers before training
+k fold cross validation for my model
+plot the learning curve
+plot the roc curve and compute auc
+use gradient boosting to predict the rent of flats
+linear regression on the salary data
+polynomial regression in python
+multiple regression with sklearn
+time series forecasting with arima
+forecast electricity demand with prophet
+weather prediction from past data
+crop yield prediction
+heart disease prediction
+movie rating prediction
+predict exam marks from study hours
+segment images with unet
+reinforcement learning agent for cartpole
+q learning for a grid world
+build a gan that draws faces
+autoencoder for noise removal
+word2vec embeddings on my corpus
+topic modelling with lda
+named entity recognition with spacy
+speech emotion recognition
+music genre classification
+build a recommender with collaborative filtering
+association rules with apriori
+implement knn without sklearn
+implement gradient descent from scratch
+perceptron in python from scratch
+ml project for college with a dataset
+deep learning project with code and dataset
+which algorithm should i use to classify this data
+evaluate the model on the test set
+save the trained model and use it in a flask api
+run the model on the gpu
+my colab notebook runs out of memory while training
+feature importance of the random forest
+why does my model do well on train and badly on test
+use pandas and sklearn to predict sales
+preprocess the images before training
+augment the pictures for training
+my network does not learn anything, the accuracy never changes
+raise the accuracy of my classifier
+I have a table with patients and want to predict who comes back within a month.
+Please train a model that recognises whether a leaf is healthy, the pictures are in two folders.
+How do I split time series data into train and test without leaking the future?
+write a tiny gpt that writes poems
+train a tokenizer and a small language model
+predict who wins the election from past polls
+guess the price of a flat from its size and place
+recognise faces in photos
+forecast how many visitors come tomorrow
+estimate the age of a tree from a picture with a model
+group similar articles together automatically
+which features matter most for the prediction
+my classifier is not better than guessing
+detect cracks in walls from drone images
+count the cars in a picture
+tell apart real and fake reviews
 
 [undo-change]
 words: undo, revert, roll back, rollback, take it back, take that back, go back to, how it was before
@@ -3218,6 +4312,10 @@ You removed a function that I still need, put it back please.
 Can you restore the config the way it was this morning?
 Please throw away the changes in the checkout, but keep the ones in the cart.
 That was the wrong branch, how do I take my last commit off it again?
+undo the changes in the menu
+put the old login back
+go back to the version from this morning
+take the last change out again
 
 [many-tasks]
 words: my todos, following tasks, all of these, these tasks, this list, my list, several things
@@ -3234,6 +4332,18 @@ all of the following please
 i have a few small tasks for you
 handle these issues one after the other
 do the rest of the list too
+do these things: first the header, then the footer, then the contact form
+a few things: rename the app, change the logo and fix the date
+please do all of these one after the other
+work through this list
+here is my todo list for today, do all of it
+there are five things to do
+do everything on the list
+the following points need to be done
+go through all points of the task
+three small things: a new logo, a shorter title and a faster start
+several wishes: search, filters, export
+four changes please: colors, texts, order and the logo
 
 [web-research]
 words: search the web, web search, search online, look up, google it, latest release, newest version
@@ -4018,6 +5128,39 @@ write a slogan for my cafe
 write the introduction of my thesis
 a post about our new product
 write a short text about our bakery for the website, we exist since 1954
+wait a moment
+the first one
+number 2
+yes do that
+no leave it
+not now
+later
+i will test it
+it works now, thanks
+great it works
+wow nice
+what is a framework
+what is docker used for
+what is the difference between java and javascript
+is python better than java
+you are right
+i dont know
+how do i learn programming
+what is machine learning
+what is an algorithm
+what is overfitting
+what is html
+do you know css
+what is a linked list
+explain what a neural network is
+i like games
+i am a student
+my name is sam
+what does cpu mean
+recommend me a book for the holidays
+which series should i watch this evening
+we continue tomorrow
+see you later
 
 [show-it]
 words: draw, diagram, flowchart, flow chart, animate, animation, visualise, visualize, plot, picture, show me how, still don't understand, bar chart, line chart

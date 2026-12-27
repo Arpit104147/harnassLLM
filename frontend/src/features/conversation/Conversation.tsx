@@ -19,9 +19,12 @@ import { placeName, sourceLine } from "../composer/fileFacts";
 import type { ArtifactInput } from "../artifacts/ArtifactPane";
 import { AnswerStats } from "./AnswerStats";
 import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
-import { SkillName } from "../skills/SkillName";
+import { SkillName, skillTitle } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
+import { asText } from "../animation/scene";
+import { TaskList } from "./TaskList";
 import { TurnStatus } from "./TurnStatus";
+import { type TaskItem, taskList, withoutTicks } from "../../state/tasks";
 import { Charts, WorkBlock, type WorkPart } from "./WorkBlock";
 import { CheckLine } from "./CheckLine";
 
@@ -291,6 +294,7 @@ const Answer = memo(function Answer({
   entry,
   question,
   live,
+  tasks,
   onRetry,
   onCheckOnWeb,
   onDismissSkill,
@@ -304,6 +308,8 @@ const Answer = memo(function Answer({
   entry: AssistantEntry;
   question?: string;
   live?: boolean;
+  /** In Code: what the message asks for, and how far it is */
+  tasks?: TaskItem[];
   onRetry?: () => void;
   onCheckOnWeb?: () => void;
   onDismissSkill?: () => void;
@@ -318,7 +324,13 @@ const Answer = memo(function Answer({
       {entry.skill && (
         <div className="skill-pill">
           <span>
-            Skill: <SkillName name={entry.skill} skills={skills} />
+            {entry.skill.includes(",") ? (
+              `Skills: ${entry.skill.split(",").map((name) => skillTitle(name, skills)).join(", ")}`
+            ) : (
+              <>
+                Skill: <SkillName name={entry.skill} skills={skills} />
+              </>
+            )}
           </span>
           {onDismissSkill && (
             <button
@@ -349,7 +361,7 @@ const Answer = memo(function Answer({
           >
             {toBlocks(entry.parts).map((block, idx) =>
               block.kind === "text" ? (
-                <Markdown key={idx} text={block.text} writing={live} />
+                <Markdown key={idx} text={tasks ? withoutTicks(block.text) : block.text} writing={live} />
               ) : (
                 <Fragment key={idx}>
                   <WorkBlock parts={block.parts} onUndo={actions.undoEdit} onOpenFile={actions.openFile} />
@@ -360,6 +372,7 @@ const Answer = memo(function Answer({
           </CommandRunnerContext.Provider>
         </ArtifactPreviewContext.Provider>
       </QuestionContext.Provider>
+      {tasks && tasks.length > 1 && <TaskList items={tasks} live={live} />}
       {!live && leavesOutItsPicture(text, question) && (
         <div className="cut-off-row">
           <span>The model copied an example instead of drawing what you asked for, so its picture is left out.</span>
@@ -390,7 +403,7 @@ const Answer = memo(function Answer({
       {!live && <GroundingStrip grounding={entry.grounding} onCheckOnWeb={onCheckOnWeb} />}
       {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
-          {text && <CopyButton text={text} label="Copy answer" />}
+          {text && <CopyButton text={asText(text)} label="Copy answer" />}
           {canFork && entry.messageId !== undefined && actions.fork && (
             <button
               type="button"
@@ -424,6 +437,22 @@ const Answer = memo(function Answer({
     </div>
   );
 });
+
+/** A finished answer does not change any more, so its list is made once */
+const finished = new WeakMap<TimelineEntry, TaskItem[]>();
+
+/** The task list up to an answer: everything since the message, also what came after a check of the app. */
+function tasksAt(timeline: TimelineEntry[], idx: number, answer: AssistantEntry | null): TaskItem[] {
+  const known = answer ? undefined : finished.get(timeline[idx]);
+  if (known) return known;
+  const from = timeline.slice(0, idx + 1).map((entry) => entry.kind).lastIndexOf("user");
+  const asked = timeline[from];
+  const answers = [...timeline.slice(from + 1, idx + 1), ...(answer ? [answer] : [])];
+  const parts = answers.flatMap((entry) => (entry.kind === "assistant" ? entry.parts : []));
+  const items = taskList(asked?.kind === "user" ? (asked.tasks ?? []) : [], parts, answer !== null);
+  if (!answer) finished.set(timeline[idx], items);
+  return items;
+}
 
 /** The messages of one chat, the answer in progress, and any question it waits on. */
 export function Conversation({
@@ -577,11 +606,16 @@ export function Conversation({
               isLast &&
               editable &&
               skills.some((s) => s.name === "show-it" && s.enabled) &&
+              !answerText(entry).includes("```animation") &&
               worthShowing(answerText(entry), asked);
+            // Checks of the app part an answer into several. The list stands below the last one
+            const next = timeline.slice(idx + 1).find((e) => e.kind !== "divider");
+            const endsHere = next ? next.kind === "user" : !live;
             return dated(
               <Answer
                 entry={entry}
                 question={asked}
+                tasks={canRewrite || !endsHere ? undefined : tasksAt(timeline, idx, null)}
                 skills={skills}
                 onRetry={retry}
                 onCheckOnWeb={checkWeb}
@@ -600,6 +634,7 @@ export function Conversation({
                 question={askedFor(timeline, timeline.length)}
                 skills={skills}
                 live
+                tasks={canRewrite || live.job || live.research ? undefined : tasksAt(timeline, timeline.length, live.answer)}
                 actions={actions}
               />
               {live.permissionPrompt && (

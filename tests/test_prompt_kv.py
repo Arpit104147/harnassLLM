@@ -3,7 +3,8 @@
 import json
 from pathlib import Path
 
-from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler
+from harnass.engine.constitution import CONSTITUTION
+from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler, estimate_tokens
 from harnass.engine.tool_schemas import PARAMETERS, build_tool_schemas
 from harnass.models import ChatMessage
 
@@ -27,7 +28,7 @@ def test_the_prompt_stays_small(tmp_path: Path) -> None:
     The limits fit the wording that did well with a real model. Make it longer only when a run
     of the live tasks shows that answers get better.
     """
-    assert len(SYSTEM_PROMPT.split()) <= 30
+    assert len(SYSTEM_PROMPT.removeprefix(CONSTITUTION).split()) <= 30
     tools = build_tool_schemas()
     assert _names(tools) == ["read", "edit", "search", "run"]
     assert _names(build_tool_schemas(web_enabled=True, has_map=True)) == [*_names(tools), "map", "web"]
@@ -47,7 +48,7 @@ def test_the_prompt_stays_small(tmp_path: Path) -> None:
         active_messages=[],
         last_prompt_path=last_prompt,
     )
-    assert assembled.estimated_tokens <= 400
+    assert assembled.estimated_tokens <= 400 + estimate_tokens(CONSTITUTION)
     assert last_prompt.exists()
     raw_dumped = last_prompt.read_text(encoding="utf-8")
     assert "\n" not in raw_dumped  # Compact single-line serialization avoids disk bloat
@@ -126,7 +127,7 @@ def test_chat_only_prompt_omits_coding_tools_and_cwd_header(tmp_path: Path) -> N
         chat_only=False,
         has_map=True,
     )
-    assert chat_prompt.estimated_tokens <= 60
+    assert chat_prompt.estimated_tokens <= 60 + estimate_tokens(CONSTITUTION)
     assert chat_prompt.estimated_tokens < agent_prompt.estimated_tokens - 200
     assert chat_prompt.static_prefix_hash != agent_prompt.static_prefix_hash
 

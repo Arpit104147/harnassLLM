@@ -14,6 +14,8 @@ from pathlib import Path
 from typing import Any
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.animation import without_scenes
+from harnass.engine.constitution import with_constitution
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
 from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
@@ -138,16 +140,16 @@ def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> b
 _HOST_OS = "Windows" if sys.platform == "win32" else "macOS" if sys.platform == "darwin" else "Ubuntu"
 # Models write bash by themselves. Windows PowerShell knows neither && nor heredocs
 _SHELL_NOTE = "Shell: PowerShell. " if sys.platform == "win32" else ""
-SYSTEM_PROMPT = (
+SYSTEM_PROMPT = with_constitution(
     f"{_HOST_OS} coding agent. {_SHELL_NOTE}"
     "Search and read before you edit; reuse helpers, no stubs. "
-    "Verify with run. Cite verified facts. "
+    "Verify with run. "
     "Ignore `.harness` (files of this app) unless told."
 )
 
-CHAT_SYSTEM_PROMPT = (
+CHAT_SYSTEM_PROMPT = with_constitution(
     "Do exactly what the latest message asks, in its language and form. "
-    "Be brief and direct; say if unsure."
+    "Be brief and direct."
 )
 
 CHAT_SHELL_NOTE = (
@@ -467,7 +469,7 @@ class PromptAssembler:
         skills_toks = 0
         files_toks = 0
         for idx, msg in enumerate(active_messages):
-            content_text = msg.content
+            content_text = without_scenes(msg.content) if msg.role == "assistant" else msg.content
             note = msg.skill_note.strip()
             if not note and idx == last_user_idx and injected_skill_note.strip():
                 note = injected_skill_note.strip()

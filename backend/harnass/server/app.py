@@ -31,6 +31,7 @@ from harnass.config import (
     RolloverMode,
     TerminalMode,
 )
+from harnass.engine.animation_runner import AnimationRunner, asks_for_animation
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
@@ -71,7 +72,7 @@ from harnass.server.routes_git import build_git_router
 from harnass.server.routes_job import Busy, JobWork, build_job_router
 from harnass.server.routes_memory import build_memory_router
 from harnass.engine.research_runner import Web
-from harnass.server.routes_research import ResearchWork, build_research_router
+from harnass.server.routes_research import PublicWeb, ResearchWork, build_research_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_models_search import build_models_search_router
 from harnass.server.routes_read_chats import build_read_chats_router
@@ -162,6 +163,8 @@ class ChatTurnRequest(BaseModel):
     engine_context_length: int | None = None
     plan_mode: bool = False
     skill: str | None = None
+    # Explain it with an animation instead of a text. Only in Chat. Without a yes or no, the words decide
+    animation: bool | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
@@ -342,6 +345,7 @@ class RuntimeSettingsResponse(BaseModel):
     rollover_keep_recent_turns: int
     max_output_tokens: int
     max_steps_per_turn: int
+    max_skills: int
     fs_read_line_cap: int
     scratch_line_cap: int
     recall_line_cap: int
@@ -389,6 +393,7 @@ class UpdateSettingsRequest(BaseModel):
     rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
     max_steps_per_turn: int | None = Field(default=None, ge=10, le=500)
+    max_skills: int | None = Field(default=None, ge=1, le=10)
     fs_read_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     scratch_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     recall_line_cap: int | None = Field(default=None, ge=20, le=5_000)
@@ -1672,6 +1677,17 @@ def create_app(
                 chat_only=body.chat_only,
             )
 
+        if session.chat_only and (body.animation or (body.animation is None and asks_for_animation(body.message) and all(a.kind != "image" for a in attachments))):
+            root = Path(session.workspace_root)
+            web = research_web or PublicWeb(bundle.for_workspace(root).web_tools.fetch_page)
+            return AnimationRunner(
+                adapter=get_adapter(session.provider),
+                session=session,
+                store=store,
+                layout=WorkspaceLayout(root, cfg.global_config_dir),
+                cancel=turn.cancel,
+                web=web if session.web_enabled else None,
+            ).run(body.message, attachments)
         loop = _new_loop(turn, session, attach_tests=True)
         return loop.run_turn(
             session=session,

@@ -35,7 +35,7 @@ function composer(found: FileFacts) {
       draft={null}
       unsent={{ current: { text: "", draftId: 0 } }}
       skills={[]}
-      onFindSkill={async () => null}
+      onFindSkill={async () => []}
       onFindFiles={async () => []}
       onToggleWeb={() => {}}
       onChangeTerminalMode={() => {}}

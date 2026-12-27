@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 
 from harnass.engine import research_runner
+from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.doc_text import rough_tokens
 from harnass.engine.research import Fact, Part, Research
 from harnass.providers.base import ProviderError
@@ -96,8 +97,9 @@ async def test_a_research_from_the_question_to_the_report(serve: Callable[..., R
         assert f"1. [Eiffel Tower - Wikipedia]({WIKI}) - en.wikipedia.org" in report["content"]
         # Every request is small, has a fixed form and no thinking
         for request in server.model.requests:
-            assert len(request.messages) == 1
-            assert rough_tokens(request.messages[0]["content"]) < 2_500
+            rules, job = request.messages
+            assert rules == {"role": "system", "content": CONSTITUTION}
+            assert job["role"] == "user" and rough_tokens(job["content"]) < 2_500
             assert request.extra_body["response_format"]["type"] == "json_schema"
         # A page is read once, also if two parts need it
         assert server.web.fetched == [WIKI]

@@ -312,6 +312,22 @@ def parse_anchor(anchor: str) -> tuple[int, str]:
     return int(m.group(1)), m.group(2).lower()
 
 
+def _nothing_changed(tc: ToolCall, text: str) -> str:
+    """Say why an edit leaves the file as it is, and how it works. "Edited" would let a model send it for ever."""
+    old, new = (str(tc.arguments.get(key) or "") for key in ("old", "new"))
+    if not old or old != new:
+        return "Nothing changed: the file has exactly this text already."
+    said = "Nothing changed, because old and new are the same text."
+    at = text.find(old)
+    if at >= 0 and text[at + len(old) :].startswith('"'):
+        # Small models forget to escape a quote, and then their text ends there
+        said += " Both end before the first \". Inside of old and new, write each \" as \\\", or use ' in your new lines."
+        lines = text[:at].split("\n")[:-1]
+        if line := next((ln for ln in reversed(lines) if ln.strip() and '"' not in ln and text.count(ln) == 1), ""):
+            said += f" To add something, take a line without quotes as old, such as `{line.strip()}`."
+    return said
+
+
 @dataclass
 class ReadRecord:
     """Tracks exact file hash and read lines per session for Read-Before-Edit safety."""
@@ -764,6 +780,10 @@ class FileSystemTools:
             lines = [ln.rstrip("\r\n") for ln in raw_lines]
         if places:
             return raw_lines, None
+        if len(new.strip()) > 11 and (done := joined.find(new.strip("\n"))) >= 0:
+            # A small model forgets what it has done, and sends the same change again and again
+            line = joined.count("\n", 0, done) + 1
+            return raw_lines, f"This is done already: the file has the new text in line {line}. Do not send it again. Go on with what is still missing."
 
         old_lines = old.strip("\n").split("\n")
         rows = _find_ignoring_spaces(lines, old_lines)
@@ -956,6 +976,8 @@ class FileSystemTools:
                 "that value with the marker. Leave those lines out of the edit.",
                 is_mutating=True,
             )
+        if exists and new_text == old_text:
+            return _failure(tc, _nothing_changed(tc, old_text), is_mutating=True)
         try:
             new_bytes = new_text.encode(encoding)
         except UnicodeEncodeError as exc:

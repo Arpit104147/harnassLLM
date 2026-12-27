@@ -85,6 +85,7 @@ USER_SETTINGS = (
     "rollover_keep_recent_turns",
     "max_output_tokens",
     "max_steps_per_turn",
+    "max_skills",
     "chat_instructions",
     "profile_name",
     "profile_call",
@@ -255,6 +256,8 @@ class HarnessConfig(BaseModel):
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
     max_steps_per_turn: int = 60  # only a safety limit: a message that goes in circles ends sooner
+    # The app takes only skills that fit, mostly one to three. More of them make a small model worse
+    max_skills: int = 5
     doom_loop_threshold: int = 2
     benchmark_mode: bool = False  # headless eval override (never persisted to settings.json)
     saved_workspaces: list[str] = Field(default_factory=list)

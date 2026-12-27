@@ -119,9 +119,10 @@ describe("message box", () => {
       draft: null,
       unsent: { current: { text: "", draftId: 0 } },
       skills: [aSkill("safe-edit"), aSkill("fix-tests"), aSkill("translate", { mode: "chat" })],
-      onFindSkill: vi.fn(async (text: string) =>
-        text.includes("tests") ? { name: "fix-tests", reasons: ["tests"], tokens: 71 } : null,
-      ),
+      onFindSkill: vi.fn(async (text: string) => [
+        ...(text.includes("refactor") ? [{ name: "safe-edit", reasons: ["refactor"], tokens: 80 }] : []),
+        ...(text.includes("tests") ? [{ name: "fix-tests", reasons: ["tests"], tokens: 71 }] : []),
+      ]),
       onFindFiles: vi.fn(async () => ["src/app.py"]),
       jobProblem: null,
       onToggleWeb: vi.fn(),
@@ -136,6 +137,30 @@ describe("message box", () => {
     const type = (value: string) => fireEvent.change(box, { target: { value } });
     return { props, box, type, enter: () => fireEvent.keyDown(box, { key: "Enter" }) };
   };
+
+  it("shows when the words ask for an animation, and a click says no to it", async () => {
+    const { props, type, enter } = setup({
+      mode: "chat",
+      onFindSkill: vi.fn(async (text: string) => (text.startsWith("animate") ? [{ name: "animation", reasons: [], tokens: 0 }] : [])),
+    });
+    const chip = () => screen.getByRole("button", { name: "Animation" });
+    type("animate bubble sort");
+    await waitFor(() => expect(chip()).toHaveAttribute("aria-pressed", "true"));
+    enter();
+    // The app knows it itself, so nothing has to be said
+    expect(props.onSend).toHaveBeenLastCalledWith("animate bubble sort", { files: [] });
+    type("animate bubble sort again");
+    await waitFor(() => expect(chip()).toHaveAttribute("aria-pressed", "true"));
+    fireEvent.click(chip());
+    expect(chip()).toHaveAttribute("aria-pressed", "false");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("animate bubble sort again", { files: [], animation: false });
+    // By hand, for any question
+    type("why is the sky blue");
+    fireEvent.click(chip());
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("why is the sky blue", { files: [], animation: true });
+  });
 
   it("offers four permissions and says what each one means", () => {
     const { props } = setup({ terminalMode: "bypass" });
@@ -226,6 +251,32 @@ describe("message box", () => {
     expect(props.onSend).toHaveBeenLastCalledWith("fix the tests again", { files: [], skill: "none" });
     type("more tests"); // the next message starts fresh
     expect(await screen.findByText("/fix-tests")).toBeInTheDocument();
+  });
+
+  it("shows several skills in one place, says why, and leaves out what the user removes", async () => {
+    const { props, type, enter } = setup();
+    type("refactor it and fix the tests");
+    const chip = await screen.findByRole("button", { name: "2 skills" });
+    fireEvent.click(chip);
+    const menu = screen.getByRole("dialog", { name: "Skills for this message" });
+    expect(menu).toHaveTextContent("Because of: refactor");
+    expect(menu).toHaveTextContent("Together 151 tokens");
+    fireEvent.click(within(menu).getByRole("button", { name: "Leave out Fix tests" }));
+    expect(screen.getByText("/safe-edit")).toBeInTheDocument(); // one left, so it stands there by name
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("refactor it and fix the tests", { files: [], skill: "safe-edit" });
+  });
+
+  it("lets you choose several skills by hand", () => {
+    const { props, type, enter } = setup();
+    for (const name of ["safe-edit", "fix-tests", "safe-edit"]) {
+      type(`/${name}`);
+      fireEvent.click(screen.getByRole("option", { name: new RegExp(`/${name}`) }));
+    }
+    expect(screen.getByRole("button", { name: "2 skills" })).toBeInTheDocument();
+    type("go on");
+    enter();
+    expect(props.onSend).toHaveBeenLastCalledWith("go on", { files: [], skill: "safe-edit,fix-tests" });
   });
 
   it("lets you choose a skill with a slash", async () => {
@@ -1006,6 +1057,7 @@ describe("settings", () => {
         rollover_floor_tokens: 2800,
         max_output_tokens: 3072,
         max_steps_per_turn: 60,
+        max_skills: 5,
         rollover_mode: "auto",
         terminal_mode: "advanced",
         chat_instructions: "",
@@ -1095,6 +1147,14 @@ describe("settings", () => {
     fireEvent.change(steps, { target: { value: "200" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 200 }));
+  });
+
+  it("changes how many skills go along with a message", async () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    fireEvent.change(screen.getByLabelText("Most skills for one message"), { target: { value: "3" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_skills: 3 }));
   });
 
   it("turns the two checks of Code mode on and off", async () => {

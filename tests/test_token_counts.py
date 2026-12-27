@@ -8,6 +8,8 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import token_scale
+from harnass.engine.constitution import CONSTITUTION
+from harnass.engine.prompt import estimate_tokens
 from harnass.models import LoadedModelInfo
 from harnass.providers import OpenAICompatAdapter
 from harnass.providers._streaming import count_prompt_tokens
@@ -139,7 +141,7 @@ async def test_the_app_learns_from_servers_that_only_report_afterwards(tmp_path:
     before = [e["prompt_tokens"] for e in events if e.get("stage") == "prefill"]
     shown = [e["hot_tokens_estimate"] for e in events if e["type"] == "telemetry"]
     assert shown == [900, 900]
-    assert before[0] < 500 and 900 <= before[1] < 950  # the second time it knew
+    assert before[0] < 500 + estimate_tokens(CONSTITUTION) and 900 <= before[1] < 950  # the second time it knew
 
 
 def test_a_chat_that_was_made_much_shorter_is_not_guessed_below_zero(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,10 +1,12 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, BookOpen, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
-import type { FileFacts, SkillDocument, SkillTry, TerminalMode } from "../../api/client";
-import { SkillName, skillTitle } from "../skills/SkillName";
+import { ArrowUp, Clapperboard, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
+import type { FileFacts, SkillDocument, TerminalMode } from "../../api/client";
+import { SkillName } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
 import { FileCard, type FileUse } from "./FileCard";
 import { PictureChip } from "./PictureChip";
+import { ANIMATION } from "../animation/arrival";
+import { SkillChips, type SkillMatch } from "./SkillChips";
 import { pastedFiles, pictureType, ready } from "../../utils/outsideFiles";
 import { PermissionMenu } from "./PermissionMenu";
 import { type Choices, ResearchChoices } from "../research/ResearchChoices";
@@ -12,14 +14,15 @@ import { type Choices, ResearchChoices } from "../research/ResearchChoices";
 export interface SendOptions {
   files?: File[];
   planMode?: boolean;
-  /** A skill by name, or "none" to send the message without one */
+  /** Skills by name, with commas between them, or "none" to send the message without one */
   skill?: string;
   /** The text is a whole job that the app splits into tasks */
   job?: boolean;
+  /** Explain it with an animation instead of a text */
+  animation?: boolean;
   /** For each file, how the user wants the model to get it; empty where the app decides */
   uses?: (FileUse | "")[];
 }
-type SkillMatch = SkillTry["matches"][number];
 
 /** What was typed but not sent yet, and the last text that was put in from outside */
 export interface Unsent {
@@ -41,6 +44,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/job", desc: "Let the app split a big job into tasks", modes: ["code"] },
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
+  { cmd: "/animate", desc: "Explain something with an animation, step by step", modes: ["chat"], takesText: true },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
   { cmd: "/commands", desc: "Turn terminal commands on or off", modes: ["chat"] },
   { cmd: "/remember", desc: "Save a preference or fact across chats", modes: ["chat", "research", "code"], takesText: true },
@@ -53,15 +57,15 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "research", "code"] },
 ];
 
-/** Find the skill that fits while a message is being written. */
-function useFittingSkill(
+/** Find the skills that fit while a message is being written. */
+function useFittingSkills(
   text: string,
-  find: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>,
-): SkillMatch | null {
-  const [fits, setFits] = useState<SkillMatch | null>(null);
+  find: (text: string, signal: AbortSignal) => Promise<SkillMatch[]>,
+): SkillMatch[] {
+  const [fits, setFits] = useState<SkillMatch[]>([]);
   useEffect(() => {
     if (text.trim().length < 4 || text.startsWith("/")) {
-      setFits(null);
+      setFits([]);
       return;
     }
     const controller = new AbortController();
@@ -136,7 +140,7 @@ export function Composer({
   /** Kept by the app, because the message box is gone while another page is open */
   unsent: RefObject<Unsent>;
   skills: SkillDocument[];
-  onFindSkill: (text: string, signal: AbortSignal) => Promise<SkillMatch | null>;
+  onFindSkill: (text: string, signal: AbortSignal) => Promise<SkillMatch[]>;
   onFindFiles: (query: string) => Promise<string[]>;
   onToggleWeb: () => void;
   onToggleShell?: () => void;
@@ -155,10 +159,12 @@ export function Composer({
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
-  /** What the user decided about the skill: a name, "none", or null for the one that fits */
-  const [skillChoice, setSkillChoice] = useState<string | null>(null);
+  /** Skills the user chose. Without any, those that fit are used, except the ones the user left out */
+  const [picked, setPicked] = useState<string[]>([]);
+  const [leftOut, setLeftOut] = useState<string[]>([]);
+  const [wantsAnimation, setWantsAnimation] = useState(false);
   const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob ?? false);
-  const fits = useFittingSkill(text, onFindSkill);
+  const fits = useFittingSkills(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
   const findSeqRef = useRef(0);
@@ -186,7 +192,11 @@ export function Composer({
       : menuKind === "at"
         ? `composer-at-opt-${safeIdx}`
         : undefined;
-  const skillShown = skillChoice === "none" ? null : (skillChoice ?? fits?.name ?? null);
+  // The words ask for an animation themselves. A click on the button says no to that
+  const animated = wantsAnimation || (mode === "chat" && fits[0]?.name === ANIMATION && !picked.length && !leftOut.includes(ANIMATION));
+  const going: SkillMatch[] = picked.length
+    ? picked.map((name) => ({ name, reasons: [], tokens: skills.find((s) => s.name === name)?.tokens ?? 0 }))
+    : fits.filter((s) => !leftOut.includes(s.name));
   const longJob = mode === "code" && (wantsJob || /^\/job\s+\S/i.test(text));
   const problem = !longJob
     ? research && files.some(pictureType)
@@ -213,7 +223,11 @@ export function Composer({
   }, [files, onInspectFile]);
 
   // A skill for Code does not work in Chat, and the other way round
-  useEffect(() => setSkillChoice(null), [mode]);
+  useEffect(() => {
+    setPicked([]);
+    setLeftOut([]);
+    setWantsAnimation(false);
+  }, [mode]);
 
   useEffect(() => {
     if (!draft || draft.id === unsent.current.draftId) return;
@@ -239,7 +253,7 @@ export function Composer({
     setText(value);
     setSlashClosed(false);
     setActiveIdx(0);
-    if (!value && skillChoice === "none") setSkillChoice(null);
+    if (!value) setLeftOut([]);
     const match = mode === "code" ? value.match(/(?:^|\s)@(\S*)$/) : null;
     if (!match) {
       findSeqRef.current += 1;
@@ -269,7 +283,7 @@ export function Composer({
   const pickCommand = (command: SlashCommand | { cmd: string; skill: string }) => {
     if ("skill" in command) {
       setText("");
-      setSkillChoice(command.skill);
+      setPicked((prev) => (prev.includes(command.skill) ? prev : [...prev, command.skill]));
       areaRef.current?.focus();
     } else if (command.takesText) {
       setText(`${command.cmd} `);
@@ -295,7 +309,7 @@ export function Composer({
       pickCommand(known);
       return;
     }
-    if (known && !(["/plan", "/job"].includes(known.cmd) && rest)) {
+    if (known && !(["/plan", "/job", "/animate"].includes(known.cmd) && rest)) {
       setText("");
       onSlash(known.cmd, rest);
       return;
@@ -305,13 +319,20 @@ export function Composer({
       return;
     }
     if (known?.cmd === "/plan") onSend(rest, { ...sent, planMode: true });
+    else if (known?.cmd === "/animate" || wantsAnimation) onSend(known ? rest : value, { ...sent, animation: true });
     else if (known || (longJob && !named)) onSend(known ? rest : value, { job: true });
-    else if (named) onSend(rest, { ...sent, skill: named.name });
-    else onSend(value, { ...sent, ...(skillChoice && { skill: skillChoice }) });
+    else if (named) onSend(rest, { ...sent, skill: [...picked.filter((n) => n !== named.name), named.name].join(",") });
+    else {
+      const chosen = picked.length > 0 || leftOut.some((name) => name !== ANIMATION);
+      const still = leftOut.includes(ANIMATION) ? { animation: false } : {};
+      onSend(value, { ...sent, ...still, ...(chosen && { skill: going.map((s) => s.name).join(",") || "none" }) });
+    }
     findSeqRef.current += 1;
     setText("");
-    setSkillChoice(null);
+    setPicked([]);
+    setLeftOut([]);
     setWantsJob(false);
+    setWantsAnimation(false);
     setFiles([]);
     setFacts(new Map());
     setUses(new Map());
@@ -556,6 +577,21 @@ export function Composer({
             <Globe size={14} />
             <span>Web</span>
           </button>
+          {mode === "chat" && (
+            <button
+              type="button"
+              className={`chip ${animated ? "on" : ""}`}
+              aria-pressed={animated}
+              title={animated ? "This message is answered with an animation" : "Explain something with an animation"}
+              onClick={() => {
+                setWantsAnimation(!animated);
+                setLeftOut((prev) => (animated ? [...prev, ANIMATION] : prev.filter((name) => name !== ANIMATION)));
+              }}
+            >
+              <Clapperboard size={14} />
+              <span>Animation</span>
+            </button>
+          )}
           {mode === "chat" && onToggleShell && (
             <button
               type="button"
@@ -574,27 +610,17 @@ export function Composer({
           )}
         </>
         )}
-        {skillShown && !longJob && !research && (
-          <span
-            className="chip skill-chip"
-            title={`${skillTitle(skillShown, skills)} (/${skillShown}). ${
-              skillChoice
-                ? "You chose this skill for your next message"
-                : `This skill fits: ${fits?.reasons.join(", ")}. It adds ${fits?.tokens} tokens.`
-            }`}
-          >
-            <BookOpen size={14} />
-            <span>
-              <SkillName name={skillShown} skills={skills} />
-            </span>
-            <button
-              type="button"
-              aria-label={`Send without the skill ${skillTitle(skillShown, skills)}`}
-              onClick={() => setSkillChoice("none")}
-            >
-              <X size={13} />
-            </button>
-          </span>
+        {!longJob && !research && !animated && (
+          <SkillChips
+            shown={going}
+            skills={skills}
+            byHand={picked.length > 0}
+            onLeaveOut={(name) =>
+              picked.length > 0
+                ? setPicked(picked.filter((n) => n !== name))
+                : setLeftOut((prev) => [...prev, name])
+            }
+          />
         )}
         <span className="grow" />
         {modelMenu}

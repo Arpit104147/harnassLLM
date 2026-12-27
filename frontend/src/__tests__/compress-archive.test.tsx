@@ -36,7 +36,7 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
         onToggleShell={vi.fn()}
         onChangeTerminalMode={vi.fn()}
         onFindFiles={vi.fn().mockResolvedValue([])}
-        onFindSkill={vi.fn().mockResolvedValue(null)}
+        onFindSkill={vi.fn().mockResolvedValue([])}
       />,
     );
     const box = screen.getByPlaceholderText("Ask...");
@@ -190,6 +190,7 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
       rollover_floor_tokens: 2_800,
       max_output_tokens: 3_072,
       max_steps_per_turn: 60,
+      max_skills: 5,
       rollover_mode: "auto",
       auto_rollover_strategy: "archive",
       terminal_mode: "advanced",

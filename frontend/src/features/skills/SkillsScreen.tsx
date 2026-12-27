@@ -1,6 +1,6 @@
 import { SkillName, skillTitle } from "./SkillName";
 import { useEffect, useRef, useState } from "react";
-import { FolderInput, Plus, Sparkles } from "lucide-react";
+import { FolderInput, Plus, ShieldCheck, Sparkles } from "lucide-react";
 import { type SkillDocument, type SkillTry, pickWorkspaceViaDesktopDialog } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import { Field } from "../../components/Field";
@@ -23,7 +23,7 @@ function byGroup(skills: SkillDocument[]): [string, SkillDocument[]][] {
   return [...groups].sort(([a], [b]) => place(a).localeCompare(place(b), undefined, { numeric: true }));
 }
 
-/** Type a message and see which skill it would get. */
+/** Type a message and see which skills it would get. */
 function TryBox({ h, onOpen }: { h: Harness; onOpen: (name: string) => void }) {
   const { client, web, project } = h;
   const mode = h.mode === "code" ? "code" : "chat";
@@ -52,7 +52,7 @@ function TryBox({ h, onOpen }: { h: Harness; onOpen: (name: string) => void }) {
       <p>
         <strong>Try a message</strong>{" "}
         <span className="muted">
-          See which skill it would get in {mode === "chat" ? "Chat" : "Code"}. Nothing is sent to the model.
+          See which skills it would get in {mode === "chat" ? "Chat" : "Code"}. Nothing is sent to the model.
         </span>
       </p>
       <div className="field-row wrap">
@@ -64,21 +64,52 @@ function TryBox({ h, onOpen }: { h: Harness; onOpen: (name: string) => void }) {
           onChange={(e) => setText(e.target.value)}
         />
         <span className="field-row" role="status">
-          {found && !found.chosen && <span className="muted">No skill needed</span>}
-          {found?.matches.slice(0, 3).map((m) => (
-            <button
-              key={m.name}
-              type="button"
-              className={`chip ${m.name === found.chosen ? "on" : ""}`}
-              title={`${m.name === found.chosen ? "Would be used" : "Fits less"}: ${m.reasons.join(", ")}`}
-              onClick={() => onOpen(m.name)}
-            >
-              <SkillName name={m.name} skills={h.skills} />
-            </button>
-          ))}
+          {found && found.chosen.length === 0 && <span className="muted">No skill needed</span>}
+          {[...(found?.chosen ?? []), ...(found?.others ?? [])].map((m, idx) => {
+            const used = idx < (found?.chosen.length ?? 0);
+            return (
+              <button
+                key={m.name}
+                type="button"
+                className={`chip ${used ? "on" : ""}`}
+                title={`${used ? "Would be used" : "Fits less"}: ${m.reasons.join(", ")}`}
+                onClick={() => onOpen(m.name)}
+              >
+                <SkillName name={m.name} skills={h.skills} />
+              </button>
+            );
+          })}
         </span>
       </div>
     </section>
+  );
+}
+
+/** The rules that every model gets in every mode. They cannot be switched off, but everybody can read them. */
+function AlwaysOn({ h }: { h: Harness }) {
+  const [rules, setRules] = useState<{ text: string; tokens: number } | null>(null);
+  useEffect(() => {
+    void h.client?.constitution().then(setRules).catch(() => {});
+  }, [h.client]);
+  if (!rules) return null;
+  return (
+    <details className="always-on">
+      <summary>
+        <ShieldCheck size={15} />
+        <strong>Always on: the constitution</strong>
+        <span className="muted">Six rules for every model, in every mode</span>
+        <span className="grow" />
+        <span className="muted skill-cost">{rules.tokens} tokens</span>
+      </summary>
+      <ol>
+        {rules.text
+          .split("\n")
+          .filter((line) => /^\d/.test(line))
+          .map((line) => (
+            <li key={line}>{line.replace(/^\d+\.\s*/, "")}</li>
+          ))}
+      </ol>
+    </details>
   );
 }
 
@@ -238,9 +269,11 @@ export function SkillsScreen({ h }: { h: Harness }) {
       <div className={`models-layout ${draft || skill ? "with-panel" : ""}`}>
         <div className="skills-scroll">
           <p className="hint">
-            Short instructions for the model. The app adds one only when it fits your message, so the others
-            cost nothing. Type / in the message box to choose one yourself.
+            Short instructions for the model. The app adds only those that fit your message, so the others cost
+            nothing. In Code there can be several, as many as you allow in Settings, General. Type / in the message
+            box to choose some yourself.
           </p>
+          <AlwaysOn h={h} />
           <TryBox h={h} onOpen={open} />
           {byGroup(skills).map(([group, list]) => (
             <section key={group} aria-label={group}>

@@ -215,8 +215,15 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         : turn.timeline;
       return { ...turn, timeline, answer: { ...answer, sources } };
     }
+    case "tasks": {
+      const at = turn.timeline.map((entry) => entry.kind).lastIndexOf("user");
+      const timeline = turn.timeline.map((entry, idx) =>
+        idx === at && entry.kind === "user" ? { ...entry, tasks: ev.data.items } : entry,
+      );
+      return { ...turn, timeline };
+    }
     case "skill_routed":
-      return { ...turn, answer: { ...answer, skill: ev.data.name } };
+      return { ...turn, answer: { ...answer, skill: [answer.skill, ev.data.name].filter(Boolean).join(",") } };
     case "rollover":
       if (ev.data.kind === "suggested") {
         return note(turn, "This chat is getting long. Type /archive or /compress to shorten it.");

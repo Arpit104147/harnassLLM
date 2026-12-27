@@ -19,7 +19,7 @@ function box() {
   render(
     <Composer
       mode="chat" busy={false} placeholder="" modelMenu={null} webEnabled={false} terminalMode="advanced" canSeeImages jobProblem={null}
-      draft={null} unsent={{ current: { text: "", draftId: 0 } }} skills={[]} onFindSkill={async () => null} onFindFiles={async () => []}
+      draft={null} unsent={{ current: { text: "", draftId: 0 } }} skills={[]} onFindSkill={async () => []} onFindFiles={async () => []}
       onToggleWeb={nothing} onChangeTerminalMode={nothing} onStop={nothing} onSlash={nothing} {...calls}
     />,
   );

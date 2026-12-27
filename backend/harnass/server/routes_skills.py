@@ -10,8 +10,12 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.animation_runner import asks_for_animation
+from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.dialects import ModelDialectRegistry
-from harnass.engine.skill_router import Situation, choose_skill, last_step_failed, rank_skills
+from harnass.engine.prompt import estimate_tokens
+from harnass.engine.skill_choice import choose_skills
+from harnass.engine.skill_router import Situation, last_step_failed, rank_skills
 from harnass.engine.skills import Mode, Scope, SkillDocument, SkillError, SkillRegistry
 from harnass.providers import BaseProviderAdapter, ProviderError
 from harnass.providers.base import ProviderRequest
@@ -80,11 +84,20 @@ class SkillMatch(BaseModel):
     tokens: int
 
 
-class TrySkillsResponse(BaseModel):
-    """The skill a message would get, and the runners-up."""
+class ConstitutionResponse(BaseModel):
+    """The rules that are always on, and what they cost."""
 
-    chosen: str
-    matches: list[SkillMatch]
+    text: str
+    tokens: int
+
+
+class TrySkillsResponse(BaseModel):
+    """The skills a message would get, and the runners-up."""
+
+    chosen: list[SkillMatch]
+    others: list[SkillMatch]
+    # It is answered with an animation, and then no skill is needed
+    animation: bool = False
 
 
 def build_skill_router(
@@ -106,11 +119,16 @@ def build_skill_router(
         """List all skills that can be used in a project."""
         return list(SkillRegistry.load_all(_layout(workspace_root), cfg.disabled_skills).values())
 
+    @router.get("/skills/constitution", response_model=ConstitutionResponse)
+    async def constitution() -> ConstitutionResponse:
+        """Return the rules that every model gets, in every mode."""
+        return ConstitutionResponse(text=CONSTITUTION, tokens=estimate_tokens(CONSTITUTION))
+
     @router.post("/skills/try", response_model=TrySkillsResponse)
     async def try_skills(
         body: TrySkillsRequest, workspace_root: str | None = Query(default=None)
     ) -> TrySkillsResponse:
-        """Show which skill a message would get."""
+        """Show which skills a message would get."""
         session = await store.get_session(body.session_id) if body.session_id else None
         if session is not None:
             workspace_root = session.workspace_root
@@ -126,17 +144,21 @@ def build_skill_router(
         else:
             workspace_root = str(cfg.chats_dir) if body.chat_only else workspace_root
             now = Situation(chat_only=body.chat_only, web_enabled=body.web_enabled)
+        if now.chat_only and asks_for_animation(body.text):
+            return TrySkillsResponse(chosen=[], others=[], animation=True)
         skills = SkillRegistry.load_all(_layout(workspace_root), cfg.disabled_skills)
-        chosen = choose_skill(body.text, skills, now)
-        matches = [
-            SkillMatch(name=m.skill.name, reasons=m.reasons[:4], tokens=m.skill.tokens)
-            for m in rank_skills(body.text, skills.values(), now)[:3]
-        ]
-        if chosen and all(m.name != chosen.skill.name for m in matches):
-            # Not chosen by the words of the message, for example after the last step failed
-            first = SkillMatch(name=chosen.skill.name, reasons=[chosen.reason], tokens=chosen.skill.tokens)
-            matches = [first, *matches[:2]]
-        return TrySkillsResponse(chosen=chosen.skill.name if chosen else "", matches=matches)
+        chosen = choose_skills(body.text, skills, now, most=cfg.max_skills)
+        names = [r.skill.name for r in chosen]
+        others = [m for m in rank_skills(body.text, skills.values(), now) if m.skill.name not in names]
+        return TrySkillsResponse(
+            chosen=[
+                SkillMatch(name=r.skill.name, reasons=r.reason.removeprefix("Fits: ").split(", "), tokens=r.skill.tokens)
+                for r in chosen
+            ],
+            others=[
+                SkillMatch(name=m.skill.name, reasons=m.reasons[:4], tokens=m.skill.tokens) for m in others[:2]
+            ],
+        )
 
     @router.post("/skills/import", response_model=SkillDocument)
     async def import_skill(body: ImportSkillRequest) -> SkillDocument:

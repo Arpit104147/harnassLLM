@@ -33,6 +33,8 @@ _FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)",
 _LOOSE_VALUE_RE = re.compile(r"^([A-Za-z][\w-]*):[ \t]+([^\s\"'>|\[{].*?)[ \t]*$", re.MULTILINE)
 # A longer skill is cut here, and the model reads the rest itself if it needs it
 _MAX_INLINE_TOKENS = 350
+# So many words of a task stand above the skill that is for it
+_WORDS_OF_A_TASK = 8
 _MAX_IMPORT_FILES = 60
 _MAX_IMPORT_BYTES = 2 * 1024 * 1024
 # Many skills are downloaded with git. These folders do not belong to the skill itself
@@ -77,16 +79,30 @@ class SkillDocument(BaseModel):
     read_only: bool = False
 
 
+# Without this, a model takes the steps for wishes of the user, and builds things nobody asked for.
+# In Chat, a skill says in which form to answer, and that is more than advice
+_ADVICE = " (only advice, skip what does not fit)"
+
+
 class RoutedSkill(BaseModel):
     """The skill chosen for a message."""
 
     skill: SkillDocument
     reason: str
+    # The words of the task it is for, if the message holds several
+    task: str = ""
+
+    @property
+    def steps(self) -> str:
+        """Return what the skill says, which is the same for every message."""
+        return f"{_inline_text(self.skill)}{_where_its_files_are(self.skill)}"
 
     @property
     def injected_block(self) -> str:
         """Return the text that goes to the model together with the message."""
-        return f"[SKILL: {self.skill.name}]\n{_inline_text(self.skill)}{_where_its_files_are(self.skill)}"
+        what_for = f' for "{" ".join(self.task.split()[:_WORDS_OF_A_TASK])}"' if self.task else ""
+        advice = _ADVICE if self.skill.mode == "code" else ""
+        return f"[SKILL: {self.skill.name}]{what_for}{advice}\n{self.steps}"
 
 
 def _inline_text(skill: SkillDocument) -> str:

@@ -19,6 +19,7 @@ import uvicorn
 # The code of this checkout, also when another copy is installed
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("backend", "")]
 from tests.fakes import cloud, llama_server  # noqa: E402
+from tests.fakes.animation_model import answer as animation_answer  # noqa: E402
 from tests.fakes.github import FakeGitHub  # noqa: E402
 from tests.fakes.hub import FakeHub  # noqa: E402
 from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
@@ -267,6 +268,24 @@ def _build_a_counter(asked: str, used_tool: bool) -> ProviderStreamChunk | None:
     return ProviderStreamChunk(content_delta="It runs.", finish_reason="stop") if asked.startswith("[Verify changes]") else None
 
 
+# A message with four tasks. The model works through them and says at the end what it could not do
+_FOUR_TASKS = (
+    ("read", {"path": "src/app.py"}),
+    ("edit", {"path": "src/cart.js", "new": "export const total = (items) => items.reduce((sum, i) => sum + i.price, 0);\n"}),
+    ("edit", {"path": "tests/cart.test.js", "new": "import { total } from '../src/cart.js';\ntest('empty', () => total([]) === 0);\n"}),
+    ("edit", {"path": "docs/README.md", "new": "# Shop\n\nStart it with a double click.\n"}),
+)
+
+
+def _four_tasks(step: int) -> ProviderStreamChunk:
+    if step > len(_FOUR_TASKS):
+        words = "The cart, its tests and the readme are finished. I could not deploy it, because there is no account."
+        return ProviderStreamChunk(content_delta=words, finish_reason="stop")
+    tool, arguments = _FOUR_TASKS[step - 1]
+    call = {"index": 0, "id": f"call_task_{step}", "function": {"name": tool, "arguments": json.dumps(arguments)}}
+    return ProviderStreamChunk(tool_call_deltas=[call], prompt_tokens=420, completion_tokens=40, finish_reason="tool_calls")
+
+
 async def _work_on_job(asked: str, used_tool: bool) -> AsyncIterator[ProviderStreamChunk]:
     """Answer the messages of a long job. Sends nothing for any other message."""
     if asked.startswith("Turn a plan into a list"):
@@ -374,6 +393,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
             return
 
         asked, _ = _question(request.messages)
+        if (drawn := animation_answer(asked)) is not None:
+            await asyncio.sleep(float(os.environ.get("E2E_SLOW", "0.05")))
+            yield ProviderStreamChunk(content_delta=drawn, finish_reason="stop")
+            return
         if counter := _build_a_counter(asked, used_tool=role == "tool"):
             await asyncio.sleep(0.05)
             yield counter
@@ -387,6 +410,10 @@ class _E2EMockAdapter(BaseProviderAdapter):
         if worked:
             return
         step = 1 + next((n for n, m in enumerate(reversed(request.messages)) if m.get("role") == "user"), 0) // 2
+        if asked.lower().startswith("clean up the cart"):
+            await asyncio.sleep(float(os.environ.get("E2E_SLOW", "0.1")))
+            yield _four_tasks(step)
+            return
         if endless := _endless_call(asked, step):
             yield ProviderStreamChunk(content_delta="Let me look. " if step == 1 else "")
             call = {"name": "read", "arguments": json.dumps(endless)}
