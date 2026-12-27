@@ -1,10 +1,12 @@
 """Fixtures that several test files share."""
 
 from collections.abc import AsyncIterator
+import os
 from pathlib import Path
 
 import pytest
 
+import harnass
 from harnass.engine import token_scale
 from tests.fakes.project import Project
 
@@ -13,6 +15,14 @@ from tests.fakes.project import Project
 def nothing_learned_yet(monkeypatch: pytest.MonkeyPatch) -> None:
     """Every test starts like a fresh app, which does not know yet how a model counts tokens."""
     monkeypatch.setattr(token_scale, "_scales", {})
+
+
+@pytest.fixture(autouse=True)
+def the_code_of_this_folder(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A program that a test starts uses the code that the test belongs to, also when another copy is installed."""
+    backend = str(Path(harnass.__file__).resolve().parents[1])
+    others = [path for path in os.environ.get("PYTHONPATH", "").split(os.pathsep) if path]
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join([backend, *others]))
 
 
 @pytest.fixture
