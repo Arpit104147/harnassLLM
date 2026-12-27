@@ -212,7 +212,7 @@ def format_turns_markdown(
 
 def _shown(path: Path) -> str:
     """Shorten a path inside `.harness` to how the model reaches it from the project folder."""
-    _, found, rest = str(path).partition("/.harness/")
+    _, found, rest = path.as_posix().partition("/.harness/")
     return f".harness/{rest}" if found else str(path)
 
 

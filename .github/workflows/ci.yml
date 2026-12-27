@@ -24,6 +24,26 @@ jobs:
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync pytest -q
 
+  # What only Linux has is left out there, see tests/not_on_windows.txt
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2, 3]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      - shell: bash
+        run: |
+          files=$(ls tests/test_*.py | awk -v p=${{ matrix.part }} 'NR % 4 == p')
+          uv run --no-sync pytest -q --tb=short -o faulthandler_timeout=120 $files
+
   interface:
     runs-on: ubuntu-24.04
     defaults:

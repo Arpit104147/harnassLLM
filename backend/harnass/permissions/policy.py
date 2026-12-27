@@ -11,7 +11,9 @@ import fnmatch
 import glob
 import itertools
 import os
+import posixpath
 import re
+import sys
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -317,14 +319,34 @@ _WIPE_REASON = "Blocked: this would delete or take over a system folder or a hom
 _PIPE_REASON = "Blocked: this runs code from the internet without anyone reading it first."
 
 
+_WINDOWS = sys.platform == "win32"
+# In PowerShell and in cmd
+_WINDOWS_DELETES = frozenset({"rm", "ri", "remove-item", "rd", "rmdir", "del", "erase"})
+_WINDOWS_TREES = ("/c/windows", "/c/program files", "/c/program files (x86)", "/c/programdata")
+_WINDOWS_DISK_TOOLS = frozenset({"format", "format.com", "format-volume", "clear-disk", "initialize-disk", "diskpart", "diskpart.exe"})
+
+
+def _plain(path: str) -> str:
+    """Write a path in one way: on Windows, `C:\\Users\\Me` becomes `/c/users/me`."""
+    if not _WINDOWS:
+        return path
+    return re.sub(r"^([a-z]):(?=/|$)", r"/\1", path.replace("\\", "/").lower())
+
+
+def _home() -> str:
+    return _plain(str(Path.home()))
+
+
 def _known_folder(text: str, here: str | None) -> str | None:
     """The folder or file a path argument certainly reaches, before the shell fills in the rest.
 
     `/etc/*` gives `/etc`, `$HOME/$X` gives the home folder because `$X` may be empty, and
     `$OTHER/x` gives None.
     """
-    home = str(Path.home())
-    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text)
+    home = _home()
+    if _WINDOWS:
+        text = re.sub(r"\$env:(?:userprofile|home)\b|%userprofile%", lambda _m: home, _plain(text))
+    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text, flags=re.I if _WINDOWS else 0)
     if here is not None:
         text = re.sub(r"\$PWD\b|\$\{PWD\}", lambda _m: here, text)
     unknown = re.search(r"[*?\[{$`]", text)
@@ -339,12 +361,12 @@ def _known_folder(text: str, here: str | None) -> str | None:
         if here is None:
             return None
         text = f"{here}/{text}"
-    return os.path.normpath("/" + text.lstrip("/"))
+    return posixpath.normpath("/" + text.lstrip("/"))
 
 
 def _is_vital(path: str, workspace: str, *, inside_system: bool = True) -> bool:
     """True for folders whose loss breaks the computer or wipes someone's files."""
-    home = str(Path.home())
+    home = _home()
     if path in ("/", home) or home.startswith(f"{path}/"):
         return True
     if path.startswith(f"{workspace}/"):
@@ -352,7 +374,9 @@ def _is_vital(path: str, workspace: str, *, inside_system: bool = True) -> bool:
     top = "/" + path.split("/")[1]
     if path == top:
         return path != "/tmp"
-    if os.path.dirname(path) == "/home":
+    if posixpath.dirname(path) in ("/home", posixpath.dirname(home)):  # of another person
+        return True
+    if _WINDOWS and inside_system and any(path == tree or path.startswith(f"{tree}/") for tree in _WINDOWS_TREES):
         return True
     return inside_system and top in _SYSTEM_TREES and not path.startswith("/var/tmp/")
 
@@ -364,6 +388,10 @@ def _wipes_vital_folder(head: str, args: list[str], here: str | None, workspace:
         known = (_known_folder(p, here) for p in paths)
         return any(k and _is_vital(k, workspace, inside_system=inside_system) for k in known)
 
+    if _WINDOWS and head.lower() in _WINDOWS_DELETES:
+        recursive = "/s" in (a.lower() for a in args) or _has_short_flag(options, "rR") or any(o.startswith("--r") for o in options)
+        everything = "--no-preserve-root" in options
+        return everything or (recursive and _vital([place for place in operands if not re.fullmatch(r"/\w", place)]))
     if head == "rm":
         if "--no-preserve-root" in options:
             return True
@@ -381,7 +409,7 @@ def _wipes_vital_folder(head: str, args: list[str], here: str | None, workspace:
             for i in range(len(args) - 1)
         )
         filtered = any(a in ("-name", "-iname", "-path", "-ipath", "-regex") for a in args)
-        home = str(Path.home())
+        home = _home()
         if filtered:  # cleaning up *.pyc files under home is normal
             roots = [r for r in roots if _known_folder(r, here) != home]
         return deletes and _vital(roots)
@@ -430,6 +458,8 @@ def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str) -
         ):
             if not (head == "dd" and not any(a.startswith("of=/dev/") for a in args)):
                 return "Blocked: this would overwrite or erase a disk."
+        if _WINDOWS and head.lower() in _WINDOWS_DISK_TOOLS:
+            return "Blocked: this would overwrite or erase a disk."
         if _wipes_vital_folder(head, args, here, workspace):
             return _WIPE_REASON
         if listed_vital and head == "rm" and any(w.text == "xargs" for w in command.words):
@@ -974,6 +1004,8 @@ class TerminalPolicyEngine:
         cmd = command.strip()
         if not cmd:
             return _refuse("Empty command rejected.")
+        if _WINDOWS:  # there a backslash belongs to a path and escapes nothing
+            cmd = cmd.replace("\\", "/")
         try:
             commands = parse_shell(cmd)
         except ValueError as exc:
@@ -983,8 +1015,8 @@ class TerminalPolicyEngine:
         effective_root = cwd if relax_cwd else workspace_root
 
         # 1. Never allowed, not even in Bypass mode
-        workspace = os.path.normpath(os.path.expanduser(effective_root))
-        here = os.path.normpath(os.path.expanduser(cwd))
+        workspace = _plain(os.path.normpath(os.path.expanduser(effective_root)))
+        here = _plain(os.path.normpath(os.path.expanduser(cwd)))
         if _FORK_BOMB_RE.search(cmd):
             return _refuse("Blocked fork bomb pattern.", "harmful")
         if harm := _find_harm(commands, here, workspace):

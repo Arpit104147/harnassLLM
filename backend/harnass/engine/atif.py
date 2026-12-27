@@ -7,13 +7,13 @@ https://docs.harborframework.com/agents/atif
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
 import time
 from typing import Any
 import uuid
 
 import harnass
+from harnass.in_place import put_in_place
 from harnass.models import utc_now_iso
 
 VERSION = "ATIF-v1.8"
@@ -124,5 +124,5 @@ class AtifLog:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         draft = self.path.with_name(f"{self.path.name}.part")
         draft.write_text(json.dumps(self.document(), ensure_ascii=False, indent=1) + "\n", encoding="utf-8")
-        os.replace(draft, self.path)
+        put_in_place(draft, self.path)
         self._saved_at = time.monotonic()

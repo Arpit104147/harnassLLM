@@ -29,6 +29,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel
 
+from harnass.in_place import delete_folder, put_in_place
 from harnass.models import utc_now_iso
 from harnass.storage import WorkspaceLayout
 from harnass.tools.snapshots import SnapshotEntry, SnapshotManager
@@ -535,7 +536,7 @@ class SavePoints:
         partial = target.with_suffix(".part")
         text = json.dumps({"point": point.model_dump(), **(meta or {})})
         partial.write_text(text, encoding="utf-8")
-        partial.replace(target)
+        put_in_place(partial, target)
         return point
 
     def _ref(self, point_id: str) -> str:
@@ -842,9 +843,9 @@ class SavePoints:
             ).decode().split():
                 self._git("update-ref", "-d", ref)
         if self.meta_dir.exists():
-            shutil.rmtree(self.meta_dir)
+            delete_folder(self.meta_dir)
         if not any(self.git_dir.glob("points/*/*.json")):
-            shutil.rmtree(self.git_dir)
+            delete_folder(self.git_dir)
         elif is_git:
             (self.git_dir / "index").unlink(missing_ok=True)  # it would hold on to old content
             self._git("prune", "--expire=now")
@@ -865,7 +866,7 @@ def _write(target: Path, data: bytes, mode: str) -> None:
                 keep = stat.S_IMODE(target.stat().st_mode)
                 keep = keep | ((keep & 0o444) >> 2) if executable else keep & ~0o111
                 partial.chmod(keep)
-        os.replace(partial, target)
+        put_in_place(partial, target)
     finally:
         if os.path.lexists(partial):
             partial.unlink()

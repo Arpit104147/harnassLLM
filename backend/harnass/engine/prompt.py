@@ -136,8 +136,10 @@ def workspace_has_code(workspace_root: Path | str, *, max_files: int = 250) -> b
 
 
 _HOST_OS = "Windows" if sys.platform == "win32" else "macOS" if sys.platform == "darwin" else "Ubuntu"
+# Models write bash by themselves. Windows PowerShell knows neither && nor heredocs
+_SHELL_NOTE = "Shell: PowerShell. " if sys.platform == "win32" else ""
 SYSTEM_PROMPT = (
-    f"{_HOST_OS} coding agent. "
+    f"{_HOST_OS} coding agent. {_SHELL_NOTE}"
     "Search and read before you edit; reuse helpers, no stubs. "
     "Verify with run. Cite verified facts. "
     "Ignore `.harness` (files of this app) unless told."

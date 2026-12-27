@@ -360,6 +360,8 @@ async def _run_script(script_path: Path, *, walled: bool) -> tuple[int | None, b
         "HARNASS_OUT_DIR": str(workdir / "out"),
         "MPLBACKEND": "Agg",
     }
+    if sys.platform == "win32":  # without these no Python starts there
+        env |= {k: os.environ[k] for k in ("SYSTEMROOT", "TEMP", "TMP", "PATH") if k in os.environ}
     proc = await asyncio.create_subprocess_exec(
         *_command(script_path, walled=walled),
         cwd=str(workdir),

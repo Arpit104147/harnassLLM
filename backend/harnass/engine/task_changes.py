@@ -14,6 +14,7 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
+from harnass.in_place import put_in_place
 from harnass.permissions.policy import is_sensitive_path
 from harnass.storage import WorkspaceLayout
 from harnass.tools.save_points import MAX_FILE_BYTES, _write
@@ -53,7 +54,7 @@ class TaskChanges:
         self.folder.mkdir(parents=True, exist_ok=True)
         partial = self.folder / "index.part"
         partial.write_text(json.dumps(self.data), encoding="utf-8")
-        partial.replace(self.folder / "index.json")
+        put_in_place(partial, self.folder / "index.json")
 
     # ------------------------------------------------------------------ one file
 

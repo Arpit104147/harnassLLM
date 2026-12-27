@@ -12,6 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from harnass.in_place import put_in_place
 from harnass.models import Attachment, utc_now_iso
 from harnass.storage import WorkspaceLayout
 from harnass.tools.papers import Paper
@@ -209,7 +210,7 @@ class SavedResearch(BaseModel):
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(".part")
         partial.write_text(self.model_dump_json(indent=1), encoding="utf-8")
-        partial.replace(target)
+        put_in_place(partial, target)
 
 
 _NOT_CHECKED = "*From the model's own knowledge, not checked by the app.*"

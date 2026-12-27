@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +11,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from harnass.in_place import put_in_place
 from harnass.runtime import read_chats
 from harnass.runtime.engines import Engine
 from harnass.runtime.library import AnswerSettings, LibraryModel
@@ -323,4 +323,4 @@ class SettingsStore:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         draft = self._path.with_suffix(".tmp")
         draft.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
-        os.replace(draft, self._path)
+        put_in_place(draft, self._path)

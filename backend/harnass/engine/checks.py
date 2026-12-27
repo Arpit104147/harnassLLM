@@ -211,8 +211,8 @@ async def _run_one(
     if done.ok:
         note = "No tests were found." if _NO_TESTS_RE.search(output) else ""
         return CheckResult(command=command, ran=True, ok=True, note=note)
-    if done.exit_code in (126, 127):
-        found = re.search(r"([\w./+-]+): (?:command )?(?:not found|Permission denied)", output)
+    if done.exit_code in (126, 127) or _NOT_KNOWN_RE.search(output):
+        found = re.search(r"([\w./+-]+): (?:command )?(?:not found|Permission denied)", output) or _NOT_KNOWN_RE.search(output)
         which = f" ({found[1]})" if found else ""
         return not_run(f"The tests could not run: a program is missing or cannot be started{which}.")
     if found := _NO_RUNNER_RE.search(output):
@@ -237,7 +237,9 @@ async def _run_one(
 
 # ------------------------------------------------------------------------------- reading
 
-_NO_RUNNER_RE = re.compile(r"^\S*python[\d.]*: No module named (pytest|tox|nox)$", re.MULTILINE)
+# How PowerShell says that a program is missing
+_NOT_KNOWN_RE = re.compile(r"^\s*(?:[\w./+-]+ ?: )?The term '([^'\n]+)' is not recognized as (?:a|the) name of a cmdlet", re.MULTILINE)
+_NO_RUNNER_RE = re.compile(r"^\S*python[\d.]*(?:\.exe)?: No module named (pytest|tox|nox)$", re.MULTILINE)
 _NO_TESTS_RE = re.compile(
     r"^(?:no tests ran in |NO TESTS RAN$|No tests? (?:files )?found, exiting with code)", re.MULTILINE
 )

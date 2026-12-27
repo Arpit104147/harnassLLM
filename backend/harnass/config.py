@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Literal
 from pydantic import BaseModel, Field, PrivateAttr
 
+from harnass.in_place import put_in_place
 from harnass.runtime.key_store import MARK, KeyStore
 
 
@@ -160,7 +161,7 @@ def write_private(path: Path, text: str) -> None:
     draft = path.with_suffix(".tmp")
     with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
         fh.write(text)
-    os.replace(draft, path)
+    put_in_place(draft, path)
 
 
 def _provider_of_last_chat(database: Path) -> str | None:

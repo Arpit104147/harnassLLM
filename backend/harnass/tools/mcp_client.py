@@ -97,6 +97,9 @@ exit $code
 _USUAL_PLACES = (".local/bin", ".cargo/bin", ".bun/bin", ".deno/bin", ".volta/bin", ".nvm/versions/node/*/bin")
 _COMES_WITH = {"npx": "Node.js", "node": "Node.js", "npm": "Node.js", "uvx": "uv", "bunx": "Bun"}
 
+# Windows has no such signal, and ends programs in another way anyhow
+_KILL = getattr(signal, "SIGKILL", signal.SIGTERM)
+
 
 def _search_path(path: str) -> str:
     """Add the usual places to a search path, newest version first."""
@@ -132,7 +135,7 @@ class ProgramLink:
             tip = f"It comes with {_COMES_WITH[name]}. " if name in _COMES_WITH else ""
             raise McpError(
                 f'The program "{name}" was not found. {tip}'
-                "If it is installed, use its full path, which starts with a slash."
+                f"If it is installed, use its full path, {'with the drive' if sys.platform == 'win32' else 'which starts with a slash'}."
             )
         if sys.platform == "win32":
             import subprocess
@@ -218,7 +221,7 @@ class ProgramLink:
             others += 1
             if others > _MAX_OTHER_LINES:
                 self.problem = "It writes a lot of text that is not MCP. Is this the right program?"
-                self._signal(signal.SIGKILL)
+                self._signal(_KILL)
                 break
         try:
             async with asyncio.timeout(1):
@@ -256,7 +259,7 @@ class ProgramLink:
         assert self._process is not None
         await self._process.wait()
         await asyncio.sleep(0.5)
-        self._signal(signal.SIGKILL)
+        self._signal(_KILL)
 
     def _why_it_ended(self) -> str:
         assert self._process is not None
@@ -292,14 +295,14 @@ class ProgramLink:
         self.problem = "It was stopped."
         assert self._process.stdin is not None
         self._process.stdin.close()
-        for number, grace_s in ((None, 1.5), (signal.SIGTERM, 2.5), (signal.SIGKILL, 2.0)):
+        for number, grace_s in ((None, 1.5), (signal.SIGTERM, 2.5), (_KILL, 2.0)):
             if number:
                 self._signal(number)
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(grace_s):
                     await self._process.wait()
                     break
-        self._signal(signal.SIGKILL)  # what ignored everything else
+        self._signal(_KILL)  # what ignored everything else
         for reader in self._readers:
             reader.cancel()
         await asyncio.gather(*self._readers, return_exceptions=True)

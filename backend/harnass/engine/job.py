@@ -13,6 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 
 from harnass.engine.checks import CheckResult
+from harnass.in_place import put_in_place
 from harnass.models import utc_now_iso
 from harnass.storage import WorkspaceLayout
 from harnass.tools.save_points import SavePoint
@@ -157,7 +158,7 @@ class SavedJob(BaseModel):
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(".part")
         partial.write_text(self.model_dump_json(indent=1), encoding="utf-8")
-        partial.replace(target)
+        put_in_place(partial, target)
 
     # ------------------------------------------------------------------ changes by the user
 

@@ -13,6 +13,7 @@ from typing import Any
 
 from pydantic import BaseModel, Field, ValidationError
 
+from harnass.in_place import put_in_place
 from harnass.runtime.gguf import GgufError, GgufHeader, read_header
 from harnass.runtime.thinking import ThinkingControl, read_thinking_control
 
@@ -358,7 +359,7 @@ class ModelLibrary:
         self._cache_path.parent.mkdir(parents=True, exist_ok=True)
         draft = self._cache_path.with_suffix(".tmp")
         draft.write_text(json.dumps(data), encoding="utf-8")
-        os.replace(draft, self._cache_path)
+        put_in_place(draft, self._cache_path)
 
 
 def chat_template_of(model: LibraryModel) -> str:

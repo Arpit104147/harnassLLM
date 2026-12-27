@@ -7,7 +7,7 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType, TerminalMode
 from harnass.models import ToolCall
-from harnass.permissions import TerminalPolicyEngine
+from harnass.permissions import TerminalPolicyEngine, policy
 from harnass.permissions.broker import (
     ApprovalScope,
     PermissionDecision,
@@ -159,3 +159,37 @@ def test_the_choice_is_saved_with_the_settings(tmp_path: Path) -> None:
 def test_a_tool_call_finds_its_arguments_under_several_names() -> None:
     call = ToolCall(id="1", name="read", arguments={"start_line": 0, "path": None, "file_path": "a"})
     assert (call.argument("start", "start_line"), call.argument("path", "file_path"), call.argument("x")) == (0, "a", None)
+
+
+@pytest.fixture
+def on_windows(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(policy, "_WINDOWS", True)
+    monkeypatch.setattr(policy, "_home", lambda: "/c/users/me")
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        r"Remove-Item -Recurse -Force C:\\",
+        r"Remove-Item -Force -Recurse $env:USERPROFILE",
+        r"rm -r ~",
+        r"rd /s /q C:\Users",
+        r"rmdir /S /Q C:\Users\Anna",
+        r'Remove-Item -Recurse "C:\Program Files"',
+        r"del /s /q C:\Windows\System32",
+        r"cd C:\ ; rm -r Windows",
+        "rm -fr -- /",
+        "rm --recursive --force /",
+        "format D:",
+        "Clear-Disk -Number 1",
+    ],
+)
+def test_windows_has_its_own_ways_to_destroy_everything(tmp_path: Path, on_windows: None, command: str) -> None:
+    decision = TerminalPolicyEngine.evaluate(command, Path("/c/users/me/shop"), Path("/c/users/me/shop"), FULL)
+    assert not decision.allowed and decision.risk == "harmful", command
+
+
+@pytest.mark.parametrize("command", [r"Remove-Item -Recurse build", r"rd /s /q node_modules", r"rm -r .\dist", r"rmdir /s C:\Users\me\shop\out", "rm a.txt"])
+def test_a_folder_of_the_project_may_go_on_windows(tmp_path: Path, on_windows: None, command: str) -> None:
+    decision = TerminalPolicyEngine.evaluate(command, Path("/c/users/me/shop"), Path("/c/users/me/shop"), FULL)
+    assert decision.allowed, decision.reason

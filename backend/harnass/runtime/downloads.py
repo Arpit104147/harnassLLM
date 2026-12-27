@@ -21,6 +21,7 @@ from urllib.parse import quote
 import httpx
 from pydantic import BaseModel, ValidationError
 
+from harnass.in_place import delete, put_in_place
 from harnass.runtime.hub import HubClient, HubError, HubGone, explain_refusal, safe_file_name
 
 
@@ -134,13 +135,17 @@ class _PartFile:
         self.size = 0
 
     def finish(self, sha256: str, target: Path) -> bool:
-        """Give the file its real name if it is exactly the right one."""
+        """Give the file its real name if it is exactly the right one, or else delete it."""
         self._file.flush()
-        if self._sum.hexdigest() != sha256:
-            return False
-        os.fsync(self._file.fileno())
-        self.path.rename(target)
-        return True
+        right = self._sum.hexdigest() == sha256
+        if right:
+            os.fsync(self._file.fileno())
+        self._file.close()  # Windows neither renames nor deletes a file that is still open
+        if right:
+            put_in_place(self.path, target)
+        else:
+            delete(self.path)
+        return right
 
     def close(self) -> None:
         with contextlib.suppress(OSError):  # a full disk was already reported
@@ -380,7 +385,6 @@ class DownloadManager:
                 await self._receive(item, file, part)
                 item.note = "Checking the file"
                 if not await _in_thread(part.finish, file.sha256, target):
-                    part.path.unlink(missing_ok=True)
                     raise DownloadError("The download is damaged, so it was deleted. Try again.")
             finally:
                 await _in_thread(part.close)
@@ -506,7 +510,7 @@ class DownloadManager:
         self._state_path.parent.mkdir(parents=True, exist_ok=True)
         draft = self._state_path.with_suffix(".tmp")
         draft.write_text(json.dumps(data, indent=1), encoding="utf-8")
-        os.replace(draft, self._state_path)
+        put_in_place(draft, self._state_path)
 
 
 def _part_path(item: Download, file: DownloadFile) -> Path:

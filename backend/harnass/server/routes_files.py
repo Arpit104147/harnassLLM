@@ -24,6 +24,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
+from harnass.in_place import put_in_place
 from harnass.permissions.policy import is_within_workspace
 from harnass.tools.fs import _IGNORED_DIRS, _LINE_RE, _dominant_line_ending, decode_text
 
@@ -257,14 +258,16 @@ def _write_whole(path: Path, data: bytes) -> None:
         with os.fdopen(handle, "wb") as out:
             out.write(data)
             out.flush()
-            with suppress(OSError):
-                os.fchown(out.fileno(), info.st_uid, info.st_gid)
-            os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
-            with suppress(OSError):
-                for name in os.listxattr(path):
-                    os.setxattr(out.fileno(), name, os.getxattr(path, name))
+            if hasattr(os, "fchown"):  # not on Windows, where a file takes the rights of its folder
+                with suppress(OSError):
+                    os.fchown(out.fileno(), info.st_uid, info.st_gid)
+                os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
+            if hasattr(os, "listxattr"):  # only on Linux
+                with suppress(OSError):
+                    for name in os.listxattr(path):
+                        os.setxattr(out.fileno(), name, os.getxattr(path, name))
             os.fsync(out.fileno())
-        os.replace(draft, path)
+        put_in_place(draft, path)
     finally:
         with suppress(OSError):
             os.unlink(draft)

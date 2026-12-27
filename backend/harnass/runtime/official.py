@@ -18,6 +18,7 @@ import httpx
 from pydantic import BaseModel, ValidationError
 
 from harnass.config import HarnessConfig
+from harnass.in_place import put_in_place
 from harnass.runtime.engines import (
     BUILD_RE,
     PROGRAM,
@@ -302,7 +303,7 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
                 if path.is_symlink() or path.is_file():
                     path.replace(program.parent / path.name)
         shutil.rmtree(target, ignore_errors=True)
-        program.parent.rename(target)
+        put_in_place(program.parent, target)
 
 
 def _unpack(archive: Path, target: Path) -> None:

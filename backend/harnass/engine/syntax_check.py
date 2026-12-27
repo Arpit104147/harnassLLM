@@ -238,16 +238,15 @@ def _run(command: list[str], cwd: Path, seconds: float, stdin: str | None = None
     done = subprocess.run(
         command,
         cwd=cwd,
-        input=stdin,
+        # Not as text: on Windows every line would get another ending, and `gofmt` minds that
+        input=None if stdin is None else stdin.replace("\r\n", "\n").encode(),
         capture_output=True,
-        text=True,
-        errors="replace",
         timeout=seconds,
         env={k: os.environ[k] for k in keep if k in os.environ},
         stdin=None if stdin is not None else subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )
-    return done.stdout[:100_000]
+    return done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")[:100_000]
 
 
 def _by_ruff(path: Path, root: Path, old: str | None, new: str) -> list[Problem]:
@@ -303,10 +302,8 @@ def _by_python_format(path: Path, root: Path, old: str | None, new: str) -> list
             done = subprocess.run(
                 cmd,
                 cwd=cwd,
-                input=text,
+                input=text.replace("\r\n", "\n").encode(),
                 capture_output=True,
-                text=True,
-                errors="replace",
                 timeout=_RUFF_SECONDS,
                 env={k: os.environ[k] for k in keep if k in os.environ},
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
