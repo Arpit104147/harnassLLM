@@ -252,7 +252,7 @@ class PermissionManager:
                 reason=f"Permission denied (no interactive approval handler): {req.summary}",
             )
         decision = await self.approval_callback(req)
-        once_only = req.risk_level == "elevated" or (
+        once_only = req.risk_level in ("elevated", "unwalled") or (
             req.risk_level == "sensitive" and req.action == ActionKind.FS_EDIT
         )
         if (
@@ -444,6 +444,28 @@ class PermissionManager:
             ),
             workspace_root,
             rule_target,
+        )
+
+    async def authorize_analysis(
+        self, session_id: str, workspace_root: Path, code: str, terminal_mode: TerminalMode
+    ) -> PermissionDecision:
+        """Ask before Python runs that this computer cannot wall in. It is asked about every time."""
+        if terminal_mode == TerminalMode.BASIC:
+            return PermissionDecision(
+                allowed=False, scope=ApprovalScope.DENY, reason="The user only allows reading and testing here."
+            )
+        if terminal_mode == TerminalMode.BYPASS:
+            return PermissionDecision(allowed=True, reason="Full access.")
+        return await self._request_approval(
+            PermissionPromptRequest(
+                session_id=session_id,
+                action=ActionKind.CMD_EXEC,
+                target=code.strip(),
+                summary="Run Python on the attached data files",
+                risk_level="unwalled",
+            ),
+            workspace_root,
+            "",
         )
 
     async def authorize_network(

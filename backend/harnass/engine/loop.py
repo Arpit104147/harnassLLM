@@ -442,6 +442,8 @@ class AgentLoop:
         session: SessionInfo,
         cancel_event: asyncio.Event | None,
         extra: Collection[str],
+        *,
+        data_enabled: bool = False,
     ) -> ToolExecutionResult:
         """Execute one call, honouring Stop while always returning a result for the history.
 
@@ -464,7 +466,7 @@ class AgentLoop:
             session.web_enabled,
             chat_only=session.chat_only,
             shell_enabled=session.shell_enabled,
-            data_enabled=bool(session.data_analysis_enabled or self.config.data_analysis_enabled),
+            data_enabled=data_enabled,
             extra=extra,
         )
         if cancel_event is None or tc.name in MUTATING_TOOLS:
@@ -1465,7 +1467,10 @@ class AgentLoop:
             run_reads = [tc for tc in read_batch if tc.id not in blocked_calls]
             if run_reads:
                 read_results = await asyncio.gather(
-                    *(self._run_tool(tc, session, cancel_event, extra) for tc in run_reads)
+                    *(
+                        self._run_tool(tc, session, cancel_event, extra, data_enabled=data_enabled)
+                        for tc in run_reads
+                    )
                 )
                 for tc, res in zip(run_reads, read_results):
                     results_by_id[tc.id] = res

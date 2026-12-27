@@ -1,8 +1,9 @@
-"""Isolated Python data-analysis sandbox (`analyze` tool) with built-in pure-Python SVG charting.
+"""Python on attached data files (the `analyze` tool), with charts that need no extra library.
 
-Attached data files (`.csv`, `.tsv`, `.xlsx`, `.json`) are copied read-only into an ephemeral
-temporary directory and user/model Python runs inside a resource-capped subprocess with scrubbed
-environment variables, blocked network/subprocess calls, and writes restricted to `out/`.
+The files (`.csv`, `.tsv`, `.xlsx`, `.json`) are copied into a folder that is deleted afterwards, and the
+code of the model runs there in a process of its own, with limits for time, memory and file sizes. On Linux
+the system walls that process in, see `walls`: it sees only this folder, and has no network and no other
+programs. A system that cannot do that asks the user before every run, like before a command.
 """
 
 from __future__ import annotations
@@ -11,14 +12,19 @@ import asyncio
 import json
 import os
 import shutil
+import signal
 import sys
 import tempfile
 import uuid
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import suppress
 from pathlib import Path
 from typing import Any
 
-from harnass.models import Attachment, ToolCall, ToolExecutionResult
+from harnass.models import Attachment, ToolExecutionResult
+from harnass.permissions.broker import PermissionDecision
 from harnass.scrubber import SecretScrubber
+from harnass.tools import walls
 
 
 NAME = "run-sandbox"
@@ -30,6 +36,8 @@ CPU_LIMIT_S = 30
 MEM_LIMIT_BYTES = 1024 * 1024 * 1024  # 1 GB
 FILE_LIMIT_BYTES = 50 * 1024 * 1024  # 50 MB
 NOFILE_LIMIT = 64
+WALLED = "--walled"
+NO_WALLS = 77  # how the process says that it could not be walled in, and has run nothing
 MAX_OUTPUT_CHARTS = 6
 MAX_CHART_BYTES = 5 * 1024 * 1024
 
@@ -211,28 +219,46 @@ def markdown_table(rows, max_rows=20):
 '''
 
 
-def _command(script_path: Path) -> list[str]:
-    program = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-m", "harnass"]
-    return [*program, NAME, str(script_path)]
+def _command(script_path: Path, *, walled: bool) -> list[str]:
+    # With -P the folder of the analysis is not one that Python itself has to read
+    program = [sys.executable] if getattr(sys, "frozen", False) else [sys.executable, "-P", "-m", "harnass"]
+    return [*program, NAME, *([WALLED] if walled else []), str(script_path)]
+
+
+def _wall_in(workdir: Path, code_dir: Path, data_dir: Path, writable: list[Path]) -> None:
+    """Lock this process into the folder of the analysis, and look whether the lock holds."""
+    outside = workdir / "outside.txt"
+    outside.write_text("Nobody behind the walls can read this.", encoding="utf-8")
+    walls.raise_walls([*walls.python_files(), code_dir, data_dir], writable, listable=[workdir])
+    try:
+        outside.read_text(encoding="utf-8")
+    except PermissionError:
+        return
+    raise OSError("The walls do not hold.")
 
 
 def main(arguments: list[str]) -> int:
-    """Subprocess entry point: enforce resource limits, block net/subprocess, run analysis script."""
+    """Subprocess entry point: set the limits, raise the walls, run the script."""
     import builtins
     import io
     import socket
     import subprocess
     import traceback
 
+    walled = WALLED in arguments
+    arguments = [a for a in arguments if a != WALLED]
     if not arguments:
         sys.stderr.write("Missing script path.\n")
         return 2
     script_path = Path(arguments[0]).resolve()
-    workdir = script_path.parent.resolve()
-    out_dir = (workdir / "out").resolve()
-    out_dir.mkdir(parents=True, exist_ok=True)
-    data_dir = (workdir / "data").resolve()
-    sys.path.insert(0, str(workdir))
+    code_dir = script_path.parent
+    workdir = code_dir.parent
+    out_dir, data_dir, tmp_dir = workdir / "out", workdir / "data", workdir / "tmp"
+    for folder in (out_dir, data_dir, tmp_dir):
+        folder.mkdir(parents=True, exist_ok=True)
+    tempfile.tempdir = str(tmp_dir)
+    sys.path.insert(0, str(code_dir))
+    source = script_path.read_text(encoding="utf-8")
 
     # Resource caps (POSIX only; skip RLIMIT_AS failures on restricted runners cleanly)
     if sys.platform != "win32":
@@ -250,7 +276,14 @@ def main(arguments: list[str]) -> int:
                 pass
 
     os.chdir(workdir)
+    if walled:
+        try:
+            _wall_in(workdir, code_dir, data_dir, [out_dir, tmp_dir])
+        except OSError as exc:
+            sys.stderr.write(f"{exc}\n")
+            return NO_WALLS
 
+    # Clear words for what the walls refuse anyway. Alone, this would stop nobody
     def _blocked(*_a: Any, **_kw: Any) -> Any:
         raise PermissionError("Network and subprocess execution are blocked inside the data sandbox.")
 
@@ -269,13 +302,12 @@ def main(arguments: list[str]) -> int:
         if any(flag in mode for flag in ("w", "a", "x", "+")) and isinstance(file, (str, bytes, os.PathLike)):
             target = Path(os.fsdecode(file))
             resolved = (workdir / target).resolve() if not target.is_absolute() else target.resolve()
-            if not resolved.is_relative_to(out_dir):
+            if not any(resolved.is_relative_to(folder) for folder in (out_dir, tmp_dir)):
                 raise PermissionError(f"Sandbox writes are only allowed inside out/: {target}")
         return real_open(file, mode, *args, **kwargs)
 
     builtins.open = _guarded_open  # type: ignore[assignment]
 
-    source = script_path.read_text(encoding="utf-8")
     ns: dict[str, Any] = {
         "__name__": "__main__",
         "DATA_DIR": data_dir,
@@ -304,15 +336,64 @@ def _collect_data_attachments(attachments: list[Attachment]) -> list[Attachment]
     return found
 
 
+def _refused(tool_call_id: str, reason: str) -> ToolExecutionResult:
+    return ToolExecutionResult(tool_call_id=tool_call_id, tool_name="analyze", ok=False, output="", error=reason)
+
+
+async def _run_script(script_path: Path, *, walled: bool) -> tuple[int | None, bytes, bytes]:
+    """Run the script in a process of its own. Without a return code, the time was up."""
+    workdir = script_path.parent.parent
+    env = {
+        "PATH": "/usr/bin:/bin",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "PYTHONNOUSERSITE": "1",
+        "OMP_NUM_THREADS": "1",
+        "OPENBLAS_NUM_THREADS": "1",
+        "HARNASS_DATA_DIR": str(workdir / "data"),
+        "HARNASS_OUT_DIR": str(workdir / "out"),
+        "MPLBACKEND": "Agg",
+    }
+    proc = await asyncio.create_subprocess_exec(
+        *_command(script_path, walled=walled),
+        cwd=str(workdir),
+        env=env,
+        stdin=asyncio.subprocess.DEVNULL,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+        start_new_session=sys.platform != "win32",
+    )
+
+    def stop() -> None:
+        with suppress(ProcessLookupError, PermissionError):
+            if sys.platform == "win32":
+                proc.kill()
+            else:  # with everything it has started
+                os.killpg(proc.pid, signal.SIGKILL)
+
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=TIME_LIMIT_S)
+        return proc.returncode, out, err
+    except asyncio.TimeoutError:
+        stop()
+        out, err = await proc.communicate()
+        return None, out, err
+    finally:  # also when the user presses Stop
+        stop()
+
+
 async def run_analysis(
     code: str,
     *,
-    attachments: list[Attachment] = (),  # type: ignore[assignment]
+    attachments: Iterable[Attachment] = (),
     save_dir: Path | None = None,
     title: str = "Analysis",
     tool_call_id: str = "analyze",
+    ask: Callable[[], Awaitable[PermissionDecision]] | None = None,
 ) -> ToolExecutionResult:
-    """Execute Python code in an isolated resource-capped sandbox and collect charts."""
+    """Run Python code on the attached data files and collect the charts it drew.
+
+    Behind walls it runs at once. Without them, `ask` has to say yes first.
+    """
     if not code or not code.strip():
         return ToolExecutionResult(
             tool_call_id=tool_call_id,
@@ -331,11 +412,10 @@ async def run_analysis(
         )
 
     with tempfile.TemporaryDirectory(prefix="harnass-data-") as tmp:
-        workdir = Path(tmp)
-        data_dir = workdir / "data"
-        out_dir = workdir / "out"
-        data_dir.mkdir(parents=True, exist_ok=True)
-        out_dir.mkdir(parents=True, exist_ok=True)
+        workdir = Path(tmp).resolve()
+        code_dir, data_dir, out_dir = workdir / "code", workdir / "data", workdir / "out"
+        for folder in (code_dir, data_dir, out_dir):
+            folder.mkdir(parents=True, exist_ok=True)
 
         # Copy data attachments read-only into data/
         copied_names: list[str] = []
@@ -351,35 +431,22 @@ async def run_analysis(
             except OSError:
                 continue
 
-        (workdir / "harnass_plot.py").write_text(_HARNASS_PLOT_SOURCE, encoding="utf-8")
-        script_path = workdir / "analysis.py"
+        (code_dir / "harnass_plot.py").write_text(_HARNASS_PLOT_SOURCE, encoding="utf-8")
+        script_path = code_dir / "analysis.py"
         script_path.write_text(code, encoding="utf-8")
 
-        env = {
-            "PATH": "/usr/bin:/bin",
-            "PYTHONDONTWRITEBYTECODE": "1",
-            "PYTHONNOUSERSITE": "1",
-            "OMP_NUM_THREADS": "1",
-            "OPENBLAS_NUM_THREADS": "1",
-            "HARNASS_DATA_DIR": str(data_dir),
-            "HARNASS_OUT_DIR": str(out_dir),
-            "MPLBACKEND": "Agg",
-        }
-        proc = await asyncio.create_subprocess_exec(
-            *_command(script_path),
-            cwd=str(workdir),
-            env=env,
-            stdin=asyncio.subprocess.DEVNULL,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-        )
-        timed_out = False
-        try:
-            stdout_b, stderr_b = await asyncio.wait_for(proc.communicate(), timeout=TIME_LIMIT_S)
-        except asyncio.TimeoutError:
-            timed_out = True
-            proc.kill()
-            stdout_b, stderr_b = await proc.communicate()
+        walled = walls.available()
+        returncode: int | None = NO_WALLS
+        if walled:
+            returncode, stdout_b, stderr_b = await _run_script(script_path, walled=True)
+        if not walled or returncode == NO_WALLS:
+            if ask is None:
+                return _refused(tool_call_id, "This computer cannot wall the code in, and nobody can be asked.")
+            decision = await ask()
+            if not decision.allowed:
+                return _refused(tool_call_id, f"The code was not run. {decision.reason}".strip())
+            returncode, stdout_b, stderr_b = await _run_script(script_path, walled=False)
+        timed_out = returncode is None
 
         stdout = SecretScrubber.scrub(stdout_b.decode("utf-8", "replace"))[:MAX_STDOUT_CHARS].strip()
         stderr = SecretScrubber.scrub(stderr_b.decode("utf-8", "replace"))[:MAX_STDERR_CHARS].strip()
@@ -390,7 +457,10 @@ async def run_analysis(
         for chart_path in sorted(out_dir.iterdir()):
             if len(saved_charts) >= MAX_OUTPUT_CHARTS:
                 break
-            if not chart_path.is_file() or chart_path.suffix.lower() not in (".svg", ".png"):
+            # A link could point to a file that has nothing to do with the analysis
+            if chart_path.is_symlink() or not chart_path.is_file():
+                continue
+            if chart_path.suffix.lower() not in (".svg", ".png"):
                 continue
             if chart_path.stat().st_size > MAX_CHART_BYTES:
                 continue
@@ -424,12 +494,12 @@ async def run_analysis(
             parts.append("Charts saved:\n" + "\n".join(chart_lines))
         output = "\n\n".join(parts) if parts else "(completed with no printed output)"
 
-        ok = not timed_out and proc.returncode == 0
+        ok = returncode == 0
         error: str | None = None
         if timed_out:
             error = f"Analysis timed out after {int(TIME_LIMIT_S)}s."
-        elif proc.returncode != 0:
-            error = stderr or f"Analysis exited with code {proc.returncode}."
+        elif returncode != 0:
+            error = stderr or f"Analysis exited with code {returncode}."
 
         return ToolExecutionResult(
             tool_call_id=tool_call_id,

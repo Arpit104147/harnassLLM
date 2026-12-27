@@ -24,7 +24,9 @@ export function PermissionCard({
   const diff = prompt.diff_preview ? readDiff(prompt.diff_preview) : null;
   const sensitive = prompt.risk_level === "sensitive";
   const elevated = prompt.risk_level === "elevated";
-  const onceOnly = elevated || (sensitive && prompt.action === "fs_edit");
+  /** Python for data files, on a system where the app cannot wall it in */
+  const unwalled = prompt.risk_level === "unwalled";
+  const onceOnly = elevated || unwalled || (sensitive && prompt.action === "fs_edit");
   const sessionLabel = {
     fs_edit: "Allow this file in session",
     fs_read: "Allow this file in session",
@@ -44,7 +46,10 @@ export function PermissionCard({
   const [Icon, title] = {
     fs_edit: [FilePen, `Edit ${target}?`] as const,
     fs_read: [sensitive ? FileLock2 : FileText, `Read ${target}?`] as const,
-    cmd_exec: [SquareTerminal, elevated ? "Install or change system packages?" : "Run this command?"] as const,
+    cmd_exec: [
+      SquareTerminal,
+      elevated ? "Install or change system packages?" : unwalled ? "Run this Python code?" : "Run this command?",
+    ] as const,
     network: [Globe, "Use the web?"] as const,
     mcp_tool: [Blocks, `Use ${tool} from ${server}?`] as const,
   }[prompt.action];
@@ -79,10 +84,12 @@ export function PermissionCard({
       {prompt.action === "mcp_tool" && (
         <p className="hint permission-note">This tool belongs to another program. The app cannot check what it does.</p>
       )}
-      {(sensitive || elevated || prompt.risk_level === "outside_workspace") && (
+      {(sensitive || elevated || unwalled || prompt.risk_level === "outside_workspace") && (
         <p className="permission-warning">
           {elevated
             ? "Your system will ask for your password in its own window."
+            : unwalled
+            ? "The model wrote it for your data files. On this computer it could also read or change your other files."
             : reason ??
               (sensitive
                 ? "This file can hold passwords or keys."

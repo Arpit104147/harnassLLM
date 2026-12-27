@@ -225,12 +225,16 @@ def attach_phase2_tools(
         save_dir = ws_layout.session_paths(sess.id).attachments_dir
         rows = await store.get_all_messages(sess.id, include_archived=True)
         atts: list[Attachment] = [a for row in rows for a in row.message.attachments]
+        code = str(tc.argument("code") or "")
+        # Chat has no choice of permissions, so there the question always comes
+        mode = TerminalMode.ADVANCED if sess.chat_only else sess.terminal_mode
         return await run_analysis(
-            str(tc.argument("code") or ""),
+            code,
             attachments=atts,
             save_dir=save_dir,
             title=str(tc.argument("title") or "Analysis"),
             tool_call_id=tc.id,
+            ask=lambda: bundle.permissions.authorize_analysis(sess.id, sess.workspace_root, code, mode),
         )
 
     async def _server_start(tc: ToolCall) -> ToolExecutionResult:
