@@ -9,7 +9,9 @@ from contextlib import closing
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PrivateAttr
+
+from harnass.runtime.key_store import MARK, KeyStore
 
 
 class ProviderType(StrEnum):
@@ -110,6 +112,32 @@ USER_SETTINGS = (
 )
 
 
+# Keys that are settings of their own. Those of cloud services are in `cloud_keys`
+KEY_SETTINGS = ("lmstudio_api_key", "unsloth_api_key", "custom_api_key")
+
+
+def _open_marks(data: dict[str, Any], folder: Path) -> tuple[KeyStore | None, dict[str, str], set[str]]:
+    """Replace the marks in the settings by the keys from the password store.
+
+    Returns the store if it is in use, what it holds, and what it did not give out because it is locked.
+    """
+    cloud = data.get("cloud_keys") if isinstance(data.get("cloud_keys"), dict) else {}
+    marked = [name for name in KEY_SETTINGS if data.get(name) == MARK]
+    marked += [f"cloud_keys.{service}" for service, key in cloud.items() if key == MARK]
+    if not marked:
+        return None, {}, set()
+    store = KeyStore(str(folder))
+    found = store.get(marked)
+    for name in marked:
+        first, _, service = name.partition(".")
+        place, key = (cloud, service) if service else (data, first)
+        if name in found:
+            place[key] = found[name]
+        else:
+            del place[key]
+    return store, found, set(marked) - set(found)
+
+
 def read_json_object(path: Path) -> dict[str, Any]:
     """Read a JSON object from disk; a missing or damaged file counts as empty."""
     try:
@@ -162,6 +190,10 @@ class HarnessConfig(BaseModel):
     custom_url: str = "http://127.0.0.1:8080"  # any other server that speaks OpenAI's language
     custom_api_key: str = ""
     cloud_keys: dict[str, str] = Field(default_factory=dict)  # by service, see providers/cloud_services.py
+    # The password store of the system, what it holds, and what it did not give out
+    _store: KeyStore | None = PrivateAttr(default=None)
+    _stored: dict[str, str] = PrivateAttr(default_factory=dict)
+    _locked: set[str] = PrivateAttr(default_factory=set)
     prefer_anthropic_endpoint: bool = False
 
     # Built-in engine
@@ -289,6 +321,7 @@ class HarnessConfig(BaseModel):
             )
         )
         data = read_json_object(cfg_dir / "settings.json")
+        store, stored, locked = _open_marks(data, cfg_dir)
         if "default_provider" not in data and (used := _provider_of_last_chat(cfg_dir / "sessions.db")):
             # The app once started with LM Studio. Who used it like that keeps it.
             data["default_provider"] = used
@@ -301,6 +334,7 @@ class HarnessConfig(BaseModel):
             if v is not None:
                 data[k] = v
         cfg = cls(**data)
+        cfg._store, cfg._stored, cfg._locked = store, stored, locked
         if cfg.benchmark_mode:
             if overrides.get("max_steps_per_turn") is None:
                 cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
@@ -377,5 +411,41 @@ class HarnessConfig(BaseModel):
         # Keep keys this version does not know, such as ones added by hand
         payload = read_json_object(path)
         payload.update(self.model_dump(mode="json", include=set(USER_SETTINGS)))
+        if self._store:
+            self._put_keys_away(payload)
         write_private(path, json.dumps(payload, indent=2) + "\n")
         return path
+
+    def _keys(self) -> dict[str, str]:
+        """Every key the user gave, by the name it has in the store."""
+        fields = type(self).model_fields
+        own = {name: getattr(self, name) for name in KEY_SETTINGS if getattr(self, name) not in ("", fields[name].default)}
+        return own | {f"cloud_keys.{service}": key for service, key in self.cloud_keys.items() if key}
+
+    def _put_keys_away(self, payload: dict[str, Any]) -> None:
+        """Move keys into the password store and leave a mark in the file. What does not get there stays in the file."""
+        assert self._store
+        keys = self._keys()
+        if new := {name: key for name, key in keys.items() if self._stored.get(name) != key}:
+            self._stored |= {name: keys[name] for name in self._store.put(new)}
+        if gone := [name for name in self._stored if name not in keys]:
+            self._store.delete(gone)
+            self._stored = {name: key for name, key in self._stored.items() if name in keys}
+        self._locked -= set(keys)
+        for name in {n for n in keys if self._stored.get(n) == keys[n]} | self._locked:
+            first, _, service = name.partition(".")
+            if service:
+                payload[first][service] = MARK
+            else:
+                payload[first] = MARK
+
+    def use_key_store(self) -> None:
+        """Keep keys in the password store of the system from now on, and move those that are still in the file."""
+        self._store = self._store or KeyStore(str(self.global_config_dir))
+        if any(self._stored.get(name) != key for name, key in self._keys().items()):
+            self.save_user_settings()
+
+    def is_encrypted(self, name: str) -> bool:
+        """Whether a key is in the password store of the system, and not in the file."""
+        key = self._keys().get(name)
+        return self._store is not None and key is not None and self._stored.get(name) == key

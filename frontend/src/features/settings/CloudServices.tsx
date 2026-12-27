@@ -144,7 +144,7 @@ export function CloudServices({
               </a>
             </>
           ) : (
-            "The app recognises whose key it is. It is kept on this computer."
+            "The app recognises whose key it is, and keeps it in the encrypted password store of this computer."
           )}
         </p>
         {enough && !chosen && fitting.length > 1 && (
@@ -168,7 +168,8 @@ export function CloudServices({
                 <span className="cloud-name">
                   <strong>{s.name}</strong>
                   <small className={s.problem ? "error-text" : ""}>
-                    {s.problem || `${s.models === 1 ? "1 model" : `${s.models} models`} · ${s.key_preview}`}
+                    {s.problem ||
+                      [s.models === 1 ? "1 model" : `${s.models} models`, s.key_preview, s.encrypted ? "key encrypted" : ""].filter(Boolean).join(" · ")}
                   </small>
                 </span>
                 {removing === s.id ? (

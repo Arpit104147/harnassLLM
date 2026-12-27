@@ -773,6 +773,7 @@ async def _run_daemon_server(
 ) -> None:
     """Bind socket (supporting ephemeral port 0), signal readiness, and serve FastAPI."""
     # Names other than this computer's own are refused, unless the user opened it to a network
+    cfg.use_key_store()  # keys are encrypted from the first start on
     app = create_app(
         cfg,
         auth_token=auth_token or "",

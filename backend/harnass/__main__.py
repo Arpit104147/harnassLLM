@@ -35,6 +35,10 @@ def main() -> None:
         raise SystemExit(build_map.main(sys.argv[2:]))
     if sys.argv[1:2] == [documents.NAME]:
         raise SystemExit(documents.main(sys.argv[2:]))
+    if sys.argv[1:2] == ["key-store"]:
+        from harnass.runtime import key_store
+
+        raise SystemExit(key_store.main())
     if sys.argv[1:2] == [data_sandbox.NAME]:
         raise SystemExit(data_sandbox.main(sys.argv[2:]))
     if sys.argv[1:2] == [voice_worker.NAME]:

@@ -29,6 +29,7 @@ class CloudService(BaseModel):
     key_preview: str = ""
     models: int = 0
     problem: str = ""
+    encrypted: bool = False  # kept in the password store of the computer, and not in the file
 
 
 class CloudKey(BaseModel):
@@ -64,6 +65,7 @@ def build_cloud_router(config: HarnessConfig, forget_adapters: Callable[[], Awai
         )  # fmt: skip
         if key := config.cloud_keys.get(service.id):
             info.connected, info.key_preview = True, mask_key(key)
+            info.encrypted = config.is_encrypted(f"cloud_keys.{service.id}")
             async with _client() as client:
                 try:
                     info.models = len(await CloudConnection(service, key, client).list_models())

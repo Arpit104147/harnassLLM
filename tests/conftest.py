@@ -18,6 +18,12 @@ def nothing_learned_yet(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def keys_stay_in_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test touches the real password store of the person who runs it."""
+    monkeypatch.setenv("HARNASS_KEY_STORE", "off")
+
+
+@pytest.fixture(autouse=True)
 def the_code_of_this_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """A program that a test starts uses the code that the test belongs to, also when another copy is installed."""
     backend = str(Path(harnass.__file__).resolve().parents[1])

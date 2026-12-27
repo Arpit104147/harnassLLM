@@ -949,6 +949,14 @@ def _refuse(reason: str, risk: Literal["sensitive", "harmful"] = "sensitive") ->
     return CommandDecision(allowed=False, requires_approval=False, risk=risk, reason=reason)
 
 
+_OWN_SECRETS = re.compile(
+    r"local-harness['\"]?\s*[/\\,)]+\s*['\"]?(?:settings\.json|mcp\.json|permissions\.db|sessions\.db|\*)"
+    r"|\bsecret-tool\b|freedesktop[./]secrets?|\blibsecret\b|(?:find|dump|export)-(?:generic-password|keychain)"
+    r"|\bharnass(?:llm)?\S*\s+key-store\b|\bkey_store\b|\bCredRead|\bcmdkey\b",
+    re.I,
+)
+
+
 class TerminalPolicyEngine:
     """Judges commands by the rules of the chosen mode."""
 
@@ -990,6 +998,10 @@ class TerminalPolicyEngine:
                 risk="elevated",
                 reason="Installing or changing system packages requires your approval and system password.",
             )
+
+        # The keys, rules and chats of the app are never for a model, whatever the mode
+        if _OWN_SECRETS.search(command):
+            return _refuse("This would read the app's own keys or rules, or the password store of the computer. That is off limits in every mode.")
 
         # 2. BYPASS mode allows everything else
         if mode == TerminalMode.BYPASS:
