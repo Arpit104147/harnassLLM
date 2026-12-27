@@ -2,6 +2,17 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.3 repairs long chats: your rules stay, and a service no longer refuses them.**
+
+- **/compress, /fast-compress and /archive keep what you wrote, word for word.** Before, a summary could lose exact numbers and rules, and the model then broke them. Your last answer stays as well, so "continue" means something.
+- **A chat is shortened by size.** One message with forty steps can now be made shorter, and old steps of an answer in progress are put away before the chat gets too long. From a limit of 100,000 tokens, a chat goes down to 28,000 and no longer to 2,800.
+- **/compress no longer pays for thinking.** A model that thinks first could use up its room and write no summary at all.
+- **"Invalid request":** question and answer have to fit into a model together. The app now takes care of that, and tries once more with a shorter answer when a service does not say why it refuses.
+- The context display shows what a chat is made of after it was compressed.
+- **The map of a project** shows the files with arrows to those they use. A click on a file shows its parts.
+
+Earlier highlights:
+
 **0.8.2 shows what your chats cost, and which project you are working in.**
 
 - **What it costs:** with a model of a service on the internet, the top of the chat shows what it has cost so far, and the card at the bottom left shows today and this month. The Context panel has all the numbers. The app counts it from the prices the service publishes, without tax.
