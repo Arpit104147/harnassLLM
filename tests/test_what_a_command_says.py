@@ -80,6 +80,7 @@ async def test_wrong_code_in_a_command_is_named_at_once(shop: Project) -> None:
     assert "files" not in written.model_dump()  # only for the loop
     fine = await shop.call("run", command="printf 'export const a = 1;\\n' > good.js && mkdir -p node_modules && cp game.js node_modules/")
     assert fine.files == ["good.js"] and "cannot run" not in fine.output
+    time.sleep(0.05)  # a file that is this new could also come from the next command
     assert (await shop.call("run", command="cat game.js")).files == []
 
 

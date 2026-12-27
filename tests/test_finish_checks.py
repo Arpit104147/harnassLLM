@@ -331,3 +331,35 @@ async def test_a_message_that_ends_in_the_middle_of_the_work_is_looked_at_too(sh
     assert _checks(events) == [(False, "Opened index.html: 1 mistake")] and events[-1].data["message"] == "Stopped after 2 steps."
     saved = await shop.store.get_active_messages(shop.session.id)
     assert HANGS in saved[-2].content and saved[-1].content == "[Stopped after 2 steps.]"  # so "continue" begins with it
+
+
+async def test_code_that_nothing_uses_goes_back_once(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    _opens(monkeypatch, [])
+    shop.write("lib.js", "function nobody() {}\n")  # was there before, so it is not the work of the model
+    code = "function save() { return 1; }\nfunction draw() { return 2; }\ndraw();\n"
+    engine, events = await _send(
+        shop, "Build a page that draws", _writes("index.html", f'{PAGE}<script src="lib.js"></script>'), _writes("a.js", code), _says("Done."),
+        _writes("a.js", code + "draw();\n"), _says("Nobody needs it."),
+    )
+    runs = (True, "Opened index.html: it runs without a mistake")
+    assert _checks(events) == [runs, (False, "Read the scripts: 1 part does nothing"), runs]
+    note = engine.requests[3].messages[-1]["content"]
+    assert "This is there, but it does nothing:\n- a.js line 1: nothing calls `save()`" in note and "has to be connected" in note
+    assert events[-1].data["content"] == "Nobody needs it." and "stopped_by" not in events[-1].data
+
+
+@pytest.mark.parametrize("away", [True, False])
+async def test_only_a_service_is_asked_more_strictly(shop: Project, monkeypatch: pytest.MonkeyPatch, away: bool) -> None:
+    monkeypatch.setattr(_Engine, "is_away", lambda self, model: away, raising=False)
+    every = f"1 | DONE | game.js | {SPEED}\n2 | DONE | game.js | {TANK}\n3 | DONE | game.js | {BAG}"
+    strict = [_says("1 | YES | game.js | x\n2 | NO | the tank is never used\n3 | YES | game.js | y")] if away else []
+    engine, events = await _send(shop, TASK, _writes("game.js", f"{SPEED}\n{TANK}\n{BAG}\n"), _says("Done."), _says(every), *strict, _says("It is right."), *strict)
+    first = _checks(events)[0]
+    if away:
+        assert first == (False, "Compared with your task: 2 of 3 rules are done, 1 in doubt")
+        assert "(the tank is never used)" in engine.requests[4].messages[-1]["content"]
+        last = [e.data for e in events if e.type == "test_check"][-1]
+        assert not last["good"] and last["detail"] == "- a full tank lasts 3 minutes (the tank is never used)"
+    else:
+        assert first == (True, "Compared with your task: 3 of 3 rules are done") and len(engine.requests) == 3
+    assert "stopped_by" not in events[-1].data

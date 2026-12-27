@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 
 from harnass.engine.rule_check import RuleBook, is_small_talk, split_rules
+from harnass.engine.unused_code import Unused
 
 TASK = """Build a lawn mower game in this folder.
 
@@ -283,4 +284,50 @@ async def test_what_is_surely_missing_comes_first(tmp_path: Path) -> None:
     invented = "\n".join(f"{n} | DONE | game.js | nothingLikeThis{n}(at, all)" for n in range(1, 7))
     await _compare(book, tmp_path, f"{invented}\n7 | MISSING | no bag", invented)
     note = book.next_note()
-    assert note and note.for_model.splitlines()[1] == "- The bag holds 100 litres. (no bag)"
+    assert note and note.for_model.splitlines()[3] == "- The bag holds 100 litres. (no bag)"
+
+
+async def _look_twice(book: RuleBook, root: Path, *answers: str, unused: tuple = ()) -> list[str]:
+    asked, left = [], list(answers)
+
+    async def ask(prompt: str) -> str:
+        asked.append(prompt)
+        return left.pop(0)
+
+    assert [n async for n in book.compare(root, ask, 4_000, unused=unused, strict=True)] and not left
+    return asked
+
+
+async def test_a_stricter_look_at_what_the_first_one_calls_done(tmp_path: Path) -> None:
+    """Sarvam 105B called 16 of 18 rules done that were not. Asked part by part, it found all but two of them."""
+    book = _book(tmp_path, GARDEN)
+    kind = "1 | SKIP | the whole\n" + "\n".join(f"{n} | DONE | game.js | const bag = 100;" for n in range(2, 7)) + "\n7 | MISSING | no bag"
+    asked = await _look_twice(
+        book, tmp_path, kind,
+        "2 | YES | game.js | const TOP\n3 | YES | game.js | a light\n3 | NO | the shadow map is never read\n4 | NO | | 300 blades",
+        "6 | NO | never saved",
+    )
+    assert len(asked) == 3 and "Split every rule into its single parts" in asked[1] and "\n7. " not in asked[1] + asked[2]
+    assert asked[0].split("Rules of the task:")[0] == asked[1].split("Rules of the task:")[0]  # read again for a fraction of the price
+    assert [r.state for r in book.rules] == ["unclear", "done", "doubt", "doubt", "done", "doubt", "open"]
+    assert book.for_user == "Compared with your task: 2 of 7 rules are done, 1 missing, 3 in doubt, 1 cannot be seen in the code"
+    note = book.next_note()
+    sure, unsure = note.for_model.split("These may be wrong.")
+    assert "- The bag holds 100 litres. (no bag)" in sure and "it can be mistaken" in unsure
+    assert "- The sun throws real shadows. (the shadow map is never read)" in unsure and "- There are 60,000 blades of grass. (300 blades)" in unsure
+    # What is only in doubt goes to the model once, and does not keep the task open
+    book.rules[6].state = "done"
+    assert book.waiting and not book.active and book.next_note() is None and book.open == []
+    again = RuleBook.load(tmp_path / "rules.json")
+    assert [r.state for r in again.rules].count("doubt") == 3
+
+
+async def test_code_that_nothing_uses_proves_nothing(tmp_path: Path) -> None:
+    book = _book(tmp_path, GARDEN)
+    (tmp_path / "game.js").write_text(_CODE)
+    unused = (Unused("game.js", 2, "saveBest", "nothing calls `saveBest()`", True), Unused("game.js", 1, "GAME", "`GAME` is set, but nothing ever reads it", False))
+    said = "\n".join(f"{n} | SKIP | x" for n in (1, 2, 3, 4, 7)) + '\n5 | DONE | game.js | mower.bladesOn = blade;\n6 | DONE | game.js | function saveBest() { localStorage.setItem("best", GAME.best); }'
+    [first, _] = await _look_twice(book, tmp_path, said, "5 | YES | game.js | mower.bladesOn = blade;", unused=unused)
+    assert "it does nothing:\n- game.js line 2: nothing calls `saveBest()`\n- game.js line 1: `GAME` is set" in first
+    assert (book.rules[5].state, book.rules[5].why) == ("open", "the code is there, but nothing calls `saveBest()`")
+    assert book.rules[4].state == "done"

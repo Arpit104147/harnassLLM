@@ -207,7 +207,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       sources = msg.sources ?? [];
       if (msg.name === "test_check") {
         const line = firstLine(msg.content ?? "");
-        const failed = /\bfail|\bmissing\b|\d mistakes?$/i.test(line);
+        const failed = /\bfail|\bmissing\b|\bin doubt\b|\bdo(?:es)? nothing$|\d mistakes?$/i.test(line);
         const detail = (msg.content ?? "").slice(line.length).trim();
         entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass", detail });
         continue;

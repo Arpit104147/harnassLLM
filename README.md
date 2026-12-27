@@ -85,8 +85,9 @@ Small models make typical mistakes, and the app catches some of them. It refuses
 **When the model says that it is finished, the app looks for itself:**
 
 - **Names.** Functions, files and imports that exist nowhere, in JavaScript, web pages and Python. Such code looks right, but the program does not start.
-- **The page.** If the model built a web page, the app opens it once in a hidden Chrome, Chromium, Edge or Brave of your computer, clicks and presses a few keys. That browser has no internet and an empty profile, and the model does not control it. Scripts that fail and a picture that stays empty go back to the model.
-- **Your task.** If your message has three or more points, the app keeps them as a list of rules. It asks the model for the line of code that does each of them, looks whether that line is really there, and gives back what is missing, a few rules at a time. What is still open at the end is told to you.
+- **The page.** If the model built a web page, the app opens it once in a hidden Chrome, Chromium, Edge or Brave of your computer, clicks and presses a few keys. That browser has no internet and an empty profile, and the model does not control it. Scripts that fail, a picture that stays empty and the function in which a page hangs go back to the model.
+- **Code that does nothing.** In a web page: functions nobody calls, values nobody reads and events nobody listens to. Weak models write such code and forget to connect it.
+- **Your task.** If your message has three or more points, the app keeps them as a list of rules. It asks the model for the line of code that does each of them, looks whether that line is really there, and gives back what is missing, a few rules at a time. With a model at a service, everything that looks done gets a second, stricter look, part by part. What only that look does not believe counts as "in doubt". What is still open at the end is told to you.
 
 Every finding stands in the chat, and a click unfolds it. Long jobs have checks of their own.
 

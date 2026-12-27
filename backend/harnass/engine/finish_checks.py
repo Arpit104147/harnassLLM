@@ -20,6 +20,7 @@ from harnass.engine import name_check, page_check
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
 from harnass.engine.rule_check import Note, RuleBook
+from harnass.engine.unused_code import Unused, unused_code
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ReasoningMode
 from harnass.storage import WorkspaceLayout
@@ -36,6 +37,7 @@ _ASK_SECONDS = 600
 _MAX_IDLE = 2
 _MAX_TASK_FILES = 60
 _MAX_OPEN = 12
+_MOST_UNUSED = 15  # in one note
 
 
 class _Found(NamedTuple):
@@ -72,6 +74,7 @@ class FinishChecks:
         self._news = False  # something changed since the last look
         self._told: dict[tuple[str, ...], int] = {}
         self._wrong: _Found | None = None  # what the last look found
+        self._said_unused = False
         self._rounds = 0
         self._goes_on = False
         self._compared = False
@@ -112,9 +115,11 @@ class FinishChecks:
         """What the app found before and nobody has repaired, for the start of a message such as "continue"."""
         if not self._goes_on or not self.changed:
             return ""
-        missing = await asyncio.to_thread(self._missing, await asyncio.to_thread(self._files))
+        files = await asyncio.to_thread(self._files)
+        missing = await asyncio.to_thread(self._missing, files)
+        unused = [str(item) for item in await asyncio.to_thread(self._unused, files) if item.surely][:_MAX_OPEN // 2]
         rules = [f"{rule.text} ({rule.why})" if rule.why else rule.text for rule in self.book.open if rule.seen]
-        lines = [*missing, *self.book.page, *rules][:_MAX_OPEN]
+        lines = [*missing, *self.book.page, *unused, *rules][:_MAX_OPEN]
         if not lines:
             return ""
         return f"[Still open. The app found this in your work so far. Begin with it]\n{_as_points(lines)}"
@@ -201,6 +206,17 @@ class FinishChecks:
             yield StreamEvent(type="test_check", data={"good": True, "for_user": report.for_user})
         if names and names.sure and not pages:  # a page that runs is a better proof
             yield names
+        elif pages and not self._said_unused:
+            unused = await asyncio.to_thread(self._unused, files)
+            if sure := sum(item.surely for item in unused):
+                self._said_unused = True
+                lines = [str(item) for item in unused[:_MOST_UNUSED]]
+                text = (
+                    f"The app read all scripts of the page. This is there, but it does nothing:\n{_as_points(lines)}\n\n"
+                    "What the task needs has to be connected, so that it really works. Take out what nobody needs."
+                )
+                count = "1 part does" if sure == 1 else f"{sure} parts do"
+                yield _Found(f"Read the scripts: {count} nothing", text, tuple(lines), False)
 
     def _may_tell(self, found: _Found) -> bool:
         """What stays after that is something the model cannot do, or knows better."""
@@ -236,6 +252,18 @@ class FinishChecks:
 
     def _files(self) -> list[str]:
         return sorted(Path(entry.path).relative_to(self.root).as_posix() for entry in walk(self.root))
+
+    def _unused(self, files: list[str]) -> list[Unused]:
+        """Code that is there and does nothing. Only for pages whose scripts are all known."""
+        try:
+            check = name_check.NameCheck(self.root, [*sorted(self.changed), *files])
+            if not page_check.pages_to_open(check, self.changed):
+                return []
+            scripts = {name for page in check.pages for name in check.used_by(page)}
+            found = unused_code({n: check.text(n) for n in sorted(scripts)}, {n: check.text(n) for n in check.pages})
+            return [item for item in found if item.file in self.changed]  # a library brings much that nobody needs
+        except Exception:  # the check must never get in the way of the work
+            return []
 
     def _missing(self, files: list[str]) -> list[str]:
         try:
@@ -279,8 +307,11 @@ class FinishChecks:
             return await self._ask(adapter, session, prompt)
 
         yield self._comparing(0, total)
-        every = [n for n in await asyncio.to_thread(self._files) if Path(n).suffix.lower() in CODE_SUFFIXES]
-        async with aclosing(self.book.compare(self.root, ask, tokens, every)) as steps:
+        files = await asyncio.to_thread(self._files)
+        every = [n for n in files if Path(n).suffix.lower() in CODE_SUFFIXES]
+        unused = await asyncio.to_thread(self._unused, files)
+        # On this computer the second look would take many minutes
+        async with aclosing(self.book.compare(self.root, ask, tokens, every, unused, strict=away)) as steps:
             async for done in steps:
                 if self.cancel.is_set():
                     return
@@ -293,7 +324,11 @@ class FinishChecks:
         if self._idle < _MAX_IDLE and (note := self.book.next_note()):
             yield note
         else:
-            yield StreamEvent(type="test_check", data={"good": not self.book.open, "for_user": self.book.for_user})
+            left = [*self.book.open, *self.book.doubtful]
+            data: dict[str, Any] = {"good": not left, "for_user": self.book.for_user}
+            if left:  # a click unfolds it
+                data["detail"] = _as_points(f"{rule.text} ({rule.why})" if rule.why else rule.text for rule in left)
+            yield StreamEvent(type="test_check", data=data)
 
     def _state(self) -> tuple[int, ...]:
         """Something that differs as soon as one of the files was written again."""

@@ -359,6 +359,9 @@ describe("what the app finds in finished work", () => {
     ["Compared with your task: 9 of 25 rules are done, 16 missing", "fail"],
     ["Opened index.html: it runs without a mistake", "pass"],
     ["Compared with your task: 25 of 25 rules are done", "pass"],
+    ["Compared with your task: 21 of 25 rules are done, 4 in doubt", "fail"],
+    ["Read the scripts: 1 part does nothing", "fail"],
+    ["Read the scripts: 21 parts do nothing", "fail"],
   ])("%s", (line, tone) => {
     const [saved] = buildTimeline([row(1, { role: "user", name: "test_check", content: `${line}\n\n- a.js line 1` })]);
     expect(saved).toMatchObject({ kind: "divider", text: line, tone, detail: "- a.js line 1" });

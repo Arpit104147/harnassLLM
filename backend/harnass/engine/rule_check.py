@@ -16,6 +16,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import NamedTuple
 
+from harnass.engine.unused_code import Unused
 from harnass.scrubber import SecretScrubber
 
 #: A message with fewer rules than this needs no list. Without any points it can also be a story
@@ -24,9 +25,11 @@ MIN_SENTENCES = 6
 _MAX_SENTENCES = 40  # a longer text without points is something to read, and no list of wishes
 _MAX_RULES = 90
 _GROUP = 8  # rules in one question
+_STRICT_GROUP = 4  # and in one of the stricter kind, where every part of a rule gets a line of its own
 _PORTION = 5  # open rules in one note to the model
 _MAX_TRIES = 2  # how often a rule goes back to the model
 _LETTERS_PER_TOKEN = 3.2
+_MOST_FACTS = 25
 _MIN_QUOTE = 6
 _PIECE = 10  # letters that are compared at once when a line was not copied exactly
 _NO_LINE = "the app found no line that does it"
@@ -43,7 +46,29 @@ _SHORT_FORM_RE = re.compile(r"(?:\b(?:e\.g|i\.e|etc|vs|approx|no|nr|max|min|ca|d
 _VERDICT_RE = re.compile(
     r"^[\W_]*(\d{1,3})[\W_]*\|[\s*`]*(DONE|MISSING|SKIP)\b[\s*`]*[|:–-]*\s*(.*)$", re.IGNORECASE | re.MULTILINE
 )
+_PART_RE = re.compile(r"^[\W_]*(\d{1,3})[\W_]*\|[\s*`]*(YES|NO|SKIP)\b[\s*`]*[|:–-]*\s*(.*)$", re.IGNORECASE | re.MULTILINE)
 _ASKS_FOR_RULES_RE = re.compile(r"\b(?:rules?|requirements?|task|missing|everything|finish|complete)\b", re.I)
+
+_QUICKLY = (
+    "Write one line for each rule, with the number it has above, and nothing else:\n"
+    "number | DONE | file | the line of code that does it, copied exactly\n"
+    "number | MISSING | what is missing or wrong, in a few words\n"
+    "number | SKIP | for a sentence that only names the whole work, that asks for nothing, or that no code can "
+    "show, such as how fast it runs\n"
+    "A rule is only DONE if the code does all of it. If you cannot find the line, it is MISSING."
+)
+_CHECK_THESE = (
+    "These may be wrong. A stricter look says why, but it can be mistaken. Read the code: if it is right, repair it:"
+)
+_STRICTLY = (
+    "Somebody claims that this work is finished. Find out what is not. Only what the running program really does "
+    "counts: code that nothing calls or reads does nothing.\n"
+    "Split every rule into its single parts. Write one line for each part, with the number of its rule, and nothing else:\n"
+    "number | YES | file | the code that does this part, copied exactly\n"
+    "number | NO | what is missing or wrong, in a few words\n"
+    "number | SKIP | only for a sentence that names the whole work, that asks for nothing, or that no code can show, "
+    "such as how fast it runs"
+)
 
 Ask = Callable[[str], Awaitable[str]]
 
@@ -54,7 +79,7 @@ class Rule:
 
     text: str
     about: str = ""  # the heading above it
-    state: str = "open"  # open, done, or unclear when no code can show it
+    state: str = "open"  # open, done, doubt when only the stricter look says no, or unclear when no code can show it
     why: str = ""  # what is missing, or why it cannot be told
     file: str = ""
     line: str = ""  # the code that does it
@@ -132,6 +157,9 @@ class RuleBook:
     later: list[str] = field(default_factory=list)  # shorter messages, which can change a rule
     made: list[str] = field(default_factory=list)  # those of the files that were not there before
     page: list[str] = field(default_factory=list)  # what went wrong when a page was opened last
+    # What the app found itself for the present comparison. Not kept
+    facts: str = field(default="", repr=False)
+    dead: dict[str, str] = field(default_factory=dict, repr=False)
 
     @classmethod
     def load(cls, path: Path) -> RuleBook:
@@ -182,14 +210,18 @@ class RuleBook:
         return [rule for rule in self.rules if rule.state == "open"]
 
     @property
+    def doubtful(self) -> list[Rule]:
+        return [rule for rule in self.rules if rule.state == "doubt"]
+
+    @property
     def active(self) -> bool:
-        """Return whether there is still something the model may try."""
-        return any(rule.tries < _MAX_TRIES for rule in self.open)
+        """Return whether there is still something the model may try. What is only in doubt goes to it once."""
+        return any(rule.tries < _MAX_TRIES for rule in self.open) or any(not rule.tries for rule in self.doubtful)
 
     @property
     def waiting(self) -> bool:
         """Return whether the model has rules that were not compared since."""
-        return any(rule.given for rule in self.open)
+        return any(rule.given for rule in (*self.open, *self.doubtful))
 
     def note_files(self, names: Iterable[str], made: Iterable[str] = ()) -> None:
         """Keep which files belong to the task. At once, because a message can end at any step."""
@@ -213,13 +245,20 @@ class RuleBook:
         for rule in self.rules:
             if rule.state == "done" and _squeeze(rule.line)[:60] not in texts:
                 rule.state, rule.seen = "open", False
-        return [rule for rule in self.open if rule.given or not rule.seen]
+        return [rule for rule in self.rules if rule.state in ("open", "doubt") and (rule.given or not rule.seen)]
 
-    async def compare(self, root: Path, ask: Ask, tokens: int, every: Iterable[str] = ()) -> AsyncIterator[int]:
+    async def compare(
+        self, root: Path, ask: Ask, tokens: int, every: Iterable[str] = (), unused: Iterable[Unused] = (), strict: bool = False
+    ) -> AsyncIterator[int]:
         """Ask about all rules that are due, a few at a time. Yields how many are through.
 
         `every` names all code files of the project. If they fit, the model sees the whole project.
+        With `strict`, what counts as done is looked at once more, part by part. A weak model is far too
+        kind at the first look. Its second one finds nearly all of that, but also doubts what is fine.
         """
+        nothing_uses = list(unused)
+        self.dead = {item.name: item.what for item in nothing_uses if item.surely}
+        self.facts = "".join(f"\n- {item}" for item in nothing_uses[:_MOST_FACTS])
         due = self.due(root)
         shown, code = self._code(root, int(tokens * _LETTERS_PER_TOKEN), every)
         if not shown:
@@ -246,6 +285,24 @@ class RuleBook:
                 self._read_verdict(rule, verdicts.get(self._number(rule)), texts)
             self.save()
             yield through - len(doubtful) + start + len(group)
+        claimed = [rule for rule in due if rule.state == "done"] if strict else []
+        for start in range(0, len(claimed), _STRICT_GROUP):
+            group = claimed[start : start + _STRICT_GROUP]
+            answer = await ask(self._question(code, group, strict=True))
+            for number, why in self._refused(answer).items():
+                if rule := next((r for r in group if self._number(r) == number), None):
+                    rule.state, rule.why = "doubt", why
+            self.save()
+            yield through
+
+    @staticmethod
+    def _refused(answer: str) -> dict[int, str]:
+        """The first part of each rule that the stricter look did not find."""
+        found: dict[int, str] = {}
+        for part in _PART_RE.finditer(answer):
+            if part[2].upper() == "NO":
+                found.setdefault(int(part[1]), part[3].strip(" |")[:300])
+        return found
 
     def _number(self, rule: Rule) -> int:
         """Counted through the whole task, so that the numbers of two questions are never the same."""
@@ -263,8 +320,7 @@ class RuleBook:
             return {number: said[at] for at, number in enumerate(numbers, 1) if at in said}  # it counted from one
         return {number: verdict for number, verdict in said.items() if number in numbers}
 
-    @staticmethod
-    def _read_verdict(rule: Rule, said: tuple[str, str] | None, texts: dict[str, str]) -> bool:
+    def _read_verdict(self, rule: Rule, said: tuple[str, str] | None, texts: dict[str, str]) -> bool:
         """Note what was said about a rule. Returns whether it can be believed."""
         rule.seen, rule.given = True, False
         verdict, words = said or ("SKIP", "no answer")
@@ -283,10 +339,13 @@ class RuleBook:
             if not home:
                 rule.state, rule.why = "open", _NO_LINE
                 return False
+            if dead := next((what for name, what in self.dead.items() if re.search(rf"(?<![\w$]){re.escape(name)}(?![\w$])", line)), ""):
+                rule.state, rule.why = "open", f"the code is there, but {dead}"
+                return True
             rule.state, rule.why, rule.file, rule.line = "done", "", home, line[:300]
         return said is not None
 
-    def _question(self, code: str, group: list[Rule], again: bool = False) -> str:
+    def _question(self, code: str, group: list[Rule], again: bool = False, strict: bool = False) -> str:
         lines = [f"{self._number(r)}. {f'{r.about}: ' if r.about else ''}{r.text}" for r in group]
         later = "".join(f"\n- {text}" for text in self.later)
         changed = f"\n\nLater the user also wrote this. It counts more than the rules:{later}" if later else ""
@@ -296,17 +355,13 @@ class RuleBook:
             if again
             else ""
         )
-        return (
+        beginning = (
             "You check finished work against the task. Somebody else wrote this code. Do not trust names and "
             "comments, look at what the code really does.\n\n"
-            f"{code}{changed}\n\n{first}Rules of the task:\n" + "\n".join(lines) + "\n\n"
-            "Write one line for each rule, with the number it has above, and nothing else:\n"
-            "number | DONE | file | the line of code that does it, copied exactly\n"
-            "number | MISSING | what is missing or wrong, in a few words\n"
-            "number | SKIP | for a sentence that only names the whole work, that asks for nothing, or that no code can "
-            "show, such as how fast it runs\n"
-            "A rule is only DONE if the code does all of it. If you cannot find the line, it is MISSING."
         )
+        facts = f"\n\nThe app read all scripts of the page. This is there, but it does nothing:{self.facts}" if self.facts else ""
+        rules = "\n".join(lines)
+        return f"{beginning}{code}{changed}{facts}\n\n{first}Rules of the task:\n{rules}\n\n{_STRICTLY if strict else _QUICKLY}"
 
     def _code(self, root: Path, room: int, every: Iterable[str] = ()) -> tuple[dict[str, str], str]:
         """All files of a small project, or else those that were changed. The same text for every question."""
@@ -332,8 +387,9 @@ class RuleBook:
 
     def next_note(self) -> Note | None:
         """Give the model the next open rules, or nothing when none is left that it may still try."""
-        # What is surely missing comes before what the app only could not find
+        # What is surely missing comes first, then what the app could not find, and what is only in doubt at the end
         left = sorted((r for r in self.open if r.tries < _MAX_TRIES), key=lambda r: (r.tries, r.why == _NO_LINE))
+        left += [rule for rule in self.doubtful if not rule.tries]
         portion = left[:_PORTION]
         if not portion:
             return None
@@ -341,24 +397,32 @@ class RuleBook:
             rule.tries += 1
             rule.given = True
         self.save()
-        lines = [f"- {rule.text}" + (f" ({rule.why})" if rule.why else "") for rule in portion]
+        sure = [f"- {r.text}" + (f" ({r.why})" if r.why else "") for r in portion if r.state == "open"]
+        unsure = [f"- {r.text} ({r.why})" for r in portion if r.state == "doubt"]
         rest = len(left) - len(portion)
         more = f" {rest} more follow after these." if rest else ""
         return Note(
             self.for_user,
-            "The app compared your work with the task, rule by rule. These rules are missing or wrong:\n"
-            + "\n".join(lines)
-            + f"\n\nDo them now, one after the other, and change the code.{more} "
-            "If one of them is done already, name the file and the line.",
+            "\n\n".join(
+                (
+                    "The app compared your work with the task, rule by rule.",
+                    *(["These rules are missing or wrong:\n" + "\n".join(sure)] if sure else []),
+                    *([f"{_CHECK_THESE}\n" + "\n".join(unsure)] if unsure else []),
+                    f"Do them now, one after the other, and change the code.{more} "
+                    "If one of them is done already, name the file and the line.",
+                )
+            ),
         )
 
     @property
     def for_user(self) -> str:
-        done, open_ones = sum(r.state == "done" for r in self.rules), len(self.open)
-        unclear = len(self.rules) - done - open_ones
+        done, open_ones, doubtful = sum(r.state == "done" for r in self.rules), len(self.open), len(self.doubtful)
+        unclear = len(self.rules) - done - open_ones - doubtful
         text = f"Compared with your task: {done} of {len(self.rules)} rules are done"
         if open_ones:
             text += f", {open_ones} missing"
+        if doubtful:
+            text += f", {doubtful} in doubt"
         return text + (f", {unclear} cannot be seen in the code" if unclear else "")
 
     @property
