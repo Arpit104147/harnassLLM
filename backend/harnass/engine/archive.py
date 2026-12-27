@@ -8,7 +8,7 @@ from collections import OrderedDict
 from pathlib import Path
 from typing import Any, Literal
 
-from harnass.config import HarnessConfig, RolloverMode
+from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine import token_scale
 from harnass.engine.compress import (
     OVERSIZED_MSG_TOKENS,
@@ -862,6 +862,8 @@ class ChunkArchiver:
             previous_summary=session.compressed_summary,
             focus=focus,
             chat_only=session.chat_only,
+            # A model on this computer reads 1,800 tokens and writes 450 in one to two minutes
+            timeout_s=45.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
         )
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(

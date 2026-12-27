@@ -167,6 +167,14 @@ _VERIFY_EDIT_FILENAMES = frozenset({"Dockerfile", "Makefile"})
 def _is_verifiable_code_path(raw_path: str) -> bool:
     name = Path(raw_path.strip())
     return name.name in _VERIFY_EDIT_FILENAMES or name.suffix.lower() in _VERIFY_EDIT_SUFFIXES
+# Four more tools are much to read, so a model only gets them when the talk is about a running app
+_WANTS_SERVER_RE = re.compile(
+    r"\b(?:dev(?:elopment)? ?-?server|web ?server|localhost|(?:npm|pnpm|yarn|bun) (?:run )?(?:dev|start|serve)|vite"
+    r"|uvicorn|gunicorn|runserver|flask run|http\.server|streamlit|(?:hot|live) ?-?reload)\b"
+    r"|\b(?:start|run|launch|serve|open|preview) (?:up )?(?:the |my |our |this |it as an? )?(?:\w+ )?"
+    r"(?:app|site|website|web ?page|frontend|server)\b",
+    re.IGNORECASE,
+)
 _CRAFT_REVIEW_TEXT = (
     "[Code craft review] Look over the files you just changed once for: "
     "(1) duplicated logic or missed helper reuse, (2) oversized functions or deep nesting, "
@@ -265,6 +273,8 @@ class AgentLoop:
         self.tool_handlers: dict[str, ToolHandler] = dict(tool_handlers or {})
         self.archiver = ChunkArchiver(config=config, store=store)
         self.answer_tests: AnswerTests | None = None  # set where the tests run after an answer
+        # Tells whether a session has a dev server, which the user can also start by hand
+        self.has_server: Callable[[str], bool] = lambda _: False
 
     def register_tool(self, name: str, handler: ToolHandler) -> None:
         """Register or override an async tool handler."""
@@ -679,6 +689,20 @@ class AgentLoop:
         )
         data_enabled = bool(session.data_analysis_enabled or self.config.data_analysis_enabled or has_data_files)
 
+        # Once offered, they stay for the session, so that the engine can keep what it has read
+        servers_enabled = (
+            not session.chat_only
+            and session.terminal_mode != TerminalMode.BASIC
+            and "server_start" in self.tool_handlers
+            and (
+                self.has_server(session.id)
+                or any(
+                    _WANTS_SERVER_RE.search(text)
+                    for text in (user_text, *(r.message.content for r in rows_before if r.message.role == "user"))
+                )
+            )
+        )
+
         async def _look_in_files(rows: list[StoredMessage]) -> tuple[str, list[DocumentSource]]:
             if name == JOB_CHECK:
                 return "", []
@@ -853,6 +877,7 @@ class AgentLoop:
                     pinned_memory_block=pinned_memory_block,
                     voice_mode=voice_mode,
                     data_enabled=data_enabled,
+                    servers_enabled=servers_enabled,
                     active_messages=messages,
                     archive_manifest=archive_manifest,
                     handoff_block=pending_handoff,

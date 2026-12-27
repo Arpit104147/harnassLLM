@@ -25,34 +25,28 @@ def _tool(name: str, description: str, *required: str, **parameters: str) -> dic
 
 _RUN_TOOL = _tool("run", "Run a shell command", "command", command="string")
 
-_EDIT_TOOL: dict[str, Any] = {
-    "type": "function",
-    "function": {
-        "name": "edit",
-        "description": "Replace old with new (empty old writes file), or pass edits:[{old,new}] for multiple changes in one file",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "path": {"type": "string"},
-                "old": {"type": "string"},
-                "new": {"type": "string"},
-                "edits": {
-                    "type": "array",
-                    "items": {
-                        "type": "object",
-                        "properties": {
-                            "old": {"type": "string"},
-                            "new": {"type": "string"},
-                            "all": {"type": "boolean"},
-                        },
-                        "required": ["old", "new"],
-                    },
-                },
-            },
-            "required": ["path"],
-        },
-    },
-}
+_EDIT_TOOL = _tool(
+    "edit", "Replace the exact text old with new. If old is empty, new becomes the whole file",
+    "path", "old", "new",  # a small model forgets what it may leave out, and old most of all
+    path="string", old="string", new="string",
+)  # fmt: skip
+
+
+def _with_more_edits(edit: dict[str, Any]) -> dict[str, Any]:
+    """Let a bigger model make several changes to one file in one call. A small one mixes the two ways up."""
+    function = edit["function"]
+    change = {
+        "type": "object",
+        "properties": {"old": {"type": "string"}, "new": {"type": "string"}},
+        "required": ["old", "new"],
+    }
+    more = {"type": "array", "items": change, "description": "Further changes in the same file"}
+    parameters = function["parameters"]
+    properties = {**parameters["properties"], "edits": more}
+    return {**edit, "function": {**function, "parameters": {**parameters, "properties": properties}}}
+
+
+_EDIT_MANY_TOOL = _with_more_edits(_EDIT_TOOL)
 
 _CODE_TOOLS = (
     _tool(
@@ -95,6 +89,10 @@ _INSPECT_PAGE_TOOL = _tool(
     screenshot="boolean",
 )
 
+_SERVER_TOOLS = (_SERVER_START_TOOL, _SERVER_LOGS_TOOL, _SERVER_STOP_TOOL, _INSPECT_PAGE_TOOL)
+# With every parameter that a tool can have
+_ALL_TOOLS = (*_CODE_TOOLS, _EDIT_MANY_TOOL, _MAP_TOOL, _EXPLORE_TOOL, _WEB_TOOL, _ANALYZE_TOOL, *_SERVER_TOOLS)
+
 # The app's earlier names. Saved sessions are full of them, and models repeat what they see
 _EARLIER_NAMES = {
     "fs_read": "read",
@@ -108,7 +106,7 @@ _EARLIER_NAMES = {
 # These hold text, also when it looks like a number or like JSON
 TEXT_ARGUMENTS = frozenset(
     key
-    for tool in (*_CODE_TOOLS, _MAP_TOOL, _EXPLORE_TOOL, _WEB_TOOL, _ANALYZE_TOOL, _SERVER_START_TOOL, _SERVER_LOGS_TOOL, _SERVER_STOP_TOOL, _INSPECT_PAGE_TOOL)
+    for tool in _ALL_TOOLS
     for key, value in tool["function"]["parameters"]["properties"].items()
     if value["type"] == "string"
 ) | {"content", "old_string", "new_string"}
@@ -117,7 +115,7 @@ TEXT_ARGUMENTS = frozenset(
 #: The parameters of each tool in the order in which they are described
 PARAMETERS = {
     tool["function"]["name"]: tuple(tool["function"]["parameters"]["properties"])
-    for tool in (*_CODE_TOOLS, _MAP_TOOL, _EXPLORE_TOOL, _WEB_TOOL, _ANALYZE_TOOL, _SERVER_START_TOOL, _SERVER_LOGS_TOOL, _SERVER_STOP_TOOL, _INSPECT_PAGE_TOOL)
+    for tool in _ALL_TOOLS
 }
 
 
@@ -144,22 +142,19 @@ def build_tool_schemas(
     data_enabled: bool = False,
     servers_enabled: bool = False,
     explore_enabled: bool = False,
+    many_edits: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the tools a model is told about. Toggleable tools come last."""
     tools = (
         []
         if chat_only
         else [
-            *_CODE_TOOLS,
+            *(_EDIT_MANY_TOOL if many_edits and tool is _EDIT_TOOL else tool for tool in _CODE_TOOLS),
             *([_MAP_TOOL] if has_map else []),
             *([_EXPLORE_TOOL] if explore_enabled else []),
         ]
     )
     chat_run = [_RUN_TOOL] if chat_only and shell_enabled else []
     data_tools = [_ANALYZE_TOOL] if data_enabled else []
-    server_tools = (
-        [_SERVER_START_TOOL, _SERVER_LOGS_TOOL, _SERVER_STOP_TOOL, _INSPECT_PAGE_TOOL]
-        if servers_enabled and not chat_only
-        else []
-    )
+    server_tools = _SERVER_TOOLS if servers_enabled and not chat_only else ()
     return [*tools, *extra, *chat_run, *data_tools, *server_tools, *([_WEB_TOOL] if web_enabled else [])]

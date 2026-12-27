@@ -168,16 +168,30 @@ async def test_multi_edit_parses_json_string_and_rejects_mixed_old(tmp_path: Pat
         target.write_text("x = 1\ny = 2\n", encoding="utf-8")
         await fs.fs_read(session, ToolCall(id="r1", name="read", arguments={"path": "m.py"}))
 
-        mixed = await fs.fs_edit(
+        whole = await fs.fs_edit(
             session,
             ToolCall(
-                id="e_mix",
+                id="e_whole",
                 name="edit",
-                arguments={"path": "m.py", "old": "x = 1", "new": "x = 2", "edits": [{"old": "y = 2", "new": "y = 3"}]},
+                arguments={"path": "m.py", "old": "", "new": "z = 0", "edits": [{"old": "y = 2", "new": "y = 3"}]},
             ),
         )
-        assert not mixed.ok
-        assert "not both" in (mixed.error or "").lower()
+        assert not whole.ok and "replace the whole file" in (whole.error or "")
+        assert target.read_text(encoding="utf-8") == "x = 1\ny = 2\n"
+
+        # The first change where every model looks for it, and the further ones beside it
+        both = await fs.fs_edit(
+            session,
+            ToolCall(
+                id="e_both",
+                name="edit",
+                arguments={"path": "m.py", "old": "x = 1", "new": "x = 5", "edits": [{"old": "y = 2", "new": "y = 6"}]},
+            ),
+        )
+        assert both.ok and "(2 edits," in both.output, both.error
+        assert target.read_text(encoding="utf-8") == "x = 5\ny = 6\n"
+        target.write_text("x = 1\ny = 2\n", encoding="utf-8")
+        await fs.fs_read(session, ToolCall(id="r2", name="read", arguments={"path": "m.py"}))
 
         encoded = json.dumps([{"old": "x = 1", "new": "x = 10"}, {"old": "y = 2", "new": "y = 20"}])
         ok_res = await fs.fs_edit(

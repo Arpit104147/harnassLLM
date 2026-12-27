@@ -6,14 +6,17 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType, TerminalMode
+from harnass.engine.loop import AgentLoop
 from harnass.models import SessionInfo
 from harnass.permissions.broker import PermissionManager
 from harnass.runtime.dev_servers import DevServerManager
 from harnass.tools import git_ops
+from tests.test_code_accuracy_v064 import _make_env, _ScriptedAdapter
 
 
 def _init_repo(repo: Path) -> None:
@@ -102,3 +105,40 @@ async def test_dev_servers_and_localhost_only_inspect(tmp_path: Path) -> None:
     finally:
         await mgr.close_all()
         await perms.close()
+
+
+@pytest.mark.parametrize(
+    ("asked", "wanted"),
+    [
+        (["start the dev server and look at the page"], True),
+        (["can you run the app for me"], True),
+        (["npm run dev does not show my change"], True),
+        (["open the website and tell me what is wrong"], True),
+        (["fix the total in cart.py"], False),
+        (["run the tests"], False),
+        (["start with the login form"], False),
+        # Later messages need not say it again
+        (["launch the web app", "now make the button blue"], True),
+    ],
+)
+async def test_the_server_tools_come_when_a_running_app_is_wanted(
+    tmp_path: Path, asked: list[str], wanted: bool
+) -> None:
+    ws, cfg, layout, store, perms, _, session = await _make_env(tmp_path)
+    try:
+        adapter = _ScriptedAdapter([{"content": "Done."}] * len(asked))
+        loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+        loop.register_tool("server_start", AsyncMock())
+        for text in asked:
+            async for _ in loop.run_turn(session=session, user_text=text):
+                pass
+        names = {t["function"]["name"] for t in adapter.requests[-1].tools}
+        assert ({"server_start", "server_logs", "server_stop", "inspect_page"} <= names) is wanted
+
+        loop.has_server = lambda session_id: session_id == session.id  # started by hand, in the Servers tab
+        async for _ in loop.run_turn(session=session, user_text="what does the log say"):
+            pass
+        assert "server_logs" in {t["function"]["name"] for t in adapter.requests[-1].tools}
+    finally:
+        await perms.close()
+        await store.close()

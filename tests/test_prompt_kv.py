@@ -4,12 +4,21 @@ import json
 from pathlib import Path
 
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler
-from harnass.engine.tool_schemas import build_tool_schemas
+from harnass.engine.tool_schemas import PARAMETERS, build_tool_schemas
 from harnass.models import ChatMessage
 
 
 def _names(tools: list[dict]) -> list[str]:
     return [t["function"]["name"] for t in tools]
+
+
+def test_the_edit_tool_always_asks_for_the_old_text() -> None:
+    """A 4B model got 2 of 8 edits right while it could leave old out, and 6 of 8 when it could not."""
+    for many in (False, True):
+        edit = next(t["function"] for t in build_tool_schemas(many_edits=many) if t["function"]["name"] == "edit")
+        assert edit["parameters"]["required"] == ["path", "old", "new"]
+        assert ("edits" in edit["parameters"]["properties"]) is many
+    assert "edits" in PARAMETERS["edit"]  # so that it is read right, whoever sends it
 
 
 def test_the_prompt_stays_small(tmp_path: Path) -> None:
@@ -28,7 +37,7 @@ def test_the_prompt_stays_small(tmp_path: Path) -> None:
     def size(value: object) -> int:
         return len(json.dumps(value, separators=(",", ":")))
 
-    assert size(tools) <= 1_160
+    assert size(tools) <= 960
     assert size(build_tool_schemas(has_map=True)) - size(tools) <= 200
     assert size(build_tool_schemas(explore_enabled=True)) - size(tools) <= 270
 

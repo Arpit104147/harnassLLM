@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
 from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
@@ -359,6 +359,8 @@ class PromptAssembler:
         return same | {
             "has_map": start.has_map,
             "explore_enabled": config.explore_tool,
+            # A model on another server is usually a big one
+            "many_edits": config.benchmark_mode or session.provider == ProviderType.OPENAI_COMPAT,
             "project_notes": "\n\n".join(p for p in (start.notes, start.style_hint) if p),
             "project_rules": rules,
             "project_brief": brief,
@@ -375,6 +377,7 @@ class PromptAssembler:
         chat_only: bool = False,
         has_map: bool = False,
         explore_enabled: bool = False,
+        many_edits: bool = False,
         extra_tools: Sequence[ExtraTool] = (),
         compressed_summary: str = "",
         archive_manifest: str = "",
@@ -400,6 +403,7 @@ class PromptAssembler:
             chat_only=chat_only,
             has_map=has_map,
             explore_enabled=explore_enabled,
+            many_edits=many_edits,
             extra=[t.definition for t in extra_tools],
             shell_enabled=shell_enabled,
             data_enabled=data_enabled,

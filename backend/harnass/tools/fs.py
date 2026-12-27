@@ -743,19 +743,20 @@ class FileSystemTools:
         old_text = ""
         encoding = "utf-8"
         edit_count = 0
-        if edits and old:
+        if edits and not old and content:
             return _failure(
                 tc,
-                "Pass either `old`/`new` or `edits: [{old, new}]`, not both.",
+                "old is empty, so new would replace the whole file. Put the text to replace into old, "
+                "or leave edits out.",
                 is_mutating=True,
             )
-        if not edits and old and content is None:
+        if old and content is None:
             return _failure(tc, "Give new, the text to put there. It may be empty.", is_mutating=True)
         if not edits and isinstance(content, str) and "\\n" in content and isinstance(old or "", str):
             now = decode_text(abs_path.read_bytes())[0] if abs_path.is_file() else ""
             old, content = await asyncio.to_thread(_with_real_lines, abs_path, now, old or "", content)
-        if not edits and old:
-            edits = [{"old": old, "new": content, "all": tc.argument("all", "replace_all")}]
+        if old:  # the first change, and `edits` holds the further ones
+            edits = [{"old": old, "new": content, "all": tc.argument("all", "replace_all")}, *(edits or [])]
 
         if not exists:
             if content is None or old:

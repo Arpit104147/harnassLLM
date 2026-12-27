@@ -288,6 +288,7 @@ def attach_phase2_tools(
     loop.register_tool("server_logs", _server_logs)
     loop.register_tool("server_stop", _server_stop)
     loop.register_tool("inspect_page", _inspect_page)
+    loop.has_server = lambda session_id: bool(bundle.dev_servers.list_servers(session_id=session_id))
     loop.register_tool(EXTRA_TOOLS, _extra)
 
 

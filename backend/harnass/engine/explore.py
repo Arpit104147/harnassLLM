@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from harnass.config import HarnessConfig
+from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import estimate_tokens
@@ -35,6 +35,7 @@ EXPLORE_MAX_OUTPUT_CHARS = 3_000
 EXPLORE_MAX_TOOL_CHARS = 3_500
 EXPLORE_MAX_SUB_TOKENS = 1_200
 EXPLORE_TIMEOUT_S = 90.0
+EXPLORE_TIMEOUT_LOCAL_S = 300.0  # a laptop needs up to 45 seconds for one step
 EXPLORE_NORMAL_STEPS = 6
 EXPLORE_BENCHMARK_STEPS = 8
 
@@ -454,11 +455,12 @@ async def run_explore(
         )
         return result
 
+    seconds = EXPLORE_TIMEOUT_S if session.provider == ProviderType.OPENAI_COMPAT else EXPLORE_TIMEOUT_LOCAL_S
     try:
-        return await asyncio.wait_for(_run_loop(), timeout=EXPLORE_TIMEOUT_S)
+        return await asyncio.wait_for(_run_loop(), timeout=seconds)
     except asyncio.TimeoutError:
         result.ok = False
-        result.error = f"Explore timed out after {int(EXPLORE_TIMEOUT_S)}s ({result.header()})."
+        result.error = f"Explore timed out after {int(seconds)}s ({result.header()})."
         return result
     except ProviderError as exc:
         result.ok = False
