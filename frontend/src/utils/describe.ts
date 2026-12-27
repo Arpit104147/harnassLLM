@@ -11,6 +11,9 @@ const EARLIER_NAMES: Record<string, string> = {
   fs_search: "search",
   exec_cmd: "run",
   graph_query: "map",
+  write: "edit",
+  write_file: "edit",
+  create_file: "edit",
 };
 
 export function toolName(item: ToolItem): string {

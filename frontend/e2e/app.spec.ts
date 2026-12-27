@@ -405,6 +405,40 @@ test("a service on the internet answers with its own key, for one chat", async (
   expect(await page.content()).not.toContain("sk_demo1234567890");
 });
 
+test("after a chat was compressed, the display shows what it is made of now", async ({ page }) => {
+  const { box, chat } = parts(page);
+  await start(page, "Chat");
+  for (const n of [1, 2, 3, 4]) {
+    await box.fill(`hello number ${n}, tell me more`);
+    await box.press("Enter");
+    await expect(chat.getByRole("heading", { name: "Summary" })).toHaveCount(n);
+    await expect(page.getByRole("button", { name: "Send" })).toBeVisible();
+  }
+  const context = page.getByRole("button", { name: /of context$/ });
+  const usage = page.getByRole("dialog", { name: "Context breakdown" });
+  const numbers = async () => {
+    await context.click();
+    const [used] = (await usage.locator("p.muted, .muted").first().innerText()).match(/[\d,]+/)!;
+    const rows = (await usage.getByRole("listitem").allInnerTexts()).filter((row) => !row.startsWith("Free"));
+    const parts = rows.map((row) => Number(row.match(/([\d,]+) \(/)![1].replace(/,/g, "")));
+    await context.click();
+    return { used: Number(used.replace(/,/g, "")), parts: parts.reduce((a, b) => a + b, 0) };
+  };
+  const before = await numbers();
+  expect(before.parts).toBe(before.used);
+  await box.fill("/fast-compress");
+  await box.press("Enter");
+  await expect(chat.getByText(/^Chat compressed by the app: [\d,]+ to [\d,]+ tokens$/)).toBeVisible();
+  const after = await numbers();
+  expect(after.parts).toBe(after.used); // the parts of the long chat were still shown here
+  // Each time one more message goes, until only the newest is left
+  for (const says of [/^Chat compressed by the app/, "Nothing to compress yet, this chat is still short"]) {
+    await box.fill("/fast-compress");
+    await box.press("Enter");
+    await expect(chat.getByText(says).last()).toBeVisible();
+  }
+});
+
 test("the screen says which file a model is writing", async ({ page, request }) => {
   const { box, chat, modelButton } = parts(page);
   const headers = { Authorization: "Bearer e2e-secret-token" };

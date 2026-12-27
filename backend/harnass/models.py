@@ -290,6 +290,8 @@ class ArchiveChunkRecord(BaseModel):
     summary: str
     metadata: dict[str, Any] = Field(default_factory=dict)
     created_at: str = Field(default_factory=utc_now_iso)
+    # The messages of the user in it, by turn. Read from the messages each time, and never sent to the screen
+    said: list[tuple[int, str]] = Field(default_factory=list, exclude=True)
 
 
 class FtsHit(BaseModel):
@@ -456,3 +458,5 @@ class RolloverOutcome(BaseModel):
     summary: str = ""
     summary_mode: Literal["", "fast", "llm"] = ""
     fallback_note: str = ""
+    # What the shorter chat is made of, so that the screen does not go on showing the old one
+    context_breakdown: ContextBreakdown | None = None

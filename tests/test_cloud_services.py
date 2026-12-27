@@ -349,3 +349,45 @@ async def test_the_same_service_by_address_and_by_key_is_there_once() -> None:
     for model in ("cloud/sarvam/deepseek", "deepseek"):  # the second one is a chat from before
         request = ProviderRequest(model_id=model, messages=[{"role": "user", "content": "hi"}])
         assert text_of([c async for c in adapter.stream_chat(request)]) == "right key"
+
+
+SARVAM = "Estimated prompt tokens (5852) + max_tokens ({n}) exceed the context window of 128000 for sarvam-105b."
+VLLM = "This model's maximum context length is 131072 tokens. However, you requested {sum} tokens (54300 in the messages, {n} in the completion)."
+VLLM_NEW = "'max_tokens' or 'max_completion_tokens' is too large: {n}. This model's maximum context length is 131072 tokens and your request has 54300 input tokens ({n} > 131072 - 54300)."
+
+
+@pytest.mark.parametrize(("said", "question", "whole"), [(SARVAM, 5_852, 128_000), (VLLM, 54_300, 131_072), (VLLM_NEW, 54_300, 131_072), ("Invalid request", 0, 0), ("", 0, 0)])
+async def test_question_and_answer_have_to_fit_together(said: str, question: int, whole: int) -> None:
+    """The user had set the longest answer to 66,048 tokens. At 54,300 tokens, Sarvam only said "Invalid request"."""
+
+    def rules(body: dict[str, Any]) -> httpx.Response | None:
+        n = body["max_tokens"]
+        return refuse(said.replace("{n}", str(n)).replace("{sum}", str(n + question))) if n > (whole - question or 8_192) else None
+
+    stand = StandIn(rules)
+    link = stand.connect(BY_ID["sarvam"])
+    assert text_of(await ask(link, max_tokens=126_000)) == "hello"
+    assert [b["max_tokens"] for b in stand.bodies] == [126_000, whole - question - 256 if whole else 8_192]
+    await ask(link, max_tokens=50_000)
+    assert stand.bodies[2]["max_tokens"] == 50_000  # a short question may get a long answer again
+
+
+async def test_a_long_question_leaves_less_room_for_the_answer() -> None:
+    model = {"id": "m", "context_length": 128_000, "reasoning": {"can_disable": True, "efforts": ["low", "high"]}}
+    stand = StandIn(models=[model])
+    link = stand.connect(BY_ID["sarvam"])
+    await link.list_models()
+    for room in (128_000 - 1_000, 128_000 - 54_300, 600, None):
+        await ask(link, max_tokens=66_048, room=room, extra_body={"reasoning_effort": "high"})
+    sent = [b["max_tokens"] for b in stand.bodies]
+    assert sent[0] == sent[3] == 66_048 + cloud.ROOM_TO_THINK  # with room to think
+    assert 54_300 + sent[1] < 128_000 - 4_000 and sent[2] == 1_024
+
+
+async def test_a_model_that_always_thinks_does_it_as_little_as_possible() -> None:
+    model = {"id": "m", "reasoning": {"can_disable": False, "efforts": ["low", "high", "max"]}}
+    stand = StandIn(models=[model])
+    link = stand.connect(BY_ID["sarvam"])
+    await link.list_models()
+    await ask(link, extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+    assert stand.bodies[0]["reasoning_effort"] == "low"

@@ -24,6 +24,7 @@ from typing import Any, Literal
 from harnass.config import ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import estimate_tokens
+from harnass.engine.tool_schemas import tool_name
 from harnass.models import (
     ACT_NOW,
     CRAFT_REVIEW,
@@ -54,6 +55,11 @@ _FILLER_RE = re.compile(
     r"^(?:sure|certainly|of course|let me (?:check|look|read|inspect|run)|"
     r"i(?:'ll| will) (?:check|look|read|inspect|now)|here(?:'s| is) (?:the|what)|"
     r"great question|happy to help)[!.,:\s]*$",
+    re.IGNORECASE,
+)
+# How a model talks to itself while it works. That is no decision
+_THINKS_ALOUD = re.compile(
+    r"(?:let me|let's|actually|wait|hmm|so\b|but\b|now\b|first\b|then\b|next\b|also\b|maybe|perhaps|i(?:'ll|'d| will| need| should| think| can| could)\b)",
     re.IGNORECASE,
 )
 _THINK_TAG_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
@@ -207,11 +213,11 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
             tname = tc.name or "tool"
             args = tc.arguments or {}
             path = str(args.get("path") or args.get("file_path") or "").strip()
-            cmd = str(args.get("command") or args.get("query") or "").strip()
+            cmd = " ".join(str(args.get("command") or args.get("query") or "").split())
             target = path or cmd[:72] or tname
             call_targets[tc.id] = (tname, target)
             if path:
-                if tname in ("edit", "fs_edit", "write_file"):
+                if tool_name(tname) == "edit":
                     if path not in edited_files:
                         edited_files.append(path)
                 elif path not in read_files and path not in edited_files:
@@ -269,7 +275,7 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
             s = raw_ln.strip().lstrip("-*•> ").strip()
             if not s or len(s) < 10 or _FILLER_RE.match(s):
                 continue
-            if _DECISION_RE.search(s):
+            if _DECISION_RE.search(s) and not s.endswith(":") and (msg.role == "user" or not _THINKS_ALOUD.match(s)):
                 decisions.append(s[:180])
             for part in re.split(r"(?<=[.!?])\s+", s):
                 p = part.strip()
@@ -362,8 +368,12 @@ def build_pre_shrink_digest(
     focus: str = "",
     chat_only: bool = False,
     max_tokens: int = 1_800,
+    detail: int = 1,
 ) -> str:
-    """Stage 1 pre-shrink: turn raw multi-turn history into ~1.5k-2k tokens of pure signal."""
+    """Stage 1 pre-shrink: turn raw multi-turn history into ~1.5k-2k tokens of pure signal.
+
+    `detail` keeps so many times more lines of each message.
+    """
     if not turns:
         return ""
     focus_words = _norm_tokens(focus)
@@ -404,13 +414,14 @@ def build_pre_shrink_digest(
             continue
         # Trim very long single messages while preserving head, decision lines, and tail
         lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
-        if len(lines) > 10:
+        if len(lines) > 10 * detail:
+            first, last = 4 * detail, 3 * detail
             mid_keep = [
                 ln[:160]
-                for ln in lines[4:-3]
+                for ln in lines[first:-last]
                 if _DECISION_RE.search(ln) or (focus_words and (_norm_tokens(ln) & focus_words))
-            ][:4]
-            kept = [*(ln[:160] for ln in lines[:4]), *mid_keep, "...", *(ln[:160] for ln in lines[-3:])]
+            ][:first]
+            kept = [*(ln[:160] for ln in lines[:first]), *mid_keep, "...", *(ln[:160] for ln in lines[-last:])]
             short_body = " / ".join(kept)
         else:
             short_body = " / ".join(ln[:180] for ln in lines)
@@ -548,6 +559,26 @@ def build_fast_summary(
     return rendered
 
 
+_WRITTEN_RE = re.compile(r"(?:cat|tee|printf|echo)\b[^|;&\n]*?>{1,2}\s*[\"']?([\w./~-]+)")
+
+
+def steps_done(rows: list[StoredMessage]) -> list[str]:
+    """Say in a few lines what a model did in steps that it cannot see any more."""
+    signals = _collect_turn_signals(rows)
+    files = list(signals["edited_files"])
+    for row in rows:
+        for call in row.message.tool_calls:
+            files += _WRITTEN_RE.findall(str((call.arguments or {}).get("command") or "").split("\n", 1)[0])
+    lines = []
+    if files := list(dict.fromkeys(files)):
+        lines.append(f"- Files you wrote or changed: {', '.join(files[-30:])}")
+    latest = {cmd: ok for cmd, ok, _ in signals["commands"] if not _WRITTEN_RE.match(cmd)}
+    if latest:
+        lines.append("- Commands: " + ", ".join(f"`{c}` ({'worked' if ok else 'failed'})" for c, ok in list(latest.items())[-6:]))
+    lines += [f"- Still broken: {err}" for err in signals["unresolved_errors"][-3:]]
+    return lines
+
+
 def _clean_llm_summary(raw: str, *, max_tokens: int = 550) -> str:
     cleaned = _THINK_TAG_RE.sub("", raw or "").strip()
     cleaned = SecretScrubber.scrub(cleaned)
@@ -582,10 +613,12 @@ async def synthesize_summary_llm(
     token_budget: int = 500,
     timeout_s: float = 45.0,
     session_id: str = "",
+    detailed: bool = False,
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
-    Returns `(summary_text, mode_used, fallback_note)`. Never raises on provider failure.
+    Returns `(summary_text, mode_used, fallback_note)`. Never raises on provider failure. `detailed` is for a
+    model that reads fast, such as one at a service: it gets more to read and may write more.
     """
     fast_card = build_fast_summary(
         turns,
@@ -614,7 +647,9 @@ async def synthesize_summary_llm(
         if not healthy:
             return fast_card, "fast", "Used fast 0-LLM summary (model server unreachable)."
 
-    digest = build_pre_shrink_digest(turns, focus=focus, chat_only=chat_only, max_tokens=1_800)
+    digest = build_pre_shrink_digest(
+        turns, focus=focus, chat_only=chat_only, max_tokens=12_000 if detailed else 1_800, detail=4 if detailed else 1
+    )
     if not digest.strip() and not previous_summary.strip():
         return fast_card, "fast", ""
 
@@ -627,11 +662,14 @@ async def synthesize_summary_llm(
         user_parts.append(f"[USER FOCUS — MUST PRESERVE]\n{SecretScrubber.scrub(focus.strip())[:240]}")
 
     sys_instruction = (
-        "Compress this session into a concise, accurate handoff card under 320 words using ONLY these 4 headings:\n"
+        f"Compress this session into a concise, accurate handoff card under {900 if detailed else 320} words"
+        " using ONLY these 4 headings:\n"
         "Goal:\nDecisions & Constraints:\nKey Facts / Code State:\nOpen / Next:\n"
         "Rules: Use short bullet points. Newer decisions supersede conflicting older ones. "
         "Preserve exact file paths, symbol names, ports, numbers, URLs, and unresolved errors. "
-        "Drop resolved errors and small talk. Output no preamble."
+        "Drop resolved errors and small talk. Output no preamble. "
+        "What the user wrote stays beside your card word for word, so do not repeat it: write what was done, "
+        "what was decided and why, the state of the files, and what is still missing."
     )
     req = ProviderRequest(
         model_id=effective_model_id,
@@ -640,10 +678,14 @@ async def synthesize_summary_llm(
             {"role": "user", "content": "\n\n".join(user_parts)},
         ],
         tools=[],
-        max_tokens=450,
+        max_tokens=1_600 if detailed else 450,
         temperature=0.1,
         top_p=0.9,
         reasoning_mode=ReasoningMode.FAST,
+        # A model that thinks first uses up its room and writes no summary at all
+        extra_body=ModelDialectRegistry.build_reasoning_extra_body(
+            effective_model_id, ReasoningMode.FAST, reasoning_level="off"
+        ),
         dialect=ModelDialectRegistry.detect(effective_model_id),
         cache_prompt=False,
         session_id=session_id,
@@ -665,7 +707,7 @@ async def synthesize_summary_llm(
     except Exception:
         return fast_card, "fast", "Used fast 0-LLM summary (model synthesis unavailable)."
 
-    cleaned = _clean_llm_summary("".join(chunks), max_tokens=max(token_budget + 60, 550))
+    cleaned = _clean_llm_summary("".join(chunks), max_tokens=1_700 if detailed else max(token_budget + 60, 550))
     if len(cleaned) < 24:
         return fast_card, "fast", "Used fast 0-LLM summary (model returned empty summary)."
     return cleaned, "llm", ""

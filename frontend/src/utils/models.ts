@@ -73,6 +73,15 @@ export function chatLimit(own: number, context: number): number {
   return context > 512 ? Math.min(own, Math.floor((context * 3) / 4)) : own;
 }
 
+/**
+ * How short a long chat gets. The standard fits the standard limit of 10,000 tokens, and a larger chat keeps the
+ * same share: from 100,000 down to 2,800 would throw nearly everything away.
+ */
+export function shortenTo(longFrom: number, floor: number): number {
+  const wanted = floor === 2_800 ? Math.max(floor, Math.floor(longFrom * 0.28)) : floor;
+  return Math.min(wanted, Math.floor((longFrom * 2) / 3));
+}
+
 /** How full the conversation is, measured against the point where the app shortens it. */
 export function contextUse(
   t: TelemetryEventData | null,

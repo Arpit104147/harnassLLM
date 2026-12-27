@@ -12,6 +12,7 @@ export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type CloudService = components["schemas"]["CloudService"];
 export type CloudSpending = components["schemas"]["CloudSpending"];
 export type CloudUse = components["schemas"]["CloudUseNow"];
+export type MapView = components["schemas"]["MapView"];
 export type PreflightReport = Schema["PreflightReport"];
 /** The server sends every field, though its description marks those with a standard as optional. */
 type Complete<T> = T extends (infer U)[]

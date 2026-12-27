@@ -406,7 +406,17 @@ async def test_hybrid_llm_compress_low_budget_and_graceful_fallbacks(tmp_path: P
         sent_tokens = estimate_messages_tokens(req.messages, req.tools)
         assert sent_tokens < 2_200  # Dramatic pre-shrink vs >6,000 raw tokens!
 
+        # With nothing new to put away, a summary would only make the chat longer
+        sess = await store.get_session(sess.id) or sess
+        nothing = await archiver.llm_compress(session=sess, layout=layout, adapter=adapter)
+        assert nothing.triggered is False and len(adapter.requests) == 1
+
+        async def go_on(turn: int) -> None:
+            await store.append_message(sess.id, ChatMessage(role="user", content=f"Turn {turn}: go on with the refunds"), turn)
+            await store.append_message(sess.id, ChatMessage(role="assistant", content=f"Did step {turn}."), turn)
+
         # Fallback 1: offline / failing provider -> gracefully falls back to 0-LLM fast summary
+        await go_on(7)
         sess = await store.get_session(sess.id) or sess
         failing_adapter = _RecordingSummaryAdapter(fail=True)
         out_fb = await archiver.llm_compress(session=sess, layout=layout, adapter=failing_adapter)
@@ -415,6 +425,7 @@ async def test_hybrid_llm_compress_low_budget_and_graceful_fallbacks(tmp_path: P
         assert "Used fast 0-LLM summary" in out_fb.fallback_note
 
         # Fallback 2: idle built-in llama.cpp manager (must NOT cold-load an unloaded model!)
+        await go_on(8)
         idle_llama = _RecordingSummaryAdapter()
         idle_llama.manager = SimpleNamespace(status=lambda: SimpleNamespace(state="idle", model_id=""))  # type: ignore[attr-defined]
         sess = await store.get_session(sess.id) or sess

@@ -30,8 +30,9 @@ from harnass.providers.base import ProviderError, ProviderRequest, ProviderStrea
 from harnass.providers.cloud_services import PREFIX, Service, describe
 
 LIST_MINUTES = 15
-WAITS = (3, 10, 25)  # seconds, when a service is busy and does not say how long
+WAITS = (3, 10, 25, 40)  # seconds, when a service is busy and does not say how long
 ROOM_TO_THINK = 12_000  # tokens on top of the longest answer, because thinking counts as answer
+SHORT_ANSWER = 8_192  # tried when a service refuses and does not say why
 _BUSY = frozenset({408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529})
 _OPTIONAL = ("stream_options", "reasoning_effort", "tool_choice", "response_format", "cache_control", "output_config")
 
@@ -70,7 +71,7 @@ class _Refused(Exception):
     @property
     def said(self) -> str:
         """The words of the service, without the packaging."""
-        found = re.search(r'"(?:message|detail|error)"\s*:\s*"((?:[^"\\]|\\.)+)"', self.text)
+        found = re.search(r'"(?:message|detail|error)"\s*:\s*"((?:[^"\\]|\\.)*)"', self.text)
         words = found[1].encode().decode("unicode_escape", "ignore") if found and "\\" in found[1] else found[1] if found else self.text
         return " ".join(re.sub(r"<[^>]+>", " ", words).split())[:300]
 
@@ -169,8 +170,9 @@ class CloudConnection:
         """Stream an answer. Asks again when a field is not accepted or the service is busy."""
         facts = self._facts(request.model_id, name)
         about, waits, changes = self._about(name), iter(WAITS), 0
+        longest: int | None = None  # only for this question
         while True:
-            body = self._body(request, name, facts, about)
+            body = self._body(request, name, facts, about, longest)
             began = False
             try:
                 async for chunk in self._ask(body, name, cancel_event):
@@ -180,9 +182,13 @@ class CloudConnection:
             except _Refused as problem:
                 if began or (cancel_event and cancel_event.is_set()):
                     raise self._in_words(problem) from problem
-                if changes < 8 and self._learn(problem, body, about):
-                    changes += 1
-                    continue
+                if changes < 8:
+                    if shorter := self._shorter_answer(problem, body):
+                        changes, longest = changes + 1, shorter
+                        continue
+                    if self._learn(problem, body, about):
+                        changes += 1
+                        continue
                 pause = next(waits, None) if problem.status in _BUSY and not _no_credit(problem) else None
                 if pause is None:
                     raise self._in_words(problem) from problem
@@ -193,12 +199,19 @@ class CloudConnection:
                     raise ProviderError(f"The connection to {self.service.name} broke off ({type(exc).__name__}).", passing=True) from exc
                 await _pause(pause, cancel_event)
 
-    def _body(self, request: ProviderRequest, name: str, facts: LoadedModelInfo | None, about: _Learned) -> dict[str, Any]:
+    def _body(
+        self, request: ProviderRequest, name: str, facts: LoadedModelInfo | None, about: _Learned, longest: int | None = None
+    ) -> dict[str, Any]:
         levels = facts.reasoning_levels if facts else []
         wish = _wish(request.extra_body)
         level = wish if wish in levels else ""
+        if wish == "off" and not level and levels:
+            level = levels[0]  # it cannot be switched off, so as little as possible
         length = request.max_tokens + (ROOM_TO_THINK if levels and level != "off" and not about.no_thinking else 0)
-        length = min(n for n in (length, facts.max_answer_tokens if facts else None, about.longest) if n)
+        # Services refuse a question that does not fit into the model together with the longest answer.
+        # The app only knows about how long the question is, so a little stays free
+        room = max(1_024, request.room - request.room // 16) if request.room else None
+        length = min(n for n in (length, room, facts.max_answer_tokens if facts else None, about.longest, longest) if n)
         if self.service.style == "anthropic":
             plain = replace(request, model_id=name, max_tokens=length, temperature=None)
             body = build_anthropic_payload(plain)
@@ -270,6 +283,22 @@ class CloudConnection:
 
     # ------------------------------------------------------------ learning and explaining
 
+    def _shorter_answer(self, problem: _Refused, body: dict[str, Any]) -> int | None:
+        """How long the answer to this question may be, when the question was too long to go with the longest one."""
+        length = body.get("max_tokens") or body.get("max_completion_tokens") or 0
+        if problem.status not in (400, 413, 422):
+            return None
+        if re.fullmatch(r"(invalid|bad) request\.?|", problem.said.strip(), re.I):
+            return SHORT_ANSWER if length > SHORT_ANSWER else None  # Sarvam says no more than this
+        text = problem.text.lower().replace(",", "")
+        whole = re.search(r"context (?:length|window|size|limit)\D{0,16}(\d{4,8})", text)
+        if not whole:
+            return None
+        numbers = {int(n) for n in re.findall(r"(?<![\d.])\d{2,8}(?![\d.])", text)} - {int(whole[1]), length}
+        question = max((n for n in numbers if n < int(whole[1]) < n + length), default=0)
+        room = int(whole[1]) - question - 256
+        return room if question and 256 <= room < length else None
+
     def _learn(self, problem: _Refused, body: dict[str, Any], about: _Learned) -> bool:
         """Change what is sent after a refusal. False when the words of the service do not say how."""
         text = problem.text.lower()
@@ -322,6 +351,8 @@ class CloudConnection:
             words = f"This chat is too long for the model at {name}."
         elif problem.status == 404:
             words = f"{name} does not offer this model, or not for your key."
+        elif re.fullmatch(r"(invalid|bad) request\.?|", problem.said.strip(), re.I):
+            words = f"{name} did not accept the question and does not say why. If the chat is long, /compress can help."
         else:
             words = f"{name} did not accept the question."
         return ProviderError(f"{words} It says: {said}" if said else words, passing=problem.status in _BUSY)

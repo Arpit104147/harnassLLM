@@ -8,6 +8,7 @@ import json
 import os
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -15,7 +16,7 @@ from typing import Any, Literal
 import networkx as nx
 from graphify.analyze import god_nodes as graphify_god_nodes
 from graphify.detect import CODE_EXTENSIONS
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from harnass import build_map
 from harnass.config import HarnessConfig
@@ -50,6 +51,42 @@ class GraphBuildResult(BaseModel):
     communities_count: int = 0
     graph_path: str | None = None
     duration_ms: float = 0.0
+
+
+class MapFile(BaseModel):
+    """One file in the picture of a project, with how many functions, classes and so on it has."""
+
+    path: str
+    parts: int
+
+
+class MapLink(BaseModel):
+    """A file that uses another one, and how often."""
+
+    source: str
+    target: str
+    times: int
+
+
+class MapPart(BaseModel):
+    """A function or a class, and how many others use it."""
+
+    name: str
+    file: str
+    line: int | None = None
+    used: int = 0
+
+
+class MapView(BaseModel):
+    """What the screen draws: the files that have most to do with each other, and their most used parts."""
+
+    files: list[MapFile] = Field(default_factory=list)
+    links: list[MapLink] = Field(default_factory=list)
+    parts: list[MapPart] = Field(default_factory=list)
+    more_files: int = 0
+
+
+_USES = frozenset({"calls", "indirect_call", "inherits", "imports", "imports_from", "references", "uses"})
 
 
 @dataclass
@@ -392,6 +429,46 @@ class GraphManager:
                 duration_ms=round((time.perf_counter() - t0) * 1000, 1),
             )
 
+    def map_view(self, workspace_root: Path | str, *, most_files: int = 12, most_parts: int = 10) -> MapView:
+        """Boil the graph down to a picture that can be read at a glance."""
+        graph = self._load_graph_cached(Path(workspace_root))
+        if graph is None:
+            return MapView()
+        nodes = graph.nodes_by_id
+        file_of = {nid: str(n.get("source_file") or "") for nid, n in nodes.items()}
+        # Files are nodes as well, and hold their parts
+        part_ids = [nid for nid, n in nodes.items() if file_of[nid] and str(n.get("label")) != Path(file_of[nid]).name]
+        parts = Counter(file_of[nid] for nid in part_ids)
+        between: Counter[tuple[str, str]] = Counter()
+        users: dict[str, set[str]] = {}
+        for link in (lk for links in graph.outbound.values() for lk in links):
+            if str(link.get("relation")) not in _USES:
+                continue
+            source, target = str(link.get("source")), str(link.get("target"))
+            users.setdefault(target, set()).add(source)
+            ends = file_of.get(source, ""), file_of.get(target, "")
+            if all(ends) and ends[0] != ends[1]:
+                between[ends] += 1
+        linked = Counter[str]()
+        for (source, target), times in between.items():
+            linked[source] += times
+            linked[target] += times
+        every = {f for f in file_of.values() if f}
+        shown = sorted(every, key=lambda f: (-linked[f], -parts[f], f))[:most_files]
+        best: list[MapPart] = []
+        for path in shown:
+            mine = sorted((nid for nid in part_ids if file_of[nid] == path), key=lambda nid: -len(users.get(nid, ())))
+            for nid in mine[:most_parts]:
+                line = re.search(r"\d+", str(nodes[nid].get("source_location") or ""))
+                name = str(nodes[nid].get("label") or nid)
+                best.append(MapPart(name=name, file=path, line=int(line[0]) if line else None, used=len(users.get(nid, ()))))
+        return MapView(
+            files=[MapFile(path=f, parts=parts[f]) for f in shown],
+            links=[MapLink(source=s, target=t, times=n) for (s, t), n in between.most_common() if s in shown and t in shown],
+            parts=sorted(best, key=lambda p: -p.used),
+            more_files=len(every) - len(shown),
+        )
+
     def _load_graph_cached(self, ws_root: Path) -> _LoadedGraph | None:
         graph_path = ws_root / "graphify-out" / "graph.json"
         if not graph_path.exists():
@@ -518,7 +595,7 @@ class GraphManager:
         lines = [
             f"# AST Graph Overview ({nodes_cnt} nodes, {edges_cnt} edges, {graph.communities_count} communities)",
             "",
-            "## Top Hubs (God Nodes)",
+            "## Top Hubs",
         ]
         gods = graphify_god_nodes(graph.nx_graph, top_n=8)
         if not gods:
@@ -526,7 +603,7 @@ class GraphManager:
         for idx, g in enumerate(gods, start=1):
             node = graph.nodes_by_id.get(str(g["id"]), {})
             lines.append(
-                f"{idx}. `{g['label']}` (deg={g['degree']}) — {_loc_str(node)}"
+                f"{idx}. `{g['label']}` ({g['degree']} links) — {_loc_str(node)}"
             )
 
         file_counts: dict[str, int] = {}

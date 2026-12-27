@@ -1,7 +1,7 @@
 import type { RolloverMode } from "../../api/client";
 import { Select } from "../../components/Select";
 import type { Harness } from "../../state/useHarness";
-import { chatLimit, contextOf, findMatchingModel } from "../../utils/models";
+import { chatLimit, contextOf, findMatchingModel, shortenTo } from "../../utils/models";
 import { doubling, SliderSetting } from "../models/load/controls";
 import type { Draft, PageProps } from "./draft";
 import { ReadChatsSettings } from "./ReadChatsSettings";
@@ -29,6 +29,7 @@ export function LengthPage({
   const half = Math.floor(draft.soft_token_cap / 2);
   const context = contextOf(findMatchingModel(h.models, h.activeModelId));
   const longFrom = chatLimit(draft.soft_token_cap, context);
+  const floor = shortenTo(draft.soft_token_cap, draft.rollover_floor_tokens);
   return (
     <>
       <SettingRow name="When a chat gets long" hint="Archived messages stay searchable.">
@@ -82,12 +83,13 @@ export function LengthPage({
       <div className="load-rows narrow">
         <SliderSetting
           label="Shorten it to about, in tokens"
-          value={draft.rollover_floor_tokens}
-          knob={draft.rollover_floor_tokens}
+          value={floor}
+          knob={floor}
           min={500}
-          max={Math.max(half, draft.rollover_floor_tokens)}
-          scale={doubling(500, Math.max(half, draft.rollover_floor_tokens), 100)}
+          max={Math.max(half, floor)}
+          scale={doubling(500, Math.max(half, floor), 100)}
           unit=" tokens"
+          text="What you wrote stays word for word, as far as there is room."
           row={{
             setting: "rollover_floor_tokens",
             changed: draft.rollover_floor_tokens !== LONG_CHAT.rollover_floor_tokens,

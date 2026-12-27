@@ -84,6 +84,7 @@ from harnass.server.routes_voice import build_voice_router
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import (
     GraphBuildResult,
+    MapView,
     SnapshotEntry,
     build_phase2_bundle,
     git_ops,
@@ -237,6 +238,7 @@ class GraphViewResponse(BaseModel):
     build: GraphBuildResult
     overview: str
     stats: str
+    view: MapView = Field(default_factory=MapView)
 
 
 class WorkspaceFilesResponse(BaseModel):
@@ -1497,6 +1499,7 @@ def create_app(
             build=build_res,
             overview=overview_res.output if overview_res.ok else (overview_res.error or ""),
             stats=stats_res.output if stats_res.ok else "",
+            view=await asyncio.to_thread(bundle.graph_manager.map_view, ws_root),
         )
 
     @app.post(

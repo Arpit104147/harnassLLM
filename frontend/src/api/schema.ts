@@ -2999,6 +2999,47 @@ export interface components {
             keep_recent_turns?: number | null;
         };
         /**
+         * ContextBreakdown
+         * @description Estimated token share of each prompt component plus free headroom.
+         */
+        ContextBreakdown: {
+            /**
+             * System Tokens
+             * @default 0
+             */
+            system_tokens: number;
+            /**
+             * Tools Tokens
+             * @default 0
+             */
+            tools_tokens: number;
+            /**
+             * Notes Tokens
+             * @default 0
+             */
+            notes_tokens: number;
+            /**
+             * Skills Tokens
+             * @default 0
+             */
+            skills_tokens: number;
+            /**
+             * Files Tokens
+             * @default 0
+             */
+            files_tokens: number;
+            /**
+             * History Tokens
+             * @default 0
+             */
+            history_tokens: number;
+            /**
+             * Free Tokens
+             * @default 0
+             */
+            free_tokens: number;
+        };
+        /**
          * CreateMemoryRequest
          * @description Add a new persistent memory item.
          */
@@ -3915,6 +3956,7 @@ export interface components {
             overview: string;
             /** Stats */
             stats: string;
+            view?: components["schemas"]["MapView"];
         };
         /** HTTPValidationError */
         HTTPValidationError: {
@@ -4404,6 +4446,62 @@ export interface components {
             /** Max Answer Tokens */
             max_answer_tokens?: number | null;
             price?: components["schemas"]["ModelPrice"] | null;
+        };
+        /**
+         * MapFile
+         * @description One file in the picture of a project, with how many functions, classes and so on it has.
+         */
+        MapFile: {
+            /** Path */
+            path: string;
+            /** Parts */
+            parts: number;
+        };
+        /**
+         * MapLink
+         * @description A file that uses another one, and how often.
+         */
+        MapLink: {
+            /** Source */
+            source: string;
+            /** Target */
+            target: string;
+            /** Times */
+            times: number;
+        };
+        /**
+         * MapPart
+         * @description A function or a class, and how many others use it.
+         */
+        MapPart: {
+            /** Name */
+            name: string;
+            /** File */
+            file: string;
+            /** Line */
+            line?: number | null;
+            /**
+             * Used
+             * @default 0
+             */
+            used: number;
+        };
+        /**
+         * MapView
+         * @description What the screen draws: the files that have most to do with each other, and their most used parts.
+         */
+        MapView: {
+            /** Files */
+            files?: components["schemas"]["MapFile"][];
+            /** Links */
+            links?: components["schemas"]["MapLink"][];
+            /** Parts */
+            parts?: components["schemas"]["MapPart"][];
+            /**
+             * More Files
+             * @default 0
+             */
+            more_files: number;
         };
         /**
          * McpKeyInfo
@@ -5229,6 +5327,7 @@ export interface components {
              * @default
              */
             fallback_note: string;
+            context_breakdown?: components["schemas"]["ContextBreakdown"] | null;
         };
         /**
          * RunJobRequest

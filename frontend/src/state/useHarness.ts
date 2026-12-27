@@ -819,21 +819,26 @@ export function useHarness() {
                 });
         if (effectiveKind === "compress") dropTurn(session.id);
         if (viewedId.current !== session.id) return;
+        const sizes = [done.before_tokens, done.after_tokens].map((n) => (n ?? 0).toLocaleString("en")).join(" to ");
         let text: string;
         if (done.triggered === false) {
-          text = effectiveKind === "archive" || effectiveKind === "checkpoint" ? "Nothing to archive yet" : "Nothing to compress yet";
+          text = `Nothing to ${effectiveKind === "archive" || effectiveKind === "checkpoint" ? "archive" : "compress"} yet, this chat is still short`;
         } else if (effectiveKind === "checkpoint") {
-          text = `Task archived: ${done.before_tokens} to ${done.after_tokens} tokens`;
+          text = `Task archived: ${sizes} tokens`;
         } else if (done.summary_mode === "llm") {
-          text = `Smart-compressed chat: ${done.before_tokens} to ${done.after_tokens} tokens`;
+          text = `Chat compressed by the model: ${sizes} tokens`;
         } else if (done.summary_mode === "fast") {
-          const suffix = done.fallback_note ? ` (${done.fallback_note})` : "";
-          text = `Fast-compressed chat (0 LLM): ${done.before_tokens} to ${done.after_tokens} tokens${suffix}`;
+          text = `Chat compressed by the app: ${sizes} tokens`;
+          if (done.fallback_note) text += ". The model wrote no summary, so the app made one itself";
         } else {
-          text = `Older messages archived: ${done.before_tokens} to ${done.after_tokens} tokens`;
+          text = `Older messages archived: ${sizes} tokens`;
         }
         addDivider(text);
-        setTelemetry((t) => t && { ...t, hot_tokens_estimate: done.after_tokens ?? 0 });
+        // What the chat is made of has changed as well, not only how long it is
+        setTelemetry(
+          (t) =>
+            t && { ...t, hot_tokens_estimate: done.after_tokens ?? 0, context_breakdown: done.context_breakdown ?? null },
+        );
         setArchives(await api.getArchives(session.id));
       } catch (err) {
         if (effectiveKind === "compress") dropTurn(session.id);

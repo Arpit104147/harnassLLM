@@ -7,7 +7,7 @@ import { contextUse } from "../../utils/models";
 const SLICES = [
   ["system_tokens", "System prompt", "system"],
   ["tools_tokens", "Tools", "tools"],
-  ["notes_tokens", "Project notes", "notes"],
+  ["notes_tokens", "Notes and summary", "notes"],
   ["skills_tokens", "Skills", "skills"],
   ["files_tokens", "Attached files", "files"],
   ["history_tokens", "Chat history", "history"],

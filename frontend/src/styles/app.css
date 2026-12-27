@@ -1479,24 +1479,109 @@ pre.text-box {
   font-size: 13.5px;
 }
 .project-map {
-  width: 100%;
+  padding: 8px;
   border: 1px solid var(--border-hairline);
-  border-radius: var(--r-control);
+  border-radius: var(--r-card);
   background: var(--bg-elevated);
 }
-.project-map line {
-  stroke: var(--border-strong);
+.project-map svg {
+  display: block;
+  width: 100%;
 }
-.project-map circle {
+.project-map .arrow {
+  fill: none;
+  stroke: var(--text-muted);
+  opacity: 0.6;
+}
+.project-map marker path {
+  fill: var(--text-muted);
+}
+.project-map .arrow.on {
+  stroke: var(--accent);
+  opacity: 1;
+}
+.project-map marker path.on {
   fill: var(--accent);
 }
-.project-map rect {
+.project-map .arrow.off {
+  opacity: 0.12;
+}
+.project-map .file {
+  cursor: pointer;
+}
+.project-map .file rect {
   fill: var(--bg-surface);
-  stroke: var(--border-hairline);
+  stroke: var(--border-strong);
+}
+.project-map .file:hover rect {
+  fill: var(--bg-hover);
+}
+.project-map .file.on rect,
+.project-map .file:focus-visible rect {
+  stroke: var(--accent);
+  stroke-width: 2;
+}
+.project-map .file:focus {
+  outline: none; /* the box itself gets a frame */
+}
+.project-map .file.off text {
+  opacity: 0.45;
+}
+.project-map .file.off rect {
+  stroke-opacity: 0.4; /* and not see-through, or the arrows behind it would show */
 }
 .project-map text {
   fill: var(--text-primary);
-  font-size: 10px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+.project-map text.count {
+  fill: var(--text-secondary);
+  font-size: 10.5px;
+  font-weight: 400;
+}
+.map-parts {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.map-parts li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 44px 86px;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.map-parts code,
+.map-parts .muted {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.map-parts .bar {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.map-parts .bar i {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+}
+.map-parts .used {
+  color: var(--text-secondary);
+  font-size: 12px;
+  text-align: right;
+  white-space: nowrap;
+}
+.map-raw > summary {
+  padding: 4px 0;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 .terminal {
   display: flex;

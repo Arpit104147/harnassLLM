@@ -7612,6 +7612,48 @@
         "title": "CompressRequest",
         "description": "Parameters for manual `/compress` or `/fast-compress` summarization + archive."
       },
+      "ContextBreakdown": {
+        "properties": {
+          "system_tokens": {
+            "type": "integer",
+            "title": "System Tokens",
+            "default": 0
+          },
+          "tools_tokens": {
+            "type": "integer",
+            "title": "Tools Tokens",
+            "default": 0
+          },
+          "notes_tokens": {
+            "type": "integer",
+            "title": "Notes Tokens",
+            "default": 0
+          },
+          "skills_tokens": {
+            "type": "integer",
+            "title": "Skills Tokens",
+            "default": 0
+          },
+          "files_tokens": {
+            "type": "integer",
+            "title": "Files Tokens",
+            "default": 0
+          },
+          "history_tokens": {
+            "type": "integer",
+            "title": "History Tokens",
+            "default": 0
+          },
+          "free_tokens": {
+            "type": "integer",
+            "title": "Free Tokens",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "ContextBreakdown",
+        "description": "Estimated token share of each prompt component plus free headroom."
+      },
       "CreateMemoryRequest": {
         "properties": {
           "content": {
@@ -9193,6 +9235,9 @@
           "stats": {
             "type": "string",
             "title": "Stats"
+          },
+          "view": {
+            "$ref": "#/components/schemas/MapView"
           }
         },
         "type": "object",
@@ -10300,6 +10345,117 @@
         ],
         "title": "LoadedModelInfo",
         "description": "Discovered model instance from LM Studio or Unsloth Studio."
+      },
+      "MapFile": {
+        "properties": {
+          "path": {
+            "type": "string",
+            "title": "Path"
+          },
+          "parts": {
+            "type": "integer",
+            "title": "Parts"
+          }
+        },
+        "type": "object",
+        "required": [
+          "path",
+          "parts"
+        ],
+        "title": "MapFile",
+        "description": "One file in the picture of a project, with how many functions, classes and so on it has."
+      },
+      "MapLink": {
+        "properties": {
+          "source": {
+            "type": "string",
+            "title": "Source"
+          },
+          "target": {
+            "type": "string",
+            "title": "Target"
+          },
+          "times": {
+            "type": "integer",
+            "title": "Times"
+          }
+        },
+        "type": "object",
+        "required": [
+          "source",
+          "target",
+          "times"
+        ],
+        "title": "MapLink",
+        "description": "A file that uses another one, and how often."
+      },
+      "MapPart": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "line": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Line"
+          },
+          "used": {
+            "type": "integer",
+            "title": "Used",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "required": [
+          "name",
+          "file"
+        ],
+        "title": "MapPart",
+        "description": "A function or a class, and how many others use it."
+      },
+      "MapView": {
+        "properties": {
+          "files": {
+            "items": {
+              "$ref": "#/components/schemas/MapFile"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/MapLink"
+            },
+            "type": "array",
+            "title": "Links"
+          },
+          "parts": {
+            "items": {
+              "$ref": "#/components/schemas/MapPart"
+            },
+            "type": "array",
+            "title": "Parts"
+          },
+          "more_files": {
+            "type": "integer",
+            "title": "More Files",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "MapView",
+        "description": "What the screen draws: the files that have most to do with each other, and their most used parts."
       },
       "McpKeyInfo": {
         "properties": {
@@ -11786,6 +11942,16 @@
             "type": "string",
             "title": "Fallback Note",
             "default": ""
+          },
+          "context_breakdown": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ContextBreakdown"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",

@@ -100,6 +100,10 @@ _EARLIER_NAMES = {
     "fs_search": "search",
     "exec_cmd": "run",
     "graph_query": "map",
+    # Many models know a tool with this name from other programs. A call without `old` writes the whole file
+    "write": "edit",
+    "write_file": "edit",
+    "create_file": "edit",
 }
 
 

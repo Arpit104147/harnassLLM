@@ -275,6 +275,8 @@ async def test_fastapi_session_auto_graph_and_graph_endpoints(tmp_path: Path) ->
             g_resp = (await client.get(f"/sessions/{sid}/graph")).json()
             assert g_resp["build"]["ok"] is True
             assert "Top Hubs" in g_resp["overview"]
+            view = g_resp["view"]
+            assert view["files"] and {f["path"] for f in view["files"]} >= {p["file"] for p in view["parts"]}
 
             r_resp = (await client.post(f"/sessions/{sid}/graph/refresh")).json()
             assert r_resp["ok"] is True and r_resp["status"] == "updated"
@@ -288,3 +290,19 @@ def test_graph_manager_accepts_string_paths_defensively(tmp_path: Path) -> None:
     chk, _ = gm.inspect_workspace(str(ws))
     assert chk.eligible is True
     gm.invalidate(str(ws))
+
+
+async def test_the_picture_of_a_project_shows_which_file_uses_which(tmp_path: Path) -> None:
+    (tmp_path / "maths.py").write_text("def add(a, b):\n    return a + b\n\n\ndef twice(a):\n    return add(a, a)\n")
+    (tmp_path / "shop.py").write_text("from maths import add\n\n\ndef total(a, b):\n    return add(a, b)\n")
+    (tmp_path / "alone.py").write_text("def nothing():\n    return None\n")
+    manager = GraphManager(HarnessConfig(workspace_root=tmp_path))
+    assert manager.map_view(tmp_path).files == []  # not built yet
+    assert (await manager.ensure_graph(tmp_path)).ok
+    view = manager.map_view(tmp_path)
+    assert {f.path: f.parts for f in view.files} == {"maths.py": 2, "shop.py": 1, "alone.py": 1}
+    assert [(link.source, link.target) for link in view.links] == [("shop.py", "maths.py")]
+    best = view.parts[0]
+    assert (best.name, best.file, best.line) == ("add()", "maths.py", 1) and best.used >= 2
+    few = manager.map_view(tmp_path, most_files=2)
+    assert [f.path for f in few.files] == ["maths.py", "shop.py"] and few.more_files == 1

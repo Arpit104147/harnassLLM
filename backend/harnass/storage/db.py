@@ -1023,7 +1023,23 @@ class SessionStore:
                     created_at=str(r["created_at"]),
                 )
             )
+        if out:
+            await self._add_words(conn, session_id, out)
         return out
+
+    @staticmethod
+    async def _add_words(conn: aiosqlite.Connection, session_id: str, chunks: list[ArchiveChunkRecord]) -> None:
+        """Give each part of the archive what the user wrote in it, word for word."""
+        whole = [c for c in chunks if c.kind != "offload"]
+        async with conn.execute(
+            "SELECT turn_index, content FROM messages WHERE session_id = ? AND is_archived = 1 AND role = 'user'"
+            " AND COALESCE(tool_name, '') = '' ORDER BY id",
+            (session_id,),
+        ) as cur:
+            for row in await cur.fetchall():
+                turn = int(row["turn_index"])
+                if home := next((c for c in whole if c.turn_start <= turn <= c.turn_end), None):
+                    home.said.append((turn, str(row["content"])))
 
     async def index_archive_lines(
         self,

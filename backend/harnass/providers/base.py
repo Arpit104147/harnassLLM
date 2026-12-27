@@ -75,6 +75,8 @@ class ProviderRequest:
     chat_id: str = ""
     # The chat that a small job beside it belongs to, so that its cost is counted there
     session_id: str = ""
+    # How many tokens the model can still hold after this question. None when that is not known
+    room: int | None = None
 
 
 class ProviderError(RuntimeError):

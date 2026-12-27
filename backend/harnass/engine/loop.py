@@ -866,7 +866,7 @@ class AgentLoop:
                 yield StreamEvent(type="tool_result", data=found.model_dump())
 
             archive_manifest = rollover.manifest or build_archive_manifest(
-                await self.store.list_archive_chunks(session.id), chat_only=session.chat_only
+                await self.store.list_archive_chunks(session.id), chat_only=session.chat_only, long_from=long_from
             )
             if in_job:  # the message itself says what was done before
                 archive_manifest = ""
@@ -943,6 +943,17 @@ class AgentLoop:
                         },
                     )
                     yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
+                if _size(assembled) > long_from:  # what the model wrote itself can be the largest part
+                    fewer = await self.archiver.put_away_steps(
+                        session=session, layout=ws_layout, turn_index=turn_idx, context_length=engine_context_length
+                    )
+                    if fewer.triggered:
+                        prev_prefix_hash = ""
+                        prev_prefix_len = 0
+                        archive_manifest = "" if in_job else fewer.manifest
+                        left = [r.message for r in await self.store.get_active_turns(session.id)]
+                        assembled = _assemble(apply_pruned_tool_stubs(left, pruned_tool_stubs), 0)
+                        yield StreamEvent(type="rollover", data=fewer.model_dump())
             # Only inject turn-specific notes on step 1 of this turn
             pending_skill_note = ""
 
@@ -1004,6 +1015,7 @@ class AgentLoop:
             if isinstance(engine_context_length, int) and engine_context_length > 512:
                 headroom = max(512, engine_context_length - prompt_size - 128)
                 request.max_tokens = min(request.max_tokens, headroom)
+                request.room = headroom
 
             segmenter = StreamSegmenter(dialect=dialect)
             raw_content_parts: list[str] = []

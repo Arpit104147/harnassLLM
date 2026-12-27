@@ -552,9 +552,10 @@ function NotesTab({ h }: { h: Harness }) {
   );
 }
 
-function MapTab({ h }: { h: Harness }) {
+function MapTab({ h, onOpenFile }: { h: Harness; onOpenFile?: (path: string) => void }) {
   const [busy, setBusy] = useState(false);
   const nodes = h.graph?.build.nodes_count ?? 0;
+  const view = h.graph?.view;
   return (
     <>
       <div className="field-row">
@@ -577,10 +578,13 @@ function MapTab({ h }: { h: Harness }) {
       </div>
       {h.graph?.overview && (
         <>
-          <ProjectMap overview={h.graph.overview} />
-          <div className="text-box">
-            <Markdown text={h.graph.overview} />
-          </div>
+          {view && <ProjectMap view={view} onOpenFile={onOpenFile} />}
+          <details className="map-raw">
+            <summary>What the model reads about it</summary>
+            <div className="text-box">
+              <Markdown text={h.graph.overview} />
+            </div>
+          </details>
         </>
       )}
     </>
@@ -622,7 +626,7 @@ export function DetailsPanel({
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
     archive: <ArchiveTab h={h} />,
     notes: <NotesTab h={h} />,
-    map: <MapTab h={h} />,
+    map: <MapTab h={h} onOpenFile={onOpenFile} />,
     terminal: <Terminal key={sessionId ?? "new"} output={h.terminal} onRun={h.runInTerminal} />,
   }[shown];
 
