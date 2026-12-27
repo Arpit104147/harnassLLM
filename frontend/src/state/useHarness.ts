@@ -26,7 +26,7 @@ import {
 import { prepareFile } from "../features/composer/prepareFile";
 import type { SendOptions } from "../features/composer/Composer";
 import { modelName } from "../utils/describe";
-import { currentEffort, findMatchingModel, pickPreferredModel } from "../utils/models";
+import { chatLimit, contextOf, currentEffort, findMatchingModel, pickPreferredModel } from "../utils/models";
 import { normalizeWorkspacePath, sameWorkspace } from "../utils/workspace";
 import { applyTurnEvent, newTurn } from "./liveTurn";
 import { type AssistantEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry } from "./timeline";
@@ -1069,6 +1069,10 @@ export function useHarness() {
     return { file: projectPrompts.notes_file, tokens: projectPrompts.notes_tokens ?? 0 };
   }, [projectPrompts, settings]);
 
+  /** What the model can hold, and from how many tokens on the app shortens a chat with it */
+  const modelContext = contextOf(model) || telemetry?.engine_context_length || 0;
+  const longFrom = chatLimit(settings?.soft_token_cap ?? telemetry?.soft_token_cap ?? 10_000, modelContext);
+
   return {
     bootError, connected: client !== null, client, mode, banner, setBanner,
     settings, skills, rules, project, projects, projectPrompts, notes,
@@ -1078,7 +1082,7 @@ export function useHarness() {
     shell: activeSession?.shell_enabled ?? drafts.shell,
     keepThinking: activeSession?.preserve_thinking ?? drafts.keepThinking,
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
-    telemetry, snapshots, worklog, graph, archives, scratch, terminal,
+    telemetry, modelContext, longFrom, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
     send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,

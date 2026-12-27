@@ -9871,6 +9871,17 @@
             ],
             "title": "Max Context Length"
           },
+          "planned_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Context Length"
+          },
           "dialect": {
             "$ref": "#/components/schemas/ModelDialect",
             "default": "generic_openai"

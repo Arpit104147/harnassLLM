@@ -1395,6 +1395,14 @@ textarea.input-line {
   margin: 0;
   text-align: right;
 }
+.fact dd .text-link {
+  margin-left: 9px;
+}
+.fact dd .text-link,
+.hint .text-link {
+  display: inline;
+  font-size: inherit;
+}
 .plain-list {
   margin: 0;
   padding: 0;

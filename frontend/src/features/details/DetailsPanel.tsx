@@ -59,9 +59,17 @@ function Fact({ label, children }: { label: string; children: ReactNode }) {
   );
 }
 
-function ContextTab({ h }: { h: Harness }) {
-  const { telemetry: t, activeSession: session } = h;
-  const use = contextUse(t);
+interface LimitActions {
+  /** Opens the setting for how long a chat may get */
+  onChatLimit?: () => void;
+  /** Opens the window that sets how much the model can hold. Missing when another program runs the model */
+  onModelContext?: () => void;
+}
+
+function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitActions) {
+  const { telemetry: t, activeSession: session, modelContext, longFrom } = h;
+  const use = contextUse(t, longFrom);
+  const own = h.settings?.soft_token_cap ?? longFrom;
   const busy = h.live !== null;
   const timing = t?.timing;
   const speed = (tokens?: number, ms?: number | null) => {
@@ -83,13 +91,31 @@ function ContextTab({ h }: { h: Harness }) {
         </div>
         <p className="hint">
           Everything the model reads again for each answer. A smaller context answers faster.
+          {longFrom < own &&
+            ` Here the model sets the limit: a quarter of the ${modelContext.toLocaleString()} tokens it can hold stays free for the answer.`}
         </p>
       </div>
       <dl className="facts">
+        <Fact label="Your limit for a chat">
+          {own.toLocaleString()} tokens
+          {onChatLimit && (
+            <button type="button" className="text-link" aria-label="Change your limit for a chat" onClick={onChatLimit}>
+              Change
+            </button>
+          )}
+        </Fact>
         <Fact label="Model can hold">
-          {t?.engine_context_length
-            ? `${t.engine_context_length.toLocaleString()} tokens`
-            : "Not reported"}
+          {modelContext ? `${modelContext.toLocaleString()} tokens` : "Not reported"}
+          {onModelContext && (
+            <button
+              type="button"
+              className="text-link"
+              aria-label="Change what the model can hold"
+              onClick={onModelContext}
+            >
+              Change
+            </button>
+          )}
         </Fact>
         <Fact label="Reading">{speed(timing?.read_tokens, timing?.read_ms)}</Fact>
         <Fact label="Writing">{speed(timing?.written_tokens, timing?.write_ms)}</Fact>
@@ -538,6 +564,8 @@ export function DetailsPanel({
   onClose,
   onPreviewUrl,
   onOpenFile,
+  onChatLimit,
+  onModelContext,
 }: {
   h: Harness;
   /** Nothing is open: only the bar is shown */
@@ -546,7 +574,7 @@ export function DetailsPanel({
   onClose: () => void;
   onPreviewUrl?: (url: string, title: string) => void;
   onOpenFile?: (path: string) => void;
-}) {
+} & LimitActions) {
   const tabs = TABS.filter(([, , modes]) => modes.includes(h.mode === "code" ? "code" : "chat"));
   const shown = tab === null ? null : tabs.some(([id]) => id === tab) ? tab : "context";
   const sessionId = h.activeSession?.id;
@@ -557,7 +585,7 @@ export function DetailsPanel({
 
   const body = shown && {
     tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
-    context: <ContextTab h={h} />,
+    context: <ContextTab h={h} onChatLimit={onChatLimit} onModelContext={onModelContext} />,
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
     git: <GitTab key={sessionId ?? "git"} h={h} />,
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { type LoadedModelInfo, parseSseBuffer } from "../api/client";
 import {
+  chatLimit,
+  contextOf,
   contextUse,
   currentEffort,
   findMatchingModel,
@@ -78,10 +80,21 @@ describe("effort", () => {
 
 describe("context", () => {
   it("measures against whichever limit comes first", () => {
-    const t = { hot_tokens_estimate: 2000, soft_token_cap: 10_000, engine_context_length: 4000 };
-    expect(contextUse(t as never)).toEqual({ used: 2000, limit: 4000, percent: 50 });
-    expect(contextUse({ ...t, engine_context_length: null } as never).percent).toBe(20);
-    expect(contextUse(null).percent).toBe(0);
+    const t = { hot_tokens_estimate: 2000 };
+    expect(contextUse(t as never, 4000)).toEqual({ used: 2000, limit: 4000, percent: 50 });
+    expect(contextUse(null, 4000)).toEqual({ used: 0, limit: 4000, percent: 0 });
+  });
+
+  it("shortens a chat at the person's limit, or before the model is full", () => {
+    expect(chatLimit(100_000, 16_384)).toBe(12_288); // a quarter stays free for the answer
+    expect(chatLimit(10_000, 16_384)).toBe(10_000);
+    expect(chatLimit(10_000, 0)).toBe(10_000); // nobody says what the model can hold
+  });
+
+  it("knows what a model would hold before it is loaded", () => {
+    expect(contextOf({ context_length: null, planned_context_length: 16_384 })).toBe(16_384);
+    expect(contextOf({ context_length: 8192, planned_context_length: null })).toBe(8192);
+    expect(contextOf(null)).toBe(0);
   });
 
   it("shortens sizes", () => {

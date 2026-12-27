@@ -654,38 +654,54 @@
   color: var(--text-muted);
   font-size: 12px;
 }
-.main.start::before,
-.main.start::after {
-  content: "";
+/* In a box of its own: how much room there is depends on the side panel too, not only on the window */
+.hold {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  container-type: inline-size;
+  overflow: hidden;
+  pointer-events: none;
+}
+.hold > i {
   position: absolute;
   top: calc(50% + 6px);
-  z-index: -1;
-  box-sizing: border-box;
   width: 110px;
   height: min(500px, 80%);
   border: 38px solid var(--mark);
   transform: translateY(-50%);
-  pointer-events: none;
 }
-.main.start::before {
+.hold > i:first-child {
   left: max(12px, calc(50% - 478px));
   border-right: 0;
 }
-.main.start::after {
+.hold > i:last-child {
   right: max(12px, calc(50% - 478px));
   border-left: 0;
 }
-[data-look="glass"] .main.start::before {
+[data-look="glass"] .hold > i:first-child {
   border-radius: 34px 0 0 34px;
 }
-[data-look="glass"] .main.start::after {
+[data-look="glass"] .hold > i:last-child {
   border-radius: 0 34px 34px 0;
 }
-:root[data-visuals="rich"] .main.start::before {
+:root[data-visuals="rich"] .hold > i:first-child {
   animation: hold-left 320ms ease-out;
 }
-:root[data-visuals="rich"] .main.start::after {
+:root[data-visuals="rich"] .hold > i:last-child {
   animation: hold-right 320ms ease-out;
+}
+@container (max-width: 960px) {
+  .hold > i {
+    width: 76px;
+    border-width: 26px;
+  }
+}
+/* No room beside the message box: behind it, they would only look like a mistake */
+@container (max-width: 830px) {
+  .hold > i {
+    display: none;
+  }
 }
 @keyframes hold-left {
   from {
@@ -804,13 +820,6 @@
     box-shadow: var(--shadow-pop);
   }
 }
-@media (max-width: 1100px) {
-  .main.start::before,
-  .main.start::after {
-    width: 70px;
-    border-width: 26px;
-  }
-}
 @media (max-width: 1000px) {
   .app > .artifact-pane {
     width: min(520px, 100vw);
@@ -850,10 +859,6 @@
   }
   .topbar .btn.plain,
   .topbar .chip {
-    display: none;
-  }
-  .main.start::before,
-  .main.start::after {
     display: none;
   }
   .start-foot {

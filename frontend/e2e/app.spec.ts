@@ -158,6 +158,10 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
 
   await details.getByRole("tab", { name: "Context" }).click();
   await expect(details.getByText("Context used")).toBeVisible();
+  await details.getByRole("button", { name: "Change your limit for a chat" }).click();
+  const settings = page.getByRole("dialog", { name: "Settings" });
+  await expect(settings.getByRole("tab", { name: "Long chats" })).toHaveAttribute("aria-selected", "true");
+  await page.keyboard.press("Escape");
   await details.getByRole("tab", { name: "Notes" }).click();
   await expect(details.getByText("What was done")).toBeVisible();
   await details.getByRole("tab", { name: "Terminal" }).click();
@@ -414,7 +418,7 @@ test.describe("loading models", () => {
   test.describe.configure({ mode: "default" });
 
   test("a model can be set up, loaded, used in a chat and unloaded", async ({ page }) => {
-    const { box, chat, modelButton } = parts(page);
+    const { box, chat, modelButton, details } = parts(page);
     const card = page.locator(".engine-card");
     await page.goto("/");
     await page.getByRole("tab", { name: "Models" }).click();
@@ -442,6 +446,15 @@ test.describe("loading models", () => {
 
     await page.getByRole("button", { name: "Unload the model" }).click();
     await expect(card).toContainText("Loads with your first message");
+    // The limit is right before the model is loaded again, and the way to change it is beside it
+    await page.getByRole("button", { name: "Details", exact: true }).click();
+    await expect(details.getByText(/ of 6,144 tokens$/)).toBeVisible();
+    await details.getByRole("button", { name: "Change what the model can hold" }).click();
+    const again = page.getByRole("dialog", { name: "Load Tiny Talker 3B" });
+    await expect(again.getByRole("textbox", { name: "Context Length" })).toHaveValue("8192");
+    await again.getByRole("button", { name: "Cancel" }).click();
+    await details.getByRole("button", { name: "Close details" }).click();
+
     await box.fill("and once more");
     await box.press("Enter"); // loads again by itself
     await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toHaveCount(2);

@@ -1,7 +1,7 @@
 import type { RolloverMode } from "../../api/client";
 import { Select } from "../../components/Select";
 import type { Harness } from "../../state/useHarness";
-import { findMatchingModel } from "../../utils/models";
+import { chatLimit, contextOf, findMatchingModel } from "../../utils/models";
 import { doubling, SliderSetting } from "../models/load/controls";
 import type { Draft, PageProps } from "./draft";
 import { ReadChatsSettings } from "./ReadChatsSettings";
@@ -18,9 +18,17 @@ export function LengthPage({
   h,
   saved,
   onEnginePage,
-}: PageProps & { h: Harness; saved: Draft; onEnginePage: () => void }) {
+  onModelContext,
+}: PageProps & {
+  h: Harness;
+  saved: Draft;
+  onEnginePage: () => void;
+  /** Opens the window that sets how much the model can hold. Missing when another program runs the model */
+  onModelContext?: () => void;
+}) {
   const half = Math.floor(draft.soft_token_cap / 2);
-  const context = findMatchingModel(h.models, h.activeModelId)?.context_length ?? 0;
+  const context = contextOf(findMatchingModel(h.models, h.activeModelId));
+  const longFrom = chatLimit(draft.soft_token_cap, context);
   return (
     <>
       <SettingRow name="When a chat gets long" hint="Archived messages stay searchable.">
@@ -88,10 +96,15 @@ export function LengthPage({
           onChange={(size) => size !== null && set({ rollover_floor_tokens: size })}
         />
       </div>
-      {context > 0 && context * 0.75 < draft.soft_token_cap && (
+      {longFrom < draft.soft_token_cap && (
         <p className="hint">
           Your model has a context of {context.toLocaleString("en-US")} tokens. Its chats are shortened at{" "}
-          {Math.floor(context * 0.75).toLocaleString("en-US")}, so that there is room for the answer.
+          {longFrom.toLocaleString("en-US")}, so that there is room for the answer.{" "}
+          {onModelContext && (
+            <button type="button" className="text-link" onClick={onModelContext}>
+              Change what the model can hold
+            </button>
+          )}
         </p>
       )}
       <ReadChatsSettings

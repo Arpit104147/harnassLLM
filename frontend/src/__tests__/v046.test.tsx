@@ -136,6 +136,7 @@ describe("v0.4.6 ContextPopover", () => {
     const anchor = { current: document.createElement("button") };
     render(
       <ContextPopover
+        limit={10_000}
         anchor={anchor}
         open
         onClose={onClose}

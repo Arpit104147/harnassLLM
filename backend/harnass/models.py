@@ -60,6 +60,8 @@ class LoadedModelInfo(BaseModel):
     provider: ProviderType
     context_length: int | None = None
     max_context_length: int | None = None
+    # What a model that is not loaded would get if it was loaded now
+    planned_context_length: int | None = None
     dialect: ModelDialect = ModelDialect.GENERIC_OPENAI
     igpu_warning: str | None = None
     is_loaded: bool = True

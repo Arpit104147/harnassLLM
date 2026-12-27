@@ -4201,6 +4201,8 @@ export interface components {
             context_length?: number | null;
             /** Max Context Length */
             max_context_length?: number | null;
+            /** Planned Context Length */
+            planned_context_length?: number | null;
             /** @default generic_openai */
             dialect: components["schemas"]["ModelDialect"];
             /** Igpu Warning */

@@ -54,6 +54,46 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
     expect(onSlash).toHaveBeenLastCalledWith("/compress", "keep auth decisions");
   });
 
+  it("shows the real limit in a new session, says who sets it, and leads to both settings", () => {
+    const h = {
+      mode: "code",
+      activeSession: null,
+      settings: { rollover_mode: "auto", soft_token_cap: 100_000 },
+      telemetry: null,
+      modelContext: 16_384,
+      longFrom: 12_288,
+      live: null,
+      notes: null,
+      projectPrompts: null,
+      refreshInspector: vi.fn(),
+    } as unknown as Harness;
+    const onChatLimit = vi.fn();
+    const onModelContext = vi.fn();
+    const panel = (over: Partial<Harness> = {}, ownEngine = true) => (
+      <DetailsPanel
+        h={{ ...h, ...over } as Harness}
+        tab="context"
+        onSelectTab={vi.fn()}
+        onClose={vi.fn()}
+        onChatLimit={onChatLimit}
+        onModelContext={ownEngine ? onModelContext : undefined}
+      />
+    );
+    const { rerender } = render(panel());
+    expect(screen.getByText("0 of 12,288 tokens")).toBeInTheDocument();
+    expect(screen.getByText(/a quarter of the 16,384 tokens it can hold stays free/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change your limit for a chat" }));
+    expect(onChatLimit).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "Change what the model can hold" }));
+    expect(onModelContext).toHaveBeenCalledOnce();
+
+    // The own limit is the smaller one, and another program runs the model
+    rerender(panel({ longFrom: 10_000, settings: { soft_token_cap: 10_000 } as Harness["settings"] }, false));
+    expect(screen.getByText("0 of 10,000 tokens")).toBeInTheDocument();
+    expect(screen.queryByText(/a quarter of the/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Change what the model can hold" })).toBeNull();
+  });
+
   it("wires Archive older, Fast compress, Smart compress, and Clear summary in DetailsPanel", () => {
     const archive = vi.fn();
     const clearCompressedSummary = vi.fn();
@@ -66,6 +106,8 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
       settings: { rollover_mode: "auto", soft_token_cap: 10_000 },
       telemetry: null,
       model: { context_length: 16_384 },
+      modelContext: 16_384,
+      longFrom: 10_000,
       live: null,
       notes: null,
       projectPrompts: null,

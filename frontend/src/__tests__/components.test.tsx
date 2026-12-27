@@ -935,7 +935,7 @@ describe("sidebar", () => {
 });
 
 describe("settings", () => {
-  const setup = (over: Partial<Harness> = {}) => {
+  const setup = (over: Partial<Harness> = {}, props: Partial<Parameters<typeof SettingsDialog>[0]> = {}) => {
     const h = {
       settings: {
         default_provider: "lmstudio",
@@ -975,7 +975,7 @@ describe("settings", () => {
       update: null, notice: null, install: null, inTheWay: null, stuck: false, dismiss: vi.fn(),
       read: vi.fn(async () => {}), check: vi.fn(), start: vi.fn(), cancel: vi.fn(), finish: vi.fn(),
     };
-    render(<SettingsDialog h={h} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} />);
+    render(<SettingsDialog h={h} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} {...props} />);
     return h;
   };
 
@@ -1072,6 +1072,16 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to standard for Long means more than, in tokens" }));
     expect(size).toHaveValue("10000");
     expect(rest).toHaveValue("2800");
+  });
+
+  it("says what a model will hold before it is loaded, and leads to the window that changes it", () => {
+    const models = [{ model_id: "m", context_length: null, planned_context_length: 4096, is_loaded: false }];
+    const onModelContext = vi.fn();
+    setup({ models } as unknown as Partial<Harness>, { onModelContext });
+    fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+    expect(screen.getByText(/context of 4,096 tokens.*shortened at 3,072/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Change what the model can hold" }));
+    expect(onModelContext).toHaveBeenCalledOnce();
   });
 
   it("saves only what was changed, across pages", async () => {

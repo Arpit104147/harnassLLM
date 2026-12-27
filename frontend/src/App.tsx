@@ -101,6 +101,9 @@ export function App() {
   const [wanted, setWanted] = useState<string | null>(null);
   // The model whose window to load it is open over the chat
   const [toLoad, setToLoad] = useState<string | null>(null);
+  // Only the app's own engine lets the app say how much a model can hold
+  const ownModel = h.model?.provider === "llamacpp" ? h.model.model_id : null;
+  const loadOwnModel = ownModel ? () => setToLoad(ownModel) : undefined;
   const withoutModel = h.provider === "llamacpp" && h.modelsChecked && h.models.length === 0;
   const setup = useFirstSetup(h.client, withoutModel, ({ step, model_id }) => {
     downloads.refresh();
@@ -246,7 +249,7 @@ export function App() {
   const user = userNames(h.settings);
   const startWord = mode === "chat" ? "New chat" : mode === "research" ? "New research" : "New session";
   const title = activeSession?.title || startWord;
-  const use = contextUse(h.telemetry);
+  const use = contextUse(h.telemetry, h.longFrom);
   const changedFiles = new Set(h.snapshots.map((s) => s.target_path)).size;
 
   useEffect(() => {
@@ -753,6 +756,12 @@ export function App() {
               if (dropped.length) setIncomingFiles({ id: Date.now(), files: dropped });
             }}
           >
+            {atStart && (
+              <div className="hold" aria-hidden="true">
+                <i />
+                <i />
+              </div>
+            )}
             {draggingFiles && (
               <div className="drop-overlay" role="status" aria-live="polite">
                 <div className="drop-overlay-card">
@@ -855,6 +864,7 @@ export function App() {
               <ContextPopover
                 anchor={contextBtnRef}
                 telemetry={h.telemetry}
+                limit={h.longFrom}
                 open={contextOpen && use.used > 0}
                 onClose={() => setContextOpen(false)}
                 onDetails={() => setPanel("context")}
@@ -1024,6 +1034,8 @@ export function App() {
           onSelectTab={setPanel}
           onClose={() => setPanel(null)}
           onPreviewUrl={(url, title) => setArtifact({ title, lang: "html", code: "", url })}
+          onChatLimit={() => openSettings("length")}
+          onModelContext={loadOwnModel}
           onOpenFile={mode === "code" && h.project ? openCodeFile : undefined}
         />
       )}
@@ -1062,6 +1074,13 @@ export function App() {
           updates={updates}
           section={dialog.section}
           onClose={closeDialog}
+          onModelContext={
+            loadOwnModel &&
+            (() => {
+              closeDialog();
+              loadOwnModel();
+            })
+          }
           onEnginePage={() => {
             closeDialog();
             setPage("engine");

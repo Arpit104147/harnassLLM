@@ -59,14 +59,29 @@ export function formatContext(tokens: number): string {
   return tokens >= 1000 ? `${Math.round(tokens / (tokens % 1024 === 0 ? 1024 : 1000))}k` : `${tokens}`;
 }
 
+/** What a model can hold, in tokens: as it runs now, or as it would be loaded. Zero when nobody says it. */
+export function contextOf(model: Partial<LoadedModelInfo> | null | undefined): number {
+  return model?.context_length || model?.planned_context_length || 0;
+}
+
+/**
+ * From how many tokens on a chat is shortened. The same sum as `chat_limits` in the backend: the limit of the
+ * person counts, but a quarter of what the model can hold stays free for the answer.
+ */
+export function chatLimit(own: number, context: number): number {
+  return context > 512 ? Math.min(own, Math.floor((context * 3) / 4)) : own;
+}
+
 /** How full the conversation is, measured against the point where the app shortens it. */
-export function contextUse(t: TelemetryEventData | null): {
+export function contextUse(
+  t: TelemetryEventData | null,
+  limit: number,
+): {
   used: number;
   limit: number;
   percent: number;
 } {
   const used = t?.hot_tokens_estimate ?? 0;
-  const limit = Math.min(t?.soft_token_cap || 10_000, t?.engine_context_length || Infinity);
   return { used, limit, percent: Math.min(100, Math.round((used / limit) * 100)) };
 }
 

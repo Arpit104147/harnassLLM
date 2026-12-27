@@ -297,6 +297,9 @@ async def test_a_question_loads_the_model_first(manager: EngineManager, config: 
     listed = {m.model_id: m for m in await adapter.list_models()}
     assert len(listed) == 5 and not any(m.is_loaded for m in listed.values())
     assert listed["maker/tiny"].reasoning_levels == ["off", "on"]
+    # What it would get, so the app can say from the start how long a chat may become
+    tiny = listed["maker/tiny"]
+    assert (tiny.context_length, tiny.planned_context_length) == (None, 16384)
 
     chunks = await _ask(adapter, "maker/tiny", chat_template_kwargs={"enable_thinking": False})
     assert chunks[0].load_progress is not None and chunks[0].load_progress.model == "Tiny"
@@ -311,7 +314,7 @@ async def test_a_question_loads_the_model_first(manager: EngineManager, config: 
     again = await _ask(adapter, "maker/tiny")
     assert not any(c.load_progress for c in again)  # still loaded
     [loaded] = [m for m in await adapter.list_models() if m.is_loaded]
-    assert (loaded.model_id, loaded.context_length) == ("maker/tiny", 16384)
+    assert (loaded.model_id, loaded.context_length, loaded.planned_context_length) == ("maker/tiny", 16384, None)
     await adapter.close()
 
 

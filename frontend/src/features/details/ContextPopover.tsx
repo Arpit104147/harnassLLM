@@ -16,12 +16,15 @@ const SLICES = [
 export function ContextPopover({
   anchor,
   telemetry,
+  limit,
   open,
   onClose,
   onDetails,
 }: {
   anchor: RefObject<HTMLElement | null>;
   telemetry: TelemetryEventData | null;
+  /** From how many tokens on the chat is shortened */
+  limit: number;
   open: boolean;
   onClose: () => void;
   onDetails: () => void;
@@ -52,7 +55,7 @@ export function ContextPopover({
   }, [open, onClose, anchor]);
 
   if (!open) return null;
-  const use = contextUse(telemetry);
+  const use = contextUse(telemetry, limit);
   const b = telemetry?.context_breakdown ?? null;
   const denom = Math.max(1, use.limit);
   const rows = b

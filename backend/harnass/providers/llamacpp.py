@@ -62,6 +62,7 @@ class LlamaCppAdapter(BaseProviderAdapter):
             provider=ProviderType.LLAMA_CPP,
             context_length=status.context_length if loaded else None,
             max_context_length=model.context_length,
+            planned_context_length=None if loaded else self.manager.context_of(model.id),
             is_loaded=loaded,
             approx_ram_gb=round(model.size_bytes / 1e9, 1),
             capability_source="api",

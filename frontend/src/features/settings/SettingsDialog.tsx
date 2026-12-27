@@ -52,12 +52,15 @@ export function SettingsDialog({
   section: first,
   onClose,
   onEnginePage,
+  onModelContext,
 }: {
   h: Harness;
   updates: AppUpdates;
   section: SettingsSection;
   onClose: () => void;
   onEnginePage: () => void;
+  /** Opens the window that sets how much the model can hold */
+  onModelContext?: () => void;
 }) {
   const [section, setSection] = useState(first);
   const [saved, setSaved] = useState<Draft | null>(h.settings && editable(h.settings));
@@ -154,7 +157,7 @@ export function SettingsDialog({
         }}
       />
     ),
-    length: <LengthPage {...page} h={h} saved={saved} onEnginePage={onEnginePage} />,
+    length: <LengthPage {...page} h={h} saved={saved} onEnginePage={onEnginePage} onModelContext={onModelContext} />,
     permissions: <PermissionsPage {...page} h={h} />,
   };
 
