@@ -274,7 +274,7 @@ Open **Settings**, then **Help**. The app puts together a text with your system,
 - **Most steps for one message** (Settings, General): how often the model may use tools for one message, 60 at the start. It is stopped earlier if nothing new comes.
 - **Look over finished tasks again** (Settings, General): after each task of a long job whose tests pass, the model looks at its changes once more. A mistake only counts if a small test proves it.
 - **Run the project's tests after an answer** (Settings, General): off at first. In Code mode, the app then runs your tests before and after an answer that changes files, and the model repairs once what it broke.
-- **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full.
+- **Long chats** (Settings): two sliders for the size from which older messages are put away, 10,000 tokens at the start, and for how much stays. It always happens before the context of your model is full: a quarter of it stays free for the answer. To let chats grow longer, also raise **Context Length** in the load settings of the model. The panel **Context** beside a chat shows which of the two sets the limit, with a way to change both.
 - **Thinking** (model menu): more thinking can give better answers and takes longer.
 
 ## What it needs
