@@ -1,10 +1,12 @@
 mod files;
+mod lines;
 
 use files::FromOutside;
+use lines::next_line;
 use serde::{Deserialize, Serialize};
 use std::collections::VecDeque;
 use std::ffi::OsString;
-use std::io::{BufRead, BufReader};
+use std::io::BufReader;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -278,21 +280,15 @@ fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
             .name("harnassllm-stderr".into())
             .spawn(move || {
                 let mut err_reader = BufReader::new(stderr);
-                let mut err_line = String::new();
-                while let Ok(n) = err_reader.read_line(&mut err_line) {
-                    if n == 0 {
-                        break;
-                    }
-                    let trimmed = err_line.trim_end().to_string();
-                    if !trimmed.is_empty() {
+                while let Ok(Some(said)) = next_line(&mut err_reader) {
+                    if !said.is_empty() {
                         if let Ok(mut guard) = tail_ref.lock() {
                             if guard.len() >= 20 {
                                 guard.pop_front();
                             }
-                            guard.push_back(trimmed);
+                            guard.push_back(said);
                         }
                     }
-                    err_line.clear();
                 }
             });
     }
@@ -307,20 +303,13 @@ fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
     };
 
     let mut reader = BufReader::new(stdout);
-    let mut line = String::new();
-    let read_res = reader.read_line(&mut line);
+    let first = next_line(&mut reader);
 
     // Keep draining stdout for the lifetime of the child so print calls never hit BrokenPipe/stall.
     let _ = thread::Builder::new()
         .name("harnassllm-stdout".into())
         .spawn(move || {
-            let mut dump = String::new();
-            while let Ok(n) = reader.read_line(&mut dump) {
-                if n == 0 {
-                    break;
-                }
-                dump.clear();
-            }
+            let _ = std::io::copy(&mut reader, &mut std::io::sink());
         });
 
     let stderr_summary = || -> String {
@@ -330,14 +319,17 @@ fn spawn_sidecar(package: &tauri::PackageInfo) -> SidecarState {
             .unwrap_or_default()
     };
 
-    if let Err(e) = read_res {
-        let _ = child.kill();
-        let _ = child.wait();
-        return SidecarState {
-            connection: Err(format!("Failed reading sidecar readiness line: {e}")),
-            child: Mutex::new(None),
-        };
-    }
+    let line = match first {
+        Ok(line) => line.unwrap_or_default(),
+        Err(e) => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return SidecarState {
+                connection: Err(format!("Failed reading sidecar readiness line: {e}")),
+                child: Mutex::new(None),
+            };
+        }
+    };
 
     let trimmed = line.trim();
     if trimmed.is_empty() {
