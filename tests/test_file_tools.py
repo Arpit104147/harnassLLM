@@ -89,6 +89,27 @@ async def test_reading_never_floods_the_context(shop: Project) -> None:
     assert listing.ok and "app.min.js" in listing.output
 
 
+async def test_the_only_file_with_this_name_is_read_when_the_folder_is_wrong(shop: Project) -> None:
+    """Sarvam 105B asked three times for report.py instead of shop/report.py, and that was the end of its work."""
+    shop.write("shop/report.py", "def revenue():\n    return 0\n")
+    shop.write("shop/cart.py", "A = 1\n")
+    shop.write("old/cart.py", "A = 0\n")
+    shop.write("keys/.env", "TOKEN=1\n")
+    found = await shop.call("read", path="report.py", start=1, end=1)
+    assert found.ok
+    assert found.output == "[There is no `report.py`. This is `shop/report.py`.]\n[shop/report.py, lines 1-1 of 2]\ndef revenue():"
+    assert (await shop.call("read", path=str(shop.root / "src/Report.py"))).ok
+    # Whoever wants to change it afterwards has read it, and is told where it is
+    wrong = await shop.call("edit", path="report.py", old="return 0", new="return 1")
+    assert not wrong.ok and "Do you mean `shop/report.py`?" in (wrong.error or "")
+    assert (await shop.call("edit", path="shop/report.py", old="return 0", new="return 1")).ok
+    # Two files have this name, or it may hold a secret: then the model has to say which one it means
+    twice = await shop.call("read", path="cart.py")
+    assert not twice.ok and "Closest matches: old/cart.py, shop/cart.py" in (twice.error or "")
+    secret = await shop.call("read", path=".env")
+    assert not secret.ok and "keys/.env" not in (secret.error or "")
+
+
 async def test_a_made_up_folder_still_leads_to_the_file(shop: Project) -> None:
     """Small models often write paths as if every project was in /workspace."""
     shop.write("src/cart.py", "x = 1\n")

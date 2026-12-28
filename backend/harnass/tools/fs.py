@@ -455,16 +455,23 @@ def _remaining_symbols(abs_path: Path, text: str, lines: list[str], *, after_lin
     )
 
 
-def _suggest_similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> list[str]:
-    """Return top closest non-sensitive workspace file paths for typos/missing paths."""
+_MOST_FILES_LOOKED_AT = 3000
+
+
+def _similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> tuple[list[str], str | None]:
+    """Return the closest paths for a file that does not exist, and the only one with this name if there is just one.
+
+    Files that may hold secrets are not among them.
+    """
     if not ws_root.exists() or not ws_root.is_dir():
-        return []
+        return [], None
     q_clean = raw_path.strip().strip("./").lower()
     q_name = Path(raw_path).name.lower()
     if not q_name:
-        return []
+        return [], None
 
     scored: list[tuple[float, str]] = []
+    same_name: list[str] = []
     scanned = 0
     for root, dirs, files in os.walk(ws_root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _IGNORED_DIRS and d != ".harness")
@@ -473,13 +480,14 @@ def _suggest_similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> list
             if is_sensitive_path(fpath):
                 continue
             scanned += 1
-            if scanned > 3000:
+            if scanned > _MOST_FILES_LOOKED_AT:
                 break
             rel = fpath.relative_to(ws_root).as_posix()
             f_low = fname.lower()
             r_low = rel.lower()
             if f_low == q_name:
                 score = 2.0
+                same_name.append(rel)
             else:
                 name_ratio = difflib.SequenceMatcher(None, q_name, f_low).ratio()
                 rel_ratio = difflib.SequenceMatcher(None, q_clean, r_low).ratio()
@@ -487,11 +495,18 @@ def _suggest_similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> list
                 score = max(name_ratio, rel_ratio) + bonus
             if score >= 0.48:
                 scored.append((score, rel))
-        if scanned > 3000:
+        if scanned > _MOST_FILES_LOOKED_AT:
             break
 
     scored.sort(key=lambda item: (-item[0], item[1]))
-    return [rel for _, rel in scored[:limit]]
+    the_only_one = same_name[0] if len(same_name) == 1 and scanned <= _MOST_FILES_LOOKED_AT else None
+    return [rel for _, rel in scored[:limit]], the_only_one
+
+
+def _nothing_to_change(ws_root: Path, raw_path: str, shown_path: str) -> str:
+    """What a model is told that wants to change a part of a file which does not exist."""
+    meant = _similar_paths(ws_root, raw_path)[1]
+    return f"File `{shown_path}` does not exist.{f' Do you mean `{meant}`?' if meant else ''} To create it, leave old empty."
 
 
 class FileSystemTools:
@@ -601,7 +616,13 @@ class FileSystemTools:
 
         rel_display = _display_path(abs_path, ws_root)
         if not abs_path.exists():
-            suggestions = _suggest_similar_paths(ws_root, raw_path)
+            suggestions, meant = _similar_paths(ws_root, raw_path)
+            if meant and is_within_workspace(abs_path, ws_root):
+                # A model asked three times for `report.py` instead of `shop/report.py`, and that was the end of its work
+                there = tc.model_copy(update={"arguments": {**tc.arguments, "path": meant}})
+                found = await self.fs_read(session, there, record_state=record_state)
+                if found.ok:
+                    return found.model_copy(update={"output": f"[There is no `{rel_display}`. This is `{meant}`.]\n{found.output}"})
             hint = f" Closest matches: {', '.join(suggestions)}" if suggestions else ""
             return _failure(tc, f"File not found: `{rel_display}`.{hint}")
         if abs_path.is_dir():
@@ -867,8 +888,7 @@ class FileSystemTools:
 
         if not exists:
             if content is None or old:
-                error = f"File `{shown_path}` does not exist. To create it, leave old empty."
-                return _failure(tc, error, is_mutating=True)
+                return _failure(tc, _nothing_to_change(ws_root, raw_path, shown_path), is_mutating=True)
             new_text = _as_text(content)
         elif abs_path.is_dir():
             return _failure(tc, f"`{shown_path}` is a folder.", is_mutating=True)
