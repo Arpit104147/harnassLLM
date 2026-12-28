@@ -107,6 +107,9 @@ async def test_a_chat_of_a_project_that_is_gone(tmp_path: Path) -> None:
         assert (await page.get(f"/sessions/{session}/transcript")).json()["message_count"] == 2
         for part in ("worklog", "archives", "snapshots", "scratch"):
             assert (await page.get(f"/sessions/{session}/{part}")).status_code == 200, part
+        for part in ("status", "diff", "branches", "log"):
+            answer = await page.get(f"/workspaces/git/{part}", params={"workspace_root": str(project)})
+            assert answer.status_code == 400 and "is not there any more" in answer.text, part
         for answer in (await page.say(session), await page.post("/sessions", json={"active_model_id": "m1", "workspace_root": str(project)})):
             assert answer.status_code == 410 and f"{project} is not there any more" in answer.json()["detail"]
         assert not project.exists()

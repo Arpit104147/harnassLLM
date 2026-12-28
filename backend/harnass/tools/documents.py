@@ -51,6 +51,7 @@ NO_WORDS = "This file holds no text."
 
 _OLE = b"\xd0\xcf\x11\xe0"
 _W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+_M = "{http://schemas.openxmlformats.org/officeDocument/2006/math}"
 _S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 _REL = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _PKG_REL = "{http://schemas.openxmlformats.org/package/2006/relationships}"
@@ -390,15 +391,55 @@ def _xml(packed: zipfile.ZipFile, name: str) -> ElementTree.Element:
 
 
 def _docx_text(element: ElementTree.Element) -> str:
-    pieces = []
-    for node in element.iter():
-        if node.tag == f"{_W}t":
-            pieces.append(node.text or "")
-        elif node.tag == f"{_W}tab":
-            pieces.append("\t")
-        elif node.tag in (f"{_W}br", f"{_W}cr"):
-            pieces.append("\n")
-    return "".join(pieces)
+    if element.tag == f"{_M}oMath":
+        return f" {_formula(element).strip()} "
+    if element.tag == f"{_W}t":
+        return element.text or ""
+    if element.tag == f"{_W}tab":
+        return "\t"
+    if element.tag in (f"{_W}br", f"{_W}cr"):
+        return "\n"
+    return "".join(map(_docx_text, element))
+
+
+def _formula(node: ElementTree.Element) -> str:
+    """Write a formula of Word in one line, such as `(a+b)/2 = x^2`."""
+
+    def inside(element: ElementTree.Element) -> str:
+        return "".join(map(_formula, element))
+
+    def part(name: str) -> str:
+        found = node.find(f"{_M}{name}")
+        return "" if found is None else inside(found)
+
+    def tight(text: str) -> str:
+        return text if len(text) < 2 or text.isalnum() else f"({text})"
+
+    def sign(name: str, otherwise: str) -> str:
+        found = node.find(f"{node.tag}Pr/{_M}{name}")
+        return otherwise if found is None else found.get(f"{_M}val", "")
+
+    kind = node.tag.removeprefix(_M)
+    if kind == "t":
+        return node.text or ""
+    if kind == "f":
+        return f"{tight(part('num'))}/{tight(part('den'))}"
+    if kind in ("sSup", "sSub", "sSubSup", "nary", "limLow", "limUpp"):
+        base = sign("chr", "∫") if kind == "nary" else part("e")
+        low = part("lim" if kind == "limLow" else "sub")
+        high = part("lim" if kind == "limUpp" else "sup")
+        what = f" {part('e')}" if kind == "nary" else ""
+        return base + (f"_{tight(low)}" if low else "") + (f"^{tight(high)}" if high else "") + what
+    if kind == "rad":
+        degree = part("deg")
+        return f"√{f'[{degree}]' if degree else ''}({part('e')})"
+    if kind == "d":
+        return sign("begChr", "(") + ", ".join(map(inside, node.findall(f"{_M}e"))) + sign("endChr", ")")
+    if kind == "m":
+        return "; ".join(", ".join(map(inside, row.findall(f"{_M}e"))) for row in node.findall(f"{_M}mr"))
+    if kind == "func":
+        return f"{part('fName')} {part('e')}"
+    return "" if kind.endswith("Pr") else inside(node)
 
 
 def _docx_lines(packed: zipfile.ZipFile) -> list[tuple[bool, str]]:

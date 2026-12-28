@@ -297,3 +297,21 @@ async def test_a_file_is_looked_at_before_it_is_sent(tmp_path: Path) -> None:
         assert (await inspect("p.png", PNG))["tokens"] == 0
         refused = await app.attach("scan.pdf", make_pdf(["x"], scanned=True))
         assert refused.status_code == 415 and refused.json()["detail"] == documents.SCANNED
+
+
+def test_the_formulas_of_a_word_file_are_read() -> None:
+    """They were left out without a word, so a paper said "the energy is" and nothing behind it."""
+    def r(text: str) -> str:
+        return f"<m:r><m:rPr><m:sty m:val='p'/></m:rPr><m:t>{text}</m:t></m:r>"
+
+    formulas = {
+        f"{r('E=m')}<m:sSup><m:e>{r('c')}</m:e><m:sup>{r('2')}</m:sup></m:sSup>": "E=mc^2",
+        f"<m:f><m:num>{r('a+b')}</m:num><m:den>{r('2')}</m:den></m:f>": "(a+b)/2",
+        f"<m:nary><m:naryPr><m:chr m:val='∑'/></m:naryPr><m:sub>{r('i=1')}</m:sub><m:sup>{r('n')}</m:sup><m:e>{r('i')}</m:e></m:nary>": "∑_(i=1)^n i",
+        f"<m:rad><m:radPr><m:degHide m:val='1'/></m:radPr><m:deg/><m:e>{r('x+1')}</m:e></m:rad>": "√(x+1)",
+        f"<m:d><m:e>{r('x')}</m:e><m:e>{r('y')}</m:e></m:d>": "(x, y)",
+    }
+    maths = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"'
+    for formula, line in formulas.items():
+        body = f"<w:p {maths}><w:r><w:t>Here</w:t></w:r><m:oMath>{formula}</m:oMath><w:r><w:t>counts.</w:t></w:r></w:p>"
+        assert documents._read_here(_docx(body), "docx", "paper.docx")["blocks"][0][1] == f"Here {line} counts."

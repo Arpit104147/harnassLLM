@@ -99,6 +99,8 @@ async def _run_git(
 ) -> tuple[int, str, str]:
     if not shutil.which("git"):
         raise GitError("Git is not installed on this computer.")
+    if not os.path.isdir(cwd):
+        raise GitError(f"The folder {cwd} is not there any more.")
     proc = await asyncio.create_subprocess_exec(
         "git",
         "-c",
