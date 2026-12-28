@@ -338,6 +338,7 @@ test("the design can be changed, and the app keeps it", async ({ page }) => {
 });
 
 test("the message box holds its buttons in every window size and design", async ({ page, request }) => {
+  test.setTimeout(120_000); // 60 windows, which a busy computer does not draw in 45 seconds
   const { details, modelButton } = parts(page);
   const headers = { Authorization: "Bearer e2e-secret-token" };
   await request.put("http://127.0.0.1:18765/cloud/sarvam", { headers, data: { key: "sk_demo1234567890" } });
