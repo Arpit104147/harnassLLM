@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.9 repairs two mistakes in Code mode and tidies up the code inside the app.**
+
+- **The review of larger edits works again.** With "Run a one-pass code craft review on larger edits" switched on (Settings, General, off at first), every answer in Code mode ended with an error. That was so since 0.6.0. Now the model looks once more at what it has changed, as it should.
+- **Windows: stopping a project's server really stops it.** Commands such as `npm run dev` start the server through a second program. The app ended only that one, so the server could go on running and keep its port busy. Now both are ended.
+- **For everybody who reads or changes the code:** the two longest functions, about 1,300 lines each, are now small files, one for each kind of work. In 1,600 random conversations, the old and the new code gave exactly the same result, so nothing changes in how you use the app. From now on, every change is also checked for typical mistakes in Python by a tool called ruff.
+
+Earlier highlights:
+
 **0.8.8 lets Research find more sources, and gets answers from models that think too much.**
 
 - **Research finds more.** Now and then, a search engine gives addresses that nobody can open. Then all its results were lost, and a part of the question stayed without an answer. Now the app asks the next engine. Web search in Chat and Code uses the same way.

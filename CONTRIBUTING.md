@@ -30,15 +30,20 @@ npm --prefix frontend run dev
 | Folder | What is in it |
 |---|---|
 | `backend/harnass/engine` | The loop that talks to the model, prompts, skills |
+| `backend/harnass/engine/turn` | One message from its beginning to its end, in small steps. Begin to read in `run.py` |
 | `backend/harnass/runtime` | The built-in engine: models on disk, load settings, llama.cpp |
 | `backend/harnass/permissions` | What the model may do, and when it has to ask |
-| `backend/harnass/server` | The API for the interface |
+| `backend/harnass/server` | The API for the interface, one `routes_…` file for each subject |
 | `backend/harnass/builtin_skills` | Skills that come with the app |
 | `frontend/src/features` | The screens |
 | `tests`, `frontend/src/__tests__`, `frontend/e2e` | Tests |
 | `installer` | Building the `.deb` and the AppImage |
 
 ## Run the tests
+
+```bash
+uv run ruff check .
+```
 
 ```bash
 uv run pytest -q
