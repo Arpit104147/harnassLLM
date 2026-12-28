@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import zipfile
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
@@ -509,7 +510,34 @@ def _col_index(cell_ref: str) -> int:
     return max(0, idx - 1)
 
 
-def _cell_value(cell: ElementTree.Element, shared: list[str]) -> str:
+def _day_styles(packed: zipfile.ZipFile, names: set[str]) -> set[str]:
+    """Which styles of cells show a day or a time. Excel saves those as a number of days."""
+    if "xl/styles.xml" not in names:
+        return set()
+    root = _xml(packed, "xl/styles.xml")
+    days = {*range(14, 23), 45, 47}
+    for own in root.iter(f"{_S}numFmt"):
+        code = own.get("formatCode", "")
+        shown = re.sub(r'"[^"]*"|\[[^\]]*\]|\\.', "", code)
+        # How long something took, such as [h]:mm, is a plain number
+        if re.search(r"[ymdhs]", shown, re.I) and "General" not in shown and not re.search(r"\[[hms]+\]", code, re.I):
+            days.add(int(own.get("numFmtId", "0")))
+    formats = root.find(f"{_S}cellXfs")
+    return {str(at) for at, xf in enumerate(formats if formats is not None else ()) if int(xf.get("numFmtId", "0")) in days}
+
+
+def _as_day(raw: str, first_day: datetime) -> str:
+    try:
+        moment = first_day + timedelta(days=float(raw), milliseconds=500)
+    except (ValueError, OverflowError):
+        return raw
+    moment = moment.replace(microsecond=0)
+    if 0 < float(raw) < 1:
+        return moment.strftime("%H:%M:%S")
+    return moment.strftime("%Y-%m-%d" if moment.time() == time() else "%Y-%m-%d %H:%M:%S")
+
+
+def _cell_value(cell: ElementTree.Element, shared: list[str], days: set[str], first_day: datetime) -> str:
     kind = cell.get("t", "")
     if kind == "inlineStr":
         return " ".join("".join(t.text or "" for t in cell.iter(f"{_S}t")).split())
@@ -525,7 +553,7 @@ def _cell_value(cell: ElementTree.Element, shared: list[str]) -> str:
         return shared[pos] if 0 <= pos < len(shared) else ""
     if kind == "b":
         return "TRUE" if raw == "1" else "FALSE"
-    return " ".join(raw.split())
+    return _as_day(raw, first_day) if cell.get("s") in days else " ".join(raw.split())
 
 
 def _format_markdown_table(rows: list[list[str]]) -> str:
@@ -540,6 +568,16 @@ def _format_markdown_table(rows: list[list[str]]) -> str:
     for row in padded[1:]:
         lines.append("| " + " | ".join(_esc(c) for c in row) + " |")
     return "\n".join(lines)
+
+
+def _what_is_missing(rows: int, columns: int) -> str:
+    """What a reader has to know about a table of which only a part is here. The model would call it the whole one."""
+    parts = []
+    if rows:
+        parts.append(f"only the first {_XLSX_MAX_ROWS_PER_SHEET:,} rows of this sheet, {rows:,} more are left out")
+    if columns > _XLSX_MAX_COLS:
+        parts.append(f"only the first {_XLSX_MAX_COLS} of {columns:,} columns")
+    return f"This is {' and '.join(parts)}. Do not count or add up from this." if parts else ""
 
 
 def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
@@ -564,7 +602,11 @@ def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
             if rid and tgt:
                 targets[rid] = tgt if tgt.startswith("xl/") else f"xl/{tgt}"
 
+    days = _day_styles(packed, names)
     wb_root = _xml(packed, "xl/workbook.xml")
+    settings = wb_root.find(f"{_S}workbookPr")
+    since_1904 = settings is not None and settings.get("date1904", "") in ("1", "true")  # an older Excel for Mac
+    first_day = datetime(1904, 1, 1) if since_1904 else datetime(1899, 12, 30)
     sheet_entries: list[tuple[str, str]] = []
     for idx, sheet in enumerate(wb_root.iter(f"{_S}sheet"), 1):
         name = (sheet.get("name") or f"Sheet{idx}").strip()
@@ -581,10 +623,11 @@ def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
     for sheet_name, target in sheet_entries:
         ws_root = _xml(packed, target)
         rows_out: list[tuple[int, list[str]]] = []
-        max_col = 0
+        max_col = left_out = widest = 0
         for row_el in ws_root.iter(f"{_S}row"):
             if len(rows_out) >= _XLSX_MAX_ROWS_PER_SHEET:
-                break
+                left_out += row_el.find(f"{_S}c/{_S}v") is not None or row_el.find(f"{_S}c/{_S}is") is not None
+                continue
             row_num = int(row_el.get("r") or (len(rows_out) + 1))
             values: dict[int, str] = {}
             next_col = 0
@@ -592,9 +635,11 @@ def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
                 ref = cell.get("r", "")
                 col = _col_index(ref) if ref else next_col
                 next_col = col + 1
+                val = _cell_value(cell, shared, days, first_day)
+                if val:
+                    widest = max(widest, col + 1)
                 if col >= _XLSX_MAX_COLS:
                     continue
-                val = _cell_value(cell, shared)
                 if val:
                     values[col] = val
                     if col + 1 > max_col:
@@ -616,6 +661,8 @@ def _read_xlsx(packed: zipfile.ZipFile) -> dict[str, Any]:
             if start > 0:
                 table_rows = [header_vals, *table_rows]
             md = f"## {sheet_name} (rows {first_row}-{last_row})\n" + _format_markdown_table(table_rows)
+            if missing := _what_is_missing(left_out, widest):
+                md += f"\n\n[{missing}]"
             total_chars += len(md)
             if total_chars > _MAX_CHARS:
                 raise DocumentProblem(TOO_LARGE)

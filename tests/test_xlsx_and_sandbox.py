@@ -270,3 +270,83 @@ async def test_the_model_can_calculate_with_an_attached_table(tmp_path: Path, ch
     finally:
         await perms.close()
         await store.close()
+
+
+# ---------------------------------------------------------------- tables as people have them
+
+_NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
+
+
+def _workbook(path: Path, rows: str, *, styles: str = "", settings: str = "") -> Path:
+    with zipfile.ZipFile(path, "w") as packed:
+        packed.writestr("xl/workbook.xml", f'<workbook {_NS}><workbookPr {settings}/><sheets><sheet name="Results"/></sheets></workbook>')
+        packed.writestr("xl/worksheets/sheet1.xml", f"<worksheet {_NS}><sheetData>{rows}</sheetData></worksheet>")
+        if styles:
+            packed.writestr("xl/styles.xml", f"<styleSheet {_NS}>{styles}</styleSheet>")
+    return path
+
+
+def _cell(ref: str, value: str) -> str:
+    return f'<c r="{ref}" t="inlineStr"><is><t>{value}</t></is></c>'
+
+
+def _load(folder: Path, name: str) -> list[dict[str, str]]:
+    """The loader as an analysis has it: a file of its own that knows nothing of the app."""
+    space: dict[str, object] = {}
+    exec(compile(data_sandbox._HARNASS_PLOT_SOURCE, "harnass_plot", "exec"), space)
+    space["DATA_DIR"] = folder
+    return space["load_table"](name)  # type: ignore[operator]
+
+
+def test_an_empty_cell_does_not_move_the_others(tmp_path: Path) -> None:
+    """The file leaves empty cells out, so the 9 of the treated group stood under the control group."""
+    header = _cell("A1", "name") + _cell("B1", "control") + _cell("C1", "treated") + _cell("E1", "name")
+    _workbook(tmp_path / "a.xlsx", f'<row r="1">{header}</row><row r="2">{_cell("A2", "s1")}{_cell("C2", "9")}</row><row r="3"/>')
+    assert _load(tmp_path, "a.xlsx") == [{"name": "s1", "control": "", "treated": "9", "col3": "", "name_2": ""}]
+
+
+_DAYS = (
+    '<numFmts><numFmt numFmtId="164" formatCode="dd/mm/yyyy\\ hh:mm"/><numFmt numFmtId="165" formatCode="[h]:mm"/>'
+    '<numFmt numFmtId="166" formatCode="0.0&quot; days&quot;"/></numFmts>'
+    '<cellXfs><xf numFmtId="0"/><xf numFmtId="14"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="166"/><xf numFmtId="20"/></cellXfs>'
+)
+
+
+async def test_days_and_times_are_no_bare_numbers(tmp_path: Path) -> None:
+    values = [("A", "1", "45292"), ("B", "2", "45292.5"), ("C", "3", "1.5"), ("D", "4", "2.5"), ("E", "5", "0.25"), ("F", "0", "45292")]
+    head = "".join(_cell(f"{column}1", f"h{column}") for column, *_ in values)
+    row = "".join(f'<c r="{column}2" s="{style}"><v>{value}</v></c>' for column, style, value in values)
+    file = _workbook(tmp_path / "a.xlsx", f'<row r="1">{head}</row><row r="2">{row}</row>', styles=_DAYS)
+    expected = ["2024-01-01", "2024-01-01 12:00:00", "1.5", "2.5", "06:00:00", "45292"]
+    assert list(_load(tmp_path, "a.xlsx")[0].values()) == expected
+    [[_, table]] = (await documents.read(file, "xlsx"))["blocks"]
+    assert f"| {' | '.join(expected)} |" in table
+    old_mac = _workbook(tmp_path / "b.xlsx", f'<row r="1">{head}</row><row r="2">{row}</row>', styles=_DAYS, settings='date1904="1"')
+    assert _load(tmp_path, "b.xlsx")[0]["hA"] == "2028-01-02"
+    assert "| 2028-01-02 |" in (await documents.read(old_mac, "xlsx"))["blocks"][0][1]
+
+
+async def test_what_is_left_out_of_a_long_table_is_said(tmp_path: Path) -> None:
+    rows = "".join(f'<row r="{n}"><c r="A{n}"><v>{n}</v></c><c r="CZ{n}"><v>1</v></c></row>' for n in range(1, 5_201))
+    found = await documents.read(_workbook(tmp_path / "a.xlsx", rows), "xlsx")
+    said = "[This is only the first 5,000 rows of this sheet, 200 more are left out and only the first 100 of 104 columns."
+    assert len(found["blocks"]) == 50 and all(said in text for _, text in found["blocks"])
+    small = await documents.read(_workbook(tmp_path / "b.xlsx", '<row r="1"><c r="A1"><v>1</v></c></row>'), "xlsx")
+    assert "left out" not in str(small)
+
+
+@pytest.mark.parametrize(
+    ("raw", "rows"),
+    [
+        ("\ufeffname,score\ns1,9\n".encode(), [{"name": "s1", "score": "9"}]),
+        ("name;Größe\nJürgen;1,85\n".encode("cp1252"), [{"name": "Jürgen", "Größe": "1,85"}]),
+        ("name\tscore\r\ns1\t9\r\n".encode("utf-16"), [{"name": "s1", "score": "9"}]),
+        (b'"Smith, John";age\n"a;b";3\n\n', [{"Smith, John": "a;b", "age": "3"}]),
+        (b"id,id,\n1,2,3\n4\n", [{"id": "1", "id_2": "2", "col2": "3"}, {"id": "4", "id_2": "", "col2": ""}]),
+        (b'only\n"two\nlines"\n', [{"only": "two\nlines"}]),
+        (b"", []),
+    ],
+)
+def test_tables_as_text_are_read_as_they_were_saved(tmp_path: Path, raw: bytes, rows: list[dict[str, str]]) -> None:
+    (tmp_path / "a.csv").write_bytes(raw)
+    assert _load(tmp_path, "a.csv") == rows

@@ -59,7 +59,9 @@ import io
 import json
 import math
 import os
+import re
 import zipfile
+from datetime import datetime, time as dt_time, timedelta
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
@@ -169,6 +171,104 @@ def histogram(values, *, bins=10, title="Histogram", filename="chart.svg", color
     return bar(labels, counts, title=title, filename=filename, color=color)
 
 
+def _text_of(path):
+    """Decode a table as Excel and others save it: UTF-8 with or without a mark, UTF-16, or the letters of Windows."""
+    raw = path.read_bytes()
+    if raw[:2] in (b"\\xff\\xfe", b"\\xfe\\xff"):
+        return raw.decode("utf-16")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def _names_of(header, width):
+    """A name for every column. Empty ones are col0, col1 and so on, and a name that comes twice gets a number."""
+    names = []
+    for i in range(width):
+        name = str(header[i]).strip() if i < len(header) and str(header[i]).strip() else f"col{i}"
+        count = 2
+        while name in names:
+            name = f"{str(header[i]).strip()}_{count}"
+            count += 1
+        names.append(name)
+    return names
+
+
+def _rows_to_dicts(rows):
+    rows = [r for r in rows if any(str(v).strip() for v in r)]
+    if not rows:
+        return []
+    width = max(len(r) for r in rows)
+    names = _names_of(rows[0], width)
+    return [dict(zip(names, list(r) + [""] * (width - len(r)))) for r in rows[1:]]
+
+
+def _day_styles(zf, ns):
+    """Which cell styles show a day or a time. Excel keeps those as numbers of days."""
+    if "xl/styles.xml" not in zf.namelist():
+        return set()
+    root = ET.fromstring(zf.read("xl/styles.xml"))
+    days = set(range(14, 23)) | {45, 47}
+    for own in root.iter(f"{ns}numFmt"):
+        shown = re.sub(r'"[^"]*"|\\[[^\\]]*\\]|\\\\.', "", own.get("formatCode", ""))
+        lasts = re.search(r"\\[[hms]+\\]", own.get("formatCode", ""), re.I)  # how long something took is a plain number
+        if re.search(r"[ymdhs]", shown, re.I) and "General" not in shown and not lasts:
+            days.add(int(own.get("numFmtId", "0")))
+    formats = root.find(f"{ns}cellXfs")
+    return {str(i) for i, xf in enumerate(formats if formats is not None else ()) if int(xf.get("numFmtId", "0")) in days}
+
+
+def _as_day(raw, first_day):
+    try:
+        moment = first_day + timedelta(days=float(raw))
+    except (ValueError, OverflowError):
+        return raw
+    moment = (moment + timedelta(milliseconds=500)).replace(microsecond=0)
+    if 0 < float(raw) < 1:
+        return moment.strftime("%H:%M:%S")
+    return moment.strftime("%Y-%m-%d") if moment.time() == dt_time() else moment.isoformat(sep=" ")
+
+
+def _xlsx_rows(path):
+    ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+    with zipfile.ZipFile(io.BytesIO(path.read_bytes())) as zf:
+        names = zf.namelist()
+        shared = []
+        if "xl/sharedStrings.xml" in names:
+            for si in ET.fromstring(zf.read("xl/sharedStrings.xml")).findall(f"{ns}si"):
+                shared.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
+        sheets = [n for n in names if re.fullmatch(r"xl/worksheets/sheet\\d+\\.xml", n)]
+        if not sheets:
+            return []
+        first_day = datetime(1899, 12, 30)
+        if "xl/workbook.xml" in names and re.search(rb'date1904="(?:1|true)"', zf.read("xl/workbook.xml")):
+            first_day = datetime(1904, 1, 1)
+        days = _day_styles(zf, ns)
+        rows = []
+        for row_el in ET.fromstring(zf.read(min(sheets, key=lambda n: int(re.search(r"\\d+", n)[0])))).iter(f"{ns}row"):
+            vals = []
+            for c in row_el.findall(f"{ns}c"):
+                letters = re.match(r"[A-Za-z]*", c.get("r", ""))[0].upper()
+                at = 0
+                for letter in letters:
+                    at = at * 26 + ord(letter) - 64
+                vals += [""] * (at - 1 - len(vals))  # empty cells are left out in the file
+                t, v = c.get("t", ""), c.find(f"{ns}v")
+                raw = v.text if v is not None and v.text is not None else ""
+                if t == "inlineStr":
+                    raw = "".join(x.text or "" for x in c.iter(f"{ns}t"))
+                elif t == "s":
+                    raw = shared[int(raw)] if raw.isdigit() and int(raw) < len(shared) else raw
+                elif t == "b":
+                    raw = "TRUE" if raw == "1" else "FALSE"
+                elif raw and c.get("s") in days:
+                    raw = _as_day(raw, first_day)
+                vals.append(raw)
+            rows.append(vals)
+        return rows
+
+
 def load_table(name: str):
     """Load a CSV, TSV, JSON, or XLSX file from DATA_DIR into a list of dicts."""
     path = (DATA_DIR / name).resolve()
@@ -176,42 +276,18 @@ def load_table(name: str):
         raise FileNotFoundError(f"Data file not found: {name}")
     suf = path.suffix.lower()
     if suf in (".csv", ".tsv"):
-        delim = "\\t" if suf == ".tsv" else ","
-        with path.open("r", encoding="utf-8", errors="replace", newline="") as fh:
-            return list(csv.DictReader(fh, delimiter=delim))
+        text = _text_of(path)
+        first = re.sub(r'"[^"]*"', "", next((ln for ln in text.splitlines() if ln.strip()), ""))
+        # In many countries, Excel puts a semicolon between the cells
+        delim = max("\\t,;|" if suf == ".tsv" else ",;\\t|", key=first.count)
+        return _rows_to_dicts(list(csv.reader(io.StringIO(text, newline=""), delimiter=delim)))
     if suf == ".json":
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(_text_of(path))
         return data if isinstance(data, list) else [data]
     if suf == ".jsonl":
-        return [json.loads(ln) for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        return [json.loads(ln) for ln in _text_of(path).splitlines() if ln.strip()]
     if suf == ".xlsx":
-        ns = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
-        with zipfile.ZipFile(io.BytesIO(path.read_bytes())) as zf:
-            shared = []
-            if "xl/sharedStrings.xml" in zf.namelist():
-                for si in ET.fromstring(zf.read("xl/sharedStrings.xml")).findall(f"{ns}si"):
-                    shared.append("".join(t.text or "" for t in si.iter(f"{ns}t")))
-            sheet_name = next((n for n in sorted(zf.namelist()) if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")), "")
-            if not sheet_name:
-                return []
-            ws = ET.fromstring(zf.read(sheet_name))
-            rows = []
-            for row_el in ws.iter(f"{ns}row"):
-                vals = []
-                for c in row_el.findall(f"{ns}c"):
-                    t = c.get("t", "")
-                    if t == "inlineStr":
-                        vals.append("".join(x.text or "" for x in c.iter(f"{ns}t")))
-                    else:
-                        v = c.find(f"{ns}v")
-                        raw = v.text if v is not None and v.text is not None else ""
-                        vals.append(shared[int(raw)] if t == "s" and raw.isdigit() and int(raw) < len(shared) else raw)
-                if any(vals):
-                    rows.append(vals)
-            if not rows:
-                return []
-            header = [str(h or f"col{i}") for i, h in enumerate(rows[0])]
-            return [dict(zip(header, r + [""] * (len(header) - len(r)))) for r in rows[1:]]
+        return _rows_to_dicts(_xlsx_rows(path))
     raise ValueError(f"Unsupported format: {suf}")
 
 
@@ -221,7 +297,7 @@ def markdown_table(rows, max_rows=20):
     cols = list(rows[0].keys())
     lines = ["| " + " | ".join(str(c) for c in cols) + " |", "| " + " | ".join("---" for _ in cols) + " |"]
     for row in rows[:max_rows]:
-        lines.append("| " + " | ".join(str(row.get(c, "")).replace("|", "\\|") for c in cols) + " |")
+        lines.append("| " + " | ".join(str(row.get(c, "")).replace("|", "\\\\|") for c in cols) + " |")
     return "\\n".join(lines)
 '''
 
