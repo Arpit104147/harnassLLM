@@ -363,16 +363,18 @@ export function useHarness() {
   const loadProject = useCallback(async (path: string) => {
     const api = now.current.client;
     if (!api) return;
+    setProjectPrompts(null); // until they are here, nobody may change those of the project before
     const [list, prompts] = await Promise.all([
-      api.listSkills(path),
+      api.listSkills(path).catch(() => null),
       api.getProjectPrompts(path).catch(() => null),
     ]);
-    setSkills(list);
+    if (now.current.project !== path) return; // meanwhile another project was opened
+    if (list) setSkills(list);
     setProjectPrompts(prompts);
   }, []);
 
   useEffect(() => {
-    if (client && isProject(project)) void loadProject(project).catch(() => {});
+    if (client && isProject(project)) void loadProject(project);
   }, [client, project, loadProject]);
 
   /** Add a folder as a project and start there. Throws, so a form can show what is wrong. */
@@ -942,9 +944,8 @@ export function useHarness() {
   const savePrompts = useCallback(async (patch: { project_rules: string; project_brief: string }) => {
     const { client: api, project: path } = now.current;
     if (!api) return;
-    setProjectPrompts(
-      await api.updateProjectPrompts({ workspace_root: isProject(path) ? path : undefined, ...patch }),
-    );
+    const kept = await api.updateProjectPrompts({ workspace_root: isProject(path) ? path : undefined, ...patch });
+    if (now.current.project === path) setProjectPrompts(kept);
   }, []);
 
   const refreshSkills = useCallback(async () => {

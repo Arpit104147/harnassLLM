@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ExternalLink, Play, RefreshCw, Search, Square } from "lucide-react";
 import type { DevServerInfo, InspectResult } from "../../api/v049";
 import type { Harness } from "../../state/useHarness";
+import { emptied } from "../../utils/typedOn";
 
 export function ServersTab({
   h,
@@ -40,7 +41,7 @@ export function ServersTab({
     try {
       const res = await h.client.startServer(sessionId, command.trim());
       setLogs((prev) => ({ ...prev, [res.server.id]: res.logs }));
-      setCommand("");
+      setCommand(emptied(command));
       await refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

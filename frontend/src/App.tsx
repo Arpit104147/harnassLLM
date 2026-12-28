@@ -942,7 +942,7 @@ export function App() {
                   research && (
                     <ResearchView
                       research={research}
-                      running={live !== null ? Boolean(live.research) : isWorking(research)}
+                      running={Boolean(live?.research) || isWorking(research)}
                       step={live?.research ? live.label : undefined}
                       onContinue={() => void h.research.goOn("continue")}
                       onFinish={() => void h.research.goOn("finish")}

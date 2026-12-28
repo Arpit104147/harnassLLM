@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Folder, FolderDown, RefreshCw } from "lucide-react";
 import { pickWorkspaceViaDesktopDialog } from "../../api/client";
+import { emptied } from "../../utils/typedOn";
 
 /** Where new models are saved. */
 function DownloadFolder({
@@ -107,7 +108,7 @@ export function FoldersPage({
     void work.finally(() => setBusy(false));
   };
   const add = (folder: string) => {
-    if (folder.trim()) run(onChange([...new Set([...folders, folder.trim()])]).then(() => setPath("")));
+    if (folder.trim()) run(onChange([...new Set([...folders, folder.trim()])]).then(() => setPath(emptied(folder))));
   };
   return (
     <>

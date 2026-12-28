@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import {
   Brain,
   Folder,
@@ -15,6 +15,7 @@ import {
 import type { ProviderType, UpdateSettingsRequest } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
 import type { Harness } from "../../state/useHarness";
+import { withNewer } from "../../utils/typedOn";
 import { ReportProblem } from "../help/ReportProblem";
 import { McpPage } from "../mcp/McpPage";
 import type { AppUpdates } from "../updates/useAppUpdate";
@@ -25,7 +26,7 @@ import { LengthPage } from "./LengthPage";
 import { MemoryPage } from "./MemoryPage";
 import { PermissionsPage } from "./PermissionsPage";
 import { ProfilePage } from "./ProfilePage";
-import { ProjectPage } from "./ProjectPage";
+import { ProjectPage, type Prompts } from "./ProjectPage";
 import { ServersPage } from "./ServersPage";
 import { VoicePage } from "./VoicePage";
 
@@ -73,13 +74,18 @@ export function SettingsDialog({
     project_brief: h.projectPrompts?.project_brief ?? "",
   };
   const [prompts, setPrompts] = useState(savedPrompts);
+  const sentPrompts = useRef<Prompts | null>(null); // while they are being saved
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
   const [looking, setLooking] = useState(false);
   // The radio moves at once, not only when the choice has been saved
   const [picked, setPicked] = useState<ProviderType | null>(null);
 
-  useEffect(() => setPrompts(savedPrompts), [h.projectPrompts]);
+  useEffect(() => {
+    const sent = sentPrompts.current;
+    sentPrompts.current = null;
+    setPrompts((now) => (sent ? withNewer(savedPrompts, sent, now) : savedPrompts));
+  }, [h.projectPrompts]);
   useEffect(() => {
     if (!status?.ok) return;
     const timer = setTimeout(() => setStatus(null), 2000);
@@ -88,7 +94,7 @@ export function SettingsDialog({
   if (!draft || !saved) return null;
 
   const set = (patch: Partial<Draft>) => {
-    setDraft({ ...draft, ...patch });
+    setDraft((now) => now && { ...now, ...patch });
     setStatus(null);
   };
   const changed = Object.fromEntries(
@@ -121,11 +127,14 @@ export function SettingsDialog({
   const save = async () => {
     setBusy(true);
     try {
-      if (promptsChanged) await h.savePrompts(prompts);
+      if (promptsChanged) {
+        sentPrompts.current = prompts;
+        await h.savePrompts(prompts);
+      }
       if (settingsChanged) await h.saveSettings(changed);
       const next = { ...draft, unsloth_api_key: "", custom_api_key: "" };
       setSaved(next);
-      setDraft(next);
+      setDraft((now) => now && withNewer(next, draft, now));
       setStatus({ ok: true, text: "Saved" });
       if (Object.keys(changed).some((key) => /_url$|_api_key$/.test(key))) void look(h.refreshModels);
     } catch (err) {

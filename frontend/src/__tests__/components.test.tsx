@@ -1085,9 +1085,15 @@ describe("settings", () => {
       update: null, notice: null, install: null, inTheWay: null, stuck: false, dismiss: vi.fn(),
       read: vi.fn(async () => {}), check: vi.fn(), start: vi.fn(), cancel: vi.fn(), finish: vi.fn(),
     };
-    render(<SettingsDialog h={h} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} {...props} />);
+    const dialog = (now: Harness) => (
+      <SettingsDialog h={now} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} {...props} />
+    );
+    const { rerender } = render(dialog(h));
+    again = (news) => rerender(dialog({ ...h, ...news } as Harness));
     return h;
   };
+  /** Draws the window again, because the app has got something new from the server */
+  let again: (news: object) => void = () => {};
 
   it("shows the project's own AGENTS.md and can leave it out", async () => {
     const projectPrompts = {
@@ -1258,6 +1264,57 @@ describe("settings", () => {
     expect(await screen.findByText("Saved")).toBeInTheDocument();
     expect(h.saveSettings).toHaveBeenCalledWith({ chat_instructions: "Be brief" });
     expect(h.savePrompts).toHaveBeenCalledWith({ project_rules: "Run tests", project_brief: "A shop" });
+  });
+
+  it("keeps what is changed while the last change is being saved", async () => {
+    let saved = () => {};
+    const h = setup({ saveSettings: vi.fn(() => new Promise<void>((done) => (saved = done))) });
+    const name = screen.getByLabelText("Full name");
+    const inCode = screen.getByRole("switch", { name: "Also in Code mode" });
+    fireEvent.change(name, { target: { value: "Sam" } });
+    fireEvent.click(inCode);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.change(name, { target: { value: "Samu" } });
+    fireEvent.click(inCode);
+    await act(async () => saved());
+    expect(name).toHaveValue("Samu");
+    expect(inCode).toBeChecked();
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    expect(h.saveSettings).toHaveBeenLastCalledWith({ profile_name: "Samu", profile_in_code: true });
+    await act(async () => saved());
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+  });
+
+  it("keeps what is typed into the project's texts while they are being saved", async () => {
+    let saved = () => {};
+    setup({ savePrompts: vi.fn(() => new Promise<void>((done) => (saved = done))) });
+    fireEvent.click(screen.getByRole("tab", { name: "This project" }));
+    const rules = screen.getByLabelText("Rules the model must follow");
+    const about = screen.getByLabelText("About this project");
+    fireEvent.change(rules, { target: { value: "Run tests" } });
+    fireEvent.change(about, { target: { value: "A shop for cats " } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.change(rules, { target: { value: "Run tests. Never push" } });
+    again({ projectPrompts: { project_rules: "Run tests", project_brief: "A shop for cats" } });
+    await act(async () => saved());
+    expect(rules).toHaveValue("Run tests. Never push");
+    expect(about).toHaveValue("A shop for cats"); // as it was saved, without the space
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it("shows the texts of a project only when they are there, and nothing can be typed before", () => {
+    setup();
+    fireEvent.click(screen.getByRole("tab", { name: "This project" }));
+    const about = screen.getByLabelText("About this project");
+    expect(about).toHaveValue("A shop");
+    again({ projectPrompts: null }); // another project was opened
+    expect(about).toBeDisabled();
+    expect(about).toHaveValue("");
+    expect(screen.getByText("Reading the texts of this project.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    again({ projectPrompts: { project_rules: "", project_brief: "A game" } });
+    expect(about).toBeEnabled();
+    expect(about).toHaveValue("A game");
   });
 
   it("shows what went wrong and keeps the text", async () => {

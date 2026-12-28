@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ExternalLink, KeyRound, LoaderCircle, Search, Trash2 } from "lucide-react";
 import type { CloudService, HarnassClient } from "../../api/client";
 import { bareKey, whoseKey } from "../../utils/cloudKeys";
+import { emptied } from "../../utils/typedOn";
 
 const words = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
@@ -65,7 +66,7 @@ export function CloudServices({
     try {
       const done = await client.connectCloud(service.id, pasted);
       put(done);
-      setPasted("");
+      setPasted(emptied(pasted));
       setChosen("");
       setStatus({ ok: true, text: `${done.name} is connected. ${done.models === 1 ? "1 model is" : `${done.models} models are`} ready.` });
     } catch (err) {

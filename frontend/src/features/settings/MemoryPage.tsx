@@ -3,6 +3,7 @@ import { Brain, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MemoryCategory, MemoryEntry } from "../../api/v049";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Harness } from "../../state/useHarness";
+import { emptied } from "../../utils/typedOn";
 import { Switch } from "../models/load/controls";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
@@ -55,7 +56,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
         pinned: newPinned,
         scope: "global",
       });
-      setNewText("");
+      setNewText(emptied(newText));
       setNewPinned(false);
       await load();
     } catch (err) {

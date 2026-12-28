@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { GitBranch, GitCommit, Minus, Plus, RefreshCw, Undo2 } from "lucide-react";
 import type { GitBranchInfo, GitLogEntry, GitStatusResponse } from "../../api/v049";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Harness } from "../../state/useHarness";
+import { emptied } from "../../utils/typedOn";
 import { DiffView } from "../conversation/DiffView";
 
 export function GitTab({ h }: { h: Harness }) {
@@ -10,8 +11,8 @@ export function GitTab({ h }: { h: Harness }) {
   const [status, setStatus] = useState<GitStatusResponse | null>(null);
   const [branches, setBranches] = useState<GitBranchInfo[]>([]);
   const [log, setLog] = useState<GitLogEntry[]>([]);
-  const [selected, setSelected] = useState<{ path: string; staged: boolean } | null>(null);
-  const [diff, setDiff] = useState("");
+  const [shown, setShown] = useState<{ path: string; staged: boolean; diff: string } | null>(null);
+  const asked = useRef(0);
   const [commitMsg, setCommitMsg] = useState("");
   const [busy, setBusy] = useState(false);
   const [discardPath, setDiscardPath] = useState<string | null>(null);
@@ -40,10 +41,10 @@ export function GitTab({ h }: { h: Harness }) {
 
   const showDiff = async (path: string, staged: boolean) => {
     if (!h.client || !ws) return;
-    setSelected({ path, staged });
+    const mine = (asked.current += 1);
     try {
-      const res = await h.client.gitDiff(ws, path, staged);
-      setDiff(res.diff);
+      const { diff } = await h.client.gitDiff(ws, path, staged);
+      if (mine === asked.current) setShown({ path, staged, diff }); // not a slow answer for the file before
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
@@ -174,8 +175,8 @@ export function GitTab({ h }: { h: Harness }) {
           onClick={() =>
             void act(async () => {
               await h.client!.gitCommit(ws, commitMsg.trim());
-              setCommitMsg("");
-              setDiff("");
+              setCommitMsg(emptied(commitMsg));
+              setShown(null);
             })
           }
         >
@@ -183,13 +184,13 @@ export function GitTab({ h }: { h: Harness }) {
         </button>
       </div>
 
-      {selected && diff && (
-        <section className="v049-git-diff" aria-label={`Diff for ${selected.path}`}>
+      {shown?.diff && (
+        <section className="v049-git-diff" aria-label={`Diff for ${shown.path}`}>
           <div className="field-row">
-            <strong>{selected.path}</strong>
-            <span className="muted">{selected.staged ? "(staged)" : "(working)"}</span>
+            <strong>{shown.path}</strong>
+            <span className="muted">{shown.staged ? "(staged)" : "(working)"}</span>
           </div>
-          <DiffView diff={diff} />
+          <DiffView diff={shown.diff} />
         </section>
       )}
 

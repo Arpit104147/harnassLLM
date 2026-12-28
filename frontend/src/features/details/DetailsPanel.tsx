@@ -638,7 +638,7 @@ export function DetailsPanel({
     tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
     context: <ContextTab h={h} onChatLimit={onChatLimit} onModelContext={onModelContext} />,
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
-    git: <GitTab key={sessionId ?? "git"} h={h} />,
+    git: <GitTab key={sessionId ?? h.project} h={h} />,
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
     archive: <ArchiveTab h={h} />,
     notes: <NotesTab h={h} />,

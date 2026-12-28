@@ -27,6 +27,11 @@ export function ProjectPage({
         For <strong>{workspaceDisplayName(h.project)}</strong> only. Code mode adds these to the prompt, so short
         texts keep answers fast.
       </p>
+      {!h.projectPrompts && (
+        <p className="hint" role="status">
+          Reading the texts of this project.
+        </p>
+      )}
       {TEXTS.map(([key, name, file, rows, example]) => (
         <SettingRow key={key} wide name={name} hint={`Saved as .harness/${file}`}>
           {(id, hintId) => (
@@ -36,6 +41,7 @@ export function ProjectPage({
               className="input-line"
               rows={rows}
               placeholder={`For example: ${example}`}
+              disabled={!h.projectPrompts}
               value={prompts[key]}
               onChange={(e) => onPrompts({ ...prompts, [key]: e.target.value })}
             />

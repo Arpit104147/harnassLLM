@@ -2,6 +2,7 @@ import { type ReactNode, useState } from "react";
 import { Check, ChevronDown, Cpu, Download, MoreVertical, RefreshCw } from "lucide-react";
 import type { EngineOverview, EnginesResponse, OfficialEngines, OfficialRow } from "../../api/client";
 import { Choice, useMenu } from "../../components/Menu";
+import { emptied } from "../../utils/typedOn";
 import { formatAge, formatBytes } from "./parts";
 
 type Engine = EnginesResponse["engines"][number];
@@ -388,7 +389,7 @@ export function EnginePage({
           className="card"
           onSubmit={(e) => {
             e.preventDefault();
-            void onChangeCustom([...custom, path.trim()]).then(() => setPath(""));
+            void onChangeCustom([...custom, path.trim()]).then(() => setPath(emptied(path)));
           }}
         >
           <Cpu size={18} />

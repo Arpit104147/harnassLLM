@@ -10,6 +10,9 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 - **What you have chosen stays.** If you had moved the old slider, your number also counts for online models. Models on your computer work as before.
 - **New accounts** may often send only so many tokens in a minute. If the service names this limit in its answers, the app keeps a chat below half of it.
 - **Going round in circles:** in a test, a model tried the same four wrong ways ten times in turn, and the app only stopped it after 60 steps. Every try changed a file, so nothing looked like a repetition. Now the app notices when an error comes back after others, and when a model changes one line three times and gets another error each time. It shows the model everything that has failed already, and asks it to look for the cause somewhere else. If that does not help three times, the app stops, and you can go on with **Continue**.
+- **What you change while the app is still saving stays.** In the settings, a second change right after **Save** was put back to the old value, mostly on slow computers. The same happened to text that you went on typing for a new memory, a commit message, a model folder, a server command or a key.
+- **The rules of a project stay with it.** Right after you opened another project, the settings showed the texts of the one before for a moment. Saving then wrote them into the wrong project. Now the page waits until the right texts are there.
+- **Git tab:** a slow answer for one file could show its changes under the name of another file. And in a new session, the list could show the files of the project that you had open before.
 
 Earlier highlights:
 
