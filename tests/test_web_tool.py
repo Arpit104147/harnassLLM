@@ -425,7 +425,7 @@ async def test_a_name_cannot_change_its_address_after_the_check(monkeypatch: pyt
     assert request.extensions["sni_hostname"] == "example.org", "the certificate still has to fit the name"
 
 
-@pytest.mark.parametrize("own", ["127.0.0.1", "192.168.1.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1"])
+@pytest.mark.parametrize("own", ["127.0.0.1", "192.168.1.1", "169.254.169.254", "100.101.102.103", "::1", "fd00::1", "::ffff:10.0.0.1", "::ffff:100.64.0.1"])
 async def test_a_name_with_an_address_in_the_own_network_is_refused(
     monkeypatch: pytest.MonkeyPatch, read_page, own: str
 ) -> None:

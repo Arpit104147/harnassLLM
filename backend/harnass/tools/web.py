@@ -47,8 +47,11 @@ def _is_blocked_ip(ip_str: str) -> bool:
         addr = ipaddress.ip_address(ip_str)
     except ValueError:
         return False
+    if inner := getattr(addr, "ipv4_mapped", None):
+        return _is_blocked_ip(str(inner))
     return (
-        addr.is_private
+        not addr.is_global  # also what is shared inside of a network, such as the addresses of Tailscale
+        or addr.is_private
         or addr.is_loopback
         or addr.is_link_local
         or addr.is_reserved
