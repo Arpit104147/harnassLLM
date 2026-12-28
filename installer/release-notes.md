@@ -2,6 +2,27 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.9.0 is a big repair. The whole app was tested from end to end, and more than 70 mistakes are gone.**
+
+- **A model keeps its plan.** Some models write a long plan in their thoughts, and began with it again after every step, because the app did not give it back to them. Now they get the end of their own thoughts. In a test with Sarvam 105B, 0.8.12 used up the money for the test with 3 of 25 checks passed. Now 24 or 25 of 25 pass, for about half the cost. When a model looks for a file in the wrong folder, the app finds it by its name.
+- **Nothing lands in the wrong chat.** A message, an edited question, a job or another model stays with the chat you chose it in, also when you open another chat before the server answers.
+- **Nothing you typed gets lost.** A message that could not be sent goes back into the message box, with its files. What you go on typing while a skill, a file or a setting is being saved stays. Files and chosen skills are still there after a look at another page.
+- **The safety rules know more ways to do harm:** checking tools with options that write files, dangerous commands inside other commands, and those of macOS and Windows. The app's own keys and chats stay closed, however their folder is spelled.
+- **A key stays with its server.** When you typed a new address, the old key was sent there too. Now it is not, and there is a button to remove a saved key.
+- **Settings survive damage.** One wrong value no longer keeps the app from starting, a damaged file is kept beside the new one, and two open windows keep each other's changes.
+- **A full disk leaves no half files.** **Undo** keeps a copy when a file was changed again after the model's edit.
+- **Git tab:** Discard only touches the file you chose. A name such as `app/[id]/page.tsx` also meant other files before. Names in every language work, new folders can be discarded, renamed files are unstaged as a whole, and a slow hook does not stop the app.
+- **`/plan` really changes nothing** until you say yes. Before, the model could change files where edits are allowed.
+- **Pages with many equal cards are written completely.** The app took eight equal cards for a loop, kept one of them, and lost the rest of the page.
+- **Tables and documents:** an empty cell in an Excel file no longer moves the values behind it, days are shown as days, and the app says when a long table was cut. Formulas in Word files are read.
+- **The web tool** reads PDFs, keeps the letters of every language, and gives up on pages that never end.
+- **A project that is gone:** its chats can still be read, and the app makes no empty folder in its place.
+- **Stop works while a chat is being summarized.** Large logs and very long chats no longer stop the whole app for seconds.
+- **Online services:** Mistral's thinking models work, Claude is asked again when it is overloaded in the middle of an answer, and when a service refuses to answer, the app says so.
+- **Command line:** a used port, a mistyped folder and a prompt with unusual letters are explained in a sentence.
+
+Earlier highlights:
+
 **0.8.12 lets chats with online models grow longer, and tells a model when it goes round in circles.**
 
 - **A limit of their own for online models:** every chat was shortened at 10,000 tokens, also with models that hold a hundred thousand or a million. In a real task with Sarvam 105B, that happened five times in one message, and the model had to read six files again. Under **Settings**, **Long chats**, online models now have a slider of their own.

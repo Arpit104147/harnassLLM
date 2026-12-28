@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "harnassLLM Daemon",
-    "version": "0.8.12"
+    "version": "0.9.0"
   },
   "paths": {
     "/health": {
