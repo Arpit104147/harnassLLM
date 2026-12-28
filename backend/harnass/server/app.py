@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 
 from harnass import __version__
 from harnass.config import HarnessConfig, ProviderType
@@ -46,7 +47,7 @@ from harnass.server.routes_skills import build_skill_router
 from harnass.server.routes_spaces import build_spaces_router
 from harnass.server.routes_voice import build_voice_router
 from harnass.server.routes_workspaces import all_known_workspaces, build_workspaces_router
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
 from harnass.tools import build_phase2_bundle
 
 
@@ -80,7 +81,8 @@ def create_app(
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         last_errors.listen()
-        layout.ensure_initialized()
+        with suppress(ProjectGone):  # the app starts without the project it was opened with
+            layout.ensure_initialized()
         await store.initialize()
         await bundle.initialize()
         engine_manager.watch_for_updates()
@@ -98,6 +100,10 @@ def create_app(
 
     app = FastAPI(title="harnassLLM Daemon", version=__version__, lifespan=lifespan)
     add_guards(app, token, allowed_hosts)
+
+    @app.exception_handler(ProjectGone)
+    async def say_that_it_is_gone(_request: Request, problem: ProjectGone) -> JSONResponse:
+        return JSONResponse({"detail": str(problem)}, status_code=410)
     app.state.config = cfg
     app.state.layout = layout
     app.state.store = store

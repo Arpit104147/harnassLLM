@@ -12,6 +12,7 @@ from harnass.engine.memory import (
     normalize_memory_text,
 )
 from harnass.storage import SessionStore
+from harnass.storage.db import SameMemory
 
 
 class CreateMemoryRequest(BaseModel):
@@ -107,13 +108,16 @@ def build_memory_router(store: SessionStore) -> APIRouter:
                     status_code=422,
                     detail="Secrets, passwords, API keys, and very short notes cannot be saved to memory.",
                 )
-        row = await store.update_memory(
-            memory_id,
-            content=content,
-            category=body.category,
-            pinned=body.pinned,
-            scope=scope,
-        )
+        try:
+            row = await store.update_memory(
+                memory_id,
+                content=content,
+                category=body.category,
+                pinned=body.pinned,
+                scope=scope,
+            )
+        except SameMemory as problem:
+            raise HTTPException(status_code=409, detail=str(problem)) from problem
         if row is None:
             raise HTTPException(status_code=404, detail="Memory not found")
         return _to_entry(row)

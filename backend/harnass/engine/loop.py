@@ -12,6 +12,7 @@ from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.tool_schemas import MUTATING_TOOLS, tool_name
 from harnass.engine.turn.run import run
 from harnass.engine.turn.state import Turn
+from harnass.letters import whole
 from harnass.models import Attachment, SessionInfo, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter
 from harnass.scrubber import SecretScrubber
@@ -203,7 +204,7 @@ class AgentLoop:
             )
 
         # Scrub secrets from output/error before returning to LLM or disk
-        res.output = SecretScrubber.scrub(res.output)
+        res.output = whole(SecretScrubber.scrub(res.output))
         if res.error:
-            res.error = SecretScrubber.scrub(res.error)
+            res.error = whole(SecretScrubber.scrub(res.error))
         return res

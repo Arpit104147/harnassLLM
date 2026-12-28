@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import StrEnum
-from typing import Any, Literal
-from pydantic import BaseModel, Field
+from typing import Annotated, Any, Literal
+from pydantic import AfterValidator, BaseModel, Field
 
 from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
+from harnass.letters import WholeText, whole_in
 
 
 def utc_now_iso() -> str:
@@ -138,9 +139,9 @@ class ToolCall(BaseModel):
     """Normalized tool invocation extracted from model output."""
 
     id: str
-    name: str
-    arguments: dict[str, Any] = Field(default_factory=dict)
-    raw_text: str = ""
+    name: WholeText
+    arguments: Annotated[dict[str, Any], AfterValidator(whole_in)] = Field(default_factory=dict)
+    raw_text: WholeText = ""
     repaired: bool = False
     repair_reason: str | None = None
 
@@ -249,8 +250,8 @@ class ChatMessage(BaseModel):
     """Single message stored in session history."""
 
     role: Literal["system", "user", "assistant", "tool"]
-    content: str = ""
-    thinking: str = ""
+    content: WholeText = ""
+    thinking: WholeText = ""
     thinking_tokens: int | None = None
     tool_calls: list[ToolCall] = Field(default_factory=list)
     tool_call_id: str | None = None
@@ -260,7 +261,7 @@ class ChatMessage(BaseModel):
     attachments: list[Attachment] = Field(default_factory=list)
     timing: AnswerTiming | None = None
     # What an edit changed, for the user. The model does not have to read it
-    diff: str = ""
+    diff: WholeText = ""
     # On a user's message: which passages of attached files the app added to it
     sources: list[DocumentSource] = Field(default_factory=list)
     # On an assistant message: the skill automatically routed for this turn

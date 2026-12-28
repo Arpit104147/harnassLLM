@@ -169,7 +169,7 @@ class LiveTurns:
     def stream(self, turn: LiveTurn) -> StreamingResponse:
         """Send the events of a turn to the client. The turn stops when the client goes away."""
 
-        async def event_generator() -> AsyncIterator[str]:
+        async def event_generator() -> AsyncIterator[str | bytes]:
             finished = False
             try:
                 while True:
@@ -184,7 +184,7 @@ class LiveTurns:
                         finished = True
                         break
                     payload = json.dumps(ev.data, ensure_ascii=False)
-                    yield f"event: {ev.type}\ndata: {payload}\n\n"
+                    yield f"event: {ev.type}\ndata: {payload}\n\n".encode("utf-8", "replace")
             finally:
                 if not finished:
                     self.stop(turn, "Stream disconnected.")

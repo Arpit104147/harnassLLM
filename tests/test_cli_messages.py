@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -84,3 +85,34 @@ def test_serve_prints_its_password_link_last(tmp_path: Path, verbose: bool) -> N
     # Without --verbose the link stays at the bottom of the terminal
     assert ("/sessions" in after) is verbose, after
     assert verbose or not after.strip(), after
+
+
+def test_a_used_port_is_explained(tmp_path: Path) -> None:
+    with socket.socket() as other:
+        other.bind(("127.0.0.1", 0))
+        other.listen()
+        port = other.getsockname()[1]
+        done = _run(tmp_path, "serve", "--no-auth", "--port", str(port), "--workspace", str(tmp_path))
+    assert done.returncode == 1 and "Traceback" not in done.stderr
+    assert f"127.0.0.1:{port} cannot be used" in done.stderr and "--port" in done.stderr
+
+
+def test_a_prompt_in_the_letters_of_windows(tmp_path: Path) -> None:
+    """The first words of a run came to a traceback. Now it only fails because no server answers."""
+    prompt = tmp_path / "task.txt"
+    prompt.write_bytes("Réponds en français".encode("cp1252"))
+    for args in (("--prompt-file", str(prompt)), ("--prompt", "-")):
+        done = subprocess.run(
+            [sys.executable, "-m", "harnass.cli", "run", "--model", "m", *args, "--workspace", str(tmp_path)],
+            input=prompt.read_bytes(), capture_output=True, env=_env(tmp_path), cwd=tmp_path, timeout=60, check=False,
+        )
+        assert b"UnicodeDecodeError" not in done.stderr, done.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a closed pipe is something else there")
+def test_a_reader_that_goes_away(tmp_path: Path) -> None:
+    done = subprocess.run(
+        f"{sys.executable} -m harnass.cli --version | true; exit ${{PIPESTATUS[0]}}",
+        shell=True, executable="/bin/bash", capture_output=True, text=True, env=_env(tmp_path), cwd=tmp_path, timeout=60, check=False,
+    )
+    assert "Traceback" not in done.stderr and "BrokenPipe" not in done.stderr

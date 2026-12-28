@@ -9,6 +9,7 @@ from typing import Any
 
 from harnass.models import ChatMessage, utc_now_iso
 from harnass.scrubber import SecretScrubber
+from harnass.text_files import read_own
 
 
 # Words of any language: everything between spaces and punctuation marks
@@ -111,7 +112,7 @@ class TranscriptLogger:
         if not transcript_path.exists():
             return []
         entries: list[dict[str, Any]] = []
-        for raw_line in transcript_path.read_text(encoding="utf-8").splitlines():
+        for raw_line in read_own(transcript_path).split("\n"):
             line = raw_line.strip()
             if not line:
                 continue

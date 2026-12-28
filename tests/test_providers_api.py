@@ -631,6 +631,7 @@ def test_openai_payload_includes_cache_prompt_and_max_tokens() -> None:
 
 
 def test_notes_use_plain_words_and_a_short_path(tmp_path: Path) -> None:
+    (tmp_path / "ws").mkdir()
     layout = WorkspaceLayout(tmp_path / "ws", tmp_path / ".global")
     paths = layout.session_paths("s_notes")
     step = StepRecord(

@@ -16,6 +16,7 @@ import subprocess
 import threading
 from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
+from difflib import SequenceMatcher
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -24,6 +25,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from harnass.in_place import write_whole
+from harnass.letters import real_path, whole
 from harnass.permissions.protected import is_within_workspace
 from harnass.tools.fs import _IGNORED_DIRS, _LINE_RE, _dominant_line_ending, decode_text
 
@@ -157,7 +159,7 @@ def _inside(root: Path, raw: str, *, allow_root: bool = False) -> Path:
         if allow_root:
             return root
         raise HTTPException(400, "Give a name.")
-    target = root.joinpath(*parts)
+    target = real_path(root, raw)
     place = target.parent.resolve() / target.name
     # The second check follows a link at the end
     if not is_within_workspace(place.parent, root) or not is_within_workspace(place, root):
@@ -231,22 +233,21 @@ def _with_endings_of(text: str, old: str) -> str:
     usual = _dominant_line_ending(old)
     if old.count("\n") == 0:
         usual = "\r"
-    # Lines that stayed the same at the start and at the end keep their own endings
-    head = 0
-    while head < min(len(lines), len(before)) and lines[head] == plain[head]:
-        head += 1
-    tail = 0
-    while tail < min(len(lines), len(before)) - head and lines[-1 - tail] == plain[-1 - tail]:
-        tail += 1
-    out = []
-    for at, line in enumerate(lines):
-        if at < head:
-            out.append(line + endings[at])
-        elif at >= len(lines) - tail:
-            out.append(line + endings[at - len(lines)])
-        else:
-            out.append(line + usual)
-    return "".join(out) + last
+    new = [usual] * len(lines)
+    # In a file with several kinds, a line that stayed the same keeps its own
+    if len(set(endings)) > 1:
+        head = 0
+        while head < min(len(lines), len(before)) and lines[head] == plain[head]:
+            head += 1
+        tail = 0
+        while tail < min(len(lines), len(before)) - head and lines[-1 - tail] == plain[-1 - tail]:
+            tail += 1
+        new[:head] = endings[:head]
+        new[len(new) - tail :] = endings[len(endings) - tail :]
+        middle = SequenceMatcher(None, plain[head : len(plain) - tail], lines[head : len(lines) - tail])
+        for was, now, count in middle.get_matching_blocks():
+            new[head + now : head + now + count] = endings[head + was : head + was + count]
+    return "".join(map(str.__add__, lines, new)) + last
 
 
 def _save(path: Path, body: SaveRequest) -> SaveResponse:
@@ -290,8 +291,8 @@ def _list(root: Path, folder: Path, shown: str, hidden: bool) -> FolderResponse:
                 is_folder = False
             entries.append(
                 FileEntry(
-                    name=item.name.encode("utf-8", "replace").decode(),
-                    path=f"{shown}/{item.name}".lstrip("/").encode("utf-8", "replace").decode(),
+                    name=whole(item.name),
+                    path=whole(f"{shown}/{item.name}".lstrip("/")),
                     folder=is_folder,
                     outside=item.is_symlink() and not is_within_workspace(Path(item.path), root),
                 )

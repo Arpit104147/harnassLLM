@@ -105,8 +105,8 @@ class SessionStart(BaseModel):
         """
         saved = layout.session_paths(session_id).start_path
         try:
-            return cls.model_validate_json(saved.read_text(encoding="utf-8"))
-        except (OSError, ValidationError):
+            return cls.model_validate_json(saved.read_bytes())
+        except (OSError, ValidationError):  # a damaged one is decided again
             pass
         notes = read_project_notes(layout.workspace_root) if use_notes else None
         if is_new:

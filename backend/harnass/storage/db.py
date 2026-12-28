@@ -6,6 +6,7 @@ import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
+from enum import StrEnum
 import json
 import re
 import uuid
@@ -215,6 +216,15 @@ CREATE TABLE IF NOT EXISTS cloud_use (
     PRIMARY KEY (day, session_id, model_id, currency)
 );
 """
+
+
+class SameMemory(Exception):
+    """A memory would get the text of another one."""
+
+
+def _known[Member: StrEnum](kind: type[Member], value: str, otherwise: Member) -> Member:
+    """A value from a newer version of the app is not known here. One such chat must not hide all the others."""
+    return kind(value) if value in kind else otherwise
 
 
 class SessionStore:
@@ -1250,7 +1260,7 @@ class SessionStore:
             id=row["id"],
             workspace_root=row["workspace_root"],
             title=row["title"],
-            provider=ProviderType(row["provider"]),
+            provider=_known(ProviderType, row["provider"], ProviderType.LLAMA_CPP),
             active_model_id=row["active_model_id"],
             web_enabled=bool(row["web_enabled"]),
             shell_enabled=bool(
@@ -1264,8 +1274,8 @@ class SessionStore:
                 else 0
             ),
             research=bool(row["research"]),
-            terminal_mode=TerminalMode(row["terminal_mode"]),
-            reasoning_mode=ReasoningMode(row["reasoning_mode"]),
+            terminal_mode=_known(TerminalMode, row["terminal_mode"], TerminalMode.BASIC),
+            reasoning_mode=_known(ReasoningMode, row["reasoning_mode"], ReasoningMode.FAST),
             reasoning_level=(
                 row["reasoning_level"]
                 if "reasoning_level" in row.keys() and row["reasoning_level"] is not None
@@ -1276,9 +1286,7 @@ class SessionStore:
                 if "preserve_thinking" in row.keys() and row["preserve_thinking"] is not None
                 else 0
             ),
-            rollover_mode=RolloverMode(
-                row["rollover_mode"] if "rollover_mode" in row.keys() and row["rollover_mode"] else "auto"
-            ),
+            rollover_mode=_known(RolloverMode, row["rollover_mode"] if "rollover_mode" in row.keys() else "", RolloverMode.AUTO),
             active_handoff_note=(
                 row["active_handoff_note"]
                 if "active_handoff_note" in row.keys() and row["active_handoff_note"]
@@ -1456,6 +1464,11 @@ class SessionStore:
             new_pinned = int(pinned) if pinned is not None else int(existing["pinned"])
             new_scope = scope if scope is not None else str(existing["scope"])
             now = utc_now_iso()
+            async with conn.execute(
+                "SELECT 1 FROM memories WHERE content_key = ? AND scope = ? AND id != ?", (new_content.lower(), new_scope, memory_id)
+            ) as cur:
+                if await cur.fetchone():
+                    raise SameMemory("There is a memory with this text already.")
             await conn.execute(
                 """
                 UPDATE memories

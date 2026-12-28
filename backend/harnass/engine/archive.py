@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import re
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -370,6 +371,22 @@ def _list_of_chunks(chunks: list[ArchiveChunkRecord], chat_only: bool, max_recen
     return "\n".join(lines)
 
 
+def _how_many_go(older: list[Any], others: list[Any], size_of: Callable[[list[Any]], int], floor: int, *, fewest: int = 0) -> int:
+    """How many of the oldest messages have to go until the rest fits.
+
+    Every one of them makes the chat shorter, so half of what is left is tried each time. One after the other,
+    a chat of 1,000 messages stopped the whole app for 13 seconds.
+    """
+    low, high = min(fewest, len(older)), len(older)
+    while low < high:
+        middle = (low + high) // 2
+        if size_of([*older[middle:], *others]) > floor:
+            low = middle + 1
+        else:
+            high = middle
+    return low
+
+
 def chat_limits(config: HarnessConfig, context_length: int | None, session: SessionInfo | None = None) -> tuple[int, int]:
     """Return from how many tokens on a chat is long, and how short it gets then.
 
@@ -731,11 +748,10 @@ class ChunkArchiver:
         else:
             recent_n = min(keep_n, len(older) - 1) if len(older) > 1 else 1
         rest, recent = older[: len(older) - recent_n], older[len(older) - recent_n :]
-        going: list[tuple[int, list[StoredMessage]]] = []
         # By itself, the app only goes as far as it has to
-        while rest and (all_turns or force or not going or size_of([*rest, *recent, *current]) > floor):
-            going.append(rest.pop(0))
-        kept = [*rest, *recent, *current]
+        away = len(rest) if all_turns or force else _how_many_go(rest, [*recent, *current], size_of, floor, fewest=1)
+        going: list[tuple[int, list[StoredMessage]]] = rest[:away]
+        kept = [*rest[away:], *recent, *current]
 
         # What stays can still be too long. Then very long messages go first, and only their start stays
         offloaded_count = 0
@@ -754,8 +770,8 @@ class ChunkArchiver:
                 shorter = {r.id: r for r in await self.store.get_active_turns(session.id, use_compact=True)}
                 kept = [(t, [shorter.get(r.id, r) for r in ms]) for t, ms in kept]
         # Then whole messages, the oldest first. One message can hold fifty steps and be the whole chat
-        while len(kept) > len(current) and size_of(kept) > floor:
-            going.append(kept.pop(0))
+        away = _how_many_go(kept[: len(kept) - len(current)], current, size_of, floor)
+        going, kept = [*going, *kept[:away]], kept[away:]
 
         archived_raw = [raw_by_id.get(r.id, r) for _, ms in going for r in ms]
         saved_chunk: ArchiveChunkRecord | None = None

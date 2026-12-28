@@ -76,7 +76,7 @@ class SnapshotManager:
 
     def list_snapshots(self, session_id: str) -> list[SnapshotEntry]:
         """List saved snapshots for a session ordered by step_id."""
-        paths = self.layout.session_paths(session_id)
+        paths = self.layout.session_paths(session_id, create=False)
         entries: list[SnapshotEntry] = []
         if not paths.snapshots_dir.exists():
             return entries
@@ -94,7 +94,7 @@ class SnapshotManager:
 
         Raises OSError when the file cannot be written, and then it is as it was before.
         """
-        paths = self.layout.session_paths(session_id)
+        paths = self.layout.session_paths(session_id, create=False)
         meta_path = paths.snapshots_dir / f"step_{step_id}" / "meta.json"
         if not meta_path.exists():
             raise FileNotFoundError(f"Snapshot for step {step_id} not found.")

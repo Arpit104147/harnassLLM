@@ -70,6 +70,8 @@ def build_session_tools_router(store: SessionStore, bundle: Phase2ToolBundle) ->
     @router.get("/sessions/{session_id}/snapshots", response_model=list[SnapshotEntry])
     async def list_session_snapshots(session_id: str) -> list[SnapshotEntry]:
         session = await find_session(store, session_id)
+        if not Path(session.workspace_root).is_dir():
+            return []  # the chat of a project that is gone can still be read
         tools = bundle.for_workspace(session.workspace_root)
         return tools.snapshots.list_snapshots(session_id)
 

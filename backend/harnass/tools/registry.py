@@ -117,7 +117,7 @@ def build_phase2_bundle(
         auto_allow_workspace_edits=auto_allow_workspace_edits,
     )
     graph_manager = GraphManager(config)
-    bundle = Phase2ToolBundle(
+    return Phase2ToolBundle(
         config=config,
         permissions=permissions,
         graph_manager=graph_manager,
@@ -125,8 +125,6 @@ def build_phase2_bundle(
         dev_servers=DevServerManager(config, permissions),
         store=store,
     )
-    bundle.for_workspace(layout.workspace_root)
-    return bundle
 
 
 def _look_at_written_files(watch: FileWatch, res: ToolExecutionResult) -> None:

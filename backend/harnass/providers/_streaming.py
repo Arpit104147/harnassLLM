@@ -11,6 +11,7 @@ from typing import Any
 
 import httpx
 
+from harnass.letters import Joiner, whole_in
 from harnass.models import IMAGE_TOKENS
 from harnass.providers.base import (
     EngineTiming,
@@ -167,7 +168,7 @@ def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
         payload.update(request.extra_body)
         # What a short thought takes must not be missing in the answer
         payload["max_tokens"] += payload.get("thinking_budget_tokens", 0)
-    return payload
+    return whole_in(payload)
 
 
 def _anthropic_parts(content: Any) -> list[dict[str, Any]]:
@@ -312,7 +313,7 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
             }
             for t in request.tools
         ]
-    return payload
+    return whole_in(payload)
 
 
 async def _iter_sse_json(
@@ -320,6 +321,7 @@ async def _iter_sse_json(
 ) -> AsyncIterator[tuple[str | None, dict[str, Any]]]:
     """Yield `(event_name, parsed_json)` pairs from an SSE stream."""
     event_name: str | None = None
+    letters = Joiner()
     async for raw_line in response.aiter_lines():
         if cancel_event is not None and cancel_event.is_set():
             await response.aclose()
@@ -337,8 +339,8 @@ async def _iter_sse_json(
         if data_str == "[DONE]":
             return
         try:
-            parsed = json.loads(data_str)
-        except json.JSONDecodeError:
+            parsed = letters.read(data_str)
+        except ValueError:
             continue
         if isinstance(parsed, dict):
             yield event_name, parsed

@@ -8,6 +8,45 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+from harnass.letters import cleaned_json
+
+
+class _WholeLetters:
+    """Repairs halved letters in what the page sends, such as a text that was cut in the middle of an emoji."""
+
+    def __init__(self, app: ASGIApp) -> None:
+        self._app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        kind = dict(scope.get("headers") or ()).get(b"content-type", b"") if scope["type"] == "http" else b""
+        if not kind.startswith(b"application/json"):
+            return await self._app(scope, receive, send)
+        parts, more = [], True
+        while more:
+            message = await receive()
+            if message["type"] != "http.request":  # the page went away
+                return None
+            parts.append(message.get("body", b""))
+            more = message.get("more_body", False)
+        body = cleaned_json(b"".join(parts))
+        waiting = [{"type": "http.request", "body": body, "more_body": False}]
+
+        async def again() -> Message:
+            return waiting.pop() if waiting else await receive()
+
+        headers = [(name, str(len(body)).encode() if name == b"content-length" else value) for name, value in scope["headers"]]
+        await self._app({**scope, "headers": headers}, again, send)
+
+
+async def _impossible(_request: Request, problem: Exception) -> JSONResponse:
+    """Explain what no file and no database can hold. Every other mistake of this kind is one of the app."""
+    if isinstance(problem, OverflowError):
+        return JSONResponse({"detail": "This number is too large."}, status_code=422)
+    if "null" in str(problem):
+        return JSONResponse({"detail": "This text holds a character that no name can have."}, status_code=422)
+    raise problem
 
 
 def _host_name(header: str) -> str:
@@ -18,6 +57,9 @@ def _host_name(header: str) -> str:
 
 def add_guards(app: FastAPI, token: str | None, allowed_hosts: frozenset[str] | None) -> None:
     """Check each request before it reaches a route. What is added last looks first."""
+    app.add_exception_handler(ValueError, _impossible)
+    app.add_exception_handler(OverflowError, _impossible)
+    app.add_middleware(_WholeLetters)
     if token:
 
         @app.middleware("http")

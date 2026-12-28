@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
+from contextlib import suppress
 from pathlib import Path
 from typing import Literal
 
@@ -16,6 +18,7 @@ from harnass.providers import BaseProviderAdapter
 from harnass.server.live_turns import LiveTurns
 from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
+from harnass.text_files import read_own, read_text
 
 # How much of a saved file the side panel shows. The model gets far less at once
 _LINES_TO_SHOW = 2_000
@@ -101,6 +104,35 @@ class TextSliceResponse(BaseModel):
     content: str
 
 
+def _saved_logs(folder: Path) -> list[ScratchFileEntry]:
+    """The files in a folder, the newest first, with the number of their lines."""
+    found: list[tuple[float, ScratchFileEntry]] = []
+    for path in folder.iterdir() if folder.is_dir() else ():
+        with suppress(OSError):  # it can be deleted meanwhile
+            if not path.is_file():
+                continue
+            info, lines, last = path.stat(), 0, b""
+            with path.open("rb") as log:
+                while part := log.read(1 << 20):
+                    lines += part.count(b"\n")
+                    last = part[-1:]
+            entry = ScratchFileEntry(name=path.name, path=str(path), size_bytes=info.st_size, line_count=lines + (last not in (b"", b"\n")))
+            found.append((info.st_mtime, entry))
+    return [entry for _, entry in sorted(found, key=lambda one: one[0], reverse=True)]
+
+
+def _lines_from(path: Path, start: int) -> tuple[list[str], int]:
+    """The lines to show, and how many there are. Behind the end, the last line is shown."""
+    shown: list[str] = []
+    total, last = 0, ""
+    with path.open(encoding="utf-8", errors="replace") as log:
+        for total, line in enumerate(log, start=1):
+            last = line.rstrip("\n")
+            if start <= total < start + _LINES_TO_SHOW:
+                shown.append(last)
+    return shown or ([last] if total else []), total
+
+
 def build_session_history_router(
     cfg: HarnessConfig, store: SessionStore, turns: LiveTurns, get_adapter: Callable[[ProviderType], BaseProviderAdapter]
 ) -> APIRouter:
@@ -110,14 +142,14 @@ def build_session_history_router(
     async def get_worklog(session_id: str) -> WorklogResponse:
         session = await find_session(store, session_id)
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
-        paths = ws_layout.session_paths(session_id)
+        paths = ws_layout.session_paths(session_id, create=False)
         worklog = (
-            paths.worklog_path.read_text(encoding="utf-8")
+            read_own(paths.worklog_path)
             if paths.worklog_path.exists()
             else ""
         )
         handoff = (
-            ws_layout.handoff_path.read_text(encoding="utf-8")
+            read_text(ws_layout.handoff_path)
             if ws_layout.handoff_path.exists()
             else ""
         )
@@ -133,7 +165,7 @@ def build_session_history_router(
     async def get_transcript(session_id: str) -> TranscriptResponse:
         session = await find_session(store, session_id)
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
-        paths = ws_layout.session_paths(session_id)
+        paths = ws_layout.session_paths(session_id, create=False)
         messages = await store.get_all_messages(session_id, include_archived=True)
         entries = TranscriptLogger.read_entries(paths.transcript_path)
         return TranscriptResponse(
@@ -188,12 +220,11 @@ def build_session_history_router(
     ) -> TextSliceResponse:
         session = await find_session(store, session_id)
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
-        paths = ws_layout.session_paths(session_id)
+        paths = ws_layout.session_paths(session_id, create=False)
         target = (paths.archive_dir / Path(chunk_name).name).resolve()
         if target.parent != paths.archive_dir.resolve() or not target.exists():
             raise HTTPException(status_code=404, detail="Archive chunk not found")
-        lines = target.read_text(encoding="utf-8").splitlines()
-        total = len(lines)
+        lines, total = await asyncio.to_thread(_lines_from, target, start_line)
         start = min(start_line, max(1, total))
         end = min(total, start + _LINES_TO_SHOW - 1)
         return TextSliceResponse(
@@ -202,32 +233,15 @@ def build_session_history_router(
             start_line=start,
             end_line=end,
             total_lines=total,
-            content="\n".join(lines[start - 1 : end]),
+            content="\n".join(lines),
         )
 
     @router.get("/sessions/{session_id}/scratch", response_model=ScratchListResponse)
     async def list_scratch_files(session_id: str) -> ScratchListResponse:
         session = await find_session(store, session_id)
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
-        items: list[ScratchFileEntry] = []
-        if ws_layout.scratch_dir.exists():
-            for f in sorted(
-                ws_layout.scratch_dir.iterdir(),
-                key=lambda p: p.stat().st_mtime,
-                reverse=True,
-            ):
-                if not f.is_file():
-                    continue
-                txt = f.read_text(encoding="utf-8", errors="replace")
-                items.append(
-                    ScratchFileEntry(
-                        name=f.name,
-                        path=str(f),
-                        size_bytes=f.stat().st_size,
-                        line_count=len(txt.splitlines()),
-                    )
-                )
-        return ScratchListResponse(session_id=session_id, files=items)
+        # The logs of a project can be some hundred megabytes, so they are not read here
+        return ScratchListResponse(session_id=session_id, files=await asyncio.to_thread(_saved_logs, ws_layout.scratch_dir))
 
     @router.get("/sessions/{session_id}/scratch/read", response_model=TextSliceResponse)
     async def read_scratch_slice(
@@ -240,8 +254,7 @@ def build_session_history_router(
         target = (ws_layout.scratch_dir / Path(name).name).resolve()
         if target.parent != ws_layout.scratch_dir.resolve() or not target.exists():
             raise HTTPException(status_code=404, detail="Scratch file not found")
-        lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
-        total = len(lines)
+        lines, total = await asyncio.to_thread(_lines_from, target, start_line)
         start = min(start_line, max(1, total))
         end = min(total, start + _LINES_TO_SHOW - 1)
         return TextSliceResponse(
@@ -250,7 +263,7 @@ def build_session_history_router(
             start_line=start,
             end_line=end,
             total_lines=total,
-            content="\n".join(lines[start - 1 : end]),
+            content="\n".join(lines),
         )
 
     @router.post("/sessions/{session_id}/archive", response_model=RolloverOutcome)
@@ -316,6 +329,8 @@ def build_session_history_router(
     async def checkpoint_session(
         session_id: str, body: CheckpointRequest | None = None
     ) -> RolloverOutcome:
+        if turns.is_running(session_id):
+            raise HTTPException(status_code=409, detail="Wait until the answer is there, or stop it first.")
         session = await find_session(store, session_id)
         ws_root = Path(session.workspace_root)
         ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)

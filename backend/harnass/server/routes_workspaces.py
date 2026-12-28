@@ -13,6 +13,7 @@ from pydantic import BaseModel
 from harnass.config import HarnessConfig
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
 from harnass.engine.session_start import read_project_notes
+from harnass.letters import whole
 from harnass.runtime.manager import EngineManager
 from harnass.server.live_turns import LiveTurns
 from harnass.server.sessions import remove_session_files, stop_session
@@ -133,7 +134,7 @@ def _collect_workspace_files(ws_root: Path) -> list[str]:
     for root, dirs, files in os.walk(ws_root, followlinks=False):
         dirs[:] = sorted(d for d in dirs if d not in _WS_FILES_IGNORED)
         for fname in sorted(files):
-            collected.append((Path(root) / fname).relative_to(ws_root).as_posix())
+            collected.append(whole((Path(root) / fname).relative_to(ws_root).as_posix()))
             if len(collected) >= 5000:
                 return collected
     return collected

@@ -164,6 +164,7 @@ def slow_server() -> Iterator[str]:
 def test_a_run_that_is_stopped_leaves_its_steps(tmp_path: Path, slow_server: str) -> None:
     """The time limit of a task ends the run like this, and without the file nobody can look at it."""
     log = tmp_path / "logs" / "trajectory.json"
+    (tmp_path / "task").mkdir()
     command = [sys.executable, "-m", "harnass", "run", "--full-access", "--benchmark-mode", "--no-graph", "--base-url", slow_server]
     command += ["--model", "m", "--effort", "max", "--workspace", str(tmp_path / "task"), "--prompt", "Say 5", "--atif", str(log)]
     env = {**os.environ, "HARNASS_CONFIG_DIR": str(tmp_path / "config"), "HOME": str(tmp_path)}

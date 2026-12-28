@@ -28,6 +28,7 @@ from typing import Any, NamedTuple
 from harnass.config import HarnessConfig
 from harnass.engine import code_craft, syntax_check
 from harnass.in_place import write_whole
+from harnass.letters import whole
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.protected import is_sensitive_path, is_within_workspace
@@ -484,8 +485,8 @@ def _similar_paths(ws_root: Path, raw_path: str, limit: int = 3) -> tuple[list[s
             if scanned > _MOST_FILES_LOOKED_AT:
                 break
             rel = fpath.relative_to(ws_root).as_posix()
-            f_low = fname.lower()
-            r_low = rel.lower()
+            f_low = whole(fname).lower()
+            r_low = whole(rel).lower()
             if f_low == q_name:
                 score = 2.0
                 same_name.append(rel)

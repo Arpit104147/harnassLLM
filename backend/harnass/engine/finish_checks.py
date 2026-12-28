@@ -129,8 +129,10 @@ class FinishChecks:
 
     def _name(self, path: str) -> str | None:
         """The name inside the project, or nothing for a file somewhere else."""
-        full = Path(path).expanduser()
-        full = (full if full.is_absolute() else self.root / full).resolve()
+        try:
+            full = (self.root / Path(path).expanduser()).resolve()
+        except (OSError, RuntimeError, ValueError):  # no file can have this name, which the tool says to the model
+            return None
         return full.relative_to(self.root).as_posix() if full.is_relative_to(self.root) else None
 
     def before_edit(self, path: str) -> None:

@@ -38,7 +38,8 @@ from harnass.permissions.broker import (
 )
 from harnass.providers import ProviderError, create_provider_adapter
 from harnass.server import create_app
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
+from harnass.text_files import read_text, text_of
 from harnass.tools import build_phase2_bundle, wire_code_loop
 
 
@@ -784,7 +785,11 @@ async def _run_daemon_server(
     )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    sock.bind((host, port))
+    try:
+        sock.bind((host, port))
+    except OSError as problem:
+        print(f"harnassllm: {host}:{port} cannot be used: {problem.strerror or problem}. Choose another one with --port.", file=sys.stderr)
+        raise SystemExit(1) from None
     sock.listen(128)
     sock.setblocking(False)
     actual_port = int(sock.getsockname()[1])
@@ -796,7 +801,7 @@ async def _run_daemon_server(
         # A line for every request would soon push the link below out of sight
         log_level="info" if verbose and not print_ready_json else "warning",
         access_log=verbose,
-        timeout_graceful_shutdown=3 if stop_with_app else None,
+        timeout_graceful_shutdown=3,  # an answer that is still coming is saved as far as it came
     )
     server = uvicorn.Server(u_cfg)
     if stop_with_app:
@@ -891,9 +896,9 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         if not prompt_path.is_file():
             print(f"harnassllm: prompt file not found: {prompt_path}", file=sys.stderr)
             return 1
-        prompt_text = prompt_path.read_text(encoding="utf-8")
+        prompt_text = read_text(prompt_path)
     elif args.prompt == "-":
-        prompt_text = sys.stdin.read()
+        prompt_text = text_of(sys.stdin.buffer.read())
     else:
         prompt_text = str(args.prompt or "")
 
@@ -926,7 +931,6 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     eff_cfg = eff_cfg.model_copy(update=ours)
 
     ws = eff_cfg.resolve_workspace()
-    ws.mkdir(parents=True, exist_ok=True)
     layout = WorkspaceLayout(ws, eff_cfg.global_config_dir)
     # Who judges the folder afterwards must only find the work in it, not the app's own notes
     clean_up_notes = eff_cfg.benchmark_mode and not layout.harness_dir.exists()
@@ -1240,6 +1244,17 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
 
 def main() -> None:
     """CLI entrypoint."""
+    try:
+        try:
+            _main()
+        finally:
+            sys.stdout.flush()
+    except BrokenPipeError:  # as in `harnassllm models | head -1`
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        raise SystemExit(1) from None
+
+
+def _main() -> None:
     parser = _build_parser()
     args = parser.parse_args()
     ws = Path(getattr(args, "workspace", ".")).resolve()
@@ -1247,7 +1262,7 @@ def main() -> None:
 
     try:
         _run_command(parser, args, cfg)
-    except ProviderError as exc:
+    except (ProviderError, ProjectGone) as exc:
         print(f"harnassllm: {exc}", file=sys.stderr)
         raise SystemExit(1) from None
     except KeyboardInterrupt:

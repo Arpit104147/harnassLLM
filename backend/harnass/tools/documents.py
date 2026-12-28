@@ -21,6 +21,8 @@ from pathlib import Path
 from typing import Any
 from xml.etree import ElementTree
 
+from harnass.letters import whole
+
 
 NAME = "read-document"
 
@@ -367,7 +369,7 @@ def _first_lines(blocks: list[list[str]]) -> list[str]:
 
 
 def _clean(text: str) -> str:
-    text = text.replace("\x00", "").encode("utf-8", "replace").decode("utf-8")
+    text = whole(text.replace("\x00", ""))
     return re.sub(r"\n{3,}", "\n\n", re.sub(r"[ \t]+\n", "\n", text)).strip()
 
 

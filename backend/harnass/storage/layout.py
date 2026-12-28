@@ -5,6 +5,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+from harnass.text_files import read_text
+
+
+class ProjectGone(Exception):
+    """The folder of a project was removed or renamed, or its drive is not connected."""
+
+    def __init__(self, folder: Path) -> None:
+        super().__init__(f"The folder {folder} is not there any more. Bring it back, or open the project in its new place.")
+
 
 @dataclass(frozen=True)
 class SessionPaths:
@@ -47,10 +56,15 @@ class WorkspaceLayout:
         self.sessions_db_path = self.global_config_dir / "sessions.db"
 
     def ensure_initialized(self) -> None:
-        """Create required workspace `.harness/` and global config folders."""
+        """Create required workspace `.harness/` and global config folders.
+
+        Raises ProjectGone instead of making the folder of a project again: it would be an empty one.
+        """
+        for directory in (self.global_config_dir, self.global_config_dir / "skills"):
+            directory.mkdir(parents=True, exist_ok=True)
+        if not self.workspace_root.is_dir() and not self.workspace_root.is_relative_to(self.global_config_dir):
+            raise ProjectGone(self.workspace_root)
         for directory in (
-            self.global_config_dir,
-            self.global_config_dir / "skills",
             self.harness_dir,
             self.sessions_dir,
             self.scratch_dir,
@@ -79,12 +93,12 @@ class WorkspaceLayout:
         brief = ""
         if self.project_rules_path.exists():
             try:
-                rules = self.project_rules_path.read_text(encoding="utf-8").strip()
+                rules = read_text(self.project_rules_path).strip()
             except OSError:
                 rules = ""
         if self.project_brief_path.exists():
             try:
-                brief = self.project_brief_path.read_text(encoding="utf-8").strip()
+                brief = read_text(self.project_brief_path).strip()
             except OSError:
                 brief = ""
         return rules, brief
@@ -110,17 +124,17 @@ class WorkspaceLayout:
                 target.unlink()
         return self.read_project_prompts()
 
-    def session_paths(self, session_id: str) -> SessionPaths:
-        """Return and initialize directories for a specific session."""
-        self.ensure_initialized()
+    def session_paths(self, session_id: str, *, create: bool = True) -> SessionPaths:
+        """Return the places of a session, and make its folders unless somebody only wants to read."""
         session_dir = self.sessions_dir / session_id
         archive_dir = session_dir / "archive"
         snapshots_dir = session_dir / "snapshots"
-        for directory in (session_dir, archive_dir, snapshots_dir):
-            directory.mkdir(parents=True, exist_ok=True)
-
         worklog_path = session_dir / "WORKLOG.md"
-        if not worklog_path.exists():
+        if create:
+            self.ensure_initialized()
+            for directory in (session_dir, archive_dir, snapshots_dir):
+                directory.mkdir(parents=True, exist_ok=True)
+        if create and not worklog_path.exists():
             worklog_path.write_text(
                 f"# Steps of this session (`{session_id}`)\n\n"
                 "_Every step and every error is written down here._\n\n",
