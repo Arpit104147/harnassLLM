@@ -453,5 +453,6 @@ async def test_a_model_that_always_thinks_does_it_as_little_as_possible() -> Non
     stand = StandIn(models=[model])
     link = stand.connect(BY_ID["sarvam"])
     await link.list_models()
-    await ask(link, extra_body={"chat_template_kwargs": {"enable_thinking": False}})
+    await ask(link, extra_body={"chat_template_kwargs": {"enable_thinking": False}, "thinking_budget_tokens": 64})
+    assert "thinking_budget_tokens" not in stand.bodies[0]  # only llama.cpp knows that, a service may refuse it
     assert stand.bodies[0]["reasoning_effort"] == "low"

@@ -92,6 +92,11 @@ _PROFILES: dict[ModelDialect, ModelProfile] = {
 _reported: dict[str, dict[str, Any]] = {}
 
 
+# Tokens for a model that thinks although it was told not to. With none at all, Inkling 2 Mini
+# begins a new thought again and again and never comes to the answer
+SHORT_THOUGHT = 64
+
+
 class ModelDialectRegistry:
     """Detects model dialects from model identifiers and builds reasoning kwargs."""
 
@@ -234,4 +239,8 @@ class ModelDialectRegistry:
         body: dict[str, Any] = {"chat_template_kwargs": variables} if variables else {}
         if effort := variables.get("reasoning_effort"):
             body["reasoning_effort"] = effort
+        if effective == "off":
+            # Some models think although their template says no, and use up the room for the answer.
+            # llama.cpp ends that after a short thought. Other servers do not know the field and skip it
+            body["thinking_budget_tokens"] = SHORT_THOUGHT
         return body

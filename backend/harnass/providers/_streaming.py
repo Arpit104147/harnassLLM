@@ -165,6 +165,8 @@ def build_openai_payload(request: ProviderRequest) -> dict[str, Any]:
         payload["cache_prompt"] = True
     if request.extra_body:
         payload.update(request.extra_body)
+        # What a short thought takes must not be missing in the answer
+        payload["max_tokens"] += payload.get("thinking_budget_tokens", 0)
     return payload
 
 

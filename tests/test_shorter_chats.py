@@ -10,6 +10,7 @@ import pytest
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest, chat_limits, user_words
 from harnass.engine.compress import build_fast_summary, steps_done
+from harnass.engine.dialects import SHORT_THOUGHT
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens, estimate_tokens
 from harnass.models import ArchiveChunkRecord, ChatMessage, RolloverOutcome, SessionInfo, ToolCall, ToolExecutionResult
@@ -161,7 +162,9 @@ async def test_the_model_gets_no_room_to_think_about_a_summary(tmp_path: Path) -
         asked.append(model.asked[0])
         await chat.store.close()
     for request in asked:
-        assert request.extra_body == {"chat_template_kwargs": {"enable_thinking": False}} and request.session_id
+        # One short thought is allowed, because some models go on thinking without end when they get none
+        off = {"chat_template_kwargs": {"enable_thinking": False}, "thinking_budget_tokens": SHORT_THOUGHT}
+        assert request.extra_body == off and request.session_id
     small, large = (estimate_messages_tokens(r.messages, []) for r in asked)
     assert small < 2_300 and 3 * small < large < 14_000  # a service reads fast, so it may see more
     assert [r.max_tokens for r in asked] == [450, 1_600]

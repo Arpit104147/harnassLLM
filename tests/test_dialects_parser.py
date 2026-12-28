@@ -1,13 +1,15 @@
 """Tests for the 5-model dialect registry, stream tag segmenter, and tool repair."""
 
+from dataclasses import replace
+
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
-from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output, repair_json_args
 from harnass.engine.prompt import PromptAssembler
 from harnass.models import ChatMessage, LoadedModelInfo, ModelDialect
-from harnass.providers._streaming import build_anthropic_payload
+from harnass.providers._streaming import build_anthropic_payload, build_openai_payload
 from harnass.providers.base import ProviderRequest
 from harnass.server import create_app
 
@@ -59,7 +61,20 @@ def test_reasoning_kwargs_per_dialect() -> None:
     gemma_fast = ModelDialectRegistry.build_reasoning_extra_body(
         "google/gemma-4-26b-a4b-qat", ReasoningMode.FAST
     )
-    assert gemma_fast == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert gemma_fast == {"chat_template_kwargs": {"enable_thinking": False}, "thinking_budget_tokens": SHORT_THOUGHT}
+
+
+def test_off_also_ends_the_thinking_of_a_model_that_does_not_listen() -> None:
+    """Inkling 2 Mini thought through the whole answer although it was told not to, and then had no room left for it."""
+
+    def body(level: str) -> dict:
+        return ModelDialectRegistry.build_reasoning_extra_body("inkling-2-mini", ReasoningMode.FAST, reasoning_level=level)
+
+    assert body("off")["thinking_budget_tokens"] == SHORT_THOUGHT and body("off")["reasoning_effort"] == "none"
+    assert "thinking_budget_tokens" not in body("high") and "thinking_budget_tokens" not in body("low")
+    asked = ProviderRequest(model_id="inkling-2-mini", messages=[], max_tokens=20, extra_body=body("off"))
+    assert build_openai_payload(asked)["max_tokens"] == 20 + SHORT_THOUGHT  # a short answer still has its room
+    assert build_openai_payload(replace(asked, extra_body=body("high")))["max_tokens"] == 20
 
 
 def test_stream_segmenter_handles_split_gemma4_channel_and_tool_tags() -> None:
