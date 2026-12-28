@@ -119,6 +119,8 @@ test("chat takes files, and the menu offers what each model can do", async ({ pa
   await modelButton.click();
   await page.getByRole("menuitem", { name: /Effort/ }).click();
   await page.getByRole("menuitemradio", { name: "Max" }).click();
+  // It shows what is saved. A page that reloads at once would take the request with it
+  await expect(modelButton).toHaveText("Inkling 2 MiniMax");
   await page.reload();
   await expect(modelButton).toHaveText("Inkling 2 MiniMax");
   await page.getByLabel("Add files").setInputFiles({ name: "dog.png", mimeType: "image/png", buffer: PIXEL });
