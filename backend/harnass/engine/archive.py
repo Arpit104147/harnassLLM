@@ -18,6 +18,7 @@ from harnass.engine.compress import (
     steps_done,
     synthesize_summary_llm,
 )
+from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, scale_context_breakdown
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
@@ -445,6 +446,7 @@ class ChunkArchiver:
                 active_messages=[r.message for r in turns],
                 archive_manifest=manifest,
                 handoff_block=handoff_block,
+                thought_letters=letters_for(session, long_from),
             )
             size = token_scale.correct(session.id, session.active_model_id, assembled.estimated_tokens)
             return size, scale_context_breakdown(assembled.breakdown, size, long_from)

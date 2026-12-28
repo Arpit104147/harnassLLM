@@ -29,6 +29,11 @@ class Service:
     # Its list has no prices. For models with these names it asks at most a tenth for text that it has just read
     cheap_again: str = ""
 
+    @property
+    def keeps_thoughts(self) -> bool:
+        """Whether its models get what they thought before a tool back as it was. Anthropic signs it."""
+        return self.thinking_back or self.style == "anthropic"
+
 
 SERVICES: tuple[Service, ...] = (
     Service("sarvam", "Sarvam", "https://api.sarvam.ai/v2", "https://dashboard.sarvam.ai",

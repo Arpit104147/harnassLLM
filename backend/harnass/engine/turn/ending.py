@@ -8,6 +8,7 @@ from typing import Any
 
 from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, doc_text
+from harnass.engine.kept_thoughts import MOST, end_of_thought
 from harnass.engine.skill_choice import orders_change
 from harnass.engine.turn.state import Then, Turn
 from harnass.models import ACT_NOW, CRAFT_REVIEW, TEST_CHECK, VERIFY_EDIT, StreamEvent
@@ -48,15 +49,9 @@ async def _say_and_go_on(turn: Turn, kind: str, text: str) -> StreamEvent:
     return StreamEvent(type="content_delta", data={"delta": "\n\n"})
 
 
-def _end_of_thought(thinking: str, room: int | None) -> str:
-    """The last part of a long thought. It often holds the finished plan, and takes about a tenth of the tokens left."""
-    text = thinking.strip()
-    most = 6_000 if room is None else min(16_000, room // 3)  # letters
-    if len(text) <= most:
-        return text
-    end = text[-most:]
-    whole = (end.partition(gap)[2] for gap in ("\n\n", "\n"))  # not from the middle of a line, if that is possible
-    return next((part.strip() for part in whole if len(part) >= most * 0.9), end)
+def _letters(room: int | None) -> int:
+    """How much of its thought a model gets back that was cut off: about a tenth of the tokens left."""
+    return 6_000 if room is None else min(MOST, room // 3)
 
 
 def _can_go_on(turn: Turn) -> bool:
@@ -66,7 +61,7 @@ def _can_go_on(turn: Turn) -> bool:
 
 def _after_a_long_thought(turn: Turn) -> str:
     """Tell the model to begin. The end of its thought goes along, because the work in it would be lost."""
-    end = _end_of_thought(turn.parsed.thinking, turn.room)
+    end = end_of_thought(turn.parsed.thinking, _letters(turn.room))
     if turn.session.chat_only or turn.plan_mode:
         now = _BEGIN_TO_ANSWER
     else:

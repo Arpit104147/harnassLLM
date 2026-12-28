@@ -6,6 +6,7 @@ Seen with Sarvam 105B: it wrote a whole program in its thoughts, 15,072 tokens, 
 import pytest
 
 from harnass.config import ProviderType
+from harnass.engine.kept_thoughts import end_of_thought
 from harnass.engine.turn import ending
 from harnass.models import ACT_NOW
 from harnass.providers._streaming import build_anthropic_payload
@@ -112,10 +113,10 @@ async def test_in_a_full_chat_it_does_not_go_on_by_itself(shop: Project) -> None
 @pytest.mark.parametrize(("room", "most"), [(3_000, 1_000), (28_000, 9_333), (124_000, 16_000), (None, 6_000)])
 def test_the_end_fits_the_model(room: int | None, most: int) -> None:
     lines = [f"Line {i} of a long plan." for i in range(3_000)]
-    end = ending._end_of_thought("\n\n".join(lines), room)
+    end = end_of_thought("\n\n".join(lines), ending._letters(room))
     assert most * 0.9 < len(end) <= most
     assert end.startswith("Line ") and end.endswith("Line 2999 of a long plan.")  # whole lines
-    assert ending._end_of_thought("Short.", room) == "Short."
+    assert end_of_thought("Short.", ending._letters(room)) == "Short."
 
 
 async def test_a_service_gets_no_empty_message() -> None:

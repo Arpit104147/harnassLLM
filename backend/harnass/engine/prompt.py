@@ -17,6 +17,7 @@ from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.animation import without_scenes
 from harnass.engine.constitution import with_constitution
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
+from harnass.engine.kept_thoughts import with_thoughts
 from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
 from harnass.engine.session_start import SessionStart, profile_text
@@ -398,6 +399,7 @@ class PromptAssembler:
         servers_enabled: bool = False,
         injected_skill_note: str = "",
         preserve_thinking: bool = False,
+        thought_letters: int = 0,
         previous_prefix_len: int = 0,
         last_prompt_path: Path | None = None,
     ) -> AssembledPrompt:
@@ -455,7 +457,7 @@ class PromptAssembler:
             {"role": "system", "content": "\n\n".join(p.strip() for p in parts if p.strip())},
         ]
 
-        active_messages = _answer_open_tool_calls(active_messages)
+        active_messages = with_thoughts(_answer_open_tool_calls(active_messages), thought_letters)
 
         # Append active messages deterministically; attach one-turn skill note only
         # to the latest user message if supplied so earlier turns remain byte-identical.

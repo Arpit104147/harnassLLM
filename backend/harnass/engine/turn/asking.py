@@ -17,6 +17,7 @@ from harnass.engine.archive import (
     trim_stale_thinking_turns,
 )
 from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
+from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
 from harnass.engine.prompt import AssembledPrompt, PromptAssembler
 from harnass.engine.repeats import Brake
@@ -97,6 +98,7 @@ def _put_together(turn: Turn, messages: list[ChatMessage], archive_manifest: str
         archive_manifest=archive_manifest,
         handoff_block=turn.pending_handoff,
         injected_skill_note=turn.pending_skill_note,
+        thought_letters=letters_for(turn.session, turn.long_from),
         previous_prefix_len=turn.prev_prefix_len,
         last_prompt_path=turn.paths.last_prompt_path,
     )
