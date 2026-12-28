@@ -5980,6 +5980,10 @@ export interface components {
             created_new: boolean;
             /** Sha256 Before */
             sha256_before?: string | null;
+            /** Sha256 After */
+            sha256_after?: string | null;
+            /** Kept Copy */
+            kept_copy?: string | null;
             /** Backup File */
             backup_file?: string | null;
             /** Created At */

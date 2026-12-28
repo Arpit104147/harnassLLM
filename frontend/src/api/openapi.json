@@ -13017,6 +13017,28 @@
             ],
             "title": "Sha256 Before"
           },
+          "sha256_after": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sha256 After"
+          },
+          "kept_copy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Kept Copy"
+          },
           "backup_file": {
             "anyOf": [
               {

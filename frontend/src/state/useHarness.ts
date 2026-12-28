@@ -776,7 +776,8 @@ export function useHarness() {
       try {
         const done = await api.restoreSnapshot(session.id, stepId);
         if (viewedId.current !== session.id) return;
-        addDivider(`Put back ${done.target_path.split("/").pop()} as it was before the edit`);
+        const kept = done.kept_copy ? `. What was changed since then is kept in ${done.kept_copy}` : "";
+        addDivider(`Put back ${done.target_path.split("/").pop()} as it was before the edit${kept}`);
         setSnapshots(await api.listSnapshots(session.id));
       } catch (err) {
         setBanner(message(err));

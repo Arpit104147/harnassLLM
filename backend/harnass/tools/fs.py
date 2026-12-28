@@ -27,13 +27,14 @@ from typing import Any, NamedTuple
 
 from harnass.config import HarnessConfig
 from harnass.engine import code_craft, syntax_check
+from harnass.in_place import write_whole
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.protected import is_sensitive_path, is_within_workspace
 from harnass.scrubber import REDACTION_MARKER_RE, SecretScrubber
 from harnass.storage.db import SessionStore
 from harnass.tools.outline import landmarks, outline
-from harnass.tools.snapshots import SnapshotManager
+from harnass.tools.snapshots import SnapshotEntry, SnapshotManager
 
 
 _MAX_FILE_BYTES = 5 * 1024 * 1024
@@ -627,6 +628,8 @@ class FileSystemTools:
             return _failure(tc, f"File not found: `{rel_display}`.{hint}")
         if abs_path.is_dir():
             return _success(tc, _list_folder(abs_path, rel_display))
+        if not abs_path.is_file():  # reading a pipe waits until somebody writes into it
+            return _failure(tc, f"`{rel_display}` is no ordinary file, so it cannot be read.")
         size = abs_path.stat().st_size
         if size > _MAX_FILE_BYTES:
             return _failure(tc, f"File `{rel_display}` is {size:,} bytes (>5 MB cap).")
@@ -830,6 +833,16 @@ class FileSystemTools:
             advice = f"{_first_difference(near, old_lines)} The closest part is this. Copy from it exactly:\n{near}".strip()
         return raw_lines, f"old is not in the file. {advice}"
 
+    def _save(self, session_id: str, step_id: int | None, path: Path, data: bytes) -> SnapshotEntry:
+        """Write a changed file, with a copy for Undo before it. Raises OSError, and then the file is as it was."""
+        if step_id is None:
+            step_id = self._local_edit_seq[session_id] = self._local_edit_seq.get(session_id, 0) + 1
+        snap = self.snapshots.save_before_write(session_id, step_id, path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        write_whole(path, data)
+        self.snapshots.note_after(snap, data)
+        return snap
+
     async def fs_edit(
         self, session: SessionInfo, tc: ToolCall, step_id: int | None = None
     ) -> ToolExecutionResult:
@@ -892,6 +905,8 @@ class FileSystemTools:
             new_text = _as_text(content)
         elif abs_path.is_dir():
             return _failure(tc, f"`{shown_path}` is a folder.", is_mutating=True)
+        elif not abs_path.is_file():
+            return _failure(tc, f"`{shown_path}` is no ordinary file, so it cannot be changed.", is_mutating=True)
         else:
             raw_bytes = abs_path.read_bytes()
             if _is_binary_bytes(raw_bytes):
@@ -1032,14 +1047,11 @@ class FileSystemTools:
             error = f"`{shown_path}` was changed by somebody else in the meantime. Read it again, then edit."
             return _failure(tc, error, is_mutating=True)
 
-        snap_step = step_id
-        if snap_step is None:
-            snap_step = self._local_edit_seq.get(session.id, 0) + 1
-            self._local_edit_seq[session.id] = snap_step
-
-        snap = self.snapshots.save_before_write(session.id, snap_step, abs_path)
-        abs_path.parent.mkdir(parents=True, exist_ok=True)
-        abs_path.write_bytes(new_bytes)
+        try:
+            snap = self._save(session.id, step_id, abs_path, new_bytes)
+        except OSError as exc:
+            state = "The file is as it was before." if exists else "Nothing was written."
+            return _failure(tc, f"`{shown_path}` could not be written: {exc.strerror or exc}. {state}", is_mutating=True)
         if session.id in self._confirmed_overwrites:
             self._confirmed_overwrites[session.id].discard(abs_path)
 
@@ -1268,7 +1280,7 @@ def _search_in_python(root: Path, pattern: str, *, in_harness_dir: bool, everyth
         if is_dir and not everything and not _may_search(path, root):
             continue
         try:
-            if path.stat().st_size > 1_000_000 or _is_binary_bytes(raw := path.read_bytes()):
+            if not path.is_file() or path.stat().st_size > 1_000_000 or _is_binary_bytes(raw := path.read_bytes()):
                 continue
         except OSError:
             continue

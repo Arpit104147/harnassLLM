@@ -75,6 +75,8 @@ class TaskChanges:
             raise OSError(f"{name} is not a plain file")
         if not path.exists():
             return None
+        if not path.is_file():
+            raise OSError(f"{name} is not a plain file")
         if path.stat().st_size > MAX_FILE_BYTES:
             raise OSError(f"{name} is too large")
         return path.read_bytes()

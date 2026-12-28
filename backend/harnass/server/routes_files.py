@@ -13,10 +13,9 @@ import os
 import shutil
 import stat
 import subprocess
-import tempfile
 import threading
 from collections.abc import Awaitable, Callable, Iterator
-from contextlib import contextmanager, suppress
+from contextlib import contextmanager
 from pathlib import Path, PurePosixPath
 from typing import Literal
 
@@ -24,7 +23,7 @@ from fastapi import APIRouter, HTTPException, Query
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-from harnass.in_place import put_in_place
+from harnass.in_place import write_whole
 from harnass.permissions.protected import is_within_workspace
 from harnass.tools.fs import _IGNORED_DIRS, _LINE_RE, _dominant_line_ending, decode_text
 
@@ -250,29 +249,6 @@ def _with_endings_of(text: str, old: str) -> str:
     return "".join(out) + last
 
 
-def _write_whole(path: Path, data: bytes) -> None:
-    """Replace the content in one step, keeping the rights of the file."""
-    info = path.stat()
-    handle, draft = tempfile.mkstemp(dir=path.parent, prefix=".", suffix=".harnass-save")
-    try:
-        with os.fdopen(handle, "wb") as out:
-            out.write(data)
-            out.flush()
-            if hasattr(os, "fchown"):  # not on Windows, where a file takes the rights of its folder
-                with suppress(OSError):
-                    os.fchown(out.fileno(), info.st_uid, info.st_gid)
-                os.fchmod(out.fileno(), stat.S_IMODE(info.st_mode))
-            if hasattr(os, "listxattr"):  # only on Linux
-                with suppress(OSError):
-                    for name in os.listxattr(path):
-                        os.setxattr(out.fileno(), name, os.getxattr(path, name))
-            os.fsync(out.fileno())
-        put_in_place(draft, path)
-    finally:
-        with suppress(OSError):
-            os.unlink(draft)
-
-
 def _save(path: Path, body: SaveRequest) -> SaveResponse:
     changed = HTTPException(409, "The file was changed on disk in the meantime.")
     with _save_lock:
@@ -298,7 +274,7 @@ def _save(path: Path, body: SaveRequest) -> SaveResponse:
             raise HTTPException(
                 422, f"This file is saved as {name}, which has no sign for “{text[exc.start]}”."
             ) from exc
-        _write_whole(path, data)
+        write_whole(path, data)
     return SaveResponse(version=_version_of(data), encoding=encoding)
 
 

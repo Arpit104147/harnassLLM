@@ -663,7 +663,9 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     entry = ws_tools.snapshots.restore_snapshot(session.id, int(raw_step))
                     bundle.graph_manager.invalidate(Path(session.workspace_root))
                     print(f"Restored step {entry.step_id}: {entry.target_path}")
-                except (ValueError, FileNotFoundError) as exc:
+                    if entry.kept_copy:
+                        print(f"What was changed after that step is kept in {entry.kept_copy}")
+                except (ValueError, OSError) as exc:
                     print(f"Undo failed: {exc}")
                 continue
             if line == "/rules":
