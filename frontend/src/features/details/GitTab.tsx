@@ -86,6 +86,8 @@ export function GitTab({ h }: { h: Harness }) {
           disabled={busy}
           onChange={(e) => void act(() => h.client!.gitCheckout(ws, e.target.value))}
         >
+          {/* No branch at all, or one without a commit */}
+          {!branches.some((b) => b.name === status.branch) && <option value={status.branch}>{status.branch}</option>}
           {branches.map((b) => (
             <option key={b.name} value={b.name}>
               {b.name}

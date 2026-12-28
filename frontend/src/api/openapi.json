@@ -9007,6 +9007,11 @@
             "type": "string",
             "title": "Path"
           },
+          "renamed_from": {
+            "type": "string",
+            "title": "Renamed From",
+            "default": ""
+          },
           "status": {
             "type": "string",
             "title": "Status"

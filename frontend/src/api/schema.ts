@@ -3840,6 +3840,11 @@ export interface components {
         GitFileStatus: {
             /** Path */
             path: string;
+            /**
+             * Renamed From
+             * @default
+             */
+            renamed_from: string;
             /** Status */
             status: string;
             /**
