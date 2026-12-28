@@ -8,11 +8,10 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
-import pytest
 
-from harnass.config import HarnessConfig, ProviderType, ReasoningMode, RolloverMode
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.archive import ChunkArchiver
-from harnass.engine.compress import build_fast_summary, build_pre_shrink_digest
+from harnass.engine.compress import build_pre_shrink_digest
 from harnass.engine.loop import AgentLoop
 from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT, SYSTEM_PROMPT, PromptAssembler, estimate_messages_tokens

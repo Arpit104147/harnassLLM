@@ -1,6 +1,5 @@
 """Tests for Phase 3 Graphify zero-token AST pipeline, guards, and graph_query."""
 
-import asyncio
 import json
 from pathlib import Path
 

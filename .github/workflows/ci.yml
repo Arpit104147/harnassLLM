@@ -22,6 +22,7 @@ jobs:
           python-version: "3.13"
           enable-cache: true
       - run: uv sync --locked --extra dev
+      - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pytest -q
 
   # What only Linux has is left out there, see tests/not_on_windows.txt

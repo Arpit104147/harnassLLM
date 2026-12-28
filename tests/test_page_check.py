@@ -74,7 +74,7 @@ def test_a_project_with_a_build_tool_is_left_out(tmp_path: Path) -> None:
 def _png(rows: list[list[tuple[int, int, int]]], ways: list[int]) -> bytes:
     """Write a picture the way a browser does, with a different filter in every line."""
     width, above, raw = len(rows[0]), bytes(len(rows[0]) * 3), b""
-    for way, row in zip(ways, rows):
+    for way, row in zip(ways, rows, strict=False):
         line, out = bytes(v for point in row for v in point), bytearray()
         for i, value in enumerate(line):
             left, up, corner = (line[i - 3] if i > 2 else 0), above[i], (above[i - 3] if i > 2 else 0)

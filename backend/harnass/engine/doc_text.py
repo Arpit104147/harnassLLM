@@ -47,40 +47,42 @@ def _cut(line: str, limit: int) -> list[str]:
 
 def passages(doc: dict[str, Any]) -> list[tuple[str, str]]:
     """Cut a file into `(place, text)` of about 250 tokens that know where they are from."""
+    by_lines = doc["unit"] == "lines"
+    return [passage for place, body in doc["blocks"] for passage in _cut_block(place, body, by_lines=by_lines)]
+
+
+def _cut_block(place: str, body: str, *, by_lines: bool) -> list[tuple[str, str]]:
+    """Cut one page or section. A few lines left over at its end go to the passage before them."""
     found: list[tuple[str, str]] = []
-    for place, body in doc["blocks"]:
-        held: list[str] = []
-        first = last = 0
-        held_tokens = 0
-        begun = len(found)  # how many there were before this page or section
-        previous_first = 0
+    held: list[str] = []
+    first = last = held_tokens = previous_first = 0
 
-        def _keep(*, at_end: bool = False) -> None:
-            nonlocal previous_first
-            if not (text := "\n".join(held).strip()):
-                return
-            start = first
-            # A few lines left over would be a passage that says nothing alone
-            if at_end and len(found) > begun and held_tokens < PASSAGE_TOKENS // 4:
-                text = f"{found.pop()[1]}\n{text}"
-                start = previous_first
-            previous_first = start
-            found.append((f"{start}–{last}" if doc["unit"] == "lines" else place, text))
+    def _keep(*, at_end: bool = False) -> None:
+        nonlocal previous_first
+        if not (text := "\n".join(held).strip()):
+            return
+        start = first
+        # A few lines left over would be a passage that says nothing alone
+        if at_end and found and held_tokens < PASSAGE_TOKENS // 4:
+            text = f"{found.pop()[1]}\n{text}"
+            start = previous_first
+        previous_first = start
+        found.append((f"{start}–{last}" if by_lines else place, text))
 
-        for number, line in enumerate(body.split("\n"), 1):
-            # A Latin letter is about a quarter of a token, a Hindi one more than half
-            per_token = max(1.0, len(line) / rough_tokens(line))
-            for piece in _cut(line, int(PASSAGE_TOKENS * per_token)):
-                tokens = rough_tokens(piece)
-                if held and held_tokens + tokens > PASSAGE_TOKENS:
-                    _keep()
-                    held, held_tokens = [], 0
-                if not held:
-                    first = number
-                last = number
-                held.append(piece)
-                held_tokens += tokens
-        _keep(at_end=True)
+    for number, line in enumerate(body.split("\n"), 1):
+        # A Latin letter is about a quarter of a token, a Hindi one more than half
+        per_token = max(1.0, len(line) / rough_tokens(line))
+        for piece in _cut(line, int(PASSAGE_TOKENS * per_token)):
+            tokens = rough_tokens(piece)
+            if held and held_tokens + tokens > PASSAGE_TOKENS:
+                _keep()
+                held, held_tokens = [], 0
+            if not held:
+                first = number
+            last = number
+            held.append(piece)
+            held_tokens += tokens
+    _keep(at_end=True)
     return found
 
 

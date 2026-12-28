@@ -243,7 +243,6 @@ BY_HAND: list[Case] = [
 ]
 
 # fmt: off
-# ruff: noqa: E501
 BY_MODEL: list[Case] = [
     *_cases(
         [

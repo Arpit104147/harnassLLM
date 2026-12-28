@@ -15,7 +15,7 @@ import re
 import struct
 import zlib
 from collections import Counter
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Coroutine, Iterable
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any, NamedTuple
@@ -172,6 +172,7 @@ class _Visit:
         self.needs_server = False
         self.touched = False
         self._stopped: asyncio.Future[list[dict[str, Any]]] | None = None
+        self._begun: set[asyncio.Future[Any]] = set()
         self._scripts: dict[str, str] = {}  # the address of each script by its number
         tab.on_event = self._hear
 
@@ -270,16 +271,22 @@ class _Visit:
 
     # ------------------------------------------------------------------ what the page says
 
+    def _soon(self, work: Coroutine[Any, Any, Any]) -> None:
+        """Begin something without waiting for it. Somebody has to hold it, or Python may drop it half done."""
+        task = asyncio.ensure_future(work)
+        self._begun.add(task)
+        task.add_done_callback(self._begun.discard)
+
     def _hear(self, name: str, data: dict[str, Any]) -> None:
         if name == "Page.javascriptDialogOpening":
-            asyncio.ensure_future(self._answer_dialog())
+            self._soon(self._answer_dialog())
         elif name == "Debugger.scriptParsed":
             self._scripts[data["scriptId"]] = data.get("url", "")
         elif name == "Debugger.paused":
             if self._stopped is not None and not self._stopped.done():
                 self._stopped.set_result(data.get("callFrames", []))
             else:  # a `debugger` line in the code
-                asyncio.ensure_future(self._go_on())
+                self._soon(self._go_on())
         elif name == "Runtime.exceptionThrown":
             facts = data["exceptionDetails"]
             thrown = facts.get("exception", {})

@@ -194,7 +194,7 @@ class AnimationRunner:
                 query = checks.clean_query(checks.search_words(wanted) or wanted)
                 found = [r for r in await asyncio.to_thread(web.search, query, 6) if str(r.get("href") or r.get("url") or "").startswith("http")][:4]
                 pages = await asyncio.gather(*(self._page(web, str(r.get("href") or r.get("url"))) for r in found))
-        except Exception:  # noqa: BLE001 - whatever goes wrong with a search, the animation is made without it
+        except Exception:
             return ""
         self.jobs.check_stop()
         cut = [page or [("", str(r.get("body") or ""))] for r, page in zip(found, pages, strict=True)]
@@ -209,7 +209,7 @@ class AnimationRunner:
             async with asyncio.timeout(_FETCH_TIMEOUT_S):
                 body, kind = await web.fetch(url)
             return checks.page_passages(await asyncio.to_thread(extract_clean_markdown, body, kind, url))[:60]
-        except Exception:  # noqa: BLE001 - one page that cannot be read is not missed
+        except Exception:
             return []
 
     async def _ask_for(self, name: str, wanted: str, facts: str, drawn: list[Animation]) -> AsyncIterator[str]:

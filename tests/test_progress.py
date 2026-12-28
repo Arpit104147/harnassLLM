@@ -1,6 +1,7 @@
 """A message keeps working while it gets somewhere, and the app says why it ended one."""
 
 import re
+from itertools import pairwise
 from pathlib import Path
 
 import httpx
@@ -27,7 +28,7 @@ def _step(progress: TurnProgress, *calls: tuple[str, str, str], diff: str = "", 
     made = [ToolCall(id=str(n), name=name, arguments={"path": arg}) for n, (name, arg, _) in enumerate(calls)]
     came_back = [
         ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=ok, output=output, diff=diff)
-        for tc, (_, _, output) in zip(made, calls)
+        for tc, (_, _, output) in zip(made, calls, strict=True)
     ]
     progress.add_step(made, came_back)
     return progress.circling
@@ -157,7 +158,7 @@ async def test_the_model_is_reminded_and_the_prompt_only_grows(project: Project)
     found = {n: said[1] for n, text in enumerate(results, 1) if (said := re.search(r"\n\[(\d+) steps without", text))}
     assert found == {12: "12", 24: "24", 38: "12"}
     assert not project.asked
-    for earlier, later in zip(engine.requests, engine.requests[1:]):
+    for earlier, later in pairwise(engine.requests):
         assert later.messages[: len(earlier.messages)] == earlier.messages  # what the engine has read already
 
 

@@ -136,7 +136,7 @@ class WorklogManager:
             "",
             "## Last steps",
         ]
-        for before, s in zip([step, *tail], tail):
+        for before, s in zip([step, *tail], tail, strict=False):
             other_model = f" [`{s.model_id}`]" if s.model_id != before.model_id else ""
             s_intent = f" — {_goal(s)[:120]}" if _goal(s) else ""
             s_diag = (

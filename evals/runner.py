@@ -151,11 +151,8 @@ class _DeterministicSuiteAdapter(BaseProviderAdapter):
         tid = self.task.task_id
         msgs = request.messages
         last = msgs[-1] if msgs else {}
-        role = str(last.get("role", ""))
-        last_tool_name = str(last.get("name", ""))
         # The app may have said something after it, such as to check the change
         last_tool_out = str(next((m for m in reversed(msgs) if m.get("role") == "tool"), last).get("content", ""))
-        tool_steps = sum(1 for m in reversed(msgs) if m.get("role") == "tool")
         # Count tool messages ONLY in current user turn
         cur_tools: list[dict[str, Any]] = []
         for m in reversed(msgs):

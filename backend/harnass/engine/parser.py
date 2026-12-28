@@ -491,7 +491,7 @@ def _call_from_code(line: ast.stmt) -> ToolCall | None:
     order = PARAMETERS[name]
     if name == "edit" and len(call.args) + len(call.keywords) == 2:
         order = ("path", "new")
-    given = [*zip(order, call.args), *((kw.arg, kw.value) for kw in call.keywords)]
+    given = [*zip(order, call.args, strict=False), *((kw.arg, kw.value) for kw in call.keywords)]
     if not given or len(call.args) > len(order) or any(key not in PARAMETERS[name] for key, _ in given):
         return None
     try:

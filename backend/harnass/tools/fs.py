@@ -158,7 +158,7 @@ def _keep_empty_lines(replaced: list[str], new: list[str]) -> list[str]:
     between = {(solid[at - 1], solid[at]): gap for at, gap in gaps.items() if 0 < at < len(solid)}
     kept: list[str] = []
     count = 0
-    for line, following in zip(new, [*new[1:], ""]):
+    for line, following in zip(new, [*new[1:], ""], strict=False):
         kept.append(line)
         count += bool(line.strip())
         if line.strip() and following.strip():
@@ -192,7 +192,7 @@ def _closest_part(lines: list[str], wanted: list[str]) -> str:
 def _first_difference(near: str, wanted: list[str]) -> str:
     """Name the line that was copied wrongly. A small model does not see it in twenty lines that look alike."""
     have, want = ([ln.strip() for ln in part if ln.strip()] for part in (near.split("\n"), wanted))
-    for kind, a, b, c, d in difflib.SequenceMatcher(None, have, want, autojunk=False).get_opcodes():
+    for kind, a, b, c, _ in difflib.SequenceMatcher(None, have, want, autojunk=False).get_opcodes():
         if kind == "replace" and c < len(want):
             sent = want[c]
             close = max(have[a:b], key=lambda ln: difflib.SequenceMatcher(None, ln, sent).ratio())

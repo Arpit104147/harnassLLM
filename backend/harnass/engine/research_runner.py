@@ -767,6 +767,12 @@ def _cited(sentence: str, *numbers: int) -> str:
     return f"{sentence.rstrip()} {''.join(f'[{n}]' for n in numbers)}"
 
 
+def _fit(part: Part, sentence: str) -> tuple[bool, float]:
+    """How well a sentence fits a part: first by the sources it names, then by its words."""
+    cited = {n for f in part.facts for n in (f.source, *f.confirmed_by)}
+    return bool({int(n) for n in CITE_RE.findall(sentence)} & cited), checks.support(sentence, part.text)
+
+
 def _for_every_part(sentences: list[str], done: list[Part], mixed: bool) -> list[str]:
     """Put a short answer in the order of the parts, so that none is left out and none takes all the room.
 
@@ -774,13 +780,8 @@ def _for_every_part(sentences: list[str], done: list[Part], mixed: bool) -> list
     """
     of_part: dict[str, list[str]] = {part.id: [] for part in done}
     for sentence in sentences:
-        marks = {int(n) for n in CITE_RE.findall(sentence)}
-
-        def fits(part: Part) -> tuple[bool, float]:
-            cited = {n for f in part.facts for n in (f.source, *f.confirmed_by)}
-            return bool(marks & cited), checks.support(sentence, part.text)
-
-        of_part[max(done, key=fits).id].append(sentence)
+        fits = [_fit(part, sentence) for part in done]
+        of_part[done[fits.index(max(fits))].id].append(sentence)
     chosen = []
     for part in done:
         if mine := of_part[part.id][: 4 if len(done) == 1 else 2]:

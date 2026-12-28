@@ -228,7 +228,7 @@ def _with_endings_of(text: str, old: str) -> str:
     after = text.split("\n")
     lines, last = after[:-1], after[-1]
     plain = [ln.rstrip("\r\n") for ln in before]
-    endings = [ln[len(p) :] for ln, p in zip(before, plain)]
+    endings = [ln[len(p) :] for ln, p in zip(before, plain, strict=True)]
     usual = _dominant_line_ending(old)
     if old.count("\n") == 0:
         usual = "\r"

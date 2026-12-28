@@ -7,6 +7,7 @@ did not make, and three of those in a row even ended the message.
 from __future__ import annotations
 
 import re
+from itertools import pairwise
 from pathlib import PurePath
 
 from harnass.permissions.shell_parse import ShellCommand, parse_shell
@@ -45,7 +46,7 @@ def said_no(command: str, code: int, output: str) -> str:
         return "(nothing found)"
     if printed:
         return ""
-    kinds = {_kind(step) for step, following in zip(steps, steps[1:]) if following.joined_by == "&&"}
+    kinds = {_kind(step) for step, following in pairwise(steps) if following.joined_by == "&&"}
     if last == "question" or "question" in kinds:
         return "(the answer is no: exit code 1, and nothing was printed)"
     return "(nothing found, so the rest did not run)" if "search" in kinds else ""

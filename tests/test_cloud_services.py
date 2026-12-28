@@ -267,7 +267,7 @@ async def test_an_own_server_that_wants_its_key_in_another_header(monkeypatch: p
 
     config = HarnessConfig(custom_url="https://me.example.com/openai/v1", custom_api_key=KEY, cloud_keys={"groq": "gsk_other-key-1"})
     groq = StandIn(models=[{"id": "fast"}])
-    router = lambda r: groq(r) if r.url.host == "api.groq.com" else server(r)  # noqa: E731
+    router = lambda r: groq(r) if r.url.host == "api.groq.com" else server(r)
     adapter = OpenAICompatAdapter(config, httpx.AsyncClient(transport=httpx.MockTransport(router)))
     assert [m.model_id for m in await adapter.list_models()] == ["my-gpt", "cloud/groq/fast"]
     for model, words in (("my-gpt", "from my server"), ("cloud/groq/fast", "hello")):

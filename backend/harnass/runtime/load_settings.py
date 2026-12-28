@@ -230,7 +230,7 @@ def plan_launch(
     if read_chats_gb and all(engine.knows(flag) for flag in read_chats.FLAGS):
         if limit_bytes := read_chats.limit_bytes(data_dir, read_chats_gb):
             values_of_flags = (str(read_chats.make_folder(data_dir)), str(limit_bytes // 1024**2))
-            arguments += [LaunchArgument(*pair) for pair in zip(read_chats.FLAGS, values_of_flags)]
+            arguments += [LaunchArgument(*pair) for pair in zip(read_chats.FLAGS, values_of_flags, strict=True)]
 
     for override in settings.arguments:
         flag = engine.long_name(override.flag)

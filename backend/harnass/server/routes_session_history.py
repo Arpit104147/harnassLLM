@@ -161,7 +161,7 @@ def build_session_history_router(
     async def clear_session_compressed_summary(session_id: str) -> ArchivesResponse:
         if turns.is_running(session_id):
             raise HTTPException(status_code=409, detail="Cannot clear summary while a turn is running.")
-        session = await find_session(store, session_id)
+        await find_session(store, session_id)
         updated = await store.update_session_settings(
             session_id,
             compressed_summary="",

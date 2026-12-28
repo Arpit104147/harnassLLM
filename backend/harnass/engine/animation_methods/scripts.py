@@ -426,6 +426,12 @@ def talk(b: Board, who: list[tuple[str, str]], steps: list[tuple[str, str, str, 
         b.step(title, say)
 
 
+def _rim(x: float, y: float, sx: float, sy: float) -> tuple[float, float]:
+    """Return where a line that leaves the middle of a place reaches its edge."""
+    reach = min(66 / abs(sx) if sx else 9e9, (44 if sy > 0 else 38) / abs(sy) if sy else 9e9)
+    return x + sx * reach, y + sy * reach
+
+
 def way(b: Board, places: list[tuple[str, str]], steps: list[tuple[str, str, str, str, str, bool]]) -> None:
     """Draw places in a circle. With each step, something goes from one to another."""
     n = len(places)
@@ -445,11 +451,7 @@ def way(b: Board, places: list[tuple[str, str]], steps: list[tuple[str, str, str
         aside = 11 if (c, a) in ways or any(s[:2] == (c, a) for s in steps) else 0
         dx, dy = -uy * aside, ux * aside
 
-        def rim(px: float, py: float, sx: float, sy: float) -> tuple[float, float]:
-            reach = min(66 / abs(sx) if sx else 9e9, (44 if sy > 0 else 38) / abs(sy) if sy else 9e9)
-            return px + sx * reach + dx, py + sy * reach + dy
-
-        start, end = rim(x, y, ux, uy), rim(x2, y2, -ux, -uy)
+        start, end = _rim(x + dx, y + dy, ux, uy), _rim(x2 + dx, y2 + dy, -ux, -uy)
         for old in range(idx):
             b.tone("soft", f"a{old}")
         b.line(f"a{idx}", *start, *end, tone="active", arrow=True)

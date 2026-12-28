@@ -1,6 +1,5 @@
 """Tests for Phase 4.5 cross-model handoff stability, Fast/Think toggle, and 25-turn rollover stress."""
 
-import json
 from pathlib import Path
 
 import httpx

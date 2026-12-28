@@ -13,7 +13,6 @@ from evals import (
     FIVE_USER_MODELS,
     EvalMode,
     benchmark_igpu_thresholds,
-    format_markdown_report,
     run_dialect_comparison,
     run_eval_suite,
 )

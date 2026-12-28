@@ -23,7 +23,6 @@ from harnass.models import (
     DocumentSource,
     ModelDialect,
     ParsedModelOutput,
-    ParsedModelOutput,
     RolloverOutcome,
     SessionInfo,
     StepRecord,

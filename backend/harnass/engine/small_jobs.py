@@ -67,8 +67,8 @@ class SmallJobs:
     async def ask(self, prompt: str, form: dict[str, Any], max_tokens: int, *, temperature: float = 0.1, seed: int | None = None) -> str:
         """Ask one thing, without thinking. The answer is text in the given form, if the server knows forms."""
         answer = ""
-        async for answer in self.stream(prompt, form, max_tokens, temperature=temperature, seed=seed):
-            pass
+        async for written in self.stream(prompt, form, max_tokens, temperature=temperature, seed=seed):
+            answer = written
         return answer
 
     async def stream(

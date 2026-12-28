@@ -272,7 +272,7 @@ async def test_a_helper_that_does_not_answer_holds_nothing_up(
     started = _stand_in(tmp_path, monkeypatch, "exec sleep 60")
     monkeypatch.setattr("harnass.runtime.awake._END_S", 0.1)
     async with asyncio.timeout(5), keep_awake():
-        pid = int((await _wait_for(started)).split()[0])
+        await _wait_for(started)
 
 
 async def test_without_systemd_the_job_runs_all_the_same(monkeypatch: pytest.MonkeyPatch) -> None:

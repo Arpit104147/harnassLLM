@@ -135,7 +135,7 @@ def _read_frontmatter(block: str) -> dict[str, Any]:
     """
     for text in (block, _LOOSE_VALUE_RE.sub(lambda m: f"{m[1]}: {json.dumps(m[2], ensure_ascii=False)}", block)):
         try:
-            data = yaml.load(text, Loader=yaml.BaseLoader)  # noqa: S506 - it only makes text, lists and dicts
+            data = yaml.load(text, Loader=yaml.BaseLoader)
         except (yaml.YAMLError, RecursionError):
             continue
         if isinstance(data, dict):

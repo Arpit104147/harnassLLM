@@ -7,7 +7,6 @@ import pytest
 
 from harnass.engine import research_checks as checks
 from harnass.engine.calculator import CalcError, calculate
-from tests.fakes.jobs import SILENT
 from tests.fakes.research import FakeWeb, ResearchModel, ResearchServer, quoting
 from tests.test_research import _report, _run, _stopped_at, serve  # noqa: F401
 
@@ -33,7 +32,7 @@ def solver(*works: Any, **changed: Any) -> ResearchModel:
     return ResearchModel(**{**answers, **changed})
 
 
-async def test_two_ways_give_the_same_result(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_two_ways_give_the_same_result(serve: Callable[..., ResearchServer]) -> None:
     async with serve(solver()) as server:
         research = await _run(server, PROBLEM)
         assert (research["aim"], research["status"], research["note"]) == ("solve", "done", "")
@@ -46,7 +45,7 @@ async def test_two_ways_give_the_same_result(serve: Callable[..., ResearchServer
         assert server.web.queries == []
 
 
-async def test_a_third_way_decides(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_a_third_way_decides(serve: Callable[..., ResearchServer]) -> None:
     async with serve(solver(steps("150*2.5"), steps("240/60"), steps("2.5*240/150"))) as server:
         research = await _run(server, PROBLEM)
         assert [p["result"] for p in research["parts"]] == ["375", "4", "4"]
@@ -56,7 +55,7 @@ async def test_a_third_way_decides(serve: Callable[..., ResearchServer]) -> None
         assert "not checked" not in research["answer"]
 
 
-async def test_no_two_agree_and_it_says_so(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_no_two_agree_and_it_says_so(serve: Callable[..., ResearchServer]) -> None:
     async with serve(solver(steps("1*150"), steps("2*150"), steps("3*150"))) as server:
         research = await _run(server, PROBLEM)
         assert research["status"] == "done"
@@ -65,14 +64,14 @@ async def test_no_two_agree_and_it_says_so(serve: Callable[..., ResearchServer])
         )
 
 
-async def test_a_calculation_that_cannot_be_read_is_asked_again(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_a_calculation_that_cannot_be_read_is_asked_again(serve: Callable[..., ResearchServer]) -> None:
     async with serve(solver(steps("150 km / 2.5"), steps("240/60"), steps("2.5*240/150"))) as server:
         research = await _run(server, PROBLEM)
         assert "cannot be read" in server.model.asked("work")[1]
         assert [p["result"] for p in research["parts"]] == ["4", "4"]
 
 
-async def test_one_way_alone_confirms_nothing(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_one_way_alone_confirms_nothing(serve: Callable[..., ResearchServer]) -> None:
     broken = steps("import os")
     async with serve(solver(broken, broken, steps("999*2"), broken, broken)) as server:
         research = await _run(server, PROBLEM)
@@ -81,13 +80,13 @@ async def test_one_way_alone_confirms_nothing(serve: Callable[..., ResearchServe
         assert [p["status"] for p in research["parts"]] == ["not_found", "done", "not_found"]
 
 
-async def test_the_same_calculation_twice_is_said(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_the_same_calculation_twice_is_said(serve: Callable[..., ResearchServer]) -> None:
     async with serve(solver(steps("240/60"), steps("240 / 60"))) as server:
         research = await _run(server, PROBLEM)
         assert "did the same calculation" in research["answer"]
 
 
-async def test_a_constant_is_looked_up_and_cited(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_a_constant_is_looked_up_and_cited(serve: Callable[..., ResearchServer]) -> None:
     read = {**READ, "needs": ["How tall is the Eiffel Tower?"]}
     fact = ("The Eiffel Tower is 330 metres tall.", "It is 330 metres tall")
     scripted = solver(
@@ -108,7 +107,7 @@ async def test_a_constant_is_looked_up_and_cited(serve: Callable[..., ResearchSe
 
 
 @pytest.mark.parametrize("more", [{"web": "never"}, {}])
-async def test_without_the_web_a_constant_is_marked(serve: Callable[..., ResearchServer], more: dict) -> None:  # noqa: F811
+async def test_without_the_web_a_constant_is_marked(serve: Callable[..., ResearchServer], more: dict) -> None:
     web = FakeWeb()
     web.offline = True
     scripted = solver(
@@ -123,7 +122,7 @@ async def test_without_the_web_a_constant_is_marked(serve: Callable[..., Researc
 
 
 @pytest.mark.parametrize("kind", ["problem", "ways", "work"])
-async def test_stop_and_go_on(serve: Callable[..., ResearchServer], kind: str) -> None:  # noqa: F811
+async def test_stop_and_go_on(serve: Callable[..., ResearchServer], kind: str) -> None:
     async with serve(solver()) as server:
         research = await _stopped_at(server, kind, question=PROBLEM)
         assert research["status"] == "paused"

@@ -15,7 +15,7 @@ async def _upload(server: ResearchServer, name: str, text: str) -> str:
     return answer.json()["id"]
 
 
-async def test_the_files_answer_and_the_web_is_not_asked(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_the_files_answer_and_the_web_is_not_asked(serve: Callable[..., ResearchServer]) -> None:
     async with serve() as server:
         ids = [
             await _upload(server, "tower.md", TOWER),
@@ -33,7 +33,7 @@ async def test_the_files_answer_and_the_web_is_not_asked(serve: Callable[..., Re
         assert "- tower.md: used\n- bread.md: nothing found" in report
 
 
-async def test_with_web_never_a_part_the_files_do_not_answer_stays_empty(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_with_web_never_a_part_the_files_do_not_answer_stays_empty(serve: Callable[..., ResearchServer]) -> None:
     async with serve() as server:
         ids = [await _upload(server, "bread.md", "Bread is baked from flour and water.")]
         research = await _run(server, "Tell me about the Eiffel Tower.", files=ids, web="never")
@@ -41,7 +41,7 @@ async def test_with_web_never_a_part_the_files_do_not_answer_stays_empty(serve: 
         assert server.model.asked("facts") == [] == server.model.asked("knows")
 
 
-async def test_the_web_is_asked_when_the_files_do_not_answer(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_the_web_is_asked_when_the_files_do_not_answer(serve: Callable[..., ResearchServer]) -> None:
     async with serve() as server:
         ids = [await _upload(server, "bread.md", "Bread is baked from flour and water.")]
         research = await _run(server, "Tell me about the Eiffel Tower.", files=ids, web="always")
@@ -49,7 +49,7 @@ async def test_the_web_is_asked_when_the_files_do_not_answer(serve: Callable[...
         assert {s["kind"] for s in research["sources"]} == {"web"}
 
 
-async def test_a_picture_or_an_unknown_file_is_refused(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_a_picture_or_an_unknown_file_is_refused(serve: Callable[..., ResearchServer]) -> None:
     async with serve() as server:
         picture = await server.http.post(
             f"/sessions/{server.id}/attachments", params={"name": "a.png"}, content=b"\x89PNG\r\n\x1a\n1234"

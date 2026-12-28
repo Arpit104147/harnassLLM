@@ -60,7 +60,7 @@ def thinker(**changed: object) -> ResearchModel:
     return ResearchModel(**{**answers, **changed})
 
 
-async def test_ideas_are_checked_and_never_called_new(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_ideas_are_checked_and_never_called_new(serve: Callable[..., ResearchServer]) -> None:
     async with serve(thinker(), web()) as server:
         research = await _run(server, QUESTION)
         assert research["aim"] == "discover"
@@ -77,14 +77,14 @@ async def test_ideas_are_checked_and_never_called_new(serve: Callable[..., Resea
         assert " new" not in report.lower()
 
 
-async def test_a_quote_that_is_not_there_counts_for_nothing(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_a_quote_that_is_not_there_counts_for_nothing(serve: Callable[..., ResearchServer]) -> None:
     lie = {"verdict": "same", "result": 1, "quote": "these words are not in any result at all"}
     async with serve(thinker(closest=lie), web()) as server:
         research = await _run(server, QUESTION)
         assert {p["result"] for p in research["parts"] if p["kind"] == "idea"} == {"Not checked"}
 
 
-async def test_without_the_web_no_ideas_are_made_up(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_without_the_web_no_ideas_are_made_up(serve: Callable[..., ResearchServer]) -> None:
     async with serve(thinker(knows={"text": "A solar still cleans water."}), web()) as server:
         research = await _run(server, QUESTION, web="never")
         assert not [p for p in research["parts"] if p["kind"] == "idea"]
@@ -92,7 +92,7 @@ async def test_without_the_web_no_ideas_are_made_up(serve: Callable[..., Researc
         assert server.web.queries == [] and server.model.asked("ideas") == []
 
 
-async def test_stop_and_continue_in_the_middle(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_stop_and_continue_in_the_middle(serve: Callable[..., ResearchServer]) -> None:
     async with serve(thinker(), web()) as server:
         stopped = await _stopped_at(server, "judge", question=QUESTION)
         assert stopped["status"] == "paused" and stopped["gaps"]
@@ -104,7 +104,7 @@ async def test_stop_and_continue_in_the_middle(serve: Callable[..., ResearchServ
         assert len(server.model.asked("ideas")) == 1
 
 
-async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable[..., ResearchServer]) -> None:  # noqa: F811
+async def test_the_report_ends_with_what_is_open_and_what_to_ask(serve: Callable[..., ResearchServer]) -> None:
     async with serve(thinker(), web()) as server:
         research = await _run(server, QUESTION)
         assert "## Still open" in await _report(server)

@@ -11,7 +11,7 @@ import pytest
 from harnass.engine import job_runner, second_look
 from harnass.engine.task_changes import TaskChanges
 from harnass.storage import WorkspaceLayout
-from tests.fakes.jobs import PYTEST, QUICK, SILENT, JobServer, call, edit, events, only
+from tests.fakes.jobs import PYTEST, SILENT, JobServer, call, edit, events, only
 
 CALC = "def add(a, b):\n    return a + b\n"
 TESTS = "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n"

@@ -388,7 +388,6 @@ class SessionStore:
         data_analysis_enabled: bool = False,
     ) -> SessionInfo:
         """Create and persist a new session row."""
-        conn = self._require_conn()
         now = utc_now_iso()
         sid = session_id or f"s_{uuid.uuid4().hex[:10]}"
         info = SessionInfo(

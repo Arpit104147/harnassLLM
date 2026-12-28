@@ -1,11 +1,10 @@
 """Tests for Phase 4.1 lossless transcript JSONL logging and SQLite FTS5 indexing."""
 
-import asyncio
 from pathlib import Path
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.loop import AgentLoop
-from harnass.models import ArchiveChunkRecord, ChatMessage, LoadedModelInfo, ToolCall
+from harnass.models import ArchiveChunkRecord, ChatMessage, LoadedModelInfo
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout, build_fts_queries
 

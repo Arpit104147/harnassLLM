@@ -164,12 +164,13 @@ async def test_pty_env_scrubbing_ansi_scratch_timeout_and_cancel(
             await asyncio.sleep(0.2)
             cancel_ev.set()
 
-        asyncio.create_task(_trigger_cancel())
+        stopper = asyncio.create_task(_trigger_cancel())
         aborted = await runner.exec_cmd(
             s_adv,
             ToolCall(id="7", name="exec_cmd", arguments={"command": "sleep 15", "timeout_s": 10}),
             cancel_event=cancel_ev,
         )
+        await stopper
         assert aborted.ok is False
         assert "aborted" in (aborted.error or "").lower()
 

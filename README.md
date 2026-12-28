@@ -383,6 +383,7 @@ Your memories are in the same folder as your chats. Voices, once downloaded, wor
 After the steps under [From source](#from-source):
 
 ```bash
+.venv/bin/ruff check .
 .venv/bin/python -m pytest -q
 npm --prefix frontend run build
 npm --prefix frontend test

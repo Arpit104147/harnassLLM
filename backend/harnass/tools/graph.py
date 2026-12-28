@@ -24,7 +24,6 @@ from harnass.engine.prompt import (
     _IGNORED_SCAN_DIRS,
     _PRIMARY_CODE_EXTENSIONS,
     _blocked_non_code_roots,
-    workspace_has_code,
 )
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 

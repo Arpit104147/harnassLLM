@@ -247,7 +247,6 @@ def _wall_in(workdir: Path, code_dir: Path, data_dir: Path, writable: list[Path]
 def main(arguments: list[str]) -> int:
     """Subprocess entry point: set the limits, raise the walls, run the script."""
     import builtins
-    import io
     import socket
     import subprocess
     import traceback

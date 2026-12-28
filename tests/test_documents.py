@@ -1,14 +1,13 @@
 """PDF, Word and LibreOffice files in a chat: reading them, and giving the model what it needs."""
 
 import io
-import json
 import zipfile
 from pathlib import Path
 
 import pytest
 from pypdf import PdfWriter
 
-from harnass.engine import doc_lookup, doc_text
+from harnass.engine import doc_text
 from harnass.tools import documents
 from tests.fakes.pdf import FACTS, handbook, make_pdf
 from tests.test_chat_features import PNG, _App

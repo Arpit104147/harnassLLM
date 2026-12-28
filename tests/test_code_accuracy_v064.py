@@ -9,7 +9,6 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import patch
 
-import pytest
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType, TerminalMode
@@ -23,7 +22,6 @@ from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphBuildResult, GraphManager
 from harnass.tools.snapshots import SnapshotManager
-from tests.test_long_jobs import _own_python
 
 
 class _ScriptedAdapter(BaseProviderAdapter):

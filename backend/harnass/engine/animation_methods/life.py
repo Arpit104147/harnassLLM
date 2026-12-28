@@ -274,7 +274,7 @@ def solar_system(b: Board, ask: Ask) -> None:
     b.icon("sun", cx, cy, "sun", 50, "active")
     b.step("The sun", "In the middle is the sun. It has 99.8 % of all the mass, and holds everything together.")
     says = {"Mercury": "The smallest and fastest one. A year there has only 88 days.", "Venus": "The hottest planet, about 465 °C. Its thick air keeps the heat in.", "Earth": "Our home, and the only place where we know of life.", "Mars": "The red planet. It has the highest mountain, 22 km high.", "Jupiter": "The biggest one. All the others would fit into it.", "Saturn": "Famous for its rings of ice and stone.", "Uranus": "It lies on its side, and rolls around the sun.", "Neptune": "The last one. The wind there blows with 2,000 km/h, and a year takes 165 years."}
-    for i, (name, days, far, size) in enumerate(planets):
+    for i, (name, _, far, size) in enumerate(planets):
         rx, ry = 48 + i * 42, 22 + i * 19.5
         angle = math.radians(35 + i * 67)
 

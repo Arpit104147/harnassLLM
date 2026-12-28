@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from itertools import count
 from typing import Any
 
 import pytest
@@ -31,9 +32,11 @@ def _says(text: str) -> list[ProviderStreamChunk]:
     return [ProviderStreamChunk(content_delta=text)]
 
 
-def _writes(name: str, text: str, number: list[int] = [0]) -> list[ProviderStreamChunk]:
-    number[0] += 1
-    return [_tool_call("edit", f"w{number[0]}", path=name, new=text)]
+_NUMBERS = count(1)
+
+
+def _writes(name: str, text: str) -> list[ProviderStreamChunk]:
+    return [_tool_call("edit", f"w{next(_NUMBERS)}", path=name, new=text)]
 
 
 async def _send(shop: Project, text: str, *steps: list, cancel: asyncio.Event | None = None) -> tuple[_Engine, list]:

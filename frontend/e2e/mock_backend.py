@@ -18,12 +18,12 @@ import uvicorn
 
 # The code of this checkout, also when another copy is installed
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("backend", "")]
-from tests.fakes import cloud, llama_server  # noqa: E402
-from tests.fakes.animation_model import answer as animation_answer  # noqa: E402
-from tests.fakes.github import FakeGitHub  # noqa: E402
-from tests.fakes.hub import FakeHub  # noqa: E402
-from tests.fakes.models import chat_model, model_bytes, write_model  # noqa: E402
-from tests.fakes.research_demo import DemoWeb, research_answer  # noqa: E402
+from tests.fakes import cloud, llama_server
+from tests.fakes.animation_model import answer as animation_answer
+from tests.fakes.github import FakeGitHub
+from tests.fakes.hub import FakeHub
+from tests.fakes.models import chat_model, model_bytes, write_model
+from tests.fakes.research_demo import DemoWeb, research_answer
 
 # Keep sandbox / E2E config cleanly isolated inside /tmp
 _TMP_ROOT = Path(tempfile.mkdtemp(prefix="harnass_e2e_"))
@@ -151,18 +151,18 @@ os.environ["HARNASS_CONFIG_DIR"] = str(_GLOBAL_CFG)
 # What the tests of the editor delete goes into a trash of their own, not into the user's
 os.environ["XDG_DATA_HOME"] = str(_TMP_ROOT / "data")
 
-from harnass.config import HarnessConfig, ProviderType  # noqa: E402
-from harnass.models import LoadedModelInfo, ModelDialect  # noqa: E402
-from harnass.providers.base import (  # noqa: E402
+from harnass.config import HarnessConfig, ProviderType
+from harnass.models import LoadedModelInfo, ModelDialect
+from harnass.providers.base import (
     BaseProviderAdapter,
     ProviderError,
     PromptProgress,
     ProviderRequest,
     ProviderStreamChunk,
 )
-from harnass.providers._streaming import diagnose_provider_error  # noqa: E402
-from harnass.providers.openai_compat import OpenAICompatAdapter  # noqa: E402
-from harnass.server import create_app, routes_cloud  # noqa: E402
+from harnass.providers._streaming import diagnose_provider_error
+from harnass.providers.openai_compat import OpenAICompatAdapter
+from harnass.server import create_app, routes_cloud
 
 
 _TREE = "kind: tree\nvalues: 50 30 70 20 40\ninsert: 45\n"

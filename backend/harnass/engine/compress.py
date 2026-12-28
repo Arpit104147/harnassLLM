@@ -15,7 +15,6 @@ and automatically falls back to Stage 1 if no model is loaded, offline, or times
 from __future__ import annotations
 
 import asyncio
-import json
 import math
 import re
 from collections import Counter

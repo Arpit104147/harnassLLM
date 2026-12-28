@@ -25,6 +25,7 @@ dependencies = [
 dev = [
     "pytest>=8.3.0",
     "pytest-asyncio>=0.24.0",
+    "ruff>=0.17.8",
 ]
 
 [project.scripts]
@@ -43,3 +44,27 @@ testpaths = ["tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 pythonpath = ["backend", "."]
+
+# Only rules that find mistakes. How the code looks is up to who writes it
+[tool.ruff.lint]
+select = [
+    "F",  # names that are missing, imports and values that nobody uses
+    "E7", "E9",
+    "B",  # what often goes wrong, such as a function in a loop that sees the wrong value
+    "PLE",
+    "ASYNC210", "ASYNC220", "ASYNC221", "ASYNC222", "ASYNC251",  # what would stop the whole server for a while
+    "RUF006",  # a task that nobody holds can vanish half done
+    "RUF100",
+    "PLR0915",  # so that no function grows without end again
+]
+ignore = [
+    "B008",  # FastAPI wants its `Query(...)` there
+    "E731", "E741",
+]
+
+[tool.ruff.lint.pylint]
+max-statements = 145
+
+[tool.ruff.lint.per-file-ignores]
+"backend/harnass/cli.py" = ["PLR0915"]  # two commands with many answers each
+"tests/**" = ["F811", "ASYNC220", "ASYNC221", "ASYNC251"]  # fixtures are imported and then given as arguments

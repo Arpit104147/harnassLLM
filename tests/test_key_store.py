@@ -88,7 +88,7 @@ def test_without_a_store_everything_stays_as_it_was(tmp_path: Path) -> None:
 def test_the_helper_gets_keys_through_a_pipe(monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[list[str], str, dict[str, str]]] = []
 
-    def run(command: list[str], *, input: str, env: dict[str, str], **_: object) -> object:  # noqa: A002
+    def run(command: list[str], *, input: str, env: dict[str, str], **_: object) -> object:
         seen.append((command, input, env))
         items = json.loads(input)["items"]
         return type("Done", (), {"returncode": 0, "stdout": json.dumps(dict.fromkeys(items, KEY)) + "\n"})()

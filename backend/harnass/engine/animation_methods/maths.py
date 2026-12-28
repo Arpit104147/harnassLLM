@@ -466,7 +466,7 @@ def dice(b: Board, ask: Ask) -> None:
 
 @method("Permutations and combinations", r"permutations?(?:,? (?:and|&|vs|versus) combinations?)?|combinations?(?:,? (?:and|&|vs|versus) permutations?)?|n ?c ?r|n ?p ?r")
 def choosing(b: Board, ask: Ask) -> None:
-    n, k = 4, 2
+    k = 2
     letters = "ABCD"
     for i, letter in enumerate(letters):
         b.dot(f"l{i}", WIDTH / 2 + (i - 1.5) * 66, 36, letter, "soft", 22)
