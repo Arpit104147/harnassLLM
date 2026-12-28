@@ -48,7 +48,7 @@ _CONSTRAINT_RE = re.compile(
 )
 
 
-_MOST_WORDS = 6_000  # tokens for what the user wrote, also when the model can hold a million
+_MOST_WORDS = 24_000  # tokens for what the user wrote, also when the model can hold a million
 _FEWEST_WORDS = 300  # in a very small chat, they would leave no room for anything else
 _LAST_STEPS = 3  # of a message in progress always stay
 _STEPS_HEAD = (
@@ -258,11 +258,17 @@ def _cut(text: str, tokens: int, where: str) -> str:
     return "\n".join(lines).rstrip() + f"\n[... the rest is in `{where}`]"
 
 
+def _only_rules(text: str) -> str:
+    """The sentences of a message that say how something has to be."""
+    return " ".join(s.strip()[:400] for s in re.split(r"(?<=[.!?])\s+|\n+", text) if _CONSTRAINT_RE.search(s))
+
+
 def user_words(chunks: list[ArchiveChunkRecord], room: int) -> str:
     """What the user wrote in the messages that were put away, word for word, as far as `room` tokens reach.
 
     A summary leaves out numbers and rules, and a model that no longer sees them breaks them. The first
     message is mostly the task, and the newest ones change it, so these come first when there is little room.
+    Of the older ones, at least the rules stay: in a very long chat, they would be out of sight otherwise.
     """
     done = max((i for i, c in enumerate(chunks) if c.kind == "checkpoint"), default=-1)  # that task is finished
     parts = [c for c in chunks[done + 1 :] if c.kind != "offload"]
@@ -284,18 +290,25 @@ def user_words(chunks: list[ArchiveChunkRecord], room: int) -> str:
             answer = _cut(answer, for_answer, _shown(Path(last.file_path)))
         room -= estimate_tokens(answer)
     sizes = [estimate_tokens(text) + 6 for _, text, _ in said]
+    all_fits = sum(sizes) <= room
+    rules = ["" if all_fits or not i else _only_rules(text) for i, (_, text, _) in enumerate(said)]
+    rule_sizes = [estimate_tokens(text) + 14 if text else 0 for text in rules]
     kept: dict[int, str] = {}
     left = room
     for i in [0, *range(len(said) - 1, 0, -1)] if said else []:
         turn, text, where = said[i]
-        # Whatever else there is, the task gets most of the room
-        most = left if i or sum(sizes) <= room else max(room * 3 // 4, room - sum(sizes[1:]))
-        if sizes[i] > most:
-            if most < 60:
+        if i:  # up to half of the room waits for the rules in the messages before this one
+            fits = sizes[i] <= left - min(sum(rule_sizes[1:i]), room // 2)
+            if not fits and not 0 < rule_sizes[i] <= left:
                 continue
-            text = _cut(text, most, where)
-        kept[i] = f"(message {turn}) {text}"
+            kept[i] = f"(message {turn}) {text}" if fits else f"(message {turn}, only its rules) {rules[i]}"
+        else:  # whatever else there is, the task gets most of the room
+            most = room if all_fits else max(room * 3 // 4, room - sum(sizes[1:]))
+            kept[i] = f"(message {turn}) {text if sizes[i] <= most else _cut(text, most, where)}"
         left -= estimate_tokens(kept[i]) + 2
+    if left >= 60 and (newest := next((i for i in range(len(said) - 1, 0, -1) if i not in kept), 0)):
+        turn, text, where = said[newest]
+        kept[newest] = f"(message {turn}) {_cut(text, left, where)}"
     if kept:
         head = "[WHAT THE USER WROTE EARLIER, WORD FOR WORD. It still counts, unless a newer message changes it]"
         blocks.append("\n".join([head, *(kept[i] for i in sorted(kept))]))
@@ -909,8 +922,12 @@ class ChunkArchiver:
         protect_turn_index: int | None = None,
         preserve_handoff_note: bool = False,
         context_length: int | None = None,
+        by_itself: bool = False,
     ) -> RolloverOutcome:
-        """Option A (`/fast-compress`): 0-LLM deterministic State Card + lossless archive."""
+        """Option A (`/fast-compress`): 0-LLM deterministic State Card + lossless archive.
+
+        When the app does it `by_itself`, it only goes as far as the user has set. The command puts all away that it can.
+        """
         long_from, _ = chat_limits(self.config, context_length)
         raw_before = await self.store.get_active_turns(session.id, use_compact=False)
         if not raw_before and not session.compressed_summary:
@@ -939,7 +956,7 @@ class ChunkArchiver:
         arch_out, affected_turns = await self.archive_turns(
             session=session,
             layout=layout,
-            force=True,
+            force=not by_itself,
             all_turns=all_turns,
             protect_turn_index=protect_turn_index,
             keep_recent_turns=keep_recent_turns,
@@ -1051,7 +1068,8 @@ class ChunkArchiver:
             focus=focus,
             chat_only=session.chat_only,
             # A model on this computer reads 1,800 tokens and writes 450 in one to two minutes
-            timeout_s=60.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
+            timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
+            context_length=context_length,
             detailed=bool(adapter and adapter.is_away(session.active_model_id)),
             session_id=session.id,
         )
@@ -1133,6 +1151,7 @@ class ChunkArchiver:
                     protect_turn_index=protect_turn_index,
                     preserve_handoff_note=preserve_handoff_note,
                     context_length=context_length,
+                    by_itself=True,
                 )
         outcome, _ = await self.archive_turns(
             session=session,

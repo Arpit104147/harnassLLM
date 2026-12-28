@@ -18,6 +18,7 @@ import asyncio
 import math
 import re
 from collections import Counter
+from dataclasses import dataclass
 from typing import Any, Literal
 
 from harnass.config import ReasoningMode
@@ -362,6 +363,84 @@ def _rank_sentences_tfidf(
     return [text for _, text in chosen]
 
 
+@dataclass
+class _Row:
+    """One message of a chat, as it is told to the model that sums the chat up."""
+
+    head: str  # who, in which message, and what was called
+    lines: list[str]
+    marked: set[int]  # the lines that decide something, or that the user asked for
+    matters: bool
+    result: bool = False  # of a tool. A good one is only told when there is room
+
+    def text(self, detail: int) -> str:
+        """The message in `detail`: with 0 only its first line and three that decide something."""
+        first, last, most = (4 * detail, 3 * detail, 4 * detail) if detail else (1, 0, 3)
+        if len(self.lines) <= max(1, 10 * detail):
+            body = " / ".join(ln[:180] for ln in self.lines)
+        else:
+            behind = len(self.lines) - last
+            middle = [self.lines[i][:160] for i in range(first, behind) if i in self.marked][:most]
+            body = " / ".join([*(ln[:160] for ln in self.lines[:first]), *middle, "...", *(ln[:160] for ln in self.lines[behind:])])
+        return f"{self.head} {body}".strip()
+
+
+def _rows(turns: list[StoredMessage], focus_words: set[str]) -> list[_Row]:
+    """Take the messages of a chat apart, without what the app itself has said."""
+    calls: dict[str, tuple[str, str]] = {}
+    for row in turns:
+        for tc in row.message.tool_calls:
+            args = tc.arguments or {}
+            target = str(args.get("path") or args.get("file_path") or args.get("command") or args.get("query") or "")
+            calls[tc.id] = (tc.name, target[:80])
+
+    def matters(text: str) -> bool:
+        return bool(_DECISION_RE.search(text)) or bool(focus_words and (_norm_tokens(text) & focus_words))
+
+    rows: list[_Row] = []
+    for idx, row in enumerate(turns):
+        msg = row.message
+        if msg.name in _INTERNAL_NAMES:
+            continue
+        cleaned = _collapse_code_blocks(SecretScrubber.scrub(without_scenes(msg.content or "")).strip())
+        at_an_end = idx < 2 or idx >= len(turns) - 4
+        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
+        if msg.role == "tool":
+            tname, target = calls.get(msg.tool_call_id or "", (msg.name or "tool", ""))
+            is_err = cleaned.startswith("ERROR:") or "Traceback" in cleaned or "FAILED" in cleaned[:240]
+            head = f"[t{row.turn_index} tool {tname} {target}] {'ERR' if is_err else 'OK'}:"
+            rows.append(_Row(head, [lines[0][:140] if lines else "done"], set(), at_an_end or is_err, result=not is_err))
+            continue
+        head = f"[t{row.turn_index} {'U' if msg.role == 'user' else 'A'}]"
+        if msg.tool_calls:
+            short_calls = [
+                f"{tc.name}({str((tc.arguments or {}).get('path') or (tc.arguments or {}).get('command') or '')[:48]})"
+                for tc in msg.tool_calls[:4]
+            ]
+            head += f" [calls: {', '.join(short_calls)}]"
+        elif not lines:
+            continue
+        marked = {i for i, ln in enumerate(lines) if matters(ln)}
+        rows.append(_Row(head, lines, marked, at_an_end or bool(marked)))
+    return rows
+
+
+def _from_every_part(rows: list[_Row], cost: list[int], most: int) -> set[int]:
+    """Choose messages from the whole chat. Each eighth of it gets its share, and the newest one three."""
+    chosen = {i for i in (0, 1) if i < len(rows)}  # mostly the task
+    size = math.ceil(len(rows) / 8)
+    parts = [range(at, min(len(rows), at + size)) for at in range(0, len(rows), size)]
+    share = (most - sum(cost[i] for i in chosen)) / (len(parts) + 2)
+    room = 2 * share
+    for part in reversed(parts):  # what one part leaves goes to the one before it
+        room += share
+        for i in sorted(part, key=lambda i: (not rows[i].matters, -i)):
+            if i not in chosen and cost[i] <= room:
+                chosen.add(i)
+                room -= cost[i]
+    return chosen
+
+
 def build_pre_shrink_digest(
     turns: list[StoredMessage],
     *,
@@ -370,95 +449,29 @@ def build_pre_shrink_digest(
     max_tokens: int = 1_800,
     detail: int = 1,
 ) -> str:
-    """Stage 1 pre-shrink: turn raw multi-turn history into ~1.5k-2k tokens of pure signal.
+    """Stage 1 pre-shrink: turn raw multi-turn history into pure signal, at most `max_tokens`.
 
-    `detail` keeps so many times more lines of each message.
+    The whole chat is in it, in short. What room is left goes to the newest messages, in up to so much `detail`.
     """
-    if not turns:
-        return ""
-    focus_words = _norm_tokens(focus)
-    entries: list[tuple[int, bool, str]] = []  # (idx, high_priority, rendered_line)
-
-    call_map: dict[str, tuple[str, str]] = {}
-    for row in turns:
-        for tc in row.message.tool_calls:
-            args = tc.arguments or {}
-            target = str(args.get("path") or args.get("file_path") or args.get("command") or args.get("query") or "")
-            call_map[tc.id] = (tc.name, target[:80])
-
-    for idx, row in enumerate(turns):
-        msg = row.message
-        if msg.name in _INTERNAL_NAMES:
-            continue
-        cleaned = _collapse_code_blocks(SecretScrubber.scrub(without_scenes(msg.content or "")).strip())
-        high = idx < 2 or idx >= len(turns) - 4
-
-        if msg.role == "tool":
-            tname, target = call_map.get(msg.tool_call_id or "", (msg.name or "tool", ""))
-            is_err = cleaned.startswith("ERROR:") or "Traceback" in cleaned or "FAILED" in cleaned[:240]
-            first_ln = next((ln.strip()[:140] for ln in cleaned.splitlines() if ln.strip()), "done")
-            status = "ERR" if is_err else "OK"
-            line = f"[t{row.turn_index} tool {tname} {target}] {status}: {first_ln}"
-            entries.append((idx, high or is_err, line))
-            continue
-
-        call_note = ""
-        if msg.tool_calls:
-            short_calls = [
-                f"{tc.name}({str((tc.arguments or {}).get('path') or (tc.arguments or {}).get('command') or '')[:48]})"
-                for tc in msg.tool_calls[:4]
-            ]
-            call_note = f" [calls: {', '.join(short_calls)}]"
-
-        if not cleaned and not call_note:
-            continue
-        # Trim very long single messages while preserving head, decision lines, and tail
-        lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
-        if len(lines) > 10 * detail:
-            first, last = 4 * detail, 3 * detail
-            mid_keep = [
-                ln[:160]
-                for ln in lines[first:-last]
-                if _DECISION_RE.search(ln) or (focus_words and (_norm_tokens(ln) & focus_words))
-            ][:first]
-            kept = [*(ln[:160] for ln in lines[:first]), *mid_keep, "...", *(ln[:160] for ln in lines[-last:])]
-            short_body = " / ".join(kept)
-        else:
-            short_body = " / ".join(ln[:180] for ln in lines)
-        is_important = bool(_DECISION_RE.search(cleaned)) or bool(
-            focus_words and (_norm_tokens(cleaned) & focus_words)
-        )
-        role_tag = "U" if msg.role == "user" else "A"
-        entries.append((idx, high or is_important, f"[t{row.turn_index} {role_tag}]{call_note} {short_body}".strip()))
-
-    full = "\n".join(line for _, _, line in entries)
-    if estimate_tokens(full) <= max_tokens:
-        return full
-
-    # Budget-aware selection: always keep high-priority + newest entries first, then fill chronologically
-    selected: dict[int, str] = {}
-    used_tokens = 0
-    # Pass 1: first 2 entries + newest entries + high-priority entries (from newest to oldest)
-    priority_order = [e for e in entries[:2]] + [e for e in reversed(entries[2:]) if e[1]]
-    for idx, _, line in priority_order:
-        if idx in selected:
-            continue
-        tok = estimate_tokens(line) + 1
-        if used_tokens + tok > max_tokens:
-            continue
-        selected[idx] = line
-        used_tokens += tok
-    # Pass 2: fill remaining budget from newest to oldest
-    for idx, _, line in reversed(entries):
-        if idx in selected:
-            continue
-        tok = estimate_tokens(line) + 1
-        if used_tokens + tok > max_tokens:
-            continue
-        selected[idx] = line
-        used_tokens += tok
-
-    return "\n".join(selected[i] for i in sorted(selected))
+    rows = _rows(turns, _norm_tokens(focus))
+    texts = ["" if row.result else row.text(0) for row in rows]
+    cost = [estimate_tokens(text) + 1 if text else 0 for text in texts]
+    if sum(cost) > max_tokens:
+        chosen = _from_every_part(rows, cost, max_tokens)
+        for i in range(len(rows)):
+            if i not in chosen:
+                texts[i], cost[i] = "", 0
+    left = max_tokens - sum(cost)
+    for i in reversed(range(len(rows))):
+        if left < 20:
+            break
+        for level in (detail >> k for k in range(detail.bit_length())):  # such as 4, 2, 1
+            longer = rows[i].text(level)
+            more = estimate_tokens(longer) + 1 - cost[i]
+            if more <= left:
+                texts[i], left = longer, left - more
+                break
+    return "\n".join(text for text in texts if text)
 
 
 def build_fast_summary(
@@ -602,6 +615,15 @@ def _clean_llm_summary(raw: str, *, max_tokens: int = 550) -> str:
     return "\n".join(out_lines).strip()
 
 
+def _size_of_summary(turns: list[StoredMessage], detailed: bool, context_length: int | None) -> tuple[int, int, int]:
+    """How many tokens of a chat the model reads, how many words it may write, and how many tokens these take."""
+    if not detailed:
+        return 1_800, 320, 450
+    whole = sum(estimate_tokens(row.message.content or "") for row in turns)
+    read = min(60_000, max(12_000, whole // 20), context_length // 3) if context_length else 12_000
+    return (read, 1_500, 2_700) if whole > 200_000 else (read, 900, 1_600)
+
+
 async def synthesize_summary_llm(
     adapter: BaseProviderAdapter | None,
     *,
@@ -614,6 +636,7 @@ async def synthesize_summary_llm(
     timeout_s: float = 45.0,
     session_id: str = "",
     detailed: bool = False,
+    context_length: int | None = None,
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
@@ -647,9 +670,8 @@ async def synthesize_summary_llm(
         if not healthy:
             return fast_card, "fast", "Used fast 0-LLM summary (model server unreachable)."
 
-    digest = build_pre_shrink_digest(
-        turns, focus=focus, chat_only=chat_only, max_tokens=12_000 if detailed else 1_800, detail=4 if detailed else 1
-    )
+    read, words, write = _size_of_summary(turns, detailed, context_length)
+    digest = build_pre_shrink_digest(turns, focus=focus, chat_only=chat_only, max_tokens=read, detail=4 if detailed else 1)
     if not digest.strip() and not previous_summary.strip():
         return fast_card, "fast", ""
 
@@ -662,7 +684,7 @@ async def synthesize_summary_llm(
         user_parts.append(f"[USER FOCUS — MUST PRESERVE]\n{SecretScrubber.scrub(focus.strip())[:240]}")
 
     sys_instruction = (
-        f"Compress this session into a concise, accurate handoff card under {900 if detailed else 320} words"
+        f"Compress this session into a concise, accurate handoff card under {words} words"
         " using ONLY these 4 headings:\n"
         "Goal:\nDecisions & Constraints:\nKey Facts / Code State:\nOpen / Next:\n"
         "Rules: Use short bullet points. Newer decisions supersede conflicting older ones. "
@@ -678,7 +700,7 @@ async def synthesize_summary_llm(
             {"role": "user", "content": "\n\n".join(user_parts)},
         ],
         tools=[],
-        max_tokens=1_600 if detailed else 450,
+        max_tokens=write,
         temperature=0.1,
         top_p=0.9,
         reasoning_mode=ReasoningMode.FAST,
@@ -707,7 +729,7 @@ async def synthesize_summary_llm(
     except Exception:
         return fast_card, "fast", "Used fast 0-LLM summary (model synthesis unavailable)."
 
-    cleaned = _clean_llm_summary("".join(chunks), max_tokens=1_700 if detailed else max(token_budget + 60, 550))
+    cleaned = _clean_llm_summary("".join(chunks), max_tokens=write + 100 if detailed else max(token_budget + 60, 550))
     if len(cleaned) < 24:
         return fast_card, "fast", "Used fast 0-LLM summary (model returned empty summary)."
     return cleaned, "llm", ""

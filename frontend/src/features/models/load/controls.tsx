@@ -134,6 +134,7 @@ export function NumberField({
   min,
   max,
   decimals = false,
+  grouped = false,
   focus = false,
   onChange,
 }: {
@@ -143,10 +144,14 @@ export function NumberField({
   min: number;
   max?: number;
   decimals?: boolean;
+  /** Written as 1,000,000. Without the commas, nobody sees whether that is a hundred thousand */
+  grouped?: boolean;
   focus?: boolean;
   onChange: (value: number | null) => void;
 }) {
-  const shown = value === null ? auto : String(value);
+  const write = (number: number | null) =>
+    number === null ? auto : grouped ? number.toLocaleString("en-US") : String(number);
+  const shown = write(value);
   const [text, setText] = useState(shown);
   const typed = useRef(false);
   useEffect(() => {
@@ -162,7 +167,7 @@ export function NumberField({
     typed.current = false;
     const number = read(text);
     const next = number === null ? value : Math.min(max ?? Infinity, Math.max(min, number));
-    setText(next === null ? auto : String(next));
+    setText(write(next));
     if (next !== value) onChange(next);
   };
   return (
@@ -233,17 +238,25 @@ export const even = (min: number, max: number): Scale => ({
   toValue: (step) => min + step,
 });
 
-/** Small values get as much room as large ones: each doubling is equally long. */
-export function doubling(min: number, max: number, unit: number): Scale {
+/**
+ * Small values get as much room as large ones: each doubling is equally long. `unit` is what the values are rounded
+ * to, for a long slider by how large they are.
+ */
+export function doubling(min: number, max: number, unit: number | ((value: number) => number)): Scale {
   const steps = 1000;
   const span = Math.log(max / min) || 1;
+  const unitAt = typeof unit === "number" ? () => unit : unit;
   return {
     steps,
     toStep: (value) => Math.round((Math.log(Math.max(min, value) / min) / span) * steps),
-    toValue: (step) =>
-      step >= steps ? max : Math.min(max, Math.max(min, Math.round((min * Math.exp((step / steps) * span)) / unit) * unit)),
+    toValue: (step) => {
+      if (step >= steps) return max;
+      const exact = min * Math.exp((step / steps) * span);
+      return Math.min(max, Math.max(min, Math.round(exact / unitAt(exact)) * unitAt(exact)));
+    },
     nudge: (value, by) => {
-      const next = (by > 0 ? Math.floor(value / unit) + 1 : Math.ceil(value / unit) - 1) * unit;
+      const size = unitAt(by > 0 ? value : value - 1);
+      const next = (by > 0 ? Math.floor(value / size) + 1 : Math.ceil(value / size) - 1) * size;
       return Math.min(max, Math.max(Math.min(min, value), next));
     },
   };
@@ -263,6 +276,7 @@ export function SliderSetting({
   scale,
   unit = "",
   unset = false,
+  grouped = false,
   text,
   row,
   onChange,
@@ -278,6 +292,7 @@ export function SliderSetting({
   unit?: string;
   /** While the value is left to the engine, the knob stands for no number */
   unset?: boolean;
+  grouped?: boolean;
   text?: ReactNode;
   row: Omit<Parameters<typeof Row>[0], "name" | "right" | "children" | "text">;
   onChange: (value: number | null) => void;
@@ -299,7 +314,7 @@ export function SliderSetting({
       name={label}
       text={text}
       right={
-        <NumberField label={label} value={shown} auto={auto} min={min} max={max} onChange={onChange} />
+        <NumberField label={label} value={shown} auto={auto} min={min} max={max} grouped={grouped} onChange={onChange} />
       }
     >
       <div className={`lw-slider ${shown === null ? (unset ? "auto unset" : "auto") : ""}`}>

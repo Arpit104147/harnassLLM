@@ -1176,20 +1176,45 @@ describe("settings", () => {
     fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
     const size = screen.getByRole("textbox", { name: "Long means more than, in tokens" });
     const rest = screen.getByRole("textbox", { name: "Shorten it to about, in tokens" });
-    expect([size, rest].map((f) => (f as HTMLInputElement).value)).toEqual(["10000", "2800"]);
+    expect([size, rest].map((f) => (f as HTMLInputElement).value)).toEqual(["10,000", "2,800"]);
     // More than the model can hold does no harm, and the app says so
     expect(screen.getByText(/context of 8,192 tokens.*shortened at 6,144/)).toBeInTheDocument();
     const slider = screen.getByRole("slider", { name: "Long means more than, in tokens slider" });
     fireEvent.change(slider, { target: { value: "0" } });
     fireEvent.pointerUp(slider);
-    expect(size).toHaveValue("2000");
-    expect(rest).toHaveValue("1000");
+    expect(size).toHaveValue("2,000");
+    expect(rest).toHaveValue("1,333");
     expect(screen.queryByText(/context of 8,192/)).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ soft_token_cap: 2000, rollover_floor_tokens: 1000 }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ soft_token_cap: 2000 }));
+    // Up again, and with it what stays. Otherwise a chat of a million tokens would shrink to almost nothing
+    fireEvent.change(slider, { target: { value: "1000" } });
+    fireEvent.pointerUp(slider);
+    expect([size, rest].map((f) => (f as HTMLInputElement).value)).toEqual(["1,000,000", "280,000"]);
+    // What somebody chose stays, and only gets smaller when it has to
+    fireEvent.change(rest, { target: { value: "50000" } });
+    fireEvent.blur(rest);
+    fireEvent.change(size, { target: { value: "60,000" } });
+    fireEvent.blur(size);
+    expect([size, rest].map((f) => (f as HTMLInputElement).value)).toEqual(["60,000", "30,000"]);
     fireEvent.click(screen.getByRole("button", { name: "Back to standard for Long means more than, in tokens" }));
-    expect(size).toHaveValue("10000");
-    expect(rest).toHaveValue("2800");
+    expect(size).toHaveValue("10,000");
+    expect(rest).toHaveValue("2,800");
+  });
+
+  it("says what a very long chat costs with an online service", () => {
+    const price = { currency: "INR", read: 14, write: 55, cached: 0.25 };
+    const at = (more: object) => ({ models: [{ model_id: "m", display_name: "DeepSeek", is_loaded: true, service: "Sarvam", ...more }] }) as unknown as Partial<Harness>;
+    const texts = (more: object) => {
+      setup(at(more));
+      fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+      const found = [...document.querySelectorAll(".hint")].map((p) => p.textContent).join(" ");
+      cleanup();
+      return found;
+    };
+    expect(texts({ context_length: 1_048_576, price })).toMatch(/With DeepSeek, reading 10,000 tokens costs up to ₹0.14, and under ₹0.01 while the service still remembers them/);
+    expect(texts({ price: null })).toMatch(/online service, every message sends the whole chat again/);
+    expect(texts({ service: "", price: null })).not.toMatch(/sends the whole chat/);
   });
 
   it("says what a model will hold before it is loaded, and leads to the window that changes it", () => {

@@ -9,11 +9,11 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine.archive import ChunkArchiver, build_archive_manifest, chat_limits, user_words
-from harnass.engine.compress import build_fast_summary, steps_done
+from harnass.engine.compress import _size_of_summary, build_fast_summary, build_pre_shrink_digest, steps_done
 from harnass.engine.dialects import SHORT_THOUGHT
 from harnass.engine.loop import AgentLoop
 from harnass.engine.prompt import PromptAssembler, estimate_messages_tokens, estimate_tokens
-from harnass.models import ArchiveChunkRecord, ChatMessage, RolloverOutcome, SessionInfo, ToolCall, ToolExecutionResult
+from harnass.models import ArchiveChunkRecord, ChatMessage, RolloverOutcome, SessionInfo, StoredMessage, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, WorkspaceLayout
 
@@ -193,6 +193,71 @@ def test_the_words_of_the_user_and_the_room_for_them() -> None:
     # In a small chat without files, the headlines have to do
     assert "WORD FOR WORD" not in build_archive_manifest(parts, chat_only=True, long_from=10_000)
     assert "WORD FOR WORD" in build_archive_manifest(parts, chat_only=True, long_from=100_000)
+
+
+def test_in_a_very_long_chat_the_old_rules_stay() -> None:
+    """With a million tokens, only the newest messages fitted, and the model no longer saw what had been agreed before."""
+    parts = [part(1, "Build a shop.")]
+    for number in range(2, 402):
+        rule = f" The limit of part {number} must always be {number * 7}." if number % 4 == 0 else ""
+        parts.append(part(number, f"Now have a look at part {number}. {'It is about the orders. ' * 6}{rule}"))
+    words = user_words(parts, 6_000)
+    assert estimate_tokens(words) < 6_200
+    assert all(f"The limit of part {n} must always be {n * 7}." in words for n in range(4, 402, 4))
+    assert "(message 1) Build a shop." in words and "(message 8, only its rules) The limit of part 8 must always be 56." in words
+    assert "(message 401) Now have a look at part 401. It is about the orders." in words  # the newest ones are whole
+    everything = user_words(parts[:20], 6_000)
+    assert "only its rules" not in everything and everything.count("(message") == 20
+
+
+def stored(number: int, role: str, text: str) -> StoredMessage:
+    return StoredMessage(id=number + 1, session_id="s", turn_index=number // 2, message=ChatMessage(role=role, content=text))
+
+
+def test_the_summary_is_about_the_whole_chat() -> None:
+    """The model only got to see the newest part, at most 12,000 tokens, however long the chat was."""
+    rows = []
+    for number in range(400):
+        text = "\n".join(f"I look at line {i} of file {number}." for i in range(30)) + f"\nI decided that port {8000 + number} is right."
+        rows += [stored(2 * number, "user", f"Go on with file {number}."), stored(2 * number + 1, "assistant", text)]
+    digest = build_pre_shrink_digest(rows, max_tokens=12_000, detail=4)
+    seen = [n for n in range(400) if f"port {8000 + n} is right" in digest]
+    assert estimate_tokens(digest) <= 12_000
+    assert all(sum(n // 50 == part for n in seen) >= 8 for part in range(8))  # something of every eighth
+    assert digest.startswith("[t0 U] Go on with file 0.")
+    # When all fits in short, the newest messages are told in more detail
+    few = build_pre_shrink_digest(rows[-40:], max_tokens=2_000, detail=4)
+    assert all(f"port {8000 + n} is right" in few for n in range(380, 400))
+    assert "line 12 of file 399." in few and "line 12 of file 380." not in few
+
+
+def test_how_much_a_model_reads_of_a_long_chat() -> None:
+    def size(tokens: int, away: bool, context: int | None) -> tuple[int, int, int]:
+        rows = [stored(0, "assistant", "word " * tokens)]
+        assert 0.8 * tokens < sum(estimate_tokens(r.message.content) for r in rows) < 1.4 * tokens
+        return _size_of_summary(rows, away, context)
+
+    assert size(900_000, False, 1_048_576) == (1_800, 320, 450)  # a model on this computer is slow
+    assert size(80_000, True, 128_000) == (12_000, 900, 1_600)
+    read, words, _ = size(900_000, True, 1_048_576)
+    assert 40_000 < read <= 60_000 and words == 1_500
+    assert size(900_000, True, 128_000)[0] == 128_000 // 3  # it has to fit into the model
+    assert size(900_000, True, None)[0] == 12_000
+
+
+async def test_fast_compress_keeps_to_the_size_that_was_chosen(tmp_path: Path) -> None:
+    """By itself, it cut a chat of a million tokens down to 9,000, although 280,000 were set. The command may do that."""
+    left = {}
+    for way in ("archive", "fast_compress"):
+        chat = await Chat(tmp_path / way, 40_000).start()
+        chat.cfg.auto_rollover_strategy = way
+        for number in range(1, 24):
+            await chat.turn(number, f"Task {number}", answer="An answer about the orders of the shop. " * 230)
+        out = await chat.archiver.compress_turns(session=chat.session, layout=chat.layout)
+        left[way] = out.after_tokens
+        assert out.triggered and out.kind == ("rollover" if way == "archive" else "fast_compress")
+        await chat.store.close()
+    assert 5_000 < left["archive"] < 12_000 and abs(left["fast_compress"] - left["archive"]) < 1_500
 
 
 def test_how_short_a_long_chat_gets() -> None:
