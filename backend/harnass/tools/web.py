@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import hashlib
 import ipaddress
 import re
 import socket
+import tempfile
 from collections.abc import Awaitable, Callable
 from contextlib import suppress
 from datetime import date
@@ -23,10 +25,14 @@ from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
-from harnass.tools import stack_exchange
+from harnass.tools import documents, stack_exchange
 
 
 _MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
+_MAX_PDF_BYTES = 20 * 1024 * 1024
+_WHOLE_PAGE_S = 60  # a server can send a few letters now and then, for ever
+_CHARSET_RE = re.compile(rb"""<meta[^>]{0,200}?charset\s*=\s*["']?\s*([\w.:-]{2,40})""", re.I)
+_NO_TEXT_RE = re.compile(r"\s*(image|audio|video|font)/|\s*application/(?:zip|gzip|x-tar|x-7z|x-rar|octet-stream|vnd\.|msword|java-archive|wasm)", re.I)
 _MAX_WINDOW_CHARS = 4_200
 _SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):/{0,2}")
 _BLOCKED_HOSTS = frozenset(
@@ -124,6 +130,30 @@ class _PublicOnly(httpx.AsyncBaseTransport):
     async def aclose(self) -> None:
         for transport in (self._direct, *self._proxies.values()):
             await transport.aclose()
+
+
+def _as_text(raw: bytes, named: str | None) -> str:
+    """Decode a page as its server says, as the page says itself, or else as it fits."""
+    for mark, name in ((codecs.BOM_UTF8, "utf-8-sig"), (codecs.BOM_UTF16_LE, "utf-16"), (codecs.BOM_UTF16_BE, "utf-16")):
+        if raw.startswith(mark):
+            return raw.decode(name, errors="replace")
+    inside = _CHARSET_RE.search(raw[:4096])
+    for name in (named, inside[1].decode("ascii") if inside else None):
+        if name:
+            with suppress(LookupError):
+                return raw.decode(name, errors="replace")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as error:  # a long page can be cut off in the middle of a letter
+        return raw.decode("utf-8" if error.start > len(raw) - 4 else "cp1252", errors="replace")
+
+
+async def _pdf_text(raw: bytes) -> str:
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "page.pdf"
+        path.write_bytes(raw)
+        found = await documents.read(path, "pdf")
+    return "\n\n".join(f"## Page {place}\n\n{text}" for place, text in found["blocks"] if text)
 
 
 def extract_clean_markdown(raw_body: str, content_type: str, url: str) -> str:
@@ -245,6 +275,22 @@ class WebTools:
         return await self._read_page(client, url)
 
     async def _read_page(self, client: httpx.AsyncClient, url: str) -> tuple[str, str]:
+        try:
+            async with asyncio.timeout(_WHOLE_PAGE_S):
+                raw, kind, named = await self._download(client, url)
+        except TimeoutError:
+            raise ValueError(f"The page did not come to an end within {_WHOLE_PAGE_S} seconds.") from None
+        if raw.startswith(b"%PDF"):
+            if len(raw) >= _MAX_PDF_BYTES:
+                raise ValueError("This PDF is larger than 20 MB.")
+            return await _pdf_text(raw), "text/markdown"
+        text = _as_text(raw, named)
+        if _NO_TEXT_RE.match(kind) or "\0" in text[:4096]:
+            raise ValueError(f"This address leads to a file without readable text ({kind.partition(';')[0].strip()}).")
+        return text, kind
+
+    async def _download(self, client: httpx.AsyncClient, url: str) -> tuple[bytes, str, str | None]:
+        """Follow redirects to the page, and return its content, its kind and the letters that its server names."""
         headers = {"User-Agent": f"Mozilla/5.0 (X11; Linux x86_64) harnassLLM/{__version__}"}
         current = url
         for _ in range(6):
@@ -266,10 +312,10 @@ class WebTools:
                 raw = bytearray()
                 async for part in response.aiter_bytes():
                     raw += part
-                    if len(raw) >= _MAX_DOWNLOAD_BYTES:
+                    if len(raw) >= (_MAX_PDF_BYTES if raw.startswith(b"%PDF") else _MAX_DOWNLOAD_BYTES):
                         break
-                text = raw[:_MAX_DOWNLOAD_BYTES].decode(response.encoding or "utf-8", errors="replace")
-                return text, response.headers.get("content-type", "text/html")
+                most = _MAX_PDF_BYTES if raw.startswith(b"%PDF") else _MAX_DOWNLOAD_BYTES
+                return bytes(raw[:most]), response.headers.get("content-type", "text/html"), response.charset_encoding
         raise ValueError(f"Too many HTTP redirects fetching `{url}`.")
 
     def _scratch_url_path(self, url: str) -> Path:

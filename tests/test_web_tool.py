@@ -18,6 +18,7 @@ from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import WebTools, attach_phase2_tools, build_phase2_bundle
 from harnass.tools import stack_exchange
 from harnass.tools import web as web_module
+from tests.fakes.pdf import make_pdf
 
 
 def _build_html_article(num_paragraphs: int = 140) -> str:
@@ -557,3 +558,60 @@ def test_the_day_of_a_page_is_what_the_page_says() -> None:
     assert day(page.format(text), "text/html; charset=utf-8", "https://example.org/a") == "2026-07-15"
     assert day(f"<html><body>{text}</body></html>", "text/html", "https://example.org/a") == ""  # no guess from the text
     assert day(text, "text/plain", "https://example.org/a") == "" and day("", "", "https://example.org/a") == ""
+
+
+def _web(tmp_path: Path, answer: Callable[[httpx.Request], httpx.Response]) -> WebTools:
+    return WebTools(
+        config=HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global"),
+        layout=WorkspaceLayout(tmp_path, tmp_path / ".global"),
+        permissions=PermissionManager(tmp_path / "permissions.db"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)),
+    )
+
+
+async def test_a_pdf_on_the_web_is_read_and_a_picture_is_named(tmp_path: Path) -> None:
+    """Both went to the model as raw bytes, and the step said that it had worked."""
+    files = {
+        "/paper": (make_pdf(["The first page says that B-trees are balanced.", "The second page names the 4719 tests."]), "application/pdf"),
+        "/cat": (b"\x89PNG\r\n\x1a\n" + bytes(200), "image/png"),
+        "/tool": (b"\x7fELF" + bytes(200), "text/html"),
+    }
+    web = _web(tmp_path, lambda r: httpx.Response(200, content=files[r.url.path][0], headers={"content-type": files[r.url.path][1]}))
+    text, kind = await web.fetch_page("https://example.org/paper")
+    assert kind == "text/markdown" and "## Page 2" in text and "names the 4719 tests" in text
+    for path, named in (("cat", "image/png"), ("tool", "text/html")):
+        with pytest.raises(ValueError, match=rf"without readable text \({named}\)"):
+            await web.fetch_page(f"https://example.org/{path}")
+
+
+@pytest.mark.parametrize(
+    ("head", "letters", "server"),
+    [
+        ('<meta charset="iso-8859-1">', "latin-1", "text/html"),
+        ('<META http-equiv="Content-Type" content="text/html; charset=windows-1251">', "cp1251", "text/html"),
+        ("", "utf-8", "text/html"),
+        ("", "cp1252", "text/html"),  # says nothing at all
+        ("", "latin-1", "text/html; charset=ISO-8859-1"),
+        ('<meta charset="made-up">', "utf-8", "text/html"),
+        ("", "utf-8-sig", "text/html"),
+        ("", "utf-16", "text/html"),
+    ],
+)
+async def test_a_page_keeps_its_letters(tmp_path: Path, head: str, letters: str, server: str) -> None:
+    said = "Привет, мир" if letters == "cp1251" else "Straße nach München"
+    page = f"<html><head>{head}</head><body><p>{said}</p></body></html>".encode(letters)
+    web = _web(tmp_path, lambda r: httpx.Response(200, content=page, headers={"content-type": server}))
+    assert said in (await web.fetch_page("https://example.org/a"))[0]
+
+
+async def test_a_page_without_an_end_is_given_up(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Drip(httpx.AsyncByteStream):
+        async def __aiter__(self) -> AsyncIterator[bytes]:
+            while True:
+                await asyncio.sleep(0.01)
+                yield b"a"
+
+    monkeypatch.setattr(web_module, "_WHOLE_PAGE_S", 0.2)
+    web = _web(tmp_path, lambda r: httpx.Response(200, stream=Drip(), headers={"content-type": "text/plain"}))
+    with pytest.raises(ValueError, match="did not come to an end"):
+        await web.fetch_page("https://example.org/a")
