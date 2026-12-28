@@ -131,7 +131,13 @@ export function useHarness() {
     client, mode, project, provider, models, activeModelId, activeSession, sessions, settings, drafts,
   };
 
+  /** Open a conversation, or none. Who goes on right away, before the next render, must not get the one before. */
+  const showSession = useCallback((session: SessionInfo | null) => {
+    now.current.activeSession = session;
+    setActiveSession(session);
+  }, []);
   const replaceSession = useCallback((next: SessionInfo) => {
+    if (now.current.activeSession?.id === next.id) now.current.activeSession = next;
     setSessions((prev) => prev.map((s) => (s.id === next.id ? next : s)));
     setActiveSession((prev) => (prev?.id === next.id ? next : prev));
   }, []);
@@ -281,7 +287,7 @@ export function useHarness() {
   const newConversation = useCallback(
     (inProject?: string) => {
       clearView(null);
-      setActiveSession(null);
+      showSession(null);
       lastOpen.current[now.current.mode] = null;
       window.sessionStorage.removeItem(OPEN_KEY);
       setDrafts((d) => ({
@@ -295,7 +301,7 @@ export function useHarness() {
         save("workspace", inProject);
       }
     },
-    [clearView],
+    [clearView, showSession],
   );
 
   newConversationRef.current = newConversation;
@@ -307,7 +313,7 @@ export function useHarness() {
       const { id } = session;
       const kind = modeOf(session);
       clearView(id);
-      setActiveSession(session);
+      showSession(session);
       window.sessionStorage.setItem(OPEN_KEY, id);
       setMode(kind);
       save("mode", kind);
@@ -351,7 +357,7 @@ export function useHarness() {
       loading.current = load();
       await loading.current;
     },
-    [clearView, ifViewed, refreshModels, setTimeline],
+    [clearView, ifViewed, refreshModels, setTimeline, showSession],
   );
 
   const changeMode = useCallback(
@@ -363,10 +369,10 @@ export function useHarness() {
       if (back) void openSession(back);
       else {
         clearView(null);
-        setActiveSession(null);
+        showSession(null);
       }
     },
-    [clearView, openSession],
+    [clearView, openSession, showSession],
   );
 
   const loadProject = useCallback(async (path: string) => {
@@ -491,9 +497,9 @@ export function useHarness() {
     if (viewedId.current !== viewed) return created; // another chat was opened meanwhile
     viewedId.current = created.id;
     lastOpen.current[modeOf(created)] = created.id;
-    setActiveSession(created);
+    showSession(created);
     return created;
-  }, [createSession]);
+  }, [createSession, showSession]);
 
   /**
    * Show a stream of the server in the open conversation, which is saved first if it is new.
@@ -628,7 +634,7 @@ export function useHarness() {
           if (wasViewed) {
             viewedId.current = id;
             lastOpen.current[modeOf(session)] = id;
-            setActiveSession(session);
+            showSession(session);
           }
           if (turn) showTurn(id, turn);
           signal.throwIfAborted();
@@ -666,7 +672,7 @@ export function useHarness() {
         return why;
       }
     },
-    [createSession, dropTurn, endTurn, ifViewed, refreshModels, refreshSessions, replaceSession, showTurn],
+    [createSession, dropTurn, endTurn, ifViewed, refreshModels, refreshSessions, replaceSession, showSession, showTurn],
   );
 
   const send = useCallback(

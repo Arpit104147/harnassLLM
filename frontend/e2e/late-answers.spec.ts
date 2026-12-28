@@ -209,3 +209,20 @@ test("what is typed while a tab is saved and closed stays", async ({ page, reque
   await expect(field).toHaveValue("a = 1\nb = 2\nc = 3\n");
   await expect(page.getByRole("tab", { name: "app.py Not saved" })).toBeVisible();
 });
+
+test("a model for a new chat leaves the chat alone that was open", async ({ page, request }) => {
+  const { ids } = await two(page, request, "hotel");
+  const source = async () => {
+    const sessions = await (await request.get(`${BACKEND}/sessions`, { headers: HEADERS })).json();
+    const { provider, active_model_id } = sessions.find((s: { id: string }) => s.id === ids[0]);
+    return `${provider} ${active_model_id}`;
+  };
+  const before = await source();
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
+  await page.getByRole("button", { name: "Use in new chat" }).click();
+  await expect(page.getByRole("button", { name: /^Model:/ })).toHaveAccessibleName(/Tiny Talker 3B/);
+  await expect(chat(page).getByText("hotel first")).toHaveCount(0);
+  expect(await source()).toBe(before);
+  expect(before).toMatch(/^lmstudio /);
+});
