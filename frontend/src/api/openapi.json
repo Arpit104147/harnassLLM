@@ -12314,6 +12314,11 @@
           "settings_path": {
             "type": "string",
             "title": "Settings Path"
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
           }
         },
         "type": "object",

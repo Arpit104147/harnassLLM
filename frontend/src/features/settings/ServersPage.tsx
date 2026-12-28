@@ -15,15 +15,18 @@ const SOURCES: { id: ProviderType; name: string; hint: string; Icon: typeof Cpu 
 ];
 const NO_SERVER = "http://127.0.0.1:8080"; // what the app starts with
 
-/** Whether what is typed as an address leads away from this computer. */
-function isRemote(address: string) {
+/** The computer that an address leads to, or nothing while it is not complete. */
+function hostOf(address: string) {
   try {
     const { hostname } = new URL(address.includes("://") ? address : `http://${address}`);
-    return !/^(localhost|\[::1\]|127(\.\d+){3})?$/.test(hostname);
+    return /^(localhost|\[::1\]|127(\.\d+){3})?$/.test(hostname) ? "localhost" : hostname;
   } catch {
-    return false;
+    return "";
   }
 }
+
+/** Whether what is typed as an address leads away from this computer. */
+const isRemote = (address: string) => !["", "localhost"].includes(hostOf(address));
 
 export function ServersPage({
   draft,
@@ -68,23 +71,37 @@ export function ServersPage({
       {isRemote(draft[key]) && <p className="model-source-note warn-text">Your chats are sent to this address.</p>}
     </>
   );
-  const secret = (key: "unsloth_api_key" | "custom_api_key", hint: string, empty = "") => {
+  const secret = (server: "unsloth" | "custom", hint: string, empty = "") => {
+    const key = `${server}_api_key` as const;
     const preview = h.settings?.[`${key}_preview`] ?? "";
+    const saved = !["", "none"].includes(preview);
+    const moved = saved && hostOf(draft[`${server}_url`]) !== hostOf(h.settings?.[`${server}_url`] ?? "");
     return (
-      <SettingRow name="Key" hint={hint}>
-        {(id, hintId) => (
-          <input
-            id={id}
-            aria-describedby={hintId}
-            type="password"
-            autoComplete="off"
-            className="input-line mono"
-            placeholder={["", "none"].includes(preview) ? empty : `Saved: ${preview}`}
-            value={draft[key]}
-            onChange={(e) => set({ [key]: e.target.value })}
-          />
+      <>
+        <SettingRow name="Key" hint={hint}>
+          {(id, hintId) => (
+            <input
+              id={id}
+              aria-describedby={hintId}
+              type="password"
+              autoComplete="off"
+              className="input-line mono"
+              placeholder={saved ? `Saved: ${preview}` : empty}
+              value={draft[key]}
+              onChange={(e) => set({ [key]: e.target.value })}
+            />
+          )}
+        </SettingRow>
+        {moved && !draft[key] ? (
+          <p className="model-source-note warn-text">The saved key belongs to the old address and is not sent to the new one. Enter its own key if it needs one.</p>
+        ) : (
+          saved && (
+            <button type="button" className="text-link" onClick={() => void h.saveSettings({ [key]: "" }).catch(onError)}>
+              Remove the saved key
+            </button>
+          )
         )}
-      </SettingRow>
+      </>
     );
   };
 
@@ -98,7 +115,7 @@ export function ServersPage({
     unsloth: (
       <>
         {address("unsloth_url")}
-        {secret("unsloth_api_key", "Settings, then API, in Unsloth Studio", "sk-unsloth-…")}
+        {secret("unsloth", "Settings, then API, in Unsloth Studio", "sk-unsloth-…")}
       </>
     ),
     openai_compat: (
@@ -118,7 +135,7 @@ export function ServersPage({
         <details className="own-server" open={draft.custom_url !== NO_SERVER || !h.client}>
           <summary>Another server, by its address</summary>
           {address("custom_url")}
-          {secret("custom_api_key", "Leave empty if it needs none")}
+          {secret("custom", "Leave empty if it needs none")}
           <p className="model-source-note">
             Your own llama-server, vLLM or Ollama, or any service that speaks the OpenAI format. Save to use it.
           </p>

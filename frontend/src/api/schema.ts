@@ -5564,6 +5564,11 @@ export interface components {
             ignored_notes?: string[];
             /** Settings Path */
             settings_path: string;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
         };
         /**
          * SavePoint

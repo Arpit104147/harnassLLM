@@ -3,17 +3,23 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import re
+import shutil
 import sqlite3
+import time
 import uuid
-from contextlib import closing
+from contextlib import closing, suppress
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, Literal
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field, PrivateAttr, ValidationError
 
 from harnass.in_place import put_in_place
 from harnass.runtime.key_store import MARK, KeyStore
+
+_log = logging.getLogger(__name__)
 
 
 class ProviderType(StrEnum):
@@ -144,13 +150,54 @@ def _open_marks(data: dict[str, Any], folder: Path) -> tuple[KeyStore | None, di
     return store, found, set(marked) - set(found)
 
 
-def read_json_object(path: Path) -> dict[str, Any]:
-    """Read a JSON object from disk; a missing or damaged file counts as empty."""
+# Somebody who changes a file by hand easily leaves a comma behind the last entry
+_LAST_COMMA_RE = re.compile(r'("(?:\\.|[^"\\])*")|,(?=\s*[}\]])')
+
+
+def _read_json(path: Path) -> tuple[dict[str, Any], Path | None]:
+    """Read a JSON object from disk, and return it with the copy that was made because the file is damaged."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return data if isinstance(data, dict) else {}
+        raw = path.read_bytes()
+    except OSError:
+        return {}, None
+    text = raw.decode("utf-8-sig", errors="replace")
+    for attempt in (text, _LAST_COMMA_RE.sub(lambda m: m[1] or "", text)):
+        try:
+            data = json.loads(attempt)
+        except ValueError:
+            continue
+        if isinstance(data, dict):
+            return data, None
+    if not text.strip():
+        return {}, None
+    when = time.strftime("%Y-%m-%d-%H%M%S", time.localtime(path.stat().st_mtime))
+    copy = path.with_name(f"{path.stem}.damaged-{when}{path.suffix}")
+    with suppress(OSError):
+        if not copy.exists():
+            shutil.copy2(path, copy)
+        return {}, copy
+    return {}, None
+
+
+def read_json_object(path: Path) -> dict[str, Any]:
+    """Read a JSON object from disk. A missing or damaged file counts as empty.
+
+    Of a damaged one, a copy stays beside it: the next change is written over it, and it can hold keys and projects.
+    """
+    return _read_json(path)[0]
+
+
+def _without_wrong_values(data: dict[str, Any], problem: ValidationError) -> dict[str, Any]:
+    """Leave out what is not possible, so that one wrong value does not stop the whole app."""
+    kept = {name: dict(value) if isinstance(value, dict) else value for name, value in data.items()}
+    for error in problem.errors():
+        name, *inner = [str(part) for part in error["loc"]] or [""]
+        if inner and isinstance(kept.get(name), dict):
+            kept[name].pop(inner[0], None)
+        else:
+            kept.pop(name, None)
+        _log.warning("The setting %s has a value that is not possible, so its standard counts: %s", name, error["msg"])
+    return kept
 
 
 def _merged(before: Any, here: Any, in_file: Any) -> Any:
@@ -218,6 +265,7 @@ class HarnessConfig(BaseModel):
     _stored: dict[str, str] = PrivateAttr(default_factory=dict)
     _locked: set[str] = PrivateAttr(default_factory=set)
     _saved: dict[str, Any] = PrivateAttr(default_factory=dict)  # the settings when they were last read or written
+    _problem: str = PrivateAttr(default="")  # what the user should know about the file
     prefer_anthropic_endpoint: bool = False
 
     # Built-in engine
@@ -349,7 +397,7 @@ class HarnessConfig(BaseModel):
                 else (Path.home() / ".config" / "local-harness").resolve()
             )
         )
-        data = read_json_object(cfg_dir / "settings.json")
+        data, damaged = _read_json(cfg_dir / "settings.json")
         store, stored, locked = _open_marks(data, cfg_dir)
         if "default_provider" not in data and (used := _provider_of_last_chat(cfg_dir / "sessions.db")):
             # The app once started with LM Studio. Who used it like that keeps it.
@@ -362,12 +410,17 @@ class HarnessConfig(BaseModel):
         for k, v in overrides.items():
             if v is not None:
                 data[k] = v
-        if "online_token_cap" not in data and data.get("soft_token_cap"):
+        if "online_token_cap" not in data and isinstance(data.get("soft_token_cap"), int):
             # Up to 0.8.11, one number was for all models. Who chose it keeps it for the ones at a service, too
             chosen = data["soft_token_cap"] != cls.model_fields["soft_token_cap"].default
             data["online_token_cap"] = data["soft_token_cap"] if chosen else 0
-        cfg = cls(**data)
+        try:
+            cfg = cls(**data)
+        except ValidationError as problem:
+            cfg = cls(**_without_wrong_values(data, problem))
         cfg._store, cfg._stored, cfg._locked = store, stored, locked
+        if damaged:
+            cfg._problem = f"The file with your settings is damaged, so the app started with the standard ones. A copy of it is in {damaged}."
         if cfg.benchmark_mode:
             if overrides.get("max_steps_per_turn") is None:
                 cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
@@ -442,6 +495,11 @@ class HarnessConfig(BaseModel):
             else (ProviderType.OPENAI_COMPAT if eff_url else self.default_provider)
         )
         return (self.model_copy(update=updates) if updates else self), chosen_provider
+
+    @property
+    def problem(self) -> str:
+        """What the user should know about the file with the settings, or nothing."""
+        return self._problem
 
     def _settings_now(self) -> dict[str, Any]:
         return self.model_dump(mode="json", include=set(USER_SETTINGS))

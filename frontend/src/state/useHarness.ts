@@ -1031,6 +1031,7 @@ export function useHarness() {
       setProvider(source);
       now.current.provider = source;
       if (back) await openSession(back);
+      if (loaded.problem) setBanner(loaded.problem);
       void loadJobs(list);
       void loadResearches(list);
       await refreshModels();

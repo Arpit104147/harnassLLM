@@ -1418,6 +1418,19 @@ describe("settings", () => {
     expect(await screen.findByText("0 models")).toBeInTheDocument();
   });
 
+  it("says that a key stays with its old address, and can remove it", () => {
+    const h = openSource({ provider: "unsloth" } as unknown as Partial<Harness>);
+    const stays = /belongs to the old address and is not sent to the new one/;
+    fireEvent.change(screen.getByLabelText("Address"), { target: { value: "http://localhost:9999" } }); // still this computer
+    expect(screen.queryByText(stays)).toBeNull();
+    fireEvent.change(screen.getByLabelText("Address"), { target: { value: "https://models.example.org" } });
+    expect(screen.getByText(stays)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Key"), { target: { value: "sk-new" } });
+    expect(screen.queryByText(stays)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Remove the saved key" }));
+    expect(h.saveSettings).toHaveBeenCalledExactlyOnceWith({ unsloth_api_key: "" });
+  });
+
   it("shows the footer only when there is something to say, and can discard", async () => {
     const h = setup();
     expect(screen.queryByText("Not saved yet")).toBeNull();

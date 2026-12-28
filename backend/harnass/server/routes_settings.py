@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -84,6 +86,7 @@ class RuntimeSettingsResponse(BaseModel):
     profile_tokens: int = 0  # what the profile adds to every new chat
     ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
+    problem: str = ""  # what the user should know about the file with the settings
 
 
 class UpdateSettingsRequest(BaseModel):
@@ -150,6 +153,19 @@ class UpdateSettingsRequest(BaseModel):
         return value.strip() if isinstance(value, str) else value
 
 
+# The key belongs to the server at this address. Another one must not get it
+_KEY_OF = {"custom_url": "custom_api_key", "unsloth_url": "unsloth_api_key", "lmstudio_url": "lmstudio_api_key"}
+
+
+def _host(address: str) -> str:
+    """The computer that an address leads to. Another port on this one is still the same computer."""
+    try:
+        name = urlparse(address if "://" in address else f"http://{address}").hostname or ""
+    except ValueError:
+        return address
+    return "localhost" if name == "::1" or re.fullmatch(r"localhost|127(\.\d+){3}|0\.0\.0\.0", name) else name
+
+
 def build_settings_router(
     cfg: HarnessConfig, engine_manager: EngineManager, forget_adapters: Callable[[], Awaitable[None]], *, auth_required: bool
 ) -> APIRouter:
@@ -172,6 +188,7 @@ def build_settings_router(
             custom_api_key_preview=mask_key(cfg.custom_api_key),
             cloud_connected=len(cfg.cloud_keys),
             settings_path=str(cfg.settings_json_path),
+            problem=cfg.problem,
             profile_tokens=estimate_tokens(profile_text(cfg)),
         )
 
@@ -186,6 +203,10 @@ def build_settings_router(
                 body.download_folder = str(usable_folder(body.download_folder))
             except DownloadError as exc:
                 raise HTTPException(status_code=422, detail=str(exc)) from exc
+        for url, key in _KEY_OF.items():
+            address = getattr(body, url)
+            if address is not None and getattr(body, key) is None and _host(address) != _host(getattr(cfg, url)):
+                setattr(body, key, HarnessConfig.model_fields[key].default)
         endpoint_changed = False
         library_changed = any(
             changed is not None for changed in (body.model_folders, body.custom_engines, body.download_folder)
