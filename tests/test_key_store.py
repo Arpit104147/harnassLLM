@@ -78,6 +78,31 @@ def test_a_locked_store_loses_nothing(tmp_path: Path, store: Store) -> None:
     assert _load(tmp_path).cloud_keys == {"groq": "gsk_second-key-1", "sarvam": KEY}
 
 
+def test_two_open_windows_keep_each_others_changes(tmp_path: Path, store: Store) -> None:
+    """The app can be open twice. Each window wrote all of its settings, so the key from the other one was gone."""
+    HarnessConfig(global_config_dir=tmp_path, cloud_keys={"sarvam": KEY}, saved_workspaces=["/w/a", "/w/b"]).use_key_store()
+    first, second = _load(tmp_path), _load(tmp_path)
+    first.cloud_keys = {**first.cloud_keys, "groq": "gsk_second-key-1"}
+    first.saved_workspaces = ["/w/b", "/w/c"]
+    first.save_user_settings()
+    second.soft_token_cap = 20_000
+    second.saved_workspaces = ["/w/a", "/w/b", "/w/d"]
+    second.save_user_settings()
+    again = _load(tmp_path)
+    assert again.cloud_keys == {"sarvam": KEY, "groq": "gsk_second-key-1"} and again.soft_token_cap == 20_000
+    assert again.saved_workspaces == ["/w/b", "/w/c", "/w/d"]
+    assert "gsk_" not in (tmp_path / "settings.json").read_text()
+
+    # A key that one window takes away does not come back with the next change in the other one
+    first.cloud_keys = {"sarvam": KEY}
+    first.save_user_settings()
+    second.profile_name = "Sam"
+    second.save_user_settings()
+    again = _load(tmp_path)
+    assert again.cloud_keys == {"sarvam": KEY} and again.profile_name == "Sam" and "cloud_keys.groq" not in store.keys
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_without_a_store_everything_stays_as_it_was(tmp_path: Path) -> None:
     config = HarnessConfig(global_config_dir=tmp_path, cloud_keys={"sarvam": KEY})
     config.use_key_store()  # the tests switch the real one off

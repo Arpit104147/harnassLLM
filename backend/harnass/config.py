@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import uuid
 from contextlib import closing
 from enum import StrEnum
 from pathlib import Path
@@ -152,6 +153,23 @@ def read_json_object(path: Path) -> dict[str, Any]:
     return data if isinstance(data, dict) else {}
 
 
+def _merged(before: Any, here: Any, in_file: Any) -> Any:
+    """What belongs into the file when a setting was changed here from `before` to `here`.
+
+    The app can be open twice. What the other window has written meanwhile stays.
+    """
+    if here == before:
+        return in_file
+    if isinstance(here, dict) and isinstance(in_file, dict):
+        before = before if isinstance(before, dict) else {}
+        kept = {name: value for name, value in in_file.items() if name in here or name not in before}
+        return kept | {name: value for name, value in here.items() if value != before.get(name)}
+    if isinstance(here, list) and isinstance(in_file, list) and isinstance(before, list) and in_file != before:
+        kept = [value for value in in_file if value in here or value not in before]
+        return kept + [value for value in here if value not in before and value not in kept]
+    return here
+
+
 def mask_key(secret: str) -> str:
     """Show just enough of a key to recognise it."""
     return f"{secret[:4]}...{secret[-4:]}" if len(secret) > 8 else "*" * len(secret)
@@ -160,7 +178,7 @@ def mask_key(secret: str) -> str:
 def write_private(path: Path, text: str) -> None:
     """Replace a file in one step. Only the user can read it, because it can hold keys."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    draft = path.with_suffix(".tmp")
+    draft = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")  # another window may write at the same time
     with open(os.open(draft, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w", encoding="utf-8") as fh:
         fh.write(text)
     put_in_place(draft, path)
@@ -199,6 +217,7 @@ class HarnessConfig(BaseModel):
     _store: KeyStore | None = PrivateAttr(default=None)
     _stored: dict[str, str] = PrivateAttr(default_factory=dict)
     _locked: set[str] = PrivateAttr(default_factory=set)
+    _saved: dict[str, Any] = PrivateAttr(default_factory=dict)  # the settings when they were last read or written
     prefer_anthropic_endpoint: bool = False
 
     # Built-in engine
@@ -362,6 +381,7 @@ class HarnessConfig(BaseModel):
                 cfg.explore_tool = True
             # Not measured with a benchmark yet, and a false alarm costs more there than it helps
             cfg.page_check = cfg.rule_check = False
+        cfg._saved = cfg._settings_now()
         return cfg
 
     def with_benchmark_overrides(
@@ -397,7 +417,9 @@ class HarnessConfig(BaseModel):
             updates["explore_tool"] = explore_tool
         elif active:
             updates["explore_tool"] = True
-        return self.model_copy(update=updates)
+        copy = self.model_copy(update=updates)
+        copy._saved = copy._settings_now()  # these are only for this run
+        return copy
 
     def with_openai_env(
         self,
@@ -421,15 +443,19 @@ class HarnessConfig(BaseModel):
         )
         return (self.model_copy(update=updates) if updates else self), chosen_provider
 
+    def _settings_now(self) -> dict[str, Any]:
+        return self.model_dump(mode="json", include=set(USER_SETTINGS))
+
     def save_user_settings(self) -> Path:
-        """Persist editable runtime preferences safely with owner-only permissions."""
+        """Write what was changed here. What else is in the file stays, also names that this version does not know."""
         path = self.settings_json_path
-        # Keep keys this version does not know, such as ones added by hand
-        payload = read_json_object(path)
-        payload.update(self.model_dump(mode="json", include=set(USER_SETTINGS)))
+        payload, now = read_json_object(path), self._settings_now()
+        for name, value in now.items():
+            payload[name] = _merged(self._saved.get(name), value, payload[name]) if name in payload else value
         if self._store:
             self._put_keys_away(payload)
         write_private(path, json.dumps(payload, indent=2) + "\n")
+        self._saved = now
         return path
 
     def _keys(self) -> dict[str, str]:
@@ -447,13 +473,11 @@ class HarnessConfig(BaseModel):
         if gone := [name for name in self._stored if name not in keys]:
             self._store.delete(gone)
             self._stored = {name: key for name, key in self._stored.items() if name in keys}
-        self._locked -= set(keys)
-        for name in {n for n in keys if self._stored.get(n) == keys[n]} | self._locked:
+        for name, key in keys.items():
             first, _, service = name.partition(".")
-            if service:
-                payload[first][service] = MARK
-            else:
-                payload[first] = MARK
+            place, at = (payload[first], service) if service else (payload, first)
+            if place.get(at) == key and self._stored.get(name) == key:
+                place[at] = MARK
 
     def use_key_store(self) -> None:
         """Keep keys in the password store of the system from now on, and move those that are still in the file."""
