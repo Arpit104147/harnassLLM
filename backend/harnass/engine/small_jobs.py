@@ -9,6 +9,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, suppress
+from time import monotonic
 from typing import Any
 
 from harnass.engine.constitution import CONSTITUTION
@@ -50,6 +51,12 @@ class SmallJobs:
     ) -> None:
         self.adapter, self.session, self.cancel, self.on_wait, self.waits = adapter, session, cancel, on_wait, waits
         self._fixed_forms = True
+        self._letters, self._seconds = 0, 0.0  # of all answers so far
+
+    @property
+    def speed(self) -> float | None:
+        """How many tokens a second came back so far, reading included. None as long as that is a guess."""
+        return self._letters / 4 / self._seconds if self._letters >= 400 and self._seconds > 0 else None
 
     def check_stop(self) -> None:
         """Raise `Stopped` when the user pressed Stop."""
@@ -89,7 +96,7 @@ class SmallJobs:
                 extra_body={**quick, **({"response_format": form} if fixed else {})},
                 session_id=self.session.id,
             )
-            written = ""
+            written, began = "", monotonic()
             try:
                 async with aclosing(until_cancelled(self.adapter.stream_chat(request, self.cancel), self.cancel)) as chunks:
                     async for chunk in chunks:
@@ -107,5 +114,7 @@ class SmallJobs:
                 continue
             self.check_stop()
             self._fixed_forms = fixed
+            self._letters += len(written)
+            self._seconds += monotonic() - began
             yield parse_model_output(written, dialect=dialect).content or written
             return

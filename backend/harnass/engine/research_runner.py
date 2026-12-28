@@ -14,6 +14,7 @@ import uuid
 from collections.abc import AsyncIterator, Callable, Coroutine
 from contextlib import suppress
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Protocol, TypeVar
 
 from harnass.engine import doc_text, research_compare, research_discover, research_files, research_solve
@@ -26,6 +27,7 @@ from harnass.engine.research import (
     MAX_PARTS,
     MAX_SECONDS,
     MAX_SHORT_PARTS,
+    MAX_SLOW_SECONDS,
     OWN_KNOWLEDGE,
     Fact,
     Page,
@@ -33,6 +35,7 @@ from harnass.engine.research import (
     SavedResearch,
     Source,
     report_text,
+    spoken,
 )
 from harnass.engine.research_ending import next_questions
 from harnass.engine.small_jobs import SmallJobs, Stopped
@@ -42,7 +45,7 @@ from harnass.runtime.awake import keep_awake
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools.papers import NoPapers, Paper, PaperSearch
-from harnass.tools.web import extract_clean_markdown
+from harnass.tools.web import extract_clean_markdown, page_date
 
 REPORT = "research_report"  # the name of the message that holds the whole report
 # The screen is told at most this often
@@ -52,6 +55,9 @@ _ERROR_WAITS_S = (5, 30)
 _FETCH_TIMEOUT_S = 12
 _SEARCH_RESULTS = 8
 _DESCRIPTIONS = 5  # of search results, to check what the model believes to know
+# Tokens a second, reading included, with which the usual time is enough. A 4B model on a laptop has 5 to 6
+_USUAL_SPEED = 5.0
+_NEWER_DAYS = 30  # with less between them, two pages count as equally new
 _NOT_CHECKED = "(not checked)"
 _NO_INTERNET = "There is no internet connection, so nothing could be looked up."
 
@@ -214,8 +220,10 @@ class ResearchRunner:
     def _check(self) -> None:
         if self.cancel.is_set():
             raise Stopped
-        if self._seconds() >= MAX_SECONDS:
-            raise _Enough(f"The research stopped after {MAX_SECONDS // 60} minutes.")
+        research = self.research
+        research.more_seconds = max(research.more_seconds, _more_time(self.jobs.speed))
+        if self._seconds() >= (limit := MAX_SECONDS + research.more_seconds):
+            raise _Enough(f"The research stopped after {limit // 60} minutes.")
 
     async def _unless_stopped(self, work: Coroutine[Any, Any, _T]) -> _T:
         """Wait for `work`, but not after the user pressed Stop."""
@@ -304,9 +312,10 @@ class ResearchRunner:
 
     async def _split(self) -> list[Part]:
         question = self.research.question
-        if checks.web_rule(question) == "never" or checks.asks_for_one(question):
+        short, how_to = self.research.depth == "short", checks.asks_how_to(question)
+        if checks.web_rule(question) == "never" or checks.asks_for_one(question) or (short and how_to):
             return [Part(question=question)]
-        most = MAX_SHORT_PARTS if self.research.depth == "short" else MAX_PARTS
+        most = MAX_SHORT_PARTS if short else MAX_PARTS
         asked = checks.clauses(question)
         if len(asked) > 1:
             return await self._one_for_each([*asked[: most - 1], " and ".join(asked[most - 1 :])][: len(asked)])
@@ -315,9 +324,9 @@ class ResearchRunner:
             texts.SPLIT.format(count=count, question=question), texts.split_shape(most), 500
         )
         known = checks.numbers(question)
-        kept: list[str] = []
+        kept = [question] if how_to else []  # then the parts only add to it
         for part in texts.read_list(written, "parts"):
-            part = checks.tidy(part)[:300]
+            part = checks.with_subject(checks.tidy(part)[:300], question)
             # A number of its own would end up in a heading of the report without any source
             if part and checks.numbers(part) <= known and all(checks.alike(part, p) < 0.8 for p in kept):
                 kept.append(part)
@@ -541,22 +550,24 @@ class ResearchRunner:
         if not new and not any(url in held for url, _ in chosen):
             raise _Enough(f"The research stopped after {MAX_PAGES} pages.")
         fetched = await self._unless_stopped(_gather(self._fetch(url) for url, _ in new))
-        for (url, title), markdown in zip(new, fetched, strict=True):
-            if isinstance(markdown, str) and markdown:  # an error of one page never stops the research
-                held[url] = self._keep_page(url, title, markdown)
+        for (url, title), got in zip(new, fetched, strict=True):
+            if isinstance(got, tuple) and got[0]:  # an error of one page never stops the research
+                held[url] = self._keep_page(url, title, *got)
         pages = [held[url] for url, _ in chosen if url in held]
         part.pages += len(pages)
         cut = [await asyncio.to_thread(_passages_of, page) for page in pages]
         return [_Passage(pages[n], h, t) for n, h, t in checks.best_passages(cut, about)]
 
-    async def _fetch(self, url: str) -> str:
+    async def _fetch(self, url: str) -> tuple[str, str]:
+        """Return the text of a page, and the day it was last changed."""
         async with asyncio.timeout(_FETCH_TIMEOUT_S):
             body, kind = await self.web.fetch(url)
         if not re.search(r"html|text|xml", kind or "text/html", re.IGNORECASE):
-            return ""
-        return await asyncio.to_thread(extract_clean_markdown, body, kind, url)
+            return "", ""
+        text = await asyncio.to_thread(extract_clean_markdown, body, kind, url)
+        return text, await asyncio.to_thread(page_date, body, kind, url)
 
-    def _keep_page(self, url: str, title: str, markdown: str) -> Page:
+    def _keep_page(self, url: str, title: str, markdown: str, day: str = "") -> Page:
         """Save the text of a page like an attached document, for the follow-up questions."""
         site = checks.site_of(url)
         title = SecretScrubber.scrub(title)
@@ -583,7 +594,7 @@ class ResearchRunner:
             tokens=doc_text.size(doc),
             use="parts",
         )
-        page = Page(url=url, title=title, site=site, file=file)
+        page = Page(url=url, title=title, site=site, file=file, date=day)
         self.saved.pages.append(page)
         return page
 
@@ -628,6 +639,8 @@ class ResearchRunner:
     def _keep_fact(self, part: Part, text: str, quote: str, passage: _Passage) -> None:
         page = passage.page
         source = self.research.source_for(page.url, page.title, page.site)
+        if isinstance(page, Page):
+            source.date = page.date
         if paper := next((p for p in self.saved.papers if p.url == page.url), None):
             describe(source, paper)
         if page.url.startswith("file:"):
@@ -644,7 +657,11 @@ class ResearchRunner:
     # ------------------------------------------------------------------------- the text
 
     async def _write(self, part: Part) -> None:
-        listed = "\n".join(f"- {f.text} [{f.source}]" for f in part.facts)
+        days = {s.n: s.date for s in self.research.sources}
+        facts = part.facts
+        if checks.web_rule(part.question) == "web":  # for what can change, the newest belongs first
+            facts = sorted(facts, key=lambda f: days.get(f.source, ""), reverse=True)
+        listed = "\n".join(f"- {f.text} [{f.source}]" for f in facts)
         written = await self._ask(
             texts.WRITE.format(facts=listed, question=part.question), texts.TEXT_SHAPE, 450
         )
@@ -653,8 +670,8 @@ class ResearchRunner:
             if checked := _checked(sentence, part.facts, part.question, 0.5):
                 kept.append(checked)
         if not kept:  # the facts themselves have passed every check
-            kept = [_cited(f.text, f.source) for f in part.facts[:5]]
-        kept += _differences(part.facts)
+            kept = [_cited(f.text, f.source) for f in facts[:5]]
+        kept += _differences(facts, days)
         part.text = " ".join(kept)
 
     async def _conclude(self, note: str = "") -> None:
@@ -788,8 +805,15 @@ def _same(fact: Fact, other: str) -> bool:
     return checks.alike(fact.text, other) >= (0.5 if figures else 0.8)
 
 
-def _differences(facts: list[Fact]) -> list[str]:
-    """Say where the sources give different numbers for the same thing."""
+def _more_time(speed: float | None) -> int:
+    """Return the seconds a slow model gets on top of the usual ones: half as fast, twice the time."""
+    if not speed or speed >= _USUAL_SPEED:
+        return 0
+    return int(min(MAX_SECONDS * _USUAL_SPEED / speed, MAX_SLOW_SECONDS)) - MAX_SECONDS
+
+
+def _differences(facts: list[Fact], days: dict[int, str]) -> list[str]:
+    """Say where the sources give different numbers for the same thing, and which of them is newer."""
     said = []
     for at, one in enumerate(facts):
         for other in facts[at + 1 :]:
@@ -801,11 +825,25 @@ def _differences(facts: list[Fact]) -> list[str]:
                 and not first & second
                 and checks.alike(one.text, other.text) >= 0.6
             ):
+                newer, older = sorted((one, other), key=lambda f: days.get(f.source, ""), reverse=True)
+                first_day, second_day = days.get(newer.source, ""), days.get(older.source, "")
+                names = ("one", "another")
+                if second_day and _days_between(second_day, first_day) >= _NEWER_DAYS:
+                    names = f"the newer one, of {spoken(first_day)},", f"an older one, of {spoken(second_day)},"
+                else:
+                    newer, older = one, other
                 said.append(
-                    f"The sources differ here: one says “{one.text.rstrip('.')}” [{one.source}], "
-                    f"another “{other.text.rstrip('.')}” [{other.source}]."
+                    f"The sources differ here: {names[0]} says “{newer.text.rstrip('.')}” [{newer.source}], "
+                    f"{names[1]} “{older.text.rstrip('.')}” [{older.source}]."
                 )
     return said[:2]
+
+
+def _days_between(first: str, second: str) -> int:
+    try:
+        return (date.fromisoformat(second) - date.fromisoformat(first)).days
+    except ValueError:
+        return 0
 
 
 def _checked(sentence: str, facts: list[Fact], question: str, needed: float) -> str:

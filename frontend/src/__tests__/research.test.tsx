@@ -23,9 +23,9 @@ const aResearch = (patch: Partial<Research> = {}): Research => ({
   id: "r1", session_id: "s1", question: "How does a tree stay balanced?", web: "auto", depth: "short", aim: "find", problem: null, summary: "",
   status: "paused", gaps: [], parts: [aPart({ status: "done", way: "knows", why: "3 of 3 answers agree", text: "It rotates." }), WEB],
   sources: [
-    { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },
+    { n: 1, url: "https://example.org/trees", title: "Trees", site: "example.org", kind: "web", date: "", authors: [], year: "", venue: "", doi: "", passages: ["B-trees are used by most\ndatabases."] },
   ],
-  files: [], next: [], answer: "", note: "", worked_seconds: 3, created_at: "", updated_at: "", ...patch,
+  files: [], next: [], answer: "", note: "", worked_seconds: 3, more_seconds: 0, created_at: "", updated_at: "", ...patch,
 });
 
 describe("what the research says", () => {
@@ -70,6 +70,15 @@ describe("the report", () => {
     render(<ResearchView research={research} running={running} onContinue={onContinue} onFinish={onFinish} />);
     return { onContinue, onFinish };
   };
+
+  it("shows when a page was last changed, if the page says so", () => {
+    const [page] = aResearch().sources;
+    view(aResearch({ sources: [{ ...page, date: "2026-07-15" }] }));
+    const listed = screen.getByRole("region", { name: "Sources" });
+    expect(listed).toHaveTextContent("example.org · 15 Jul 2026");
+    fireEvent.click(within(listed).getByRole("button", { name: "Source 1" }));
+    expect(screen.getByRole("dialog", { name: "Source 1: Trees" })).toHaveTextContent("1 · example.org · 15 Jul 2026");
+  });
 
   it("opens the passage of a source and closes it with Escape", async () => {
     view(aResearch());

@@ -56,7 +56,8 @@ def bibtex(research: Research) -> str:
                 ("url", _address(source.url)),
             ]
         else:
-            fields += [("url", _address(source.url)), ("note", f"Read on {read_on}")]
+            changed = [("date", source.date)] if source.date else []
+            fields += [*changed, ("url", _address(source.url)), ("note", f"Read on {read_on}")]
         listed = "".join(f"  {name} = {{{value}}},\n" for name, value in fields if value)
         entries.append(f"@{'article' if source.kind == 'paper' else 'misc'}{{{key},\n{listed}}}\n")
     return "\n".join(entries)
@@ -75,5 +76,6 @@ def references(research: Research) -> str:
             link = f"https://doi.org/{s.doi}" if s.doi else s.url
             lines.append(f"[{s.n}] {head}{title}{date}.{venue} {link}")
         else:
-            lines.append(f"[{s.n}] {title}. {s.site}. {s.url} (read on {read_on})")
+            changed = f", {s.date}" if s.date else ""
+            lines.append(f"[{s.n}] {title}. {s.site}{changed}. {s.url} (read on {read_on})")
     return "\n".join(lines) + "\n" if lines else ""

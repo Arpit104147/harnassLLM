@@ -112,6 +112,10 @@ def test_pictures_and_broken_answers() -> None:
     assert scenes.picture_for("disc", "Swap") == "disk" and scenes.picture_for("", "Two letters") == "letter"
     assert scenes.picture_for("atom", "Worker Bee") == "insect" and scenes.picture_for("spaceship", "Thing") == "rocket"
     assert scenes.picture_for("no such", "Thing") == "box"
+    # What a real model's animations showed: a leaf for a factory, a person for a bee, a pen for a consumer
+    assert scenes.picture_for("factory", "Processing Plant") == "factory" and scenes.picture_for("atom", "Plant") == "leaf"
+    assert scenes.picture_for("atom", "Bee body") == "insect" and scenes.picture_for("atom", "Body") == "user"
+    assert scenes.picture_for("pen", "Consumer") == "user" and scenes.picture_for("atom", "Honeycomb") == "house"
     assert scenes.headline("Step 2", "Electrons leave the metal and go into the wire.") == "Electrons leave the metal and go…"
     assert scenes.headline("Light", "x") == "Light"
     for broken in ({}, {"places": PLACES}, {"places": "x", "steps": [1]}, {"places": PLACES[:1], "steps": _steps(*[("a", "", "", "", "", "")] * 4)}):

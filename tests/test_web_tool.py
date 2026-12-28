@@ -16,6 +16,8 @@ from harnass.permissions import PermissionManager
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import WebTools, attach_phase2_tools, build_phase2_bundle
+from harnass.tools import stack_exchange
+from harnass.tools import web as web_module
 
 
 def _build_html_article(num_paragraphs: int = 140) -> str:
@@ -452,3 +454,106 @@ async def test_a_proxy_gets_the_name(monkeypatch: pytest.MonkeyPatch, read_page)
     monkeypatch.setenv("HTTPS_PROXY", "http://10.0.0.8:3128")
     assert (await read_page("https://example.org/")).ok
     assert [request.url.host for request in internet.requests] == ["example.org"]
+
+
+def test_a_search_asks_the_next_engine_when_the_links_lead_nowhere(monkeypatch: pytest.MonkeyPatch) -> None:
+    """All 8 results of one engine had an address like `/go/v1/…`, and the question stayed without a page."""
+    dead = [{"title": f"Good title {n}", "href": f"/go/v1/AT7HQ{n}", "body": "…"} for n in range(8)]
+    pages = [{"title": f"Page {n}", "href": f"https://example.org/{n}", "body": "…"} for n in range(9)]
+    asked: list[str] = []
+
+    class Engines:
+        gives: dict[str, object] = {}
+
+        def __init__(self, timeout: int) -> None:
+            self.timeout = timeout
+
+        def __enter__(self) -> "Engines":
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def text(self, query: str, *, max_results: int, backend: str) -> list[dict[str, str]]:
+            asked.append(backend)
+            given = self.gives.get(backend, RuntimeError("No results found."))
+            if isinstance(given, Exception):
+                raise given
+            return given[:max_results]  # type: ignore[index]
+
+    monkeypatch.setattr("ddgs.DDGS", Engines)
+    first, second, third, last = web_module._ENGINES
+
+    Engines.gives = {first: dead, second: pages[:2], third: pages[1:4]}
+    found = web_module._sync_ddgs_search("postgres serializable", 6)
+    assert [r["href"][-1] for r in found] == ["0", "1", "2", "3"] and asked == [first, second, third]
+
+    asked.clear()
+    Engines.gives = {first: pages}
+    assert len(web_module._sync_ddgs_search("postgres serializable", 6)) == 6 and asked == [first]
+
+    Engines.gives = {last: pages[:1]}  # one page is better than none
+    assert len(web_module._sync_ddgs_search("postgres serializable", 6)) == 1
+
+    Engines.gives = {}
+    with pytest.raises(RuntimeError, match="No results"):
+        web_module._sync_ddgs_search("postgres serializable", 6)
+
+
+async def test_a_question_of_stack_overflow_is_read_over_the_official_interface(tmp_path: Path) -> None:
+    """The page itself answers every program with 403."""
+    asked: list[httpx.URL] = []
+    reply: dict[str, object] = {
+        "items": [{
+            "title": "How do I stop a &quot;StreamingResponse&quot;?", "body": "<p>My server goes on.</p>", "score": 12,
+            "creation_date": 1600000000, "last_activity_date": 1700000000,
+            "answers": [
+                {"body": "<p>Restart it.</p>", "score": 90, "is_accepted": False, "last_activity_date": 1650000000},
+                {"body": "<p>Look at this:</p><pre><code>await request.is_disconnected()</code></pre>", "score": 41,
+                 "is_accepted": True, "last_activity_date": 1690000000},
+            ],
+        }]
+    }  # fmt: skip
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url)
+        if request.url.host != "api.stackexchange.com":
+            return httpx.Response(403)
+        return httpx.Response(200, json=reply)
+
+    layout = WorkspaceLayout(tmp_path, tmp_path / ".global")
+    web = WebTools(
+        config=HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global"),
+        layout=layout,
+        permissions=PermissionManager(tmp_path / "permissions.db"),
+        http_client=httpx.AsyncClient(transport=httpx.MockTransport(answer)),
+    )
+    page = "https://stackoverflow.com/questions/4660142/how-do-i-stop-it"
+    text, kind = await web.fetch_page(page)
+    assert text.startswith('# How do I stop a "StreamingResponse"?') and "My server goes on." in text
+    assert text.index("## Accepted answer, 41 votes, 2023-07-22") < text.index("## Answer, 90 votes, 2022-04-15")
+    assert "await request.is_disconnected()" in text
+    assert web_module.page_date(text, kind, page) == "2023-07-22"
+    assert [u.params["site"] for u in asked] == ["stackoverflow.com"]
+
+    reply["items"] = []  # no such question, or no more questions today: then the page is tried
+    with pytest.raises(httpx.HTTPStatusError):
+        await web.fetch_page("https://unix.stackexchange.com/q/77")
+    assert asked[-1].host == "unix.stackexchange.com" and asked[-2].params["site"] == "unix.stackexchange.com"
+
+
+@pytest.mark.parametrize("url", [
+    "https://stackoverflow.com/tags", "https://stackoverflow.co/questions/12", "https://example.org/questions/12",
+    "https://stackoverflow.com/users/22656", "https://notstackoverflow.com/questions/12",
+])  # fmt: skip
+def test_other_pages_are_read_as_they_are(url: str) -> None:
+    assert stack_exchange.api_address(url) is None
+
+
+def test_the_day_of_a_page_is_what_the_page_says() -> None:
+    page = '<html><head><meta property="article:modified_time" content="2026-07-15T08:00:00Z"></head><body>{}</body></html>'
+    text = "<p>In 2019 the record was 28 percent, and on 3 May 2020 it was 29 percent.</p>"
+    day = web_module.page_date
+    assert day(page.format(text), "text/html; charset=utf-8", "https://example.org/a") == "2026-07-15"
+    assert day(f"<html><body>{text}</body></html>", "text/html", "https://example.org/a") == ""  # no guess from the text
+    assert day(text, "text/plain", "https://example.org/a") == "" and day("", "", "https://example.org/a") == ""

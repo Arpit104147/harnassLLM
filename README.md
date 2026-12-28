@@ -62,6 +62,8 @@ For questions that need more than one look. Ask, and the app splits the question
 - **It decides whether the web is needed.** Prices, versions, news and other things that change are always looked up. For the rest, the model answers three times, and the app only takes its word if all three answers agree and a quick search says the same. You can also choose **Always** or **Never**.
 - **Every fact from the web has a quote.** The app checks that the quote, the numbers and the names really stand on the page, and throws away what does not. A click on a number such as [1] shows the passage and the link.
 - **It reads papers.** For questions about science it also searches OpenAlex, arXiv and Europe PMC, and reads free papers whole.
+- **It reads Stack Overflow** and its sister sites: the question with its best answers, the accepted one first.
+- **It shows how old a page is,** if the page says so. When two sources give different numbers, the report says which one is newer.
 - **Your own files can be sources.** Add PDF, Word or text files at the message box, and the report quotes them like pages from the web.
 - **What only the model says is marked** as not checked. The end of the report says what is still open, with questions you can ask next.
 - **Copy references** and **Save BibTeX** give you the sources for your own text.
@@ -362,7 +364,7 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - With the built-in engine, your chats and files are read by a model on your own computer. The app sends no usage data.
 - If you connect another model server, it gets your chats. If it runs on another computer, they go there.
 - **Web search** in Chat and Code is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
-- **Research** searches the web by itself when it is needed. Short search words go to public search engines, and for questions about science to OpenAlex, arXiv and Europe PMC. Your files and chats are never sent. The app opens the pages it finds. With **Web: Never** nothing is sent.
+- **Research** searches the web by itself when it is needed. Short search words go to public search engines, and for questions about science to OpenAlex, arXiv and Europe PMC. Your files and chats are never sent. The app opens the pages it finds. Questions of Stack Overflow and its sister sites are read over their official interface, api.stackexchange.com. With **Web: Never** nothing is sent.
 - At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
 - When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.

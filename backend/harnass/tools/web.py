@@ -8,6 +8,8 @@ import ipaddress
 import re
 import socket
 from collections.abc import Awaitable, Callable
+from contextlib import suppress
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -21,6 +23,7 @@ from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
+from harnass.tools import stack_exchange
 
 
 _MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
@@ -154,27 +157,53 @@ def extract_clean_markdown(raw_body: str, content_type: str, url: str) -> str:
     return SecretScrubber.scrub(collapsed)
 
 
+def page_date(raw_body: str, content_type: str, url: str) -> str:
+    """Return the day a page was last changed, such as 2026-07-15, or nothing if the page does not say."""
+    if said := re.search(r"\bdate=(\d{4}-\d\d-\d\d)", content_type):
+        return said[1]
+    if content_type and "html" not in content_type.lower():
+        return ""
+    from htmldate import find_date
+
+    try:  # only what the page says about itself, no guesses from its text
+        return find_date(raw_body, extensive_search=False, url=url, max_date=date.today().isoformat()) or ""
+    except (ValueError, TypeError, AttributeError):
+        return ""
+
+
 def _address(result: dict[str, Any]) -> str:
     return str(result.get("href") or result.get("url") or "").strip()
 
 
+# The engines behind the search. The first entry takes two of them by chance, the others are asked
+# when that brought too little
+_ENGINES = ("auto", "duckduckgo, brave", "yahoo, mojeek", "startpage")
+_ENOUGH_RESULTS = 3
+
+
 def _sync_ddgs_search(query: str, max_results: int = 6) -> list[dict[str, Any]]:
-    """Run keyless multi-engine search via `ddgs` with clean backend fallback."""
+    """Search the web without a key.
+
+    An engine that refuses, finds nothing, or gives links that lead nowhere is made up for by the next one:
+    now and then all the addresses are of the kind `/go/v1/…`, a link of the engine's own page.
+    """
     from ddgs import DDGS
 
-    last_exc: Exception | None = None
-    for backend in ("auto", "duckduckgo", "bing"):
+    found: dict[str, dict[str, Any]] = {}
+    problem: Exception | None = None
+    for backend in _ENGINES:
         try:
-            with DDGS(timeout=15) as client:
-                results = client.text(query, max_results=max_results, backend=backend)
-                if results:
-                    return list(results)
-        except Exception as exc:
-            last_exc = exc
-            continue
-    if last_exc is not None:
-        raise last_exc
-    return []
+            with DDGS(timeout=15 if backend == "auto" else 8) as client:
+                for result in client.text(query, max_results=max_results, backend=backend) or []:
+                    if (address := _address(result)).startswith(("http://", "https://")):
+                        found.setdefault(address, result)
+        except Exception as exc:  # the library also raises when it merely found nothing
+            problem = exc
+        if len(found) >= min(_ENOUGH_RESULTS, max_results):
+            break
+    if not found and problem is not None:
+        raise problem
+    return list(found.values())[:max_results]
 
 
 class WebTools:
@@ -200,9 +229,17 @@ class WebTools:
     async def fetch_page(self, url: str) -> tuple[str, str]:
         """Read a page and its content type, following redirects to public addresses only."""
         if self._http_client is not None:
-            return await self._read_page(self._http_client, url)
+            return await self._read(self._http_client, url)
         async with httpx.AsyncClient(transport=_PublicOnly()) as client:
-            return await self._read_page(client, url)
+            return await self._read(client, url)
+
+    async def _read(self, client: httpx.AsyncClient, url: str) -> tuple[str, str]:
+        if asked := stack_exchange.api_address(url):
+            with suppress(httpx.HTTPError, ValueError):  # then the page itself is tried
+                raw, _ = await self._read_page(client, asked)
+                text, day = await asyncio.to_thread(stack_exchange.read_question, raw)
+                return text, f"text/markdown; date={day}"
+        return await self._read_page(client, url)
 
     async def _read_page(self, client: httpx.AsyncClient, url: str) -> tuple[str, str]:
         headers = {"User-Agent": f"Mozilla/5.0 (X11; Linux x86_64) harnassLLM/{__version__}"}
@@ -394,7 +431,6 @@ class WebTools:
                 error=f"Web search failed: {exc}",
             )
 
-        # Some engines now and then give a link of their own page, such as `/go/v1/…`
         results = [r for r in results if _address(r).startswith(("http://", "https://"))]
         if not results:
             return ToolExecutionResult(

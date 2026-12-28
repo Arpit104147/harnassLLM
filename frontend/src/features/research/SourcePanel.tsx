@@ -1,7 +1,7 @@
 import { type RefObject, useEffect, useRef } from "react";
 import { ExternalLink, X } from "lucide-react";
 import { useFloating } from "../../components/useFloating";
-import { markQuotes } from "./report";
+import { markQuotes, spokenDay } from "./report";
 import type { Research, ResearchSource as Source } from "../../api/client";
 
 /** What a source number stands for: the page, the passage with the quoted words, and the link. */
@@ -48,6 +48,7 @@ export function SourcePanel({
       <div className="source-panel-head">
         <span className="source-site">
           {source.n} · {source.site}
+          {source.date && ` · ${spokenDay(source.date)}`}
         </span>
         <button type="button" className="ghost-btn" aria-label="Close the source" onClick={() => onClose(true)}>
           <X size={14} />

@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from harnass.engine import research_runner
+from harnass.engine import research_runner, small_jobs
 from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.doc_text import rough_tokens
 from harnass.engine.research import Fact, Part, Research
@@ -273,6 +273,17 @@ async def test_a_wrong_quote_is_asked_again_and_then_dropped(serve: Callable[...
         assert "painted" not in await _report(server)
 
 
+async def test_how_to_do_something_is_not_torn_apart(serve: Callable[..., ResearchServer]) -> None:
+    question = "How do I clean the Eiffel Tower in Paris?"
+    scripted = model(split={"parts": ["Which tools are needed?", question, "How long does it take in Paris?"]})
+    async with serve(scripted) as server:
+        parts = (await _run(server, question, depth="short"))["parts"]
+        assert [p["question"] for p in parts] == [question] and scripted.asked("split") == []
+        server.id = await server.new_session()
+        parts = (await _run(server, question))["parts"]  # thorough: the question first, and what else belongs to it
+        assert [p["question"] for p in parts] == [question, "Which tools are needed (Paris)?", "How long does it take in Paris?"]
+
+
 async def test_nothing_kept_means_one_more_round_then_not_found(serve: Callable[..., ResearchServer]) -> None:
     async with serve(model(facts={"facts": []}, queries=[{"queries": ["Eiffel tower size"]}, {"queries": ["tower of Paris dimensions"]}])) as server:  # fmt: skip
         research = await _run(server)
@@ -298,6 +309,33 @@ async def test_pages_that_disagree_are_both_shown(serve: Callable[..., ResearchS
         assert len(research["sources"]) == 2
         done = next(f for f in part["facts"] if "1889" in f["text"])
         assert [s["n"] for s in research["sources"]] == [1, 2] and done["source"] in (1, 2)
+
+
+async def test_the_day_of_a_page_says_which_one_is_newer(serve: Callable[..., ResearchServer]) -> None:
+    britannica = "https://www.britannica.com/topic/Eiffel-Tower"
+    web = FakeWeb({WIKI: ("Eiffel Tower", TOWER), britannica: ("Tower", TOWER.replace("330 metres", "324 metres"))})
+    web.days = {WIKI: "2021-03-02", britannica: "2026-07-15"}
+    new = ("The Eiffel Tower is 324 metres tall.", "It is 324 metres tall")
+    question = "How tall is the Eiffel Tower currently?"
+    scripted = model(split={"parts": [question]}, facts=quoting(HEIGHT, new),
+                     write={"text": "The Eiffel Tower is 324 metres tall [2]."})  # fmt: skip
+    async with serve(scripted, web) as server:
+        research = await _run(server, question)
+        report = await _report(server)
+    [part] = research["parts"]
+    assert research["more_seconds"] == 0
+    assert "the newer one, of 15 Jul 2026, says “The Eiffel Tower is 324" in part["text"]
+    assert "an older one, of 2 Mar 2021, “The Eiffel Tower is 330" in part["text"]
+    assert "- britannica.com, 15 Jul 2026" in report and "- en.wikipedia.org, 2 Mar 2021" in report
+    listed = scripted.asked("write")[0]
+    assert listed.index("324 metres") < listed.index("330 metres")  # what can change begins with the newest
+
+
+def test_two_pages_of_the_same_month_are_equally_new() -> None:
+    facts = [Fact(text="The record is 35.5 percent.", source=1, quote=""), Fact(text="The record is 35.2 percent.", source=2, quote="")]
+    said = research_runner._differences(facts, {1: "2026-07-01", 2: "2026-07-15"})[0]
+    assert said.startswith("The sources differ here: one says “The record is 35.5") and "newer" not in said
+    assert "newer" not in research_runner._differences(facts, {1: "2026-07-01"})[0]
 
 
 async def test_the_same_number_on_two_pages_is_confirmed(serve: Callable[..., ResearchServer]) -> None:
@@ -456,6 +494,16 @@ async def test_it_ends_by_itself_after_the_time_limit(serve: Callable[..., Resea
         research = await _run(server)
         assert research["status"] == "done" and "stopped after" in research["note"]
         assert {p["status"] for p in research["parts"]} == {"open"}
+
+
+async def test_a_slow_model_gets_more_time(serve: Callable[..., ResearchServer], monkeypatch: pytest.MonkeyPatch) -> None:  # fmt: skip
+    usual, most = research_runner.MAX_SECONDS, research_runner.MAX_SLOW_SECONDS
+    more = {speed: research_runner._more_time(speed) for speed in (None, 40, 5, 2.5, 0.1)}
+    assert more == {None: 0, 40: 0, 5: 0, 2.5: usual, 0.1: most - usual}
+    clock = iter(range(0, 1_000_000, 40))
+    monkeypatch.setattr(small_jobs, "monotonic", lambda: next(clock))  # every answer takes 40 seconds
+    async with serve() as server:
+        assert (await _run(server))["more_seconds"] > usual
 
 
 async def test_research_only_in_a_research_session(serve: Callable[..., ResearchServer]) -> None:

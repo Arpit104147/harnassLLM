@@ -11837,6 +11837,11 @@
             "title": "Worked Seconds",
             "default": 0
           },
+          "more_seconds": {
+            "type": "integer",
+            "title": "More Seconds",
+            "default": 0
+          },
           "created_at": {
             "type": "string",
             "title": "Created At"
@@ -13052,6 +13057,11 @@
             ],
             "title": "Kind",
             "default": "web"
+          },
+          "date": {
+            "type": "string",
+            "title": "Date",
+            "default": ""
           },
           "authors": {
             "items": {

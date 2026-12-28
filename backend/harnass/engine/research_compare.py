@@ -202,7 +202,7 @@ def result(research: Research) -> str:
         cells = [_cell(first) + f" [{source.n}]", *(_cell(fields.get(c, _NOT_SAID)) for c in _COLUMNS)]
         rows.append(f"| {' | '.join(cells)} |")
     results = [f for p in done for f in p.facts if f.column == "result"]
-    blocks = [f"{said}.", "\n".join(rows), *_differences(results)]
+    blocks = [f"{said}.", "\n".join(rows), *_differences(results, {})]
     if research.summary:
         blocks.append(f"**What they agree on, where they differ:** {research.summary}")
     return "\n\n".join(blocks)

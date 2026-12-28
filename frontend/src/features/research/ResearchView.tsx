@@ -1,7 +1,7 @@
 import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { Check, CircleDashed, CircleDot, CircleSlash, Play, TextQuote } from "lucide-react";
 import { LinkContext, Markdown } from "../conversation/Markdown";
-import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLine } from "./report";
+import { citesASource, isSettled, isWorking, linkSources, partLabel, progressLine, spokenDay } from "./report";
 import { OwnFiles } from "./OwnFiles";
 import { SourcePanel } from "./SourcePanel";
 import { type Cite, CitationButtons } from "./citations";
@@ -211,7 +211,10 @@ export function ResearchView({
                       {s.title}
                     </a>
                   )}
-                  <span className="source-site">{s.site}</span>
+                  <span className="source-site">
+                    {s.site}
+                    {s.date && <span title="Last change of the page"> · {spokenDay(s.date)}</span>}
+                  </span>
                 </li>
               ))}
             </ol>

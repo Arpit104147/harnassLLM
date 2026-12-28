@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import uuid
+from datetime import date
 from pathlib import Path
 from typing import Literal
 
@@ -21,6 +22,7 @@ MAX_PARTS = 6
 MAX_SHORT_PARTS = 3
 MAX_PAGES = 24
 MAX_SECONDS = 20 * 60
+MAX_SLOW_SECONDS = 2 * 60 * 60  # with a model that needs more time for the same work
 
 WebChoice = Literal["auto", "always", "never"]
 Depth = Literal["short", "thorough"]
@@ -52,6 +54,7 @@ class Source(BaseModel):
     site: str
     passages: list[str] = Field(default_factory=list)
     kind: SourceKind = "web"
+    date: str = ""  # the day a web page was last changed, such as 2026-07-15, if it says so
     # Of a paper, for its citation
     authors: list[str] = Field(default_factory=list)
     year: str = ""
@@ -112,6 +115,7 @@ class Research(BaseModel):
     summary: str = ""  # of a comparison: what the papers agree on
     gaps: list[Fact] = Field(default_factory=list)  # what the sources say is still missing
     worked_seconds: int = 0
+    more_seconds: int = 0  # on top of the usual limit, for a slow model
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
 
@@ -176,6 +180,7 @@ class Page(BaseModel):
     title: str
     site: str
     file: Attachment
+    date: str = ""
 
 
 class SavedResearch(BaseModel):
@@ -259,4 +264,13 @@ def _listed(source: Source) -> str:
     title = source.title.translate(_NO_BRACKETS)
     if source.kind == "file":  # there is no page to link to
         return f"{source.n}. {title}" + (f", {source.site}" if source.site else "")
-    return f"{source.n}. [{title}]({source.url}) - {source.site}"
+    return f"{source.n}. [{title}]({source.url}) - {source.site}" + (f", {spoken(source.date)}" if source.date else "")
+
+
+def spoken(day: str) -> str:
+    """Return a day such as 2026-07-15 as 15 Jul 2026."""
+    try:
+        read = date.fromisoformat(day)
+    except ValueError:
+        return day
+    return f"{read.day} {read:%b %Y}"

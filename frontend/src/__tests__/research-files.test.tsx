@@ -19,10 +19,10 @@ const research: Research = {
   id: "r", session_id: "s1", question: "How tall is it?", web: "never", depth: "short", aim: "find", problem: null,
   status: "done", gaps: [], parts: [part],
   sources: [
-    { n: 1, url: "file:a#lines 1–4", title: "tower.md", site: "lines 1–4", kind: "file", authors: [], year: "", venue: "", doi: "", passages: ["330 metres tall"] },
+    { n: 1, url: "file:a#lines 1–4", title: "tower.md", site: "lines 1–4", kind: "file", date: "", authors: [], year: "", venue: "", doi: "", passages: ["330 metres tall"] },
   ],
   files: [attached("a", "tower.md"), attached("b", "bread.md")], next: [], summary: "", answer: "It is 330 m tall [1].", note: "",
-  worked_seconds: 1, created_at: "", updated_at: "",
+  worked_seconds: 1, more_seconds: 0, created_at: "", updated_at: "",
 };
 
 describe("own files in a research", () => {

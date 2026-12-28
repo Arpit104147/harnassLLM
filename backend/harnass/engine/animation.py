@@ -44,10 +44,10 @@ _ALSO = {
         "music": "sound song audio noise melody tone", "document": "file paper report contract bill form certificate text article proposal draft",
         "folder": "directory project repository", "code": "software script compiler function algorithm interpreter programming variable",
         "key": "password token pin", "lock": "security encryption secret https", "shield": "firewall antibody immune protection defense ozone stratosphere insurance",
-        "user": "person human man woman patient customer buyer seller student teacher doctor driver player you body citizen farmer worker voter owner client author forager",
+        "user": "person human man woman patient customer consumer shopper visitor guest employee manager reader viewer listener buyer seller student teacher doctor driver player you body citizen farmer worker voter owner client author forager",
         "group": "people team users crowd family population community society voters staff employees tribe class", "robot": "machine bot ai mixer grinder press",
         "brain": "mind neuron nerve cortex intelligence model", "book": "library lesson story dictionary novel knowledge", "school": "university college academy",
-        "hospital": "clinic lab laboratory", "house": "home room hive nest cottage", "factory": "industry mill refinery roaster manufacturer assembly plantation",
+        "hospital": "clinic lab laboratory", "house": "home room hive honeycomb nest cottage", "factory": "industry mill refinery roaster manufacturer assembly plantation",
         "shop": "store market retailer supermarket merchant seller vendor", "bank": "treasury finance", "money": "cash price payment tax profit currency loan wage salary cost inflation budget rupee",
         "card": "credit debit identity", "cart": "basket order purchase", "truck": "delivery transport van lorry shipping logistics", "car": "vehicle taxi",
         "train": "metro railway tram locomotive", "plane": "airplane aircraft wing flight airport jet", "ship": "boat harbour port cargo navy", "rocket": "spacecraft launch thermosphere spaceship startup",
@@ -206,15 +206,21 @@ def headline(title: Any, say: Any, most: int = 48) -> str:
     return said if said and not re.fullmatch(r"(?i)(?:step|schritt|part|no\.?)?\s*\d*[.:]?", said) else clip(say, 34)
 
 
+# Words that count only if no other word of the name says something: the body of a bee is a bee
+_WEAK = frozenset({"body"})
+# A word with a second meaning. Which one is meant only the model knows: a plant can be a factory
+_SECOND = {"plant": "factory"}
+
+
 def picture_for(wanted: Any, name: str) -> str:
     """Return a picture that exists: one that stands for the name, else the wanted one."""
-    # The last word says what it is: a worker bee is a bee
-    for word in reversed(re.findall(r"[a-z]+", name.lower())):
-        for form in (word, word.rstrip("s"), word.removesuffix("es")):
-            if form in PICTURES or form in _ALSO:
-                return form if form in PICTURES else _ALSO[form]
     asked = str(wanted or "").strip().lower()
     asked = _ALSO.get(asked, asked)
+    # The last word says what it is: a worker bee is a bee
+    for word in sorted(reversed(re.findall(r"[a-z]+", name.lower())), key=_WEAK.__contains__):
+        for form in (word, word.rstrip("s"), word.removesuffix("es")):
+            if form in PICTURES or form in _ALSO:
+                return asked if asked == _SECOND.get(form) else form if form in PICTURES else _ALSO[form]
     return asked if asked in PICTURES else next(iter(get_close_matches(asked, PICTURES, 1, 0.74)), "box")
 
 

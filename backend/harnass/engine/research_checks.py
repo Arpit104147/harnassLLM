@@ -114,6 +114,33 @@ def asks_for_one(question: str) -> bool:
     )
 
 
+_HOW_TO = re.compile(
+    r"^\W*(?:(?:hi|hey|hello|please|ok|so|and)\W+)*how (?:(?:do|can|could|should|would|must) (?:i|you|we|one)|to)\b", re.IGNORECASE
+)
+
+
+def asks_how_to(question: str) -> bool:
+    """Whether somebody wants to know how to do one thing. The parts of such a question lose what it is about."""
+    found = _HOW_TO.search(question)
+    return found is not None and len(clauses(question[found.end() :])) < 2
+
+
+# FastAPI, CUDA and LoRA are written like this, and "in Python" or "with Docker" say what a question is about
+_OF_THIS = re.compile(r"\b(?:in|with|using|on|for|from|of) (?:the )?([A-Z][\w.+#-]*\w)|\b([A-Z]{2,}\w*|\w*[a-z][A-Z]\w*)\b")
+
+
+def with_subject(part: str, question: str) -> str:
+    """Return a part of a question together with what the question is about, if the part does not say it.
+
+    "What event says that the client has gone?" found pages about any software but the FastAPI that was asked about.
+    """
+    about = list(dict.fromkeys(n for found in _OF_THIS.findall(question) for n in found if n and _fold(n) not in _OPENERS))
+    held = {_fold(w) for w in _WORD.findall(part)}
+    if not part or not about or any(_fold(n) in held for n in about):
+        return part
+    return f"{part.rstrip(' ?.')} ({', '.join(about[:2])})?"
+
+
 _NEXT_QUESTION = re.compile(
     rf"\s*(?:[,;?]+\s*(?:and |or |also )*|\b(?:and|or) (?:also )?)(?:then )?(?={_FROM}{_ASKS}\b)", re.IGNORECASE
 )

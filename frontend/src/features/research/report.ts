@@ -72,6 +72,10 @@ export function linkSources(text: string, known: Set<number>): string {
     .join("");
 }
 
+/** 2026-07-15 as 15 Jul 2026 */
+export const spokenDay = (day: string) =>
+  new Date(`${day}T12:00`).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
+
 export const citesASource = (text: string) => /\[\d+\]/.test(text);
 
 /** Cut a passage into pieces, with the quoted ones marked. Line breaks and spaces may differ. */

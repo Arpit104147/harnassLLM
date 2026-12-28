@@ -308,3 +308,26 @@ def test_a_fact_has_to_do_with_the_question() -> None:
 def test_who_invented_something_is_no_search_for_ideas() -> None:
     assert checks.aim_rule("Who invented the World Wide Web?") == "find"
     assert checks.aim_rule("Help me invent a new game for two people") == "discover"
+
+
+FASTAPI = "How do I detect in FastAPI that the client disconnected during a streaming response?"
+
+
+@pytest.mark.parametrize(("part", "question", "kept"), [
+    ("What event says that the client has gone?", FASTAPI, "What event says that the client has gone (FastAPI)?"),
+    ("Which method does FastAPI have for it?", FASTAPI, "Which method does FastAPI have for it?"),
+    ("How is memory saved?", "How to fix CUDA out of memory with LoRA?", "How is memory saved (CUDA, LoRA)?"),
+    ("What do they cost?", "How do heat pumps work, and what do they cost in Germany?", "What do they cost (Germany)?"),
+    # A person who only did something is not what a question is about
+    ("What could be treated then?", "How did the discovery of penicillin by Alexander Fleming change medicine?", "What could be treated then?"),
+    ("How do I sort a list?", "how do i sort a list of names", "How do I sort a list?"),
+])  # fmt: skip
+def test_a_part_says_what_the_question_is_about(part: str, question: str, kept: str) -> None:
+    assert checks.with_subject(part, question) == kept
+
+
+def test_how_to_do_one_thing_is_one_question() -> None:
+    for question in (FASTAPI, "how to fix a flat tyre", "Hi, how can I speed up pandas groupby?", "Please, how should we name branches?"):
+        assert checks.asks_how_to(question), question
+    for question in ("How does a heat pump work?", "How do I install it, and what does it cost?", "Who built it?", "How many are there?"):
+        assert not checks.asks_how_to(question), question

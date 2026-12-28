@@ -100,6 +100,7 @@ class FakeWeb:
         self.queries: list[str] = []
         self.fetched: list[str] = []
         self.offline = False
+        self.days: dict[str, str] = {}  # when a page was last changed
 
     def search(self, query: str, max_results: int) -> list[dict[str, Any]]:
         self.queries.append(query)
@@ -112,7 +113,7 @@ class FakeWeb:
         title, text = self.pages[url]
         if not text:
             raise ValueError("The page could not be read.")
-        return text, "text/markdown"
+        return text, f"text/markdown; date={self.days[url]}" if url in self.days else "text/markdown"
 
 
 def quoting(*facts: tuple[str, str]):

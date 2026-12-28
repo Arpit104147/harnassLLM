@@ -5268,6 +5268,11 @@ export interface components {
              * @default 0
              */
             worked_seconds: number;
+            /**
+             * More Seconds
+             * @default 0
+             */
+            more_seconds: number;
             /** Created At */
             created_at?: string;
             /** Updated At */
@@ -5981,6 +5986,11 @@ export interface components {
              * @enum {string}
              */
             kind: "web" | "paper" | "file";
+            /**
+             * Date
+             * @default
+             */
+            date: string;
             /** Authors */
             authors?: string[];
             /**

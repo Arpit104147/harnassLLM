@@ -91,7 +91,9 @@ def test_sources_as_bibtex_and_as_references():
     research = Research(session_id="s", question="q", updated_at="2026-12-24T10:00:00Z")
     paper = research.source_for("https://doi.org/10.1/a_b", "Sleep & memory: 50% more", "doi.org")
     paper.kind, paper.authors, paper.year, paper.venue, paper.doi = "paper", ["Ann Müller"], "2024", "J_Sleep", "10.1/a_b"
-    research.source_for("https://example.org/x", "The {best} page", "example.org")
+    page = research.source_for("https://example.org/x", "The {best} page", "example.org")
+    assert "date = " not in citations.bibtex(research)
+    page.date = "2026-07-15"
     text = citations.bibtex(research)
     assert "@article{muller2024sleep,\n  title = {{Sleep \\& memory: 50\\% more}},\n  author = {Ann Müller}," in text
     assert "journal = {J\\_Sleep}" in text and "doi = {10.1/a_b}" in text
@@ -99,6 +101,7 @@ def test_sources_as_bibtex_and_as_references():
     assert citations.references(research).splitlines()[0] == (
         "[1] Ann Müller (2024). Sleep & memory: 50% more. J_Sleep. https://doi.org/10.1/a_b"
     )
+    assert "date = {2026-07-15}" in text and "example.org, 2026-07-15. https" in citations.references(research)
 
 
 async def test_never_the_web_means_no_service_is_asked(tmp_path):
