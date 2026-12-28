@@ -57,7 +57,10 @@ export function LengthPage({
   const floor = shortenTo(draft.soft_token_cap, draft.rollover_floor_tokens);
   return (
     <>
-      <SettingRow name="When a chat gets long" hint="Archived messages stay searchable.">
+      <SettingRow
+        name="When a chat gets long"
+        hint="For new chats. An open one has its own choice under Details, Context. Archived messages stay searchable."
+      >
         <Select<RolloverMode>
           label="When a chat gets long"
           value={draft.rollover_mode}
