@@ -952,6 +952,7 @@ export class HarnassClient {
           all_turns?: boolean;
           keep_recent_turns?: number;
         },
+    signal?: AbortSignal,
   ) {
     const body =
       typeof opts === "number"
@@ -960,6 +961,7 @@ export class HarnassClient {
     return this.req<RolloverOutcome>(`/sessions/${sessionId}/compress`, {
       method: "POST",
       body: JSON.stringify(body),
+      signal,
     });
   }
 

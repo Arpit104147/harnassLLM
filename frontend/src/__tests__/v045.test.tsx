@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer } from "../features/composer/Composer";
+import { Composer, justText } from "../features/composer/Composer";
 import { Conversation } from "../features/conversation/Conversation";
 import { DiffView } from "../features/conversation/DiffView";
 import { TurnStatus } from "../features/conversation/TurnStatus";
@@ -67,7 +67,7 @@ describe("Composer keyboard navigation and Escape guard", () => {
         canSeeImages={null}
         jobProblem={null}
         draft={null}
-        unsent={{ current: { text: "", draftId: 0 } }}
+        unsent={{ current: justText("") }}
         skills={[]}
         onFindSkill={vi.fn(async () => [])}
         onFindFiles={vi.fn(async () => [])}

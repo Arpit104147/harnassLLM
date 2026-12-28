@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { FileFacts } from "../api/client";
 import { AttachmentList } from "../features/composer/AttachmentList";
-import { Composer } from "../features/composer/Composer";
+import { Composer, justText } from "../features/composer/Composer";
 import { fileSize, sourceLine } from "../features/composer/fileFacts";
 import { Conversation } from "../features/conversation/Conversation";
 import { buildTimeline } from "../state/timeline";
@@ -33,7 +33,7 @@ function composer(found: FileFacts) {
       canSeeImages={null}
       jobProblem={null}
       draft={null}
-      unsent={{ current: { text: "", draftId: 0 } }}
+      unsent={{ current: justText("") }}
       skills={[]}
       onFindSkill={async () => []}
       onFindFiles={async () => []}

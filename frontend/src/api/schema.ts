@@ -5374,6 +5374,11 @@ export interface components {
              * @default
              */
             fallback_note: string;
+            /**
+             * Stopped
+             * @default false
+             */
+            stopped: boolean;
             context_breakdown?: components["schemas"]["ContextBreakdown"] | null;
         };
         /**

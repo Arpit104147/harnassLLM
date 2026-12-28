@@ -245,8 +245,8 @@ export function EditorScreen({
           onSave={() => {
             setClosing(null);
             void (async () => {
-              if (await editor.save(closing)) editor.close(closing);
-              else editor.show(closing.path);
+              if (!(await editor.save(closing))) editor.show(closing.path);
+              else if (!isDirty(closing)) editor.close(closing); // else something was typed while it was saved
             })();
           }}
         />

@@ -434,10 +434,6 @@ function ArchiveTab({ h }: { h: Harness }) {
   const [open, setOpen] = useState<(TextSliceResponse & { isMessages?: boolean }) | null>(null);
   const [error, setError] = useState("");
   const sessionId = h.activeSession?.id;
-  useEffect(() => {
-    setOpen(null);
-    setError("");
-  }, [sessionId]);
 
   const show = (read: Promise<TextSliceResponse> | undefined, isMessages = false) => {
     setError("");
@@ -640,7 +636,7 @@ export function DetailsPanel({
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
     git: <GitTab key={sessionId ?? h.project} h={h} />,
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
-    archive: <ArchiveTab h={h} />,
+    archive: <ArchiveTab key={sessionId ?? "new"} h={h} />,
     notes: <NotesTab h={h} />,
     map: <MapTab h={h} onOpenFile={onOpenFile} />,
     terminal: <Terminal key={sessionId ?? "new"} output={h.terminal} onRun={h.runInTerminal} />,

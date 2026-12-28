@@ -56,12 +56,13 @@ describe("own files in a research", () => {
         api: api as unknown as HarnassClient, session, contextLength: undefined, signal: new AbortController().signal,
         onEvent: vi.fn(), changeQuestion: vi.fn(),
       });
+      return null;
     };
     const { result } = renderHook(() => {
       const now = useRef({ client: api as unknown as HarnassClient, activeSession: session });
       return useResearch({ now, sessionId: null, live: false, runTurn, report: vi.fn(), reloadChat: vi.fn() });
     });
-    await act(() => result.current.start("How tall?", [new File(["x"], "tower.md", { type: "text/markdown" })]) as Promise<void>);
+    await act(async () => void (await result.current.start("How tall?", [new File(["x"], "tower.md", { type: "text/markdown" })])));
     expect(api.startResearch.mock.calls[0][1]).toMatchObject({ question: "How tall?", files: ["a"] });
   });
 });

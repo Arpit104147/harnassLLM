@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Composer } from "../features/composer/Composer";
+import { Composer, justText } from "../features/composer/Composer";
 import { pictureType, ready } from "../utils/outsideFiles";
 
 const window_ = vi.hoisted(() => ({ clipboard: [] as { name: string; problem: string }[], asked: [] as string[] }));
@@ -19,7 +19,7 @@ function box() {
   render(
     <Composer
       mode="chat" busy={false} placeholder="" modelMenu={null} webEnabled={false} terminalMode="advanced" canSeeImages jobProblem={null}
-      draft={null} unsent={{ current: { text: "", draftId: 0 } }} skills={[]} onFindSkill={async () => []} onFindFiles={async () => []}
+      draft={null} unsent={{ current: justText("") }} skills={[]} onFindSkill={async () => []} onFindFiles={async () => []}
       onToggleWeb={nothing} onChangeTerminalMode={nothing} onStop={nothing} onSlash={nothing} {...calls}
     />,
   );

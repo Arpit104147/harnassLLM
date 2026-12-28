@@ -34,6 +34,8 @@ export interface UserEntry {
   tasks?: string[];
   createdAt?: string;
   archived?: boolean;
+  /** It did not reach the server, and goes away when something else is sent */
+  unsent?: boolean;
 }
 
 export function newQuestion(text: string, attachments: Attachment[] = []): UserEntry {
@@ -53,6 +55,8 @@ export interface AssistantEntry {
   parts: TurnPart[];
   notices: string[];
   error?: string;
+  /** Belongs to a question that did not reach the server */
+  unsent?: boolean;
   cutOff?: boolean;
   /** Why the app ended the answer before the model was done, as a sentence */
   stopped?: string;

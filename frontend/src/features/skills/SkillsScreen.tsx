@@ -175,6 +175,8 @@ export function SkillsScreen({ h }: { h: Harness }) {
   const [draft, setDraft] = useState<SkillDraft | null>(null);
   const [importing, setImporting] = useState(false);
   const [writing, setWriting] = useState(false);
+  const shownDraft = useRef(draft);
+  shownDraft.current = draft;
   const writer = useRef<AbortController | null>(null);
   useEffect(() => () => writer.current?.abort(), []);
 
@@ -206,7 +208,9 @@ export function SkillsScreen({ h }: { h: Harness }) {
     const parts = { description, procedure, mode: worksIn, scope, triggers: triggerList(triggers) };
     const saved = await client.saveSkill(name.trim(), parts, project);
     await refreshSkills();
-    open(saved.name);
+    if (shownDraft.current === draft) return open(saved.name);
+    // Something was typed meanwhile, here or in another form, and stays
+    setDraft((now) => (now?.isNew && now.name.trim() === saved.name ? { ...now, isNew: false } : now));
   };
 
   const writeFromSession = async () => {

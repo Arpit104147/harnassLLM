@@ -79,6 +79,8 @@ export function SpaceDialog({
   const [statusText, setStatusText] = useState("");
   const [error, setError] = useState("");
   const fileRef = useRef<HTMLInputElement | null>(null);
+  /** The new space, when one of its files could not be added. The next try goes on with it */
+  const made = useRef<ChatSpace | null>(null);
 
   const loadDocs = useCallback(async () => {
     if (!h.client || !space) return;
@@ -103,6 +105,7 @@ export function SpaceDialog({
   const handleFiles = async (incoming: FileList | File[] | null) => {
     if (!incoming) return;
     const list = Array.from(incoming);
+    if (fileRef.current) fileRef.current.value = ""; // so that the same file can be chosen again
     if (list.length === 0) return;
 
     if (!space) {
@@ -121,15 +124,14 @@ export function SpaceDialog({
         setStatusText(`Uploading ${file.name}…`);
         await h.client.uploadSpaceDocument(space.id, file);
       }
-      await loadDocs();
-      onChanged();
-      setStatusText("");
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
-      setStatusText("");
     } finally {
+      // Those before the one that failed are there
+      setDocs(await h.client.listSpaceDocuments(space.id).catch(() => docs));
+      onChanged();
+      setStatusText("");
       setBusy(false);
-      if (fileRef.current) fileRef.current.value = "";
     }
   };
 
@@ -138,31 +140,23 @@ export function SpaceDialog({
     setBusy(true);
     setError("");
     try {
-      const saved = space
-        ? await h.client.updateSpace(space.id, {
-            name: name.trim(),
-            description: description.trim(),
-            instructions: instructions.trim(),
-          })
-        : await h.client.createSpace({
-            name: name.trim(),
-            description: description.trim(),
-            instructions: instructions.trim(),
-          });
-
-      if (!space && stagedFiles.length > 0) {
+      const facts = { name: name.trim(), description: description.trim(), instructions: instructions.trim() };
+      const known = space ?? made.current;
+      const saved = known ? await h.client.updateSpace(known.id, facts) : await h.client.createSpace(facts);
+      if (!space) {
+        made.current = saved;
         for (const file of stagedFiles) {
           setStatusText(`Adding ${file.name}…`);
           await h.client.uploadSpaceDocument(saved.id, file);
+          setStagedFiles((prev) => prev.filter((f) => f !== file));
         }
-        setStagedFiles([]);
       }
-
       onChanged(saved);
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
       setStatusText("");
+      if (made.current) onChanged(made.current);
     } finally {
       setBusy(false);
     }

@@ -46,6 +46,8 @@ export interface LiveTurn {
   job?: boolean;
   /** Works on a research, which the research screen shows. The server pauses it in the same way */
   research?: boolean;
+  /** The chat gets shorter. The server ends that itself after a stop, so its answer is waited for */
+  shortens?: boolean;
   /** What the model reads first, if it is not a message of the user */
   reads?: "the task" | "the results";
   /** What the app does while the stage is "app", and what is written while it is "drafting" */

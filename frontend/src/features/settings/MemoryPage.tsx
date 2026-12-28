@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Brain, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MemoryCategory, MemoryEntry } from "../../api/v049";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
@@ -31,14 +31,17 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
 
+  const asked = useRef(0);
   const load = useCallback(async () => {
     if (!h.client) return;
+    const mine = ++asked.current; // the answer to an earlier filter can come last
     try {
       const data = await h.client.listMemories(query.trim());
+      if (mine !== asked.current) return;
       setItems(data);
       setError("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      if (mine === asked.current) setError(err instanceof Error ? err.message : String(err));
     }
   }, [h.client, query]);
 

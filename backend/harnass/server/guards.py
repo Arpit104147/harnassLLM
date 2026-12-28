@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import secrets
 from typing import Any
 
@@ -44,6 +45,8 @@ async def _impossible(_request: Request, problem: Exception) -> JSONResponse:
     """Explain what no file and no database can hold. Every other mistake of this kind is one of the app."""
     if isinstance(problem, OverflowError):
         return JSONResponse({"detail": "This number is too large."}, status_code=422)
+    if isinstance(problem, OSError) and problem.errno == errno.ENAMETOOLONG:
+        return JSONResponse({"detail": "This name is too long for a file or a folder."}, status_code=422)
     if "null" in str(problem):
         return JSONResponse({"detail": "This text holds a character that no name can have."}, status_code=422)
     raise problem
@@ -57,8 +60,8 @@ def _host_name(header: str) -> str:
 
 def add_guards(app: FastAPI, token: str | None, allowed_hosts: frozenset[str] | None) -> None:
     """Check each request before it reaches a route. What is added last looks first."""
-    app.add_exception_handler(ValueError, _impossible)
-    app.add_exception_handler(OverflowError, _impossible)
+    for kind in (ValueError, OverflowError, OSError):
+        app.add_exception_handler(kind, _impossible)
     app.add_middleware(_WholeLetters)
     if token:
 

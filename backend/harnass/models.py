@@ -463,5 +463,6 @@ class RolloverOutcome(BaseModel):
     summary: str = ""
     summary_mode: Literal["", "fast", "llm"] = ""
     fallback_note: str = ""
+    stopped: bool = False  # the user stopped the model, and the app wrote the summary itself
     # What the shorter chat is made of, so that the screen does not go on showing the old one
     context_breakdown: ContextBreakdown | None = None

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from collections import OrderedDict
@@ -13,6 +14,7 @@ from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine import token_scale
 from harnass.engine.animation import without_scenes
 from harnass.engine.compress import (
+    STOPPED,
     OVERSIZED_MSG_TOKENS,
     build_fast_summary,
     compact_oversized_text,
@@ -866,11 +868,10 @@ class ChunkArchiver:
                 session, left, chunks, handoff_block=session.active_handoff_note, active_turn_index=turn_index, long_from=long_from
             )
 
-        before, gone = size(set()), set[int]()
-        for step in steps[:-_LAST_STEPS]:
-            if gone and size(gone) <= floor:
-                break
-            gone |= {r.id for r in step}
+        before = size(set())
+        older = steps[:-_LAST_STEPS]
+        away = _how_many_go(older, [], lambda kept: size({r.id for step in older[: len(older) - len(kept)] for r in step}), floor, fewest=1)
+        gone = {r.id for step in older[:away] for r in step}
         if asked is None or not gone:
             return RolloverOutcome(triggered=False, before_tokens=before, after_tokens=before)
         raw = await self.store.get_active_turns(session.id, use_compact=False)
@@ -1050,6 +1051,7 @@ class ChunkArchiver:
         all_turns: bool = False,
         keep_recent_turns: int | None = None,
         context_length: int | None = None,
+        cancel_event: asyncio.Event | None = None,
     ) -> RolloverOutcome:
         """Option B (`/compress`): 2-Stage Hybrid low-budget LLM summary + lossless archive."""
         long_from, _ = chat_limits(self.config, context_length, session)
@@ -1099,6 +1101,7 @@ class ChunkArchiver:
             context_length=context_length,
             detailed=bool(adapter and adapter.is_away(session.active_model_id)),
             session_id=session.id,
+            cancel_event=cancel_event,
         )
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(
@@ -1139,6 +1142,7 @@ class ChunkArchiver:
             summary=summary,
             summary_mode=mode_used,
             fallback_note=fallback_note,
+            stopped=fallback_note == STOPPED,
             context_breakdown=breakdown,
         )
 

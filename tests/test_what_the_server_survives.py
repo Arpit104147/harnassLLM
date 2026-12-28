@@ -26,6 +26,8 @@ from tests.fakes.jobs import call
 class _Model(BaseProviderAdapter):
     def __init__(self) -> None:
         self.steps: list[ProviderStreamChunk] = []
+        self.waits: asyncio.Event | None = None
+        self.closed = False
 
     async def list_models(self) -> list[LoadedModelInfo]:
         return [LoadedModelInfo(model_id="m1", context_length=16_384, provider=ProviderType.LM_STUDIO)]
@@ -34,6 +36,12 @@ class _Model(BaseProviderAdapter):
         return True
 
     async def stream_chat(self, request: ProviderRequest, cancel_event: Any = None) -> AsyncIterator[ProviderStreamChunk]:
+        if self.waits:
+            self.waits.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                self.closed = True
         yield self.steps.pop(0) if self.steps else ProviderStreamChunk(content_delta="ok")
 
 
@@ -222,3 +230,22 @@ def test_thinking_and_answer_in_parts() -> None:
     assert read([thought]) == ("Let me see.", "")
     assert read([thought, {"type": "text", "text": "It is 4"}]) == ("Let me see.", "It is 4")
     assert read(".") == ("", ".") and read(None) == ("", "") and read([]) == ("", "")
+
+
+async def test_stop_while_the_model_writes_the_summary(tmp_path: Path) -> None:
+    """The button did nothing: a laptop went on writing for up to two minutes."""
+    async with _open(tmp_path) as page:
+        session = await page.session(chat_only=True)
+        for n in range(1, 13):
+            for role in ("user", "assistant"):
+                await page.app.state.store.append_message(session, ChatMessage(role=role, content=f"{n} " + "word " * 300), n)
+        page.model.waits = asyncio.Event()  # it reads, and says nothing
+        shorter = asyncio.create_task(page.post(f"/sessions/{session}/compress", json={"mode": "llm"}))
+        await asyncio.wait_for(page.model.waits.wait(), 10)
+        assert (await page.say(session)).status_code == 409  # nothing else begins in this chat
+        assert (await page.post(f"/sessions/{session}/checkpoint")).status_code == 409
+        assert (await page.post(f"/sessions/{session}/abort")).json()["aborted"]
+        done = (await asyncio.wait_for(shorter, 5)).json()
+        assert done["triggered"] and done["stopped"] and done["summary_mode"] == "fast" and page.model.closed
+        page.model.waits = None
+        assert "event: done" in (await page.say(session)).text

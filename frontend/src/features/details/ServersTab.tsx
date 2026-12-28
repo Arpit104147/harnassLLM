@@ -18,13 +18,16 @@ export function ServersTab({
   const [inspect, setInspect] = useState<InspectResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  /** The list could not be read. It is asked for every few seconds, so this can go away by itself */
+  const [away, setAway] = useState("");
 
   const refresh = useCallback(async () => {
     if (!h.client) return;
     try {
       setServers(await h.client.listServers(sessionId || undefined));
+      setAway("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setAway(err instanceof Error ? err.message : String(err));
     }
   }, [h.client, sessionId]);
 
@@ -58,6 +61,17 @@ export function ServersTab({
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const change = async (work: Promise<unknown> | undefined) => {
+    let problem = "";
+    try {
+      await work;
+    } catch (err) {
+      problem = err instanceof Error ? err.message : String(err);
+    }
+    await refresh();
+    setError(problem);
   };
 
   const runInspect = async (url: string) => {
@@ -94,7 +108,7 @@ export function ServersTab({
       </div>
       <p className="hint">Up to 3 background servers. Stopped automatically when you delete this session or quit.</p>
 
-      {error && <p className="error-text">{error}</p>}
+      {(error || away) && <p className="error-text">{error || away}</p>}
 
       {servers.length === 0 ? (
         <p className="muted">No background dev servers running.</p>
@@ -129,7 +143,7 @@ export function ServersTab({
                   type="button"
                   className="ghost-btn"
                   aria-label="Restart server"
-                  onClick={() => void h.client?.restartServer(srv.id).then(() => refresh())}
+                  onClick={() => void change(h.client?.restartServer(srv.id))}
                 >
                   <RefreshCw size={13} />
                 </button>
@@ -137,7 +151,7 @@ export function ServersTab({
                   type="button"
                   className="ghost-btn"
                   aria-label="Stop server"
-                  onClick={() => void h.client?.stopServer(srv.id).then(() => refresh())}
+                  onClick={() => void change(h.client?.stopServer(srv.id))}
                 >
                   <Square size={13} />
                 </button>

@@ -11,6 +11,7 @@ import json
 import logging
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
@@ -44,6 +45,10 @@ class LiveTurn:
 Begin = Callable[[LiveTurn], Awaitable[AsyncIterator[StreamEvent]]]
 
 
+async def _until(event: asyncio.Event) -> None:
+    await event.wait()
+
+
 class LiveTurns:
     """At most one turn of each session, and the questions of the turns that wait for the user."""
 
@@ -56,6 +61,21 @@ class LiveTurns:
 
     def is_running(self, session_id: str) -> bool:
         return session_id in self.running
+
+    @asynccontextmanager
+    async def hold(self, session_id: str) -> AsyncIterator[asyncio.Event]:
+        """Work on a chat that is no answer. Nothing else begins there meanwhile, and Stop sets the event."""
+        if session_id in self.running:
+            raise HTTPException(status_code=409, detail="This chat is still answering. Stop it or wait for it to finish.")
+        turn, ended = LiveTurn(session_id=session_id), asyncio.Event()
+        turn.task = asyncio.create_task(_until(ended))
+        self.running[session_id] = turn
+        try:
+            yield turn.cancel
+        finally:
+            ended.set()
+            if self.running.get(session_id) is turn:
+                self.running.pop(session_id)
 
     def busy_with(self, session_id: str) -> Busy | None:
         turn = self.running.get(session_id)

@@ -18,6 +18,7 @@ import asyncio
 import math
 import re
 from collections import Counter
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any, Literal
 
@@ -624,6 +625,9 @@ def _size_of_summary(turns: list[StoredMessage], detailed: bool, context_length:
     return (read, 1_500, 2_700) if whole > 200_000 else (read, 900, 1_600)
 
 
+STOPPED = "Used fast 0-LLM summary (stopped)."
+
+
 async def synthesize_summary_llm(
     adapter: BaseProviderAdapter | None,
     *,
@@ -637,6 +641,7 @@ async def synthesize_summary_llm(
     session_id: str = "",
     detailed: bool = False,
     context_length: int | None = None,
+    cancel_event: asyncio.Event | None = None,
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
@@ -717,12 +722,24 @@ async def synthesize_summary_llm(
 
     async def _collect() -> None:
         assert adapter is not None
-        async for piece in adapter.stream_chat(req):
-            if piece.content_delta:
-                chunks.append(piece.content_delta)
+        async with aclosing(adapter.stream_chat(req, cancel_event)) as pieces:
+            async for piece in pieces:
+                if piece.content_delta:
+                    chunks.append(piece.content_delta)
 
+    writing = asyncio.create_task(_collect())
+    # While the model reads, nothing comes from it, so the button is listened to as well
+    waiting = {writing, asyncio.create_task(cancel_event.wait())} if cancel_event else {writing}
+    done, left = await asyncio.wait(waiting, timeout=timeout_s, return_when=asyncio.FIRST_COMPLETED)
+    for task in left:
+        task.cancel()
+    await asyncio.gather(*left, return_exceptions=True)
+    if cancel_event and cancel_event.is_set():
+        return fast_card, "fast", STOPPED
     try:
-        await asyncio.wait_for(_collect(), timeout=timeout_s)
+        if writing not in done:
+            raise TimeoutError
+        writing.result()
     except (TimeoutError, ProviderError, OSError, RuntimeError) as exc:
         short_reason = str(exc).splitlines()[0][:80] if str(exc) else exc.__class__.__name__
         return fast_card, "fast", f"Used fast 0-LLM summary ({short_reason})."

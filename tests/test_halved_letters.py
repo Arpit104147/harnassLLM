@@ -135,5 +135,9 @@ async def test_what_no_name_and_no_number_can_be(tmp_path: Path) -> None:
     app = create_app(HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "g", auto_index_graph=False))
     way = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with app.router.lifespan_context(app), httpx.AsyncClient(transport=way, base_url="http://127.0.0.1") as page:
-        for answer in (await page.post("/workspaces", json={"workspace_root": "/tmp/a\x00b"}), await page.delete(f"/memories/{10**30}")):
+        for answer in (
+            await page.post("/workspaces", json={"workspace_root": "/tmp/a\x00b"}),
+            await page.post("/workspaces", json={"workspace_root": "x" * 300}),
+            await page.delete(f"/memories/{10**30}"),
+        ):
             assert answer.status_code == 422 and "detail" in answer.json(), answer.text

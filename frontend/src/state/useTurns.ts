@@ -15,7 +15,15 @@ interface Asking {
   /** Show the question again after it changed, such as when its files were saved */
   changeQuestion: (next: UserEntry) => void;
 }
-export type RunTurn = (question: UserEntry | null, ask: (asking: Asking) => Promise<void>) => Promise<void>;
+/**
+ * Asks something in the open chat, or in the one given at the end. Says why a question did not reach the
+ * server. Then it is saved nowhere, and has to go back into the message box.
+ */
+export type RunTurn = (
+  question: UserEntry | null,
+  ask: (asking: Asking) => Promise<void>,
+  into?: SessionInfo,
+) => Promise<string | null>;
 
 /**
  * The messages on screen and the answers in progress. An answer belongs to the chat it was

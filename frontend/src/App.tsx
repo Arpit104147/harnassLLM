@@ -6,7 +6,7 @@ import { CommandPalette, type PaletteAction } from "./components/CommandPalette"
 import { ConfirmDialog } from "./components/ConfirmDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ArtifactPane, type ArtifactInput } from "./features/artifacts/ArtifactPane";
-import { Composer } from "./features/composer/Composer";
+import { Composer, type Written, justText } from "./features/composer/Composer";
 import { ModelMenu } from "./features/composer/ModelMenu";
 import { ChatTitle } from "./features/conversation/ChatTitle";
 import { Conversation, type ConversationActions } from "./features/conversation/Conversation";
@@ -82,10 +82,15 @@ export function App() {
   const [incomingFiles, setIncomingFiles] = useState<{ id: number; files: File[] } | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(() => !isNarrow());
   const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
+  const [returned, setReturned] = useState<{ id: number; written: Written } | null>(null);
+  /** A message that did not reach the server is saved nowhere, so it goes back into the message box. */
+  const orBack = useCallback(async (sent: Promise<string | null>, written: Written) => {
+    if ((await sent) !== null) setReturned({ id: Date.now(), written });
+  }, []);
 
   const [typedBefore] = useState(() => window.localStorage.getItem(UNSENT_KEY) ?? "");
   useEffect(() => window.localStorage.removeItem(UNSENT_KEY), []);
-  const unsent = useRef({ text: typedBefore, draftId: 0 });
+  const unsent = useRef(justText(typedBefore));
 
   /** What is shown instead of the conversation */
   const [page, setPage] = useState<ModelsPage | "skills" | "editor" | null>(() =>
@@ -257,6 +262,20 @@ export function App() {
   useEffect(() => {
     if (h.banner) noteProblem("Shown to the user", h.banner);
   }, [h.banner]);
+  useEffect(() => {
+    // Whatever fails without anybody listening is at least shown
+    const show = (e: PromiseRejectionEvent) => {
+      if (e.reason?.name !== "AbortError") h.setBanner(String(e.reason?.message ?? e.reason));
+    };
+    window.addEventListener("unhandledrejection", show);
+    return () => window.removeEventListener("unhandledrejection", show);
+  }, [h.setBanner]);
+  // A preview belongs to the chat it was opened in, and so does its "Fix this error"
+  const chatBefore = useRef(activeSession?.id);
+  useEffect(() => {
+    if (chatBefore.current && chatBefore.current !== activeSession?.id) setArtifact(null);
+    chatBefore.current = activeSession?.id;
+  }, [activeSession?.id]);
   const user = userNames(h.settings);
   const startWord = mode === "chat" ? "New chat" : mode === "research" ? "New research" : "New session";
   const title = activeSession?.title || startWord;
@@ -377,7 +396,7 @@ export function App() {
   };
   const makeJob = (goal: string) => {
     setPanel("tasks");
-    void h.job.make(goal);
+    return h.job.make(goal);
   };
 
   // A browser keeps Ctrl+N and the digits for itself, so there these only work in the app's own window
@@ -428,8 +447,8 @@ export function App() {
     () => ({
       undoEdit: (step) => void h.undoEdit(step),
       openFile: mode === "code" && h.project ? openCodeFile : undefined,
-      resend: (entry, text, skill) => void h.resend(entry, text, skill),
-      checkOnWeb: mode === "chat" ? (entry) => void h.checkOnWeb(entry) : undefined,
+      resend: (entry, text, skill) => void orBack(h.resend(entry, text, skill), justText(text)),
+      checkOnWeb: mode === "chat" ? (entry) => void orBack(h.checkOnWeb(entry), justText(entry.text)) : undefined,
       continueAnswer: jobIsOpen ? undefined : () => void h.send("Continue exactly where you stopped."),
       showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
       fork: (messageId) => void h.forkSession(messageId),
@@ -819,6 +838,7 @@ export function App() {
                       void h.client
                         ?.worktreeDiff(activeSession.id)
                         .then((r) => setArtifact({ title: `Worktree diff (${activeSession.worktree_branch})`, lang: "diff", code: r.diff || "(no changes)" }))
+                        .catch((err) => h.setBanner(String(err?.message ?? err)))
                     }
                   >
                     Diff
@@ -1027,6 +1047,7 @@ export function App() {
                 jobIsOpen ? "The job of this session is not done. Finish it, or remove its list under Tasks." : null
               }
               draft={draft}
+              returned={returned}
               incomingFiles={incomingFiles}
               unsent={unsent}
               skills={h.skills}
@@ -1035,9 +1056,11 @@ export function App() {
               onToggleWeb={() => void h.updateSession({ web_enabled: !h.web })}
               onToggleShell={() => void h.updateSession({ shell_enabled: !h.shell })}
               onChangeTerminalMode={(next) => void h.updateSession({ terminal_mode: next })}
-              onSend={(text, opts) =>
-                opts.job ? makeJob(text) : startsResearch ? void h.research.start(text, opts.files) : void h.send(text, opts)
-              }
+              onSend={(text, opts) => {
+                const written = { ...unsent.current };
+                const sent = opts.job ? makeJob(text) : startsResearch ? h.research.start(text, opts.files) : h.send(text, opts);
+                void orBack(sent, written);
+              }}
               onStop={() => void h.stop()}
               onSlash={runCommand}
             />

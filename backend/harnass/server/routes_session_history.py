@@ -270,75 +270,67 @@ def build_session_history_router(
     async def archive_session(
         session_id: str, body: ArchiveRequest | None = None
     ) -> RolloverOutcome:
-        if turns.is_running(session_id):
-            raise HTTPException(status_code=409, detail="Cannot archive while a turn is running.")
         session = await find_session(store, session_id)
-        ws_root = Path(session.workspace_root)
-        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
-        archiver = ChunkArchiver(config=cfg, store=store)
-        outcome, _ = await archiver.archive_turns(
-            session=session,
-            layout=ws_layout,
-            force=True,
-            all_turns=bool(body and body.all_turns),
-            keep_recent_turns=body.keep_recent_turns if body else None,
-        )
+        async with turns.hold(session_id):
+            outcome, _ = await ChunkArchiver(config=cfg, store=store).archive_turns(
+                session=session,
+                layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
+                force=True,
+                all_turns=bool(body and body.all_turns),
+                keep_recent_turns=body.keep_recent_turns if body else None,
+            )
         return outcome
 
     @router.post("/sessions/{session_id}/compress", response_model=RolloverOutcome)
     async def compress_session(
         session_id: str, body: CompressRequest | None = None
     ) -> RolloverOutcome:
-        if turns.is_running(session_id):
-            raise HTTPException(status_code=409, detail="Cannot compress while a turn is running.")
         session = await find_session(store, session_id)
-        ws_root = Path(session.workspace_root)
-        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
-        archiver = ChunkArchiver(config=cfg, store=store)
-        mode = body.mode if body else "llm"
-        focus = body.focus if body else ""
-        all_turns = bool(body and body.all_turns)
-        keep_recent = body.keep_recent_turns if body else None
-        if mode == "archive":
-            outcome, _ = await archiver.archive_turns(
+        async with turns.hold(session_id) as stop:  # with a model it can take two minutes
+            ws_root = Path(session.workspace_root)
+            ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
+            archiver = ChunkArchiver(config=cfg, store=store)
+            mode = body.mode if body else "llm"
+            focus = body.focus if body else ""
+            all_turns = bool(body and body.all_turns)
+            keep_recent = body.keep_recent_turns if body else None
+            if mode == "archive":
+                outcome, _ = await archiver.archive_turns(
+                    session=session,
+                    layout=ws_layout,
+                    force=True,
+                    all_turns=all_turns,
+                    keep_recent_turns=keep_recent,
+                )
+                return outcome
+            if mode == "fast":
+                return await archiver.fast_compress(
+                    session=session,
+                    layout=ws_layout,
+                    focus=focus,
+                    all_turns=all_turns,
+                    keep_recent_turns=keep_recent,
+                )
+            return await archiver.llm_compress(
                 session=session,
                 layout=ws_layout,
-                force=True,
-                all_turns=all_turns,
-                keep_recent_turns=keep_recent,
-            )
-            return outcome
-        if mode == "fast":
-            return await archiver.fast_compress(
-                session=session,
-                layout=ws_layout,
+                adapter=get_adapter(session.provider),
                 focus=focus,
                 all_turns=all_turns,
                 keep_recent_turns=keep_recent,
+                cancel_event=stop,
             )
-        return await archiver.llm_compress(
-            session=session,
-            layout=ws_layout,
-            adapter=get_adapter(session.provider),
-            focus=focus,
-            all_turns=all_turns,
-            keep_recent_turns=keep_recent,
-        )
 
     @router.post("/sessions/{session_id}/checkpoint", response_model=RolloverOutcome)
     async def checkpoint_session(
         session_id: str, body: CheckpointRequest | None = None
     ) -> RolloverOutcome:
-        if turns.is_running(session_id):
-            raise HTTPException(status_code=409, detail="Wait until the answer is there, or stop it first.")
         session = await find_session(store, session_id)
-        ws_root = Path(session.workspace_root)
-        ws_layout = WorkspaceLayout(ws_root, cfg.global_config_dir)
-        archiver = ChunkArchiver(config=cfg, store=store)
-        return await archiver.checkpoint(
-            session=session,
-            layout=ws_layout,
-            note=body.note if body else "",
-        )
+        async with turns.hold(session_id):
+            return await ChunkArchiver(config=cfg, store=store).checkpoint(
+                session=session,
+                layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
+                note=body.note if body else "",
+            )
 
     return router

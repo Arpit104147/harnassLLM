@@ -31,7 +31,9 @@ import { modelName } from "../utils/describe";
 import { chatLimit, contextOf, currentEffort, findMatchingModel, ownLimit, pickPreferredModel } from "../utils/models";
 import { normalizeWorkspacePath, sameWorkspace } from "../utils/workspace";
 import { applyTurnEvent, newTurn } from "./liveTurn";
-import { type AssistantEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry } from "./timeline";
+import {
+  type AssistantEntry, type TimelineEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry,
+} from "./timeline";
 import { useJob } from "./useJob";
 import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
@@ -163,8 +165,9 @@ export function useHarness() {
 
   /** Change settings of the open conversation, or of the next one if none is open. */
   const updateSession = useCallback(
-    async (patch: UpdateSessionRequest) => {
-      const { client: api, activeSession: session } = now.current;
+    async (patch: UpdateSessionRequest, of: SessionInfo | null = now.current.activeSession) => {
+      const { client: api } = now.current;
+      const session = of;
       setDrafts((d) => ({
         effort: patch.reasoning_level ?? d.effort,
         keepThinking: patch.preserve_thinking ?? d.keepThinking,
@@ -211,13 +214,15 @@ export function useHarness() {
 
   const changeProvider = useCallback(
     async (next: ProviderType) => {
+      const session = now.current.activeSession;
       modelPicked.current = false;
       now.current.provider = next;
       setProvider(next);
       setModels([]);
       await refreshModels();
+      if (now.current.provider !== next) return; // a chat with another source was opened meanwhile
       const id = now.current.activeModelId;
-      await updateSession(id ? { provider: next, active_model_id: id } : { provider: next });
+      await updateSession(id ? { provider: next, active_model_id: id } : { provider: next }, session);
     },
     [refreshModels, updateSession],
   );
@@ -236,20 +241,24 @@ export function useHarness() {
 
   const loadModel = useCallback(
     async (id: string) => {
-      const { client: api, provider: source } = now.current;
+      const { client: api, provider: source, activeSession: session } = now.current;
+      const asked = viewedId.current;
       if (!api) return;
       setLoadingModelId(id);
       try {
         const list = await api.loadModel(source, id, 24576);
-        setModels(list);
-        selectModel(findMatchingModel(list, id)?.model_id ?? id);
+        if (now.current.provider === source) setModels(list);
+        const loaded = findMatchingModel(list, id)?.model_id ?? id;
+        // It takes minutes, and another chat can be open by then, which keeps its own model
+        if (viewedId.current === asked) selectModel(loaded);
+        else if (session) replaceSession(await api.updateSession(session.id, { active_model_id: loaded }));
       } catch (err) {
         setBanner(message(err));
       } finally {
         setLoadingModelId(null);
       }
     },
-    [selectModel],
+    [replaceSession, selectModel],
   );
 
   // ------------------------------------------------------------------ opening conversations
@@ -477,7 +486,9 @@ export function useHarness() {
   const ensureSession = useCallback(async (): Promise<SessionInfo> => {
     const open = now.current.activeSession;
     if (open) return open;
+    const viewed = viewedId.current;
     const created = await createSession();
+    if (viewedId.current !== viewed) return created; // another chat was opened meanwhile
     viewedId.current = created.id;
     lastOpen.current[modeOf(created)] = created.id;
     setActiveSession(created);
@@ -489,11 +500,14 @@ export function useHarness() {
    * `ask` starts the stream. The answer goes on while another conversation is open.
    */
   const runTurn: RunTurn = useCallback(
-    async (question, ask) => {
+    async (question, ask, into) => {
       const api = now.current.client;
-      await loading.current; // the history must be on screen before a message is added below it
-      if (!api || liveTurns.current.has(viewedId.current ?? "")) return;
-      const existing = now.current.activeSession;
+      let existing = into ?? now.current.activeSession;
+      // The history must be on screen before a message is added below it
+      if (existing && viewedId.current === existing.id) await loading.current;
+      if (!api) return "The backend is not connected yet.";
+      if (liveTurns.current.has(existing?.id ?? viewedId.current ?? "")) return "This chat is still answering.";
+      existing = now.current.sessions.find((s) => s.id === existing?.id) ?? existing;
       const controller = new AbortController();
       // A new conversation gets its real ID once the server has saved it
       let id = existing?.id ?? `new_${Date.now()}`;
@@ -505,9 +519,12 @@ export function useHarness() {
         if (current()) endTurn(id, end);
       };
 
+      /** Whether the server has the question. It says something as soon as it does */
+      let arrived = false;
       /** A research names its session while it works, and no event says so */
       let named = false;
       const onEvent = (ev: SseEvent) => {
+        arrived = true;
         if (ev.type === "content_delta") answerArrived();
         const turn = current();
         if (!turn) return;
@@ -583,8 +600,22 @@ export function useHarness() {
 
       if (!existing) viewedId.current = id;
       setBanner(null);
-      const before = timelineRef.current;
+      let before = timelineRef.current;
+      if (existing && viewedId.current !== existing.id) {
+        // Meanwhile another chat was opened. The question stays with the one it was written in
+        const kept = await api.getTranscript(existing.id).catch(() => null);
+        before = buildTimeline(kept?.messages ?? []);
+      }
+      before = before.filter((entry) => !("unsent" in entry && entry.unsent));
       showTurn(id, newTurn(controller, question ? [...before, question] : before, performance.now()));
+      const lost = (why: string) => {
+        const turn = current();
+        if (arrived || !question || !turn) return null;
+        const mark = (e: TimelineEntry) => (e.id === question.id ? { ...e, unsent: true } : e);
+        liveTurns.current.set(id, { ...turn, timeline: turn.timeline.map(mark) });
+        if (viewedId.current !== id) setBanner(`A message to “${existing?.title ?? "a new chat"}” was not sent: ${why}`);
+        return why;
+      };
       try {
         const { signal } = controller;
         let session = existing;
@@ -622,17 +653,24 @@ export function useHarness() {
             showTurn(id, { ...turn, timeline: turn.timeline.map((e) => (e.id === next.id ? next : e)) });
           },
         });
-        // Does nothing when the stream ended properly, with a done, aborted or error event
-        finish({ error: "The connection closed before the answer was finished." });
+        // Both do nothing when the stream ended properly, with a done, aborted or error event
+        const why = lost("The connection closed before the answer was finished.");
+        finish({ error: "The connection closed before the answer was finished.", ...(why && { unsent: true }) });
+        return why;
       } catch (err) {
-        finish(controller.signal.aborted ? { notices: ["Stopped"] } : { error: message(err) });
+        const why = lost(message(err));
+        finish({
+          ...(controller.signal.aborted ? { notices: ["Stopped"] } : { error: message(err) }),
+          ...(why && { unsent: true }),
+        });
+        return why;
       }
     },
     [createSession, dropTurn, endTurn, ifViewed, refreshModels, refreshSessions, replaceSession, showTurn],
   );
 
   const send = useCallback(
-    (text: string, opts: SendOptions & { attachments?: Attachment[] } = {}) => {
+    (text: string, opts: SendOptions & { attachments?: Attachment[]; into?: SessionInfo } = {}) => {
       const question = newQuestion(text, opts.attachments);
       return runTurn(question, async ({ api, session, contextLength, signal, onEvent, changeQuestion }) => {
         const attachments = [...question.attachments];
@@ -656,7 +694,7 @@ export function useHarness() {
           onEvent,
           signal,
         );
-      });
+      }, opts.into);
     },
     [runTurn],
   );
@@ -689,27 +727,29 @@ export function useHarness() {
     const turn = liveTurns.current.get(id);
     const abort = async () => (await now.current.client?.abortSession(id).catch(() => null))?.aborted;
     // A job says how far it came until it is paused. Without a turn, another window runs it
-    if ((!turn || turn.job || turn.research) && (await abort())) return;
+    if ((!turn || turn.job || turn.research || turn.shortens) && (await abort())) return;
     turn?.controller.abort();
     // The server also notices the closed connection; this only makes it faster
     await abort();
   }, []);
 
-  /** Send an earlier message again. It and everything after it is replaced. */
+  /** Send an earlier message again. It and everything after it is replaced. Says why it was not sent. */
   const resend = useCallback(
-    async (entry: UserEntry, text: string, skill?: string) => {
-      const { client: api, activeSession: session } = now.current;
-      if (!api || !session || entry.messageId === undefined) return;
-      if (liveTurns.current.has(session.id)) return;
+    async (entry: UserEntry, text: string, skill?: string, session = now.current.activeSession) => {
+      const { client: api } = now.current;
+      if (!api || !session || entry.messageId === undefined) return null;
+      if (liveTurns.current.has(session.id)) return null;
       try {
         await api.rewind(session.id, entry.messageId);
       } catch (err) {
         setBanner(message(err));
-        return;
+        return null;
       }
-      const at = timelineRef.current.findIndex((e) => e.id === entry.id);
-      setTimeline(timelineRef.current.slice(0, Math.max(0, at)));
-      await send(text, { attachments: entry.attachments, ...(skill && { skill }) });
+      if (viewedId.current === session.id) {
+        const at = timelineRef.current.findIndex((e) => e.id === entry.id);
+        setTimeline(timelineRef.current.slice(0, Math.max(0, at)));
+      }
+      return send(text, { attachments: entry.attachments, into: session, ...(skill && { skill }) });
     },
     [send, setTimeline],
   );
@@ -718,19 +758,19 @@ export function useHarness() {
   const checkOnWeb = useCallback(
     async (entry: UserEntry) => {
       const { client: api, activeSession: session } = now.current;
-      if (!api) return;
+      if (!api) return null;
       if (session && !session.web_enabled) {
         try {
           const updated = await api.updateSession(session.id, { web_enabled: true });
           replaceSession(updated);
         } catch (err) {
           setBanner(message(err));
-          return;
+          return null;
         }
       } else {
         setDrafts((d) => ({ ...d, web: true }));
       }
-      await resend(entry, entry.text);
+      return resend(entry, entry.text, undefined, session);
     },
     [replaceSession, resend],
   );
@@ -743,7 +783,7 @@ export function useHarness() {
       try {
         const branched = await api.forkSession(session.id, messageId);
         await refreshSessions();
-        await openSession(branched);
+        if (viewedId.current === session.id) await openSession(branched);
       } catch (err) {
         setBanner(message(err));
       }
@@ -778,12 +818,12 @@ export function useHarness() {
         if (viewedId.current !== session.id) return;
         const kept = done.kept_copy ? `. What was changed since then is kept in ${done.kept_copy}` : "";
         addDivider(`Put back ${done.target_path.split("/").pop()} as it was before the edit${kept}`);
-        setSnapshots(await api.listSnapshots(session.id));
+        ifViewed(session.id, setSnapshots)(await api.listSnapshots(session.id));
       } catch (err) {
-        setBanner(message(err));
+        ifViewed(session.id, setBanner)(message(err));
       }
     },
-    [addDivider],
+    [addDivider, ifViewed],
   );
 
   /** Archive or compress older messages: lossless `/archive`, 0-LLM `/fast-compress`, smart `/compress`, or `/checkpoint`. */
@@ -810,6 +850,7 @@ export function useHarness() {
           ...newTurn(controller, timelineRef.current, performance.now()),
           stage: "app",
           label: "Summarizing conversation...",
+          shortens: true,
         });
       }
       try {
@@ -818,11 +859,11 @@ export function useHarness() {
             ? await api.checkpoint(session.id, arg)
             : effectiveKind === "archive"
               ? await api.archive(session.id, { all_turns: allTurns })
-              : await api.compress(session.id, {
-                  mode: effectiveKind === "fast-compress" ? "fast" : "llm",
-                  focus: rest,
-                  all_turns: allTurns,
-                });
+              : await api.compress(
+                  session.id,
+                  { mode: effectiveKind === "fast-compress" ? "fast" : "llm", focus: rest, all_turns: allTurns },
+                  controller.signal,
+                );
         if (effectiveKind === "compress") dropTurn(session.id);
         if (viewedId.current !== session.id) return;
         const sizes = [done.before_tokens, done.after_tokens].map((n) => (n ?? 0).toLocaleString("en")).join(" to ");
@@ -835,7 +876,8 @@ export function useHarness() {
           text = `Chat compressed by the model: ${sizes} tokens`;
         } else if (done.summary_mode === "fast") {
           text = `Chat compressed by the app: ${sizes} tokens`;
-          if (done.fallback_note) text += ". The model wrote no summary, so the app made one itself";
+          if (done.stopped) text += ". You stopped the model, so the app wrote the summary itself";
+          else if (done.fallback_note) text += ". The model wrote no summary, so the app made one itself";
         } else {
           text = `Older messages archived: ${sizes} tokens`;
         }
@@ -845,10 +887,11 @@ export function useHarness() {
           (t) =>
             t && { ...t, hot_tokens_estimate: done.after_tokens ?? 0, context_breakdown: done.context_breakdown ?? null },
         );
-        setArchives(await api.getArchives(session.id));
+        ifViewed(session.id, setArchives)(await api.getArchives(session.id));
       } catch (err) {
         if (effectiveKind === "compress") dropTurn(session.id);
-        ifViewed(session.id, setBanner)(message(err));
+        if (controller.signal.aborted) ifViewed(session.id, addDivider)("Stopped");
+        else ifViewed(session.id, setBanner)(message(err));
       }
     },
     [addDivider, dropTurn, ifViewed, showTurn, timelineRef],

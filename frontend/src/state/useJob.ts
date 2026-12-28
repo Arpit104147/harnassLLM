@@ -180,7 +180,7 @@ export function useJob({
   const make = useCallback(
     async (goal: string) => {
       setBeginning(true);
-      await runTurn(newQuestion(goal), ({ api, session, contextLength, signal, onEvent }) => {
+      const problem = await runTurn(newQuestion(goal), ({ api, session, contextLength, signal, onEvent }) => {
         const now = new Date().toISOString();
         const begun: ListedJob = {
           id: "", session_id: session.id, goal, status: "planning", tasks: [], check_command: "", note: "",
@@ -191,20 +191,23 @@ export function useJob({
         return follow(begun, onEvent, (listen) => api.makeJob(session.id, body, listen, signal));
       });
       setBeginning(false);
+      return problem;
     },
     [follow, runTurn],
   );
   /** Start, go on, or try a failed task again. */
   const run = useCallback(async () => {
-    if (!(await save(now.current.activeSession?.id ?? ""))) return;
-    await runTurn(null, async ({ api, session, contextLength, signal, onEvent }) => {
+    const session = now.current.activeSession;
+    if (!session || !(await save(session.id))) return;
+    // Saving takes a moment, in which another chat with a job of its own can be opened
+    await runTurn(null, async ({ api, contextLength, signal, onEvent }) => {
       const job = latest.current[session.id];
       if (!job) return;
       const updated_at = new Date().toISOString();
       const begun: ListedJob = { ...job, status: "running", note: "", can_undo: false, updated_at };
       const body = { engine_context_length: contextLength };
       await follow(begun, onEvent, (listen) => api.runJob(session.id, body, listen, signal));
-    });
+    }, session);
   }, [follow, now, runTurn, save]);
 
   // ------------------------------------------------------------------ everything else

@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { LoadedModelInfo, PermissionPrompt, SessionInfo } from "../api/client";
-import { Composer } from "../features/composer/Composer";
+import { Composer, justText } from "../features/composer/Composer";
 import { ModelMenu, shortlist } from "../features/composer/ModelMenu";
 import { fitInside } from "../features/composer/prepareFile";
 import { AnswerStats } from "../features/conversation/AnswerStats";
@@ -117,7 +117,7 @@ describe("message box", () => {
       terminalMode: "advanced" as const,
       canSeeImages: null,
       draft: null,
-      unsent: { current: { text: "", draftId: 0 } },
+      unsent: { current: justText("") },
       skills: [aSkill("safe-edit"), aSkill("fix-tests"), aSkill("translate", { mode: "chat" })],
       onFindSkill: vi.fn(async (text: string) => [
         ...(text.includes("refactor") ? [{ name: "safe-edit", reasons: ["refactor"], tokens: 80 }] : []),
@@ -385,6 +385,44 @@ describe("message box", () => {
     cleanup();
     render(<Composer {...props} />);
     expect(screen.getByRole("button", { name: "Long job" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the files and chosen skills as well, but no skill of another mode", async () => {
+    const { props, type } = setup();
+    fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [new File(["y"], "notes.txt")] } });
+    expect(await screen.findByText("notes.txt")).toBeInTheDocument();
+    type("/safe");
+    fireEvent.click(screen.getByRole("option", { name: /Safe edit|safe-edit/ }));
+    expect(props.unsent.current.picked).toEqual(["safe-edit"]);
+    cleanup();
+    render(<Composer {...props} />);
+    expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    expect(props.unsent.current.picked).toEqual(["safe-edit"]);
+    cleanup();
+    render(<Composer {...props} mode="chat" />);
+    expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    expect(props.unsent.current.picked).toEqual([]);
+  });
+
+  it("takes back a message that did not reach the server, in front of what was typed since then", async () => {
+    const { props, box, type, enter } = setup();
+    let written = justText("");
+    vi.mocked(props.onSend).mockImplementation(() => void (written = { ...props.unsent.current }));
+    fireEvent.change(screen.getByLabelText("Add files"), { target: { files: [new File(["y"], "notes.txt")] } });
+    await screen.findByText("notes.txt");
+    type("/plan the shop");
+    enter();
+    expect(props.onSend).toHaveBeenCalledWith("the shop", expect.objectContaining({ planMode: true }));
+    expect(box).toHaveValue("");
+    expect(screen.queryByText("notes.txt")).toBeNull();
+    type("and then");
+    cleanup();
+    render(<Composer {...props} returned={{ id: 7, written }} />);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("/plan the shop\n\nand then");
+    expect(screen.getByText("notes.txt")).toBeInTheDocument();
+    cleanup();
+    render(<Composer {...props} returned={{ id: 7, written }} />); // only once
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("/plan the shop\n\nand then");
   });
 
   it("shrinks pictures but keeps their shape", () => {

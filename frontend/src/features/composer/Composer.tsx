@@ -24,12 +24,28 @@ export interface SendOptions {
   uses?: (FileUse | "")[];
 }
 
-/** What was typed but not sent yet, and the last text that was put in from outside */
-export interface Unsent {
+/** What stands in the message box, with everything that was chosen for it */
+export interface Written {
   text: string;
-  draftId: number;
-  longJob?: boolean;
+  files: File[];
+  uses: Map<File, FileUse>;
+  picked: string[];
+  leftOut: string[];
+  longJob: boolean;
+  animation: boolean;
 }
+
+/** What was written but not sent yet, up to the moment of sending, and what was put in from outside last */
+export interface Unsent extends Written {
+  /** The skills belong to the mode they were chosen in */
+  mode?: AppMode;
+  draftId: number;
+  returnedId: number;
+}
+
+export const justText = (text: string): Unsent => ({
+  text, files: [], uses: new Map(), picked: [], leftOut: [], longJob: false, animation: false, draftId: 0, returnedId: 0,
+});
 
 interface SlashCommand {
   cmd: string;
@@ -100,6 +116,7 @@ export function Composer({
   jobProblem,
   research,
   draft,
+  returned,
   incomingFiles,
   unsent,
   skills,
@@ -135,6 +152,8 @@ export function Composer({
   research?: { value: Choices; onChange: (value: Choices) => void };
   /** Text put in from outside, such as a suggestion */
   draft: { id: number; text: string } | null;
+  /** A message that did not reach the server */
+  returned?: { id: number; written: Written } | null;
   /** Files dropped on the chat window, the message box included */
   incomingFiles?: { id: number; files: File[] } | null;
   /** Kept by the app, because the message box is gone while another page is open */
@@ -150,20 +169,21 @@ export function Composer({
   onSlash: (cmd: string, arg: string) => void;
 }) {
   const [text, setText] = useState(() => unsent.current.text);
-  const [files, setFiles] = useState<File[]>([]);
+  const [files, setFiles] = useState(() => unsent.current.files);
   /** How many times something was pasted or picked that is not here yet */
   const [arriving, setArriving] = useState(0);
   const [facts, setFacts] = useState<Map<File, FileFacts>>(new Map());
-  const [uses, setUses] = useState<Map<File, FileUse>>(new Map());
+  const [uses, setUses] = useState(() => unsent.current.uses);
   const [slashClosed, setSlashClosed] = useState(false);
   const [found, setFound] = useState<string[]>([]);
   const [at, setAt] = useState<[number, number] | null>(null);
   const [activeIdx, setActiveIdx] = useState(0);
   /** Skills the user chose. Without any, those that fit are used, except the ones the user left out */
-  const [picked, setPicked] = useState<string[]>([]);
-  const [leftOut, setLeftOut] = useState<string[]>([]);
-  const [wantsAnimation, setWantsAnimation] = useState(false);
-  const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob ?? false);
+  const [chosenBefore] = useState(() => (unsent.current.mode === mode ? unsent.current : null));
+  const [picked, setPicked] = useState(chosenBefore?.picked ?? []);
+  const [leftOut, setLeftOut] = useState(chosenBefore?.leftOut ?? []);
+  const [wantsAnimation, setWantsAnimation] = useState(chosenBefore?.animation ?? false);
+  const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob);
   const fits = useFittingSkills(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
@@ -223,7 +243,10 @@ export function Composer({
   }, [files, onInspectFile]);
 
   // A skill for Code does not work in Chat, and the other way round
+  const chosenIn = useRef(mode);
   useEffect(() => {
+    if (chosenIn.current === mode) return;
+    chosenIn.current = mode;
     setPicked([]);
     setLeftOut([]);
     setWantsAnimation(false);
@@ -238,9 +261,22 @@ export function Composer({
     setFound([]);
     areaRef.current?.focus();
   }, [draft, unsent]);
+  // It comes back in front of what was typed since then
   useEffect(() => {
-    Object.assign(unsent.current, { text, longJob: wantsJob });
-  }, [text, wantsJob, unsent]);
+    if (!returned || returned.id === unsent.current.returnedId) return;
+    unsent.current.returnedId = returned.id;
+    const { written } = returned;
+    setText((now) => [written.text, now].filter((part) => part.trim()).join("\n\n"));
+    setFiles((now) => [...written.files, ...now]);
+    setUses((now) => new Map([...written.uses, ...now]));
+    setPicked((now) => [...new Set([...written.picked, ...now])]);
+    setLeftOut((now) => [...new Set([...written.leftOut, ...now])]);
+    if (written.longJob) setWantsJob(true);
+    if (written.animation) setWantsAnimation(true);
+  }, [returned, unsent]);
+  useEffect(() => {
+    Object.assign(unsent.current, { text, files, uses, picked, leftOut, longJob: wantsJob, animation: wantsAnimation, mode });
+  }, [text, files, uses, picked, leftOut, wantsJob, wantsAnimation, mode, unsent]);
 
   useEffect(() => {
     const el = areaRef.current;

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Trash2 } from "lucide-react";
 import type { TerminalMode } from "../../api/client";
 import { Select } from "../../components/Select";
@@ -15,6 +16,11 @@ const ACTION_WORDS: Record<string, string> = {
 };
 
 export function PermissionsPage({ draft, set, h }: PageProps & { h: Harness }) {
+  const [problem, setProblem] = useState("");
+  const revoke = (id: number) => {
+    setProblem("");
+    void h.revokeRule(id).catch((err) => setProblem(err instanceof Error ? err.message : String(err)));
+  };
   return (
     <>
       <SettingRow
@@ -42,13 +48,18 @@ export function PermissionsPage({ draft, set, h }: PageProps & { h: Harness }) {
                 className="ghost-btn"
                 aria-label={`Stop allowing ${rule.pattern}`}
                 title="Ask again next time"
-                onClick={() => void h.revokeRule(rule.id)}
+                onClick={() => revoke(rule.id)}
               >
                 <Trash2 size={14} />
               </button>
             </li>
           ))}
         </ul>
+        {problem && (
+          <p role="alert" className="error-text">
+            {problem}
+          </p>
+        )}
       </SettingRow>
     </>
   );

@@ -77,6 +77,7 @@ function Screen({
     const asking = { api: now.current.client, session, contextLength: 8192, signal, onEvent: () => {}, changeQuestion: () => {} };
     await ask(asking).catch((err) => report("s1", err));
     setLive(false);
+    return null;
   }).current;
   const job = useJob({ now, sessionId: "s1", live, runTurn, report });
   const turn = live || answering ? ({ job: live, permissionPrompt: prompt ? {} : null } as LiveTurn) : null;

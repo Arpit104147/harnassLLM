@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { Composer, SLASH_COMMANDS } from "../features/composer/Composer";
+import { Composer, justText, SLASH_COMMANDS } from "../features/composer/Composer";
 import { DetailsPanel } from "../features/details/DetailsPanel";
 import { editable } from "../features/settings/draft";
 import { LengthPage } from "../features/settings/LengthPage";
@@ -28,7 +28,7 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
         jobProblem={null}
         draft={null}
         skills={[]}
-        unsent={{ current: { text: "", draftId: 0 } }}
+        unsent={{ current: justText("") }}
         onSend={vi.fn()}
         onStop={vi.fn()}
         onSlash={onSlash}

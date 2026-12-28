@@ -118,8 +118,10 @@ describe("useResearch", () => {
     });
     const client = { getResearch: vi.fn(async () => saved), startResearch } as unknown as HarnassClient;
     const session = { id: "s1", research: true } as unknown as SessionInfo;
-    const runTurn: RunTurn = (_question, ask) =>
-      ask({ api: client, session, contextLength: 4096, signal: new AbortController().signal, onEvent: () => {}, changeQuestion: () => {} });
+    const runTurn: RunTurn = async (_question, ask) => {
+      await ask({ api: client, session, contextLength: 4096, signal: new AbortController().signal, onEvent: () => {}, changeQuestion: () => {} });
+      return null;
+    };
     const reloadChat = vi.fn(async () => {});
     const report = vi.fn(); // the same between renders, as in the app
     const { result } = renderHook(() => {

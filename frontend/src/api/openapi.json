@@ -12007,6 +12007,11 @@
             "title": "Fallback Note",
             "default": ""
           },
+          "stopped": {
+            "type": "boolean",
+            "title": "Stopped",
+            "default": false
+          },
           "context_breakdown": {
             "anyOf": [
               {
