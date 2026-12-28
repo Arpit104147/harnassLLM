@@ -146,11 +146,163 @@ def test_ordinary_commands_are_not_mistaken_for_harm(project: Path, command: str
         "ls missing 2>/dev/null",
         ".venv/bin/pytest -q",
         "cargo test",
-        "npx tsc --noEmit",
+        "grep -rn '// TODO' src",  # what a search looks for is no path
+        'grep -rn "/api/users" src',
+        "grep -rne '/api' src",
+        "rg -n --regexp=/api src",
+        "cat notes.txt | grep foo",
+        "grep -r --exclude=.env foo .",
+        "rg -g '*.py' foo",
+        "pytest -q -k total --tb=short -p no:cacheprovider --cache-clear --timeout=60",
+        "pytest -o addopts='' -x src",
+        "pytest --cov=src --cov-report=term-missing",
+        "python3 -m pytest --runslow",
+        "uv run pytest -q",
+        "ruff check --output-format=json .",
+        "ruff check --config ruff.toml --diff .",
+        "tsc -p . --noEmit",
+        "node --check src/app.js",
     ],
 )
 def test_reading_and_testing_needs_no_question(project: Path, command: str) -> None:
+    (project / ".env").write_text("KEY=1\n", encoding="utf-8")
     assert _judge(command, project, TerminalMode.ADVANCED) == "runs"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "pytest --basetemp=src",  # pytest deletes this folder before the tests
+        "pytest --basetemp src",
+        "pytest -o cache_dir=src",
+        "pytest -o addopts=--basetemp=src",
+        "pytest --junitxml=src/app.py",
+        "pytest --log-file=src/app.py",
+        "pytest --cov-report=html:src",
+        "pytest @more-options.txt",
+        "python3 -m pytest --basetemp=src",
+        "uv run pytest --junitxml=src/app.py",
+        "ruff check --add-noqa .",
+        "ruff check --config fix=true .",
+        "ruff check --config=fix=true .",
+        "ruff check -qo src/app.py .",
+        "tsc --noEmit false",
+        "tsc --noEmit --generateTrace src",
+        "node --check -r ./src/app.js src/app.js",
+        "npx tsc --noEmit",  # not installed here, so npx would download some program with this name
+    ],
+)
+def test_a_check_with_an_option_that_writes_is_asked_about(project: Path, command: str) -> None:
+    assert _judge(command, project, TerminalMode.BASIC) == "refused"
+    assert _judge(command, project, TerminalMode.ADVANCED) == "asks"
+
+
+def test_the_tsc_of_the_project_needs_no_question(project: Path) -> None:
+    (project / "node_modules/.bin").mkdir(parents=True)
+    (project / "node_modules/.bin/tsc").write_text("")
+    assert _judge("npx tsc --noEmit", project, TerminalMode.BASIC) == "runs"
+    assert _judge("cd src && npx tsc --noEmit -p .", project, TerminalMode.ADVANCED) == "runs"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "grep -r K .",
+        "grep -d recurse K .",
+        "grep -nd recurse K .",
+        "grep --directories=recurse K .",
+        "grep --dir=rec K .",
+        "grep --rec K .",
+        "grep -r --exclude=.env --include='*' K .",  # the last pattern that fits decides
+        "rg --hidden K",
+        "rg -g '.e*' K",  # a pattern also opens hidden files
+        "rg -g '*' K",
+        "rg -g '!.env' -g '*' K",
+        "rg --hidden -g '**/.e*' K",
+        "rg -t all K",
+    ],
+)
+def test_a_search_that_reads_a_protected_file_is_asked_about(project: Path, command: str) -> None:
+    (project / ".env").write_text("KEY=1\n", encoding="utf-8")
+    assert _judge(command, project, TerminalMode.BASIC) == "refused"
+    assert _judge(command, project, TerminalMode.ADVANCED) == "asks"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat ~/.config/local-harness/./settings.json",
+        "cat ~/.config/local-harness/s*",
+        "cat ~/.config/*/settings.json",
+        "cat $HOME/.config/$X/settings.json",
+        "cat ~/.config/{local-harness,x}/mcp.json",
+        "cd ~/.config/local-harness && cat settings.json",
+        "cd ~/.config && cat local-harness/*.db",
+        'cat ~/.config/local-har""ness/settings.json',
+        "cat < ~/.config/local-harness/settings.json",
+        "bash -c 'cat ~/.config/local-harness/s*'",
+        "grep -r sk- ~/.config/local-harness",
+        "cp -r ~/.config/local-harness /tmp/x",
+        "tar czf /tmp/x.tgz --directory=$HOME/.config/local-harness .",
+        "ls ~/.config/local-harness/chats/a/../..",
+        "head ~/.config/local-harness/runtime/read_chats/a.bin",
+    ],
+)
+def test_the_apps_own_keys_and_chats_are_off_limits_however_they_are_spelled(project: Path, command: str) -> None:
+    for mode in ALL_MODES:
+        assert _judge(command, project, mode) == "refused", mode
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat ~/.config/local-harness/chats/a/notes.txt",
+        "ls ~/.config/local-harness/skills",
+        "tail ~/.config/local-harness/runtime/engine.log",
+        "ls ~/.config",
+        "cat ~/.config/other/settings.json",
+        "grep -rn local-harness .",
+        "cat local-harness-docs/settings.json",
+    ],
+)
+def test_the_rest_of_the_folder_can_be_used_with_full_access(project: Path, command: str) -> None:
+    assert _judge(command, project, TerminalMode.BYPASS) == "runs"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "xargs --max-args 1 rm -rf ~",
+        "xargs --max-procs 4 rm -rf ~",
+        "stdbuf --output L rm -rf ~",
+        "ionice --class 3 rm -rf ~",
+        "taskset 1 rm -rf ~",
+        "busybox rm -rf ~",
+        'env -S "rm -rf ~"',
+        'env -S"rm -rf ~"',
+        'su -c "rm -rf /"',
+        'watch "rm -rf ~"',
+        "sudo --prompt x rm -rf /etc",
+        "env A=1 timeout --signal KILL 5 bash -c 'rm -rf ~'",
+    ],
+)
+def test_a_program_that_starts_another_one_does_not_hide_harm(project: Path, command: str) -> None:
+    for mode in ALL_MODES:
+        assert _judge(command, project, mode) == "harmful", mode
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "env A=1 rm -rf build",
+        "timeout 60 find . -name '*.pyc' -delete",
+        "xargs -n 1 rm -f",
+        'env NOTE="never rm -rf ~" make',
+        "nice -n 10 git commit -m 'why rm -rf ~ is a bad idea'",
+    ],
+)
+def test_ordinary_commands_started_by_another_program_run(project: Path, command: str) -> None:
+    assert _judge(command, project, TerminalMode.BYPASS) == "runs"
 
 
 @pytest.mark.parametrize(

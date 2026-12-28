@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from harnass.in_place import put_in_place
-from harnass.permissions.policy import is_sensitive_path
+from harnass.permissions.protected import is_sensitive_path
 from harnass.storage import WorkspaceLayout
 from harnass.tools.save_points import MAX_FILE_BYTES, _write
 

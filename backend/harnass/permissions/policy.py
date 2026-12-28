@@ -7,6 +7,7 @@ so commands that are not clearly harmless always ask first.
 
 from __future__ import annotations
 
+import contextlib
 import fnmatch
 import glob
 import itertools
@@ -20,166 +21,16 @@ from pathlib import Path
 from typing import Literal
 
 from harnass.config import TerminalMode
+from harnass.permissions.checking_tools import only_checks
+from harnass.permissions.protected import (
+    extract_path_candidates,
+    full_path,
+    is_sensitive_path,
+    is_within_workspace,
+    token_looks_sensitive,
+)
+from harnass.permissions.searches import protected_file_in, read_search
 from harnass.permissions.shell_parse import ShellCommand, ShellWord, parse_shell
-
-
-# --------------------------------------------------------------------------- protected files
-
-_SENSITIVE_FILENAMES = frozenset(
-    {
-        ".envrc",
-        ".netrc",
-        ".npmrc",
-        ".pypirc",
-        ".pgpass",
-        ".my.cnf",
-        ".htpasswd",
-        ".dockercfg",
-        ".vault-token",
-        ".git-credentials",
-        "id_rsa",
-        "id_dsa",
-        "id_ed25519",
-        "id_ecdsa",
-        "shadow",
-        "sudoers",
-        "authorized_keys",
-        "credentials",
-    }
-)
-_SENSITIVE_DIR_MARKERS = (".ssh", ".gnupg", ".aws", ".kube", ".azure", ".password-store")
-_SENSITIVE_PATH_ENDINGS = (
-    (".docker", "config.json"),
-    (".config", "gcloud"),
-    (".config", "gh"),
-    # This app's own keys, chats, extra tools and saved permissions
-    ("local-harness", "settings.json"),
-    ("local-harness", "mcp.json"),
-    ("local-harness", "permissions.db"),
-    ("local-harness", "sessions.db"),
-    ("local-harness", "read_chats"),
-)
-_SENSITIVE_SUFFIXES = (".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx")
-_ENV_EXAMPLE_SUFFIXES = (".example", ".sample", ".template", ".dist")
-
-
-def _full_path(path: Path) -> Path:
-    """Fill in `~` and links. Text such as `~5` names no user and stays as it is, like in bash."""
-    return Path(os.path.realpath(os.path.expanduser(path)))
-
-
-def is_guarded_folder(path: Path, workspace_root: Path) -> bool:
-    """Return True for folders in a project whose files change what the computer or the model does.
-
-    A file in `.git/hooks` runs with the next commit, and `.harness` holds rules and skills.
-    """
-    try:
-        inside = _full_path(path).relative_to(_full_path(workspace_root))
-    except (OSError, ValueError):
-        return False
-    return any(part in (".git", ".harness", ".venv", "venv", "node_modules") for part in inside.parts)
-
-
-def is_within_workspace(path: Path, workspace_root: Path) -> bool:
-    """Return True if resolved `path` is inside or equal to `workspace_root`."""
-    try:
-        resolved_ws = _full_path(workspace_root)
-        resolved_target = _full_path(path)
-        return resolved_target == resolved_ws or resolved_ws in resolved_target.parents
-    except OSError:
-        return False
-
-
-def _is_env_file(name: str) -> bool:
-    if name.endswith(_ENV_EXAMPLE_SUFFIXES):
-        return False
-    return name.startswith((".env.", ".env-", ".env_")) or name.endswith(".env")
-
-
-def is_sensitive_path(path: Path) -> bool:
-    """Return True if `path` points to credentials, keys, `.env*`, or system secrets."""
-    raw = str(path)
-    expanded = os.path.expanduser(raw)
-    name = path.name.lower()
-
-    if name in _SENSITIVE_FILENAMES or _is_env_file(name):
-        return True
-    if name.endswith(_SENSITIVE_SUFFIXES):
-        return True
-    if ("credentials" in name or name.startswith("secrets.")) and name.endswith(
-        (".json", ".yaml", ".yml", ".toml")
-    ):
-        return True
-
-    parts = [p.lower() for p in Path(expanded).parts]
-    if any(marker in parts for marker in _SENSITIVE_DIR_MARKERS):
-        return True
-    if any(pair in _SENSITIVE_PATH_ENDINGS for pair in itertools.pairwise(parts)):
-        return True
-
-    for sys_secret in ("/etc/shadow", "/etc/gshadow", "/etc/sudoers"):
-        if expanded == sys_secret or raw == sys_secret or expanded.startswith("/etc/sudoers.d/"):
-            return True
-    return False
-
-
-# Also finds `.env` inside a script argument such as `open('.env')`, or in `HEAD:.env`
-_DOTENV_TOKEN_RE = re.compile(
-    r"(?:^|[/'\"=\s,(:])(\.env(?:[.\-_][A-Za-z0-9_\-.]+)?)(?=$|[\s'\",;):])",
-    re.IGNORECASE,
-)
-
-
-def _extract_path_candidates(tok: str) -> list[str]:
-    """Return raw token plus embedded path values from `flag=path` or `-fpath` arguments."""
-    candidates = [tok]
-    if "=" in tok:
-        val = tok.split("=", 1)[1]
-        if val:
-            candidates.append(val)
-    if len(tok) > 2 and tok.startswith("-") and not tok.startswith("--"):
-        tail = tok[2:]
-        if (
-            tail.startswith(("/", "~"))
-            or ".." in Path(tail).parts
-            or is_sensitive_path(Path(tail))
-            or bool(_DOTENV_TOKEN_RE.search(tail))
-        ):
-            candidates.append(tail)
-    if ":" in tok and not tok.startswith(("http://", "https://", ":(exclude)")):
-        after_colon = tok.split(":", 1)[1]
-        if after_colon:
-            candidates.append(after_colon)
-    return candidates
-
-
-def _token_looks_sensitive(tok: str) -> bool:
-    """Check if a command argument token (or embedded `flag=path`) references a sensitive path."""
-    if tok.startswith(("--exclude=", "--ignore=", "!", ":!", ":(exclude)")):
-        return False  # names a file pattern to leave out (not --exclude-dir)
-    for cand in _extract_path_candidates(tok):
-        lower = cand.lower()
-        if any(
-            marker in lower
-            for marker in (
-                "/.ssh",
-                "~/.ssh",
-                "/.gnupg",
-                "~/.gnupg",
-                "/.aws",
-                "~/.aws",
-                "/etc/shadow",
-                "/etc/sudoers",
-                "id_rsa",
-                "id_ed25519",
-            )
-        ):
-            return True
-        if any(_is_env_file(m.lower()) for m in _DOTENV_TOKEN_RE.findall(cand)):
-            return True
-        if not cand.startswith("-") and is_sensitive_path(Path(cand)):
-            return True
-    return False
 
 
 # ------------------------------------------------------------- what a command really runs
@@ -433,10 +284,41 @@ def _downloads(commands: list[ShellCommand]) -> bool:
     return any(Path(h[0].text).name in _DOWNLOADERS for h in heads if h)
 
 
-def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str) -> str | None:
+# These also start a program that stands in their arguments. The ones above are only the most common
+_STARTERS = _WRAPPERS.keys() | frozenset(
+    "busybox toybox watch flock script su runuser chroot unshare nsenter setarch taskset chrt numactl strace ltrace "
+    "systemd-run parallel unbuffer firejail fakeroot proot setpriv prlimit xvfb-run dbus-run-session caffeinate".split()
+)
+_CAN_HARM_RE = re.compile(rf"rm|find|mv|chmod|chown|chgrp|eval|{'|'.join(sorted(_SHELLS))}|{_DISK_TOOLS_RE.pattern}")
+
+
+def _started_inside(command: ShellCommand) -> Iterator[list[ShellCommand]]:
+    """Everything that a program such as `xargs` could start, whichever of its options take a value."""
+    words = list(itertools.dropwhile(lambda w: w.text in _RESERVED_WORDS or _ASSIGNMENT_RE.match(w.text), command.words))
+    if not words or Path(words[0].text).name not in _STARTERS:
+        return
+    starts = 0
+    for at, word in enumerate(words[1:], 1):
+        before = words[at - 1].text
+        if starts < 50 and _CAN_HARM_RE.fullmatch(Path(word.text).name):
+            starts += 1
+            yield [ShellCommand(words=words[at:])]
+        # A whole command as one text, such as `env -S "..."` or `su -c "..."`
+        text = re.sub(r"^(?:-v?S|--split-string=|--command=)", "", word.text)
+        if re.search(r"\s", text) and (
+            text != word.text or re.fullmatch(r"-v?S|-c|--(?:split-string|command)", before) or words[0].text in ("watch", "parallel")
+        ):
+            with contextlib.suppress(ValueError):
+                yield parse_shell(text)
+
+
+def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str, *, look_inside: bool = True) -> str | None:
     """Return why these commands must never run, or None."""
     downloaded = listed_vital = False
     for command in commands:
+        for started in _started_inside(command) if look_inside else ():
+            if harm := _find_harm(started, here, workspace, look_inside=False):
+                return harm
         if command.joined_by not in ("|", "|&"):
             downloaded = listed_vital = False
         for operator, target in command.redirects:
@@ -503,16 +385,12 @@ _ACTIVE_OPTIONS: dict[str, tuple[str, ...]] = {
     "sort": ("--o", "--co", "--fi"),  # --output, --compress-program, --files0-from
     "inxi": ("-U", "--update"),
 }
-# Tests, and a check of the syntax that runs nothing
-_HARMLESS_MODULES = (["pytest"], ["unittest"], ["py_compile"])
 _TOOL_IN_PROJECT_RE = re.compile(
     r"(?:.*/)?(?:\.?venv/bin/(?:pytest|python3?|ruff)|node_modules/\.bin/tsc)"
 )
 _SYSTEM_BIN_DIRS = frozenset({"/bin", "/usr/bin", "/usr/local/bin"})
-_SEARCH_VALUE_OPTIONS = frozenset(
-    "-A -B -C -m -d -D -g -t -T -j -M --glob --iglob --type --max-count --context".split()
-)
 _MAX_SEARCH_ENTRIES = 40_000
+_MOST_WORDS = 2_000
 
 
 @dataclass(frozen=True)
@@ -521,88 +399,6 @@ class _Problem:
 
     reason: str
     protected: bool = False  # it would touch secrets or files outside the project
-
-
-def _protected_in_search(head: str, args: list[str], cwd: Path, workspace_root: Path) -> str | None:
-    """Name a protected file that a recursive grep or rg would read, if there is one."""
-    options, operands = [], []
-    includes: list[str] = []
-    file_excludes: list[str] = []
-    dir_excludes: list[str] = []
-    pattern_given = False
-    idx = 0
-    while idx < len(args):
-        arg = args[idx]
-        name, _, value = arg.partition("=")
-        if name in ("--include", "--exclude", "--exclude-dir", "-g", "--glob", "--iglob"):
-            if not value:
-                idx += 1
-                value = args[idx] if idx < len(args) else ""
-            cleaned = value.lstrip("!").rstrip("/")
-            if name == "--exclude-dir":
-                dir_excludes.append(cleaned)
-            elif name == "--exclude":
-                file_excludes.append(cleaned)
-            elif value.startswith("!"):
-                dir_excludes.append(cleaned)
-                file_excludes.append(cleaned)
-            else:
-                includes.append(cleaned)
-        elif name in ("-e", "-f", "--regexp", "--file"):
-            pattern_given = True
-            idx += 0 if value else 1
-        elif arg in _SEARCH_VALUE_OPTIONS:
-            idx += 1
-        elif arg.startswith("-") and arg != "-":
-            options.append(arg)
-        else:
-            operands.append(arg)
-        idx += 1
-
-    hidden = True
-    if head == "grep":
-        recursive = _has_short_flag(options, "rR") or any("recursive" in o for o in options)
-        if not recursive:
-            return None
-        follows = _has_short_flag(options, "R") or any(o.startswith("--d") for o in options)
-    else:
-        u_count = sum(
-            o[1:].count("u") for o in options if o.startswith("-") and not o.startswith("--")
-        ) + sum(1 for o in options if o == "--unrestricted")
-        follows = (
-            _has_short_flag(options, "L")
-            or any(o.startswith("--fol") for o in options)
-            or u_count >= 3
-        )
-        hidden = (
-            "--hidden" in options
-            or u_count >= 2
-            or any(not o.startswith("--") and "." in o[1:] for o in options)
-        )
-
-    def _matches(name: str, patterns: list[str]) -> bool:
-        return any(fnmatch.fnmatch(name, p) for p in patterns)
-
-    seen = 0
-    for root in operands[0 if pattern_given else 1 :] or ["."]:
-        for folder, dirs, files in os.walk(cwd / root):
-            dirs[:] = [
-                d for d in dirs if not _matches(d, dir_excludes) and (hidden or not d.startswith("."))
-            ]
-            seen += len(files) + len(dirs)
-            if seen > _MAX_SEARCH_ENTRIES:
-                return "a very large folder"
-            for name in [*dirs, *files] if follows else ():
-                if not is_within_workspace(Path(folder) / name, workspace_root):
-                    return f"`{name}`, a link to a place outside the workspace"
-            for name in files:
-                if not hidden and name.startswith("."):
-                    continue
-                if _matches(name, file_excludes) or (includes and not _matches(name, includes)):
-                    continue
-                if is_sensitive_path(Path(folder) / name):
-                    return f"`{os.path.relpath(os.path.join(folder, name), cwd)}`"
-    return None
 
 
 def _check_auto_run(
@@ -617,14 +413,19 @@ def _check_auto_run(
         return _Problem("Empty command.")
     if command.words[0].expands or command.words[0].globs:
         return _Problem("Dynamic program name requires user approval.")
+    if len(argv) > _MOST_WORDS:  # each of them would be looked up on the disk
+        return _Problem("A command with so many words needs approval.")
     program, args = argv[0], argv[1:]
     head = Path(program).name
 
-    for word in command.words[1:]:
+    only_text = read_search(head, args).text_at if head in ("grep", "rg") else ()
+    for at, word in enumerate(command.words[1:]):
         tok = word.text
-        if _token_looks_sensitive(tok):
+        if token_looks_sensitive(tok):
             return _Problem(f"Sensitive path reference `{tok}` is blocked.", protected=True)
-        for cand in _extract_path_candidates(tok):
+        if at in only_text and not (in_shell and (word.expands or word.globs)):
+            continue  # such as `// TODO`, which is no path
+        for cand in extract_path_candidates(tok):
             if cand.startswith(("/", "~")) or ".." in Path(cand).parts:
                 candidate = Path(os.path.expanduser(cand))
                 if not candidate.is_absolute():
@@ -647,7 +448,7 @@ def _check_auto_run(
         for name in found:
             target = cwd / name
             linked = os.path.islink(target)  # `target.is_symlink()` fails if the text is too long for a name
-            if is_sensitive_path(target) or (linked and is_sensitive_path(_full_path(target))):
+            if is_sensitive_path(target) or (linked and is_sensitive_path(full_path(target))):
                 return _Problem(f"`{tok}` includes the protected file `{name}`.", protected=True)
             if linked and not is_within_workspace(target, workspace_root):
                 return _Problem(f"`{name}` is a link to a place outside the workspace.", protected=True)
@@ -678,7 +479,7 @@ def _check_auto_run(
             return None
     if head in _READERS:
         if head in ("grep", "rg") and (
-            secret := _protected_in_search(head, args, cwd, workspace_root)
+            secret := protected_file_in(head, args, cwd, workspace_root)
         ):
             return _Problem(
                 f"This search would also read {secret}. Limit it with `--include`, or use the "
@@ -690,29 +491,11 @@ def _check_auto_run(
         if args and args[0] in _READ_ONLY_GIT:
             return None
         return _Problem("Only `git status|diff|log|show` are allowed in Basic mode.")
-    if (
-        head == "pytest"
-        or (head in ("python", "python3") and args[:1] == ["-m"] and args[1:2] in _HARMLESS_MODULES)
-        or (head == "uv" and args[:2] == ["run", "pytest"])
-        or (
-            head == "cargo"
-            and args[:1] in (["check"], ["test"])
-            and not any(a == "--config" or a.startswith("--config=") for a in args)
-        )
-        or (
-            head == "ruff"
-            and args[:1] == ["check"]
-            and not any(
-                a in ("--fix", "--fix-only", "-o") or a.startswith(("--fix", "--output-file"))
-                for a in args
-            )
-        )
-        or (head == "node" and args[:1] == ["--check"])
-        or (head == "tsc" and "--noEmit" in args)
-        or (head == "npx" and args[:2] == ["tsc", "--noEmit"])
-        or (head == "hostnamectl" and args in ([], ["status"]))
-    ):
+    checks = only_checks(head, args, cwd, workspace_root)
+    if checks is True:
         return None
+    if checks:
+        return _Problem(checks)
     return _Problem(f"`{head}` is outside Basic allowlist.")
 
 
@@ -802,7 +585,7 @@ def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -
             return "Setuid `chmod` is blocked."
         runs_script = head == "node" or bool(_INTERPRETER_RE.fullmatch(head))
         for tok in [*args, *(target for _, target in command.redirects)]:
-            if _token_looks_sensitive(tok):
+            if token_looks_sensitive(tok):
                 return f"Sensitive path `{tok}` cannot be accessed via terminal."
             if runs_script and _INLINE_SCRIPT_BLOCKED_RE.search(tok):
                 return "Privileged/sensitive command inside inline script is blocked."
@@ -815,7 +598,7 @@ def _advanced_block_reason(commands: list[ShellCommand], workspace_root: Path) -
                     else (workspace_root / cand),
                     workspace_root,
                 )
-                for cand in _extract_path_candidates(tok)
+                for cand in extract_path_candidates(tok)
             ):
                 return f"Mutating outside-workspace path `{tok}` is blocked."
         for script in _shell_scripts(command, words):
@@ -843,7 +626,7 @@ def _after_cd(
     target = first.words[1]
     if target.expands or target.globs or target.text.startswith(("-", "~")):
         return None
-    folder = _full_path(cwd / target.text)
+    folder = full_path(cwd / target.text)
     if not os.path.isdir(folder) or not is_within_workspace(folder, workspace_root):
         return None
     return rest, folder
@@ -979,6 +762,56 @@ def _refuse(reason: str, risk: Literal["sensitive", "harmful"] = "sensitive") ->
     return CommandDecision(allowed=False, requires_approval=False, risk=risk, reason=reason)
 
 
+# The folder of the app. A model may only use these parts of it: files of chats with a terminal, skills and spaces
+_OWN_FOLDER = ".config/local-harness"
+_OWN_OPEN_PARTS = frozenset({"chats", "skills", "spaces"})
+
+
+def _is_own_secret(text: str, here: str | None, *, links: bool = True) -> bool:
+    """Whether a word can stand for the app's folder or for a file in it that holds keys, rules or chats.
+
+    What the shell fills in, such as `*` or `$X`, can be anything. `links` also looks where a link leads.
+    """
+    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: glob.escape(_home()), _plain(text))
+    text = re.sub(r"\$\{[^}]*\}|\$\w+|\$\([^)]*\)|`[^`]*`|\{[^}]*\}", "*", text)
+    if not text.startswith("/"):
+        if here is None:
+            return False
+        text = f"{glob.escape(here)}/{text}"
+    path = posixpath.normpath("/" + text.lstrip("/"))
+    ways = [path] if glob.has_magic(path) or not links else [path, _plain(os.path.realpath(path))]
+    own = [f"{_home()}/{_OWN_FOLDER}", *filter(None, [_plain(os.environ.get("HARNASS_CONFIG_DIR", "").rstrip("/"))])]
+    for way, folder in itertools.product(ways, own):
+        parts, folder_parts = way.lower().split("/"), folder.lower().split("/")
+        inside = parts[len(folder_parts) :]
+        if len(parts) < len(folder_parts) or not all(map(fnmatch.fnmatchcase, folder_parts, parts)):
+            continue
+        if inside and inside[0] in _OWN_OPEN_PARTS:
+            continue
+        if len(inside) < 2 or glob.has_magic(inside[0]) or fnmatch.fnmatchcase("read_chats", inside[1]):
+            return True
+    return False
+
+
+def _names_own_secrets(commands: list[ShellCommand], here: str | None) -> bool:
+    """Whether a command names the app's keys, rules or chats, however it spells the place."""
+    for command in commands:
+        if any(_names_own_secrets(nested, here) for nested in command.nested):
+            return True
+        texts = dict.fromkeys([w.text for w in command.words] + [target for _, target in command.redirects])
+        for n, text in enumerate(texts):
+            if any(_is_own_secret(part, here, links=n < 200 and "/" in part) for part in extract_path_candidates(text)):
+                return True
+        words = _unwrap(command.words, through_sudo=True)
+        for script in _shell_scripts(command, words):
+            with contextlib.suppress(ValueError):
+                if _names_own_secrets(parse_shell(script), here):
+                    return True
+        if words and Path(words[0].text).name in ("cd", "pushd"):
+            here = _known_folder(words[1].text if len(words) > 1 else "~", here)
+    return False
+
+
 _OWN_SECRETS = re.compile(
     r"local-harness['\"]?\s*[/\\,)]+\s*['\"]?(?:settings\.json|mcp\.json|permissions\.db|sessions\.db|\*)"
     r"|\bsecret-tool\b|freedesktop[./]secrets?|\blibsecret\b|(?:find|dump|export)-(?:generic-password|keychain)"
@@ -1032,7 +865,8 @@ class TerminalPolicyEngine:
             )
 
         # The keys, rules and chats of the app are never for a model, whatever the mode
-        if _OWN_SECRETS.search(command):
+        in_one_piece = re.sub(r"[\"'\\]|/\.(?=/)", "", command)  # also `local-har""ness/./settings.json` inside of some code
+        if _OWN_SECRETS.search(command) or _OWN_SECRETS.search(in_one_piece) or _names_own_secrets(commands, here):
             return _refuse("This would read the app's own keys or rules, or the password store of the computer. That is off limits in every mode.")
 
         # 2. BYPASS mode allows everything else

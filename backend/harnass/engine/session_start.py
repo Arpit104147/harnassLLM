@@ -14,7 +14,7 @@ from pydantic import BaseModel, Field, ValidationError
 
 from harnass.config import HarnessConfig
 from harnass.engine.extra_tools import ExtraTool, ticked_tools
-from harnass.permissions.policy import is_sensitive_path, is_within_workspace
+from harnass.permissions.protected import is_sensitive_path, is_within_workspace
 from harnass.scrubber import SecretScrubber
 from harnass.storage.layout import WorkspaceLayout
 

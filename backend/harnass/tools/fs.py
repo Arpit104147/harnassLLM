@@ -29,7 +29,7 @@ from harnass.config import HarnessConfig
 from harnass.engine import code_craft, syntax_check
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
-from harnass.permissions.policy import is_sensitive_path, is_within_workspace
+from harnass.permissions.protected import is_sensitive_path, is_within_workspace
 from harnass.scrubber import REDACTION_MARKER_RE, SecretScrubber
 from harnass.storage.db import SessionStore
 from harnass.tools.outline import landmarks, outline

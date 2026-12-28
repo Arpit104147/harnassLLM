@@ -16,7 +16,7 @@ import yaml
 from pydantic import BaseModel, Field
 
 from harnass.engine.prompt import estimate_tokens
-from harnass.permissions.policy import is_sensitive_path, is_within_workspace
+from harnass.permissions.protected import is_sensitive_path, is_within_workspace
 from harnass.scrubber import SecretScrubber
 from harnass.storage import WorkspaceLayout
 

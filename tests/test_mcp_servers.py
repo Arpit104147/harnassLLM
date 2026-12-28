@@ -16,7 +16,7 @@ from harnass.config import HarnessConfig, ProviderType, TerminalMode
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, as_extra_tools, shorten_tool
 from harnass.models import LoadedModelInfo
 from harnass.permissions.broker import PermissionManager
-from harnass.permissions.policy import is_sensitive_path
+from harnass.permissions.protected import is_sensitive_path
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage.mcp_file import McpTool, SavedServer, read_servers

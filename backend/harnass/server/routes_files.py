@@ -25,7 +25,7 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 
 from harnass.in_place import put_in_place
-from harnass.permissions.policy import is_within_workspace
+from harnass.permissions.protected import is_within_workspace
 from harnass.tools.fs import _IGNORED_DIRS, _LINE_RE, _dominant_line_ending, decode_text
 
 

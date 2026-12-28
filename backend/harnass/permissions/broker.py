@@ -14,12 +14,8 @@ from pydantic import BaseModel, Field
 
 from harnass.config import TerminalMode
 from harnass.models import utc_now_iso
-from harnass.permissions.policy import (
-    TerminalPolicyEngine,
-    is_guarded_folder,
-    is_sensitive_path,
-    is_within_workspace,
-)
+from harnass.permissions.policy import TerminalPolicyEngine
+from harnass.permissions.protected import is_guarded_folder, is_sensitive_path, is_within_workspace
 
 
 class ActionKind(StrEnum):

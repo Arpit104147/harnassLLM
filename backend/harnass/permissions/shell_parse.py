@@ -7,12 +7,16 @@ backticks and `<(...)` is listed so it can be judged too.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
 # Longest first, so ">>" is not read as ">" twice
 _REDIRECTS = ("&>>", "<<<", "<<-", "&>", ">>", ">|", ">&", "<&", "<>", "<<", ">", "<")
 _OPERATORS = ("&&", "||", "|&", ";;", "|", "&", ";", "\n", "(", ")")
+# Letters that only stand for themselves
+_PLAIN_RE = re.compile(r"[\w./:=,+@%^~!\]}-]+")
+_PLAIN_IN_QUOTES_RE = re.compile(r'[^"\\$`]+')
 
 
 @dataclass
@@ -91,6 +95,9 @@ class _Parser:
                 self._end_command(operator)
                 if operator == "\n":
                     self._read_heredocs()
+            elif plain := _PLAIN_RE.match(text, self.pos):  # a long text is read much faster in one piece
+                self._add(plain[0])
+                self.pos = plain.end()
             else:
                 self._add(ch)
                 assert self.word is not None
@@ -115,6 +122,10 @@ class _Parser:
         self._add("", quoted=True)
         self.pos += 1
         while self.pos < len(self.text):
+            if plain := _PLAIN_IN_QUOTES_RE.match(self.text, self.pos):
+                self._add(plain[0])
+                self.pos = plain.end()
+                continue
             ch = self.text[self.pos]
             if ch == '"':
                 self.pos += 1
