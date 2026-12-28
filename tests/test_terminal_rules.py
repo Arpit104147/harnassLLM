@@ -588,6 +588,24 @@ def test_harm_on_windows_is_noticed(project: Path, monkeypatch: pytest.MonkeyPat
     assert _judge(command, project, TerminalMode.BYPASS) == "harmful"
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        "cat $HOME/.config/$X/settings.json",
+        "tar czf x.tgz --directory=$HOME/.config/local-harness .",
+        r"Get-Content $home\.config\local-harness\s*",
+        r"Get-Content $env:USERPROFILE\.config\*\settings.json",
+        r"type %USERPROFILE%\.config\*\mcp.json",
+    ],
+)
+def test_the_apps_own_keys_are_off_limits_on_windows(project: Path, monkeypatch: pytest.MonkeyPatch, command: str) -> None:
+    """There, `$HOME` and `$home` are the same, and paths are compared in small letters."""
+    monkeypatch.setattr(policy, "_WINDOWS", True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: PurePosixPath("C:/Users/me")))
+    for mode in ALL_MODES:
+        assert _judge(command, project, mode) == "refused", mode
+
+
 def test_ordinary_commands_on_windows_run(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(policy, "_WINDOWS", True)
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: PurePosixPath("C:/Users/me")))

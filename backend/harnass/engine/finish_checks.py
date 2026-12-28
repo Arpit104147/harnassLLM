@@ -142,7 +142,7 @@ class FinishChecks:
             return
         try:
             self._before[name] = (self.root / name).read_text("utf-8")
-        except (OSError, UnicodeDecodeError):
+        except (OSError, ValueError):  # no text, or a name that no file can have, which Windows only notices here
             self._before[name] = None
 
     def after_change(self, paths: Iterable[str]) -> None:

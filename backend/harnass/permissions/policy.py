@@ -208,17 +208,21 @@ def _home() -> str:
     return _plain(str(Path.home()))
 
 
+def _with_home(text: str, home: str) -> str:
+    """Fill in the home folder and the other known places, however a shell of this computer lets one write them."""
+    if _WINDOWS:
+        names = "|".join(map(re.escape, sorted(_WINDOWS_PLACES, key=len, reverse=True)))
+        text = re.sub(rf"\$\{{?env:({names})\}}?|%({names})%", lambda m: _WINDOWS_PLACES[m[1] or m[2]] or home, _plain(text))
+    return re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text, flags=re.I if _WINDOWS else 0)
+
+
 def _known_folder(text: str, here: str | None) -> str | None:
     """The folder or file a path argument certainly reaches, before the shell fills in the rest.
 
     `/etc/*` gives `/etc`, `$HOME/$X` gives the home folder because `$X` may be empty, and
     `$OTHER/x` gives None.
     """
-    home = _home()
-    if _WINDOWS:
-        names = "|".join(map(re.escape, sorted(_WINDOWS_PLACES, key=len, reverse=True)))
-        text = re.sub(rf"\$\{{?env:({names})\}}?|%({names})%", lambda m: _WINDOWS_PLACES[m[1] or m[2]] or home, _plain(text))
-    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text, flags=re.I if _WINDOWS else 0)
+    text = _with_home(text, _home())
     if here is not None:
         text = re.sub(r"\$PWD\b|\$\{PWD\}", lambda _m: here, text)
     unknown = re.search(r"[*?\[{$`]", text)
@@ -804,7 +808,7 @@ def _is_own_secret(text: str, here: str | None, *, links: bool = True) -> bool:
 
     What the shell fills in, such as `*` or `$X`, can be anything. `links` also looks where a link leads.
     """
-    text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: glob.escape(_home()), _plain(text))
+    text = _with_home(_plain(text), glob.escape(_home()))
     text = re.sub(r"\$\{[^}]*\}|\$\w+|\$\([^)]*\)|`[^`]*`|\{[^}]*\}", "*", text)
     if not text.startswith("/"):
         if here is None:

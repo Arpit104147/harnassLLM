@@ -5,17 +5,20 @@ import os
 import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.finish_checks import FinishChecks
 from harnass.letters import Joiner, cleaned_json, real_path, whole
 from harnass.models import LoadedModelInfo
 from harnass.providers._streaming import build_openai_payload, stream_openai_chat
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
+from harnass.storage import WorkspaceLayout
 from tests.fakes.jobs import call
 
 HALF = json.loads('"\\ud83d"')  # what json makes of the first half of an emoji
@@ -104,7 +107,7 @@ async def test_a_message_and_an_answer_with_a_half(tmp_path: Path) -> None:
 async def test_an_edit_with_a_half(tmp_path: Path) -> None:
     events, rows, _ = await _work(tmp_path, _Model(call("edit", path="note.txt", new=f"smile {HALF}")), "add a note")
     assert "event: done" in events
-    assert (tmp_path / "ws/note.txt").read_text() == "smile \ufffd"
+    assert (tmp_path / "ws/note.txt").read_text("utf-8") == "smile \ufffd"
     assert [row["role"] for row in rows] == ["user", "assistant", "tool", "assistant"]
 
 
@@ -116,6 +119,13 @@ async def test_a_path_that_cannot_exist_is_only_a_failed_call(tmp_path: Path, pa
     events, rows, _ = await _work(tmp_path, _Model(call("edit", path=path, new="x = 1\n")), "add a file")
     assert "event: done" in events
     assert [row["role"] for row in rows] == ["user", "assistant", "tool", "assistant"] and rows[2]["content"].startswith("ERROR")
+
+
+def test_an_impossible_name_that_is_only_noticed_when_the_file_is_opened(tmp_path: Path) -> None:
+    """Windows takes the path itself without a word, so there the message still ended with an error."""
+    checks = FinishChecks(HarnessConfig(), WorkspaceLayout(tmp_path, tmp_path / "g"), SimpleNamespace(id="s", created_at="2026-12-28T10:00:00+00:00"))  # type: ignore[arg-type]
+    checks._name = lambda path: path  # type: ignore[method-assign]
+    checks.before_edit("a\x00b.py")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="only here can a file have such a name")
