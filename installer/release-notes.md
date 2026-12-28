@@ -2,6 +2,18 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.8 lets Research find more sources, and gets answers from models that think too much.**
+
+- **Research finds more.** Now and then, a search engine gives addresses that nobody can open. Then all its results were lost, and a part of the question stayed without an answer. Now the app asks the next engine. Web search in Chat and Code uses the same way.
+- **"How do I …" stays one question.** Before, a question such as "How do I detect in FastAPI that the client disconnected?" was split into parts that no longer said FastAPI, and the answer was about other software. Every part now says what the question is about.
+- **It reads Stack Overflow** and its sister sites. Their pages refuse every program, so the app uses the official interface: the question with its best answers, the accepted one first.
+- **It shows how old a page is,** if the page says so, also in the references and in BibTeX. When two sources give different numbers, the report says which one is newer.
+- **Slow models get more time for a research.** A model that is half as fast gets twice the time, up to 2 hours. Before, every research ended after 20 minutes.
+- **Models that think although they were told not to,** such as Inkling 2 Mini: the thinking used up the room for the answer, so an animation or another short job ended without one. With llama.cpp, such a model now gets one short thought, and then it has to answer.
+- **Icons in animations:** a processing plant is a factory and no longer a leaf, and the body of a bee is a bee.
+
+Earlier highlights:
+
 **0.8.7 explains almost anything with an animation, uses several skills at once, and gives every model six rules that are always on.**
 
 - **Animations in Chat:** press the new button **Animation**, type `/animate`, or just write "animate how a battery works". You get steps that move, with one or two sentences each, a player and a large view.

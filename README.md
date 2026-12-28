@@ -221,7 +221,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.8.7_amd64.deb
+sudo apt install ./harnassLLM_0.8.8_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
@@ -234,7 +234,7 @@ Download the `.AppImage` from the same page, allow it to run as a program in its
 
 The Mac and the Windows version are new. GitHub builds them and runs most of the tests on Windows too, but few people have tried them by hand yet, so [tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what works and what does not.
 
-Download `harnassLLM_0.8.7_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
+Download `harnassLLM_0.8.8_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
 
 Because the macOS build is not notarized with an Apple Developer certificate, macOS Gatekeeper may block the first launch. If that happens, run:
 
@@ -246,7 +246,7 @@ and open **harnassLLM** again. On Apple Silicon Macs, the engine picker recommen
 
 ### Windows (x64)
 
-Download `harnassLLM_0.8.7_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
+Download `harnassLLM_0.8.8_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
 
 Because the Windows installer is unsigned, Microsoft Defender SmartScreen may warn "Windows protected your PC" on first run — click **More info** → **Run anyway**. In **Models → Engine**, harnassLLM recommends CUDA, Vulkan, or processor only automatically based on your GPU.
 
@@ -347,7 +347,7 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - A smaller model, Qwen3-VL-4B (Q4), solved 2 of 8 small editing tasks at first. After the app began to catch the mistakes of small models, it solved all 8, each run once and two of them with a slightly newer version. It wrote 6 to 8 tokens per second.
 - Before your first message, Code mode makes the model read about 550 tokens with a Qwen model and about 290 with Gemma 4 26B.
 - In Code mode, the app chose exactly the right skills, all that were needed and nothing else, for 308 of 365 messages that were new to it (84%). Version 0.8.6 did so for 238 of them (65%).
-- For an animation that a model fills in, Sarvam 105B took 1 to 8 seconds, and Qwen3-VL-4B on the laptop above about a minute. Those the app knows are there at once.
+- For an animation that a model fills in, Sarvam 105B took 1 to 8 seconds. On the laptop above, Qwen3-VL-4B took about a minute, and Inkling 2 Mini (17.6 GB, about 4 tokens per second) 1.5 to 3 minutes. Those the app knows are there at once.
 - The app found a fitting picture for 147 of 159 topics from all subjects that were new to it (92%).
 - In Chat, it handled 69 of 75 everyday messages right that were new to it: the right skill, or none. Before 0.3.3 it was 56.
 
