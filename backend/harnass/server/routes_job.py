@@ -6,7 +6,6 @@ import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Response
 from fastapi.responses import StreamingResponse
@@ -18,14 +17,14 @@ from harnass.engine.job import Job, JobError, JobTask, SavedJob, TaskChange
 from harnass.engine import second_look
 from harnass.engine.job_runner import JobRunner, NewLoop
 from harnass.models import SessionInfo, StreamEvent
+from harnass.server.live_turns import Busy
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.registry import Phase2ToolBundle
 from harnass.tools.save_points import GoBackPreview, SavePoint, SavePointError, SavePoints, WentBack
 
 #: The work of a job, given what it needs from the running server: loops, and when to stop
 JobWork = Callable[[NewLoop, asyncio.Event], AsyncIterator[StreamEvent]]
-#: What a session does right now. A job that is "stopping" still has to save how far it came
-Busy = Literal["job", "stopping", "message"]
 
 
 class NewJobRequest(BaseModel):
@@ -69,9 +68,7 @@ def build_job_router(
     going_back: set[str] = set()  # sessions whose files are being brought back right now
 
     async def _place(session_id: str) -> tuple[SessionInfo, WorkspaceLayout]:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         return session, WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
 
     async def _code(session_id: str) -> tuple[SessionInfo, WorkspaceLayout]:

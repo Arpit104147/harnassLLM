@@ -20,6 +20,7 @@ from harnass.engine.research_runner import ResearchRunner, Web
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter
 from harnass.server.routes_chats import load_attachments
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.papers import Papers
 from harnass.tools.registry import Phase2ToolBundle
@@ -67,9 +68,7 @@ def build_research_router(
     router = APIRouter()
 
     async def _place(session_id: str) -> tuple[SessionInfo, WorkspaceLayout]:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         return session, WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
 
     async def _run(session_id: str, saved: SavedResearch | None, *, finish: bool = False) -> StreamingResponse:

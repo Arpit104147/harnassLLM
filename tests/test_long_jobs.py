@@ -597,7 +597,7 @@ async def test_pause_while_the_tests_run_and_while_a_question_is_open(calc: JobS
 async def test_a_question_in_a_job_waits_until_the_user_is_back(
     server: JobServer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr("harnass.server.app._ANSWER_TIMEOUT_S", 0.1)
+    monkeypatch.setattr("harnass.server.live_turns._ANSWER_TIMEOUT_S", 0.1)
     await server.http.patch(f"/sessions/{server.id}", json={"terminal_mode": "advanced"})
     server.model.script = [edit("a.txt", "a"), "The user did not answer."]
     await server.http.post(f"/sessions/{server.id}/chat", json={"message": "Write a.txt"})

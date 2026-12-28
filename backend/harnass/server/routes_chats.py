@@ -20,6 +20,7 @@ from pydantic import BaseModel
 from harnass.config import HarnessConfig
 from harnass.engine import doc_lookup, doc_text
 from harnass.models import Attachment, SessionInfo
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import documents
 
@@ -121,9 +122,7 @@ def build_chat_router(
     router = APIRouter()
 
     async def _attachments_dir(session_id: str) -> Path:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
         return layout.session_paths(session_id).attachments_dir
 
@@ -258,9 +257,7 @@ def build_chat_router(
     @router.post("/sessions/{session_id}/fork", response_model=SessionInfo)
     async def fork_session(session_id: str, body: ForkRequest) -> SessionInfo:
         """Create a new chat branched from an existing non-archived message."""
-        parent = await store.get_session(session_id)
-        if parent is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        parent = await find_session(store, session_id)
         new_id = f"s_{uuid.uuid4().hex[:10]}"
         layout = WorkspaceLayout(Path(parent.workspace_root), cfg.global_config_dir)
         old_paths = layout.session_paths(session_id)

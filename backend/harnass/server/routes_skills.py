@@ -19,6 +19,7 @@ from harnass.engine.skill_router import Situation, last_step_failed, rank_skills
 from harnass.engine.skills import Mode, Scope, SkillDocument, SkillError, SkillRegistry
 from harnass.providers import BaseProviderAdapter, ProviderError
 from harnass.providers.base import ProviderRequest
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, WorkspaceLayout
 
 
@@ -200,9 +201,7 @@ def build_skill_router(
     @router.post("/sessions/{session_id}/skill-draft")
     async def draft_skill(session_id: str) -> StreamingResponse:
         """Let the session's model write a skill from what was done. The text arrives as it is written."""
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         rows = [r.message for r in await store.get_all_messages(session_id) if r.message.role != "tool"]
         said = [f"{m.role.upper()}: {m.content.strip()[:1500]}" for m in rows if m.content.strip()]
         if len(said) < 2:

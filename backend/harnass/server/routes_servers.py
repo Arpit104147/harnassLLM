@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig
 from harnass.runtime.dev_servers import DevServerInfo, DevServerManager, InspectResult
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, WorkspaceLayout
 
 
@@ -46,9 +46,7 @@ def build_servers_router(
 
     @router.post("/sessions/{session_id}/servers", response_model=ServerStartResponse)
     async def start_server(session_id: str, body: StartServerRequest) -> ServerStartResponse:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         try:
             info, logs = await servers.start(
                 session, body.command, cwd=body.cwd, wait_s=body.wait_s, typed_by_user=True
@@ -77,9 +75,7 @@ def build_servers_router(
         target = next((s for s in servers.list_servers() if s.id == server_id), None)
         if target is None:
             raise HTTPException(status_code=404, detail="Server not found")
-        session = await store.get_session(target.session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, target.session_id)
         try:
             info, logs = await servers.restart(session, server_id)
             return ServerStartResponse(server=info, logs=logs)
@@ -88,9 +84,7 @@ def build_servers_router(
 
     @router.post("/sessions/{session_id}/servers/inspect", response_model=InspectResult)
     async def inspect_page(session_id: str, body: InspectPageRequest) -> InspectResult:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         if body.confirm_port:
             from urllib.parse import urlparse
 

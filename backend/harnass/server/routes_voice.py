@@ -6,9 +6,8 @@ import asyncio
 import base64
 import json
 import secrets
-from typing import Any, Literal
 
-from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig

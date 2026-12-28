@@ -10,6 +10,7 @@ from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo
+from harnass.server.sessions import find_session
 from harnass.storage import SessionStore
 from harnass.tools import git_ops
 
@@ -124,9 +125,7 @@ def build_git_router(cfg: HarnessConfig, store: SessionStore) -> APIRouter:
 
     @router.get("/sessions/{session_id}/worktree/diff", response_model=GitDiffResponse)
     async def worktree_diff(session_id: str) -> GitDiffResponse:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         if not session.worktree_branch or not session.worktree_base_root:
             raise HTTPException(status_code=400, detail="This session is not running in a worktree.")
         try:
@@ -138,9 +137,7 @@ def build_git_router(cfg: HarnessConfig, store: SessionStore) -> APIRouter:
 
     @router.post("/sessions/{session_id}/worktree/merge", response_model=dict[str, Any])
     async def worktree_merge(session_id: str) -> dict[str, Any]:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         if not session.worktree_branch or not session.worktree_base_root:
             raise HTTPException(status_code=400, detail="This session is not running in a worktree.")
         try:
@@ -155,9 +152,7 @@ def build_git_router(cfg: HarnessConfig, store: SessionStore) -> APIRouter:
 
     @router.post("/sessions/{session_id}/worktree/discard", response_model=SessionInfo)
     async def worktree_discard(session_id: str) -> SessionInfo:
-        session = await store.get_session(session_id)
-        if session is None:
-            raise HTTPException(status_code=404, detail="Session not found")
+        session = await find_session(store, session_id)
         if not session.worktree_branch or not session.worktree_base_root:
             raise HTTPException(status_code=400, detail="This session is not running in a worktree.")
         try:
