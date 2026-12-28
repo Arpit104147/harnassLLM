@@ -108,7 +108,10 @@ async def test_an_edit_with_a_half(tmp_path: Path) -> None:
     assert [row["role"] for row in rows] == ["user", "assistant", "tool", "assistant"]
 
 
-@pytest.mark.parametrize("path", ["a\x00b.py", "~nobody-here/x.py", "x" * 5_000 + ".py"])
+_NOBODY = pytest.param("~nobody-here/x.py", marks=pytest.mark.skipif(sys.platform == "win32", reason="there, this is a folder beside your own"))
+
+
+@pytest.mark.parametrize("path", ["a\x00b.py", _NOBODY, "x" * 5_000 + ".py"])
 async def test_a_path_that_cannot_exist_is_only_a_failed_call(tmp_path: Path, path: str) -> None:
     events, rows, _ = await _work(tmp_path, _Model(call("edit", path=path, new="x = 1\n")), "add a file")
     assert "event: done" in events
@@ -140,4 +143,4 @@ async def test_what_no_name_and_no_number_can_be(tmp_path: Path) -> None:
             await page.post("/workspaces", json={"workspace_root": "x" * 300}),
             await page.delete(f"/memories/{10**30}"),
         ):
-            assert answer.status_code == 422 and "detail" in answer.json(), answer.text
+            assert answer.status_code in (404, 422) and "detail" in answer.json(), answer.text

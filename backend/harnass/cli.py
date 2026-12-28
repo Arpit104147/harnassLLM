@@ -785,7 +785,9 @@ async def _run_daemon_server(
         allowed_hosts=_LOCAL_HOSTS if host in _LOCAL_HOSTS else None,
     )
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    # On Windows, the usual option would let two programs answer at the same address
+    alone = getattr(socket, "SO_EXCLUSIVEADDRUSE", None)
+    sock.setsockopt(socket.SOL_SOCKET, alone or socket.SO_REUSEADDR, 1)
     try:
         sock.bind((host, port))
     except OSError as problem:
