@@ -1,6 +1,7 @@
 """Files that somebody else changed, projects that are gone, very long chats: the app goes on, and says what is wrong."""
 
 import asyncio
+import errno
 import os
 import shutil
 import sqlite3
@@ -11,6 +12,7 @@ from collections.abc import AsyncIterator, Awaitable
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
+from unittest.mock import AsyncMock
 
 import httpx
 import pytest
@@ -252,3 +254,22 @@ async def test_stop_while_the_model_writes_the_summary(tmp_path: Path) -> None:
         assert done["triggered"] and done["stopped"] and done["summary_mode"] == "fast" and page.model.closed
         page.model.waits = None
         assert "event: done" in (await page.say(session)).text
+
+
+@pytest.mark.skipif(sys.platform == "win32" or not hasattr(os, "geteuid") or os.geteuid() == 0, reason="rights work in another way")
+async def test_a_project_that_nobody_may_write_into(tmp_path: Path) -> None:
+    locked = tmp_path / "locked"
+    locked.mkdir(mode=0o555)
+    async with _open(tmp_path) as page:
+        answer = await page.post("/workspaces", json={"workspace_root": str(locked)})
+        assert answer.status_code == 403 and f"may not write here: {locked}" in answer.json()["detail"]
+
+
+async def test_a_full_disk_is_named(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with _open(tmp_path) as page:
+        for problem in (OSError(errno.ENOSPC, "No space left on device"), sqlite3.OperationalError("database or disk is full")):
+            monkeypatch.setattr(page.app.state.store, "create_session", AsyncMock(side_effect=problem))
+            answer = await page.post("/sessions", json={"active_model_id": "m1"})
+            assert answer.status_code == 507 and "The disk is full" in answer.json()["detail"]
+        monkeypatch.setattr(page.app.state.store, "create_session", AsyncMock(side_effect=sqlite3.OperationalError("no such table")))
+        assert (await page.post("/sessions", json={"active_model_id": "m1"})).status_code == 500  # one of the app stays one

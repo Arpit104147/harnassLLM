@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import errno
 import secrets
+import sqlite3
 from typing import Any
 
 from fastapi import FastAPI, Request
@@ -41,15 +42,31 @@ class _WholeLetters:
         await self._app({**scope, "headers": headers}, again, send)
 
 
-async def _impossible(_request: Request, problem: Exception) -> JSONResponse:
-    """Explain what no file and no database can hold. Every other mistake of this kind is one of the app."""
-    if isinstance(problem, OverflowError):
-        return JSONResponse({"detail": "This number is too large."}, status_code=422)
-    if isinstance(problem, OSError) and problem.errno == errno.ENAMETOOLONG:
-        return JSONResponse({"detail": "This name is too long for a file or a folder."}, status_code=422)
-    if "null" in str(problem):
-        return JSONResponse({"detail": "This text holds a character that no name can have."}, status_code=422)
-    raise problem
+_FULL = 507, "The disk is full. Make some room and try it again."
+
+
+def _in_words(problem: Exception) -> tuple[int, str] | None:
+    """What the computer does not allow or cannot hold. Every other mistake is one of the app."""
+    match problem:
+        case OverflowError():
+            return 422, "This number is too large."
+        case PermissionError():
+            return 403, f"The app may not write here: {problem.filename}. Change the rights of the folder, or take another one."
+        case OSError(errno=errno.ENAMETOOLONG):
+            return 422, "This name is too long for a file or a folder."
+        case OSError(errno=errno.ENOSPC):
+            return _FULL
+        case sqlite3.OperationalError() if "is full" in str(problem):
+            return _FULL
+        case ValueError() if "null" in str(problem):
+            return 422, "This text holds a character that no name can have."
+    return None
+
+
+async def _explain(_request: Request, problem: Exception) -> JSONResponse:
+    if (known := _in_words(problem)) is None:
+        raise problem
+    return JSONResponse({"detail": known[1]}, status_code=known[0])
 
 
 def _host_name(header: str) -> str:
@@ -60,8 +77,8 @@ def _host_name(header: str) -> str:
 
 def add_guards(app: FastAPI, token: str | None, allowed_hosts: frozenset[str] | None) -> None:
     """Check each request before it reaches a route. What is added last looks first."""
-    for kind in (ValueError, OverflowError, OSError):
-        app.add_exception_handler(kind, _impossible)
+    for kind in (ValueError, OverflowError, OSError, sqlite3.OperationalError):
+        app.add_exception_handler(kind, _explain)
     app.add_middleware(_WholeLetters)
     if token:
 

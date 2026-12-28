@@ -2478,6 +2478,14 @@ div.task-title {
   overflow-y: auto;
   font-size: 13.5px;
 }
+.model-panel > footer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 18px;
+  border-top: 1px solid var(--border-hairline);
+  font-size: 13px;
+}
 .model-panel .fact dt {
   flex: none;
 }
