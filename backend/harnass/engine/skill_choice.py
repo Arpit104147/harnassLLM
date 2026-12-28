@@ -125,6 +125,12 @@ _MAKE_RE = re.compile(r"^[\s\d)*.-]*(?:(?:please|pls|can you|could you|i want(?:
                       r"(?:make|build|create|write|code|program|develop|design|generate|solve|implement|train|start)\b")
 
 
+def orders_change(text: str) -> bool:
+    """Tell whether the words of the user order a change of files."""
+    message = _read(text, ())
+    return message.orders_change and not message.asks and not message.leave_alone
+
+
 def asks_for_change(text: str, routed: Sequence[RoutedSkill]) -> bool:
     """Tell whether the user plainly told the model to change files.
 
@@ -132,8 +138,7 @@ def asks_for_change(text: str, routed: Sequence[RoutedSkill]) -> bool:
     """
     if not any(r.skill.changes for r in routed) or any(r.skill.name == "ask-first" for r in routed):
         return False
-    message = _read(text, ())
-    return message.orders_change and not message.asks and not message.leave_alone
+    return orders_change(text)
 
 
 def _subject_of_list(text: str, skills: Collection[SkillDocument], now: Situation) -> Match | None:

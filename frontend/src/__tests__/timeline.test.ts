@@ -59,6 +59,16 @@ describe("saved messages", () => {
     expect(answer).toMatchObject({ parts: [{ kind: "text", text: "It has to be 1.\n\nDone." }] });
   });
 
+  it("does not call an answer cut off while the app lets the model go on after a long thought", () => {
+    const rows = [
+      row(1, { role: "user", content: "Add invoices." }),
+      row(2, { role: "assistant", name: "cut_off", content: "", thinking: "First a class, or not?" }),
+    ];
+    expect(buildTimeline(rows)[1]).toMatchObject({ cutOff: true });
+    rows.push(row(3, { role: "user", name: "act_now", content: "Your thinking became so long ..." }));
+    expect(buildTimeline(rows)[1]).toMatchObject({ cutOff: false });
+  });
+
   it("shows stopped, failed and cut-off answers, and where the archive ends", () => {
     const entries = buildTimeline([
       row(1, { content: "a" }, true),

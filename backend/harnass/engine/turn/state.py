@@ -191,6 +191,7 @@ class Turn:
     finishing: FinishChecks | None = None
     must_act: bool = False  # a change was asked for. A long job looks for itself whether something was changed
     only_thought: bool = False
+    think_shortly_to: int = 0  # up to this step, because a thought before has filled the whole answer
     looped_before: bool = False
     broken_off: int = 0  # answers that a lost connection cut in half
     repair_asked: bool = False
@@ -241,6 +242,16 @@ class Turn:
     def stop_wanted(self) -> bool:
         """Whether the user pressed Stop."""
         return self.cancel is not None and self.cancel.is_set()
+
+    @property
+    def room(self) -> int | None:
+        """How many tokens fit into the model behind the last prompt, if that is known."""
+        return self.context_length - self.prompt_toks if self.context_length else None
+
+    @property
+    def thinks_shortly(self) -> bool:
+        """Whether the model may think only shortly in this step, whatever the user has chosen."""
+        return self.step <= self.think_shortly_to
 
     def forget_prefix(self) -> None:
         """The prompt begins differently now, so the engine has to read it from the start."""

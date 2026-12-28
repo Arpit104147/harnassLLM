@@ -212,6 +212,9 @@ def _parse_timing(data: dict[str, Any]) -> EngineTiming | None:
     )
 
 
+NO_ANSWER = "(no answer)"  # for a step in which a model only thought. Some services refuse a message without text
+
+
 def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
     """Translate ProviderRequest into an Anthropic `/v1/messages` JSON body."""
     system_parts: list[str] = []
@@ -273,7 +276,7 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
             anthropic_messages.append({"role": role, "content": _anthropic_parts(msg["content"])})
             continue
 
-        text_content = str(msg.get("content", ""))
+        text_content = str(msg.get("content", "")) or (NO_ANSWER if role == "assistant" else "")
         if (
             role == "user"
             and anthropic_messages

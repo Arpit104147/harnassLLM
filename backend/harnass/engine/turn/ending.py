@@ -8,6 +8,7 @@ from typing import Any
 
 from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, doc_text
+from harnass.engine.skill_choice import orders_change
 from harnass.engine.turn.state import Then, Turn
 from harnass.models import ACT_NOW, CRAFT_REVIEW, TEST_CHECK, VERIFY_EDIT, StreamEvent
 
@@ -20,6 +21,12 @@ _WROTE_THE_SAME_TEXT = (
     "Make the next call now, or give a short answer if everything is done."
 )
 _ONLY_THOUGHT_TEXT = "You only thought, and gave no answer and made no call. Make the next call now, or give the answer."
+_THOUGHT_TOO_LONG = "Your thinking became so long that it was cut off, and nothing came after it."
+_END_OF_THOUGHT = "This was the end of it:\n\n<your_thinking>\n{end}\n</your_thinking>"
+_BEGIN_TO_WORK = "Do not plan it all again. Make the next call now, one small step, for example the first file. Then the next one."
+_BEGIN_TO_ANSWER = "Do not think it all through again. Give the answer now."
+_BEGIN = "Do not think it all through again. Make the next call now, or give the answer."
+_ROOM_TO_GO_ON = 1_000  # tokens
 _VERIFY_EDIT_TEXT = (
     "[Verify changes] You edited code files without running a check after your last edit. "
     "Use `run` once to verify they compile, import, or execute cleanly before finishing."
@@ -41,6 +48,32 @@ async def _say_and_go_on(turn: Turn, kind: str, text: str) -> StreamEvent:
     return StreamEvent(type="content_delta", data={"delta": "\n\n"})
 
 
+def _end_of_thought(thinking: str, room: int | None) -> str:
+    """The last part of a long thought. It often holds the finished plan, and takes about a tenth of the tokens left."""
+    text = thinking.strip()
+    most = 6_000 if room is None else min(16_000, room // 3)  # letters
+    if len(text) <= most:
+        return text
+    end = text[-most:]
+    whole = (end.partition(gap)[2] for gap in ("\n\n", "\n"))  # not from the middle of a line, if that is possible
+    return next((part.strip() for part in whole if len(part) >= most * 0.9), end)
+
+
+def _can_go_on(turn: Turn) -> bool:
+    """Whether it helps to ask again after a thought that was too long. Not if the model was told to think shortly already."""
+    return not turn.thinks_shortly and (turn.room is None or turn.room > _ROOM_TO_GO_ON)
+
+
+def _after_a_long_thought(turn: Turn) -> str:
+    """Tell the model to begin. The end of its thought goes along, because the work in it would be lost."""
+    end = _end_of_thought(turn.parsed.thinking, turn.room)
+    if turn.session.chat_only or turn.plan_mode:
+        now = _BEGIN_TO_ANSWER
+    else:
+        now = _BEGIN_TO_WORK if turn.in_job or orders_change(turn.user_text) else _BEGIN
+    return f"{_THOUGHT_TOO_LONG} {_END_OF_THOUGHT.format(end=end)}\n\n{now}"
+
+
 async def wake_up(turn: Turn) -> AsyncIterator[StreamEvent]:
     """Get a model going again that repeated itself, only thought, or only described the change."""
     said, looped = turn.parsed.content.strip(), turn.reply.looped
@@ -53,11 +86,15 @@ async def wake_up(turn: Turn) -> AsyncIterator[StreamEvent]:
     if looped and (said or turn.only_thought or not steps_left):
         yield await turn.end_because("repeats", turn.parsed.content)
         return
-    if turn.parsed.thinking.strip() and not (said or turn.cut_off and not looped):
+    if turn.parsed.thinking.strip() and not said:
         # Otherwise the message would just end, and the user would not know why
-        if not turn.only_thought and steps_left:
-            turn.only_thought = True
-            await _say_and_go_on(turn, ACT_NOW, _ONLY_THOUGHT_TEXT)  # nothing was shown yet, so no new paragraph
+        too_long = turn.cut_off and not looped
+        if steps_left and (_can_go_on(turn) if too_long else not turn.only_thought):
+            if turn.cut_off:  # the next thought would become as long. After the second time, this holds until the end
+                turn.think_shortly_to = turn.very_last_step if turn.think_shortly_to else turn.step + 1
+            turn.only_thought = turn.only_thought or not too_long
+            text = _after_a_long_thought(turn) if too_long else _ONLY_THOUGHT_TEXT
+            await _say_and_go_on(turn, ACT_NOW, text)  # nothing was shown yet, so no new paragraph
             return
         if not turn.in_job and not turn.progress.changed_files:
             yield await turn.end_because("only_thought")

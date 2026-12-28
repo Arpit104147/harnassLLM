@@ -20,6 +20,7 @@ import httpx
 
 from harnass.models import LoadedModelInfo, ModelPrice
 from harnass.providers._streaming import (
+    NO_ANSWER,
     _extract_sse_error,
     _iter_sse_json,
     build_anthropic_payload,
@@ -254,6 +255,8 @@ class CloudConnection:
                 ]
                 if back:
                     clean["reasoning_content"] = next((k["thinking"] for k in known if k.get("thinking")), "")
+            elif message["role"] == "assistant" and not clean["content"]:
+                clean["content"] = NO_ANSWER
             out.append(clean)
         return out
 

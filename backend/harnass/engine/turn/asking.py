@@ -6,8 +6,9 @@ import os
 import time
 from collections.abc import AsyncIterator, Iterator
 from contextlib import aclosing
+from typing import Any
 
-from harnass.config import RolloverMode
+from harnass.config import ProviderType, RolloverMode
 from harnass.engine import token_scale
 from harnass.engine.archive import (
     apply_pruned_tool_stubs,
@@ -15,7 +16,7 @@ from harnass.engine.archive import (
     prune_intra_turn_tool_outputs,
     trim_stale_thinking_turns,
 )
-from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
 from harnass.engine.prompt import AssembledPrompt, PromptAssembler
 from harnass.engine.repeats import Brake
@@ -184,6 +185,21 @@ async def _shorten_this_turn(
             yield StreamEvent(type="rollover", data=fewer.model_dump())
 
 
+def _how_much_to_think(turn: Turn) -> dict[str, Any]:
+    """The fields that say how much the model may think in this step."""
+    session, level = turn.session, turn.session.reasoning_level or None
+    if turn.thinks_shortly and session.provider != ProviderType.LLAMA_CPP:
+        level = "off"
+    turn.effective_level = ModelDialectRegistry.resolve_reasoning_level(session.active_model_id, session.reasoning_mode, level)
+    fields = ModelDialectRegistry.build_reasoning_extra_body(
+        session.active_model_id, session.reasoning_mode, reasoning_level=level, preserve_thinking=session.preserve_thinking
+    )
+    if turn.thinks_shortly:
+        # The built-in engine ends a thought by itself. So the prompt stays as it is, and nothing has to be read again
+        fields["thinking_budget_tokens"] = SHORT_THOUGHT
+    return fields
+
+
 async def make_request(turn: Turn) -> None:
     """Decide how the model is asked: how much it thinks, how freely it writes, and how long the answer may be."""
     if not turn.prev_prefix_hash or turn.prev_prefix_len == 0:
@@ -195,17 +211,6 @@ async def make_request(turn: Turn) -> None:
     else:
         turn.kv_status = "Re-prefilled"
 
-    turn.effective_level = ModelDialectRegistry.resolve_reasoning_level(
-        turn.session.active_model_id,
-        turn.session.reasoning_mode,
-        turn.session.reasoning_level or None,
-    )
-    extra_body = ModelDialectRegistry.build_reasoning_extra_body(
-        turn.session.active_model_id,
-        turn.session.reasoning_mode,
-        reasoning_level=turn.session.reasoning_level or None,
-        preserve_thinking=turn.session.preserve_thinking,
-    )
     turn.request = ProviderRequest(
         model_id=turn.session.active_model_id,
         messages=turn.assembled.messages,
@@ -215,7 +220,7 @@ async def make_request(turn: Turn) -> None:
         dialect=turn.dialect,
         use_anthropic_endpoint=turn.config.prefer_anthropic_endpoint,
         cache_prompt=turn.config.cache_prompt,
-        extra_body=extra_body,
+        extra_body=_how_much_to_think(turn),
         chat_id=turn.session.id,
     )
     if turn.session.chat_only:
