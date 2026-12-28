@@ -47,12 +47,19 @@ def is_nearby(address: str) -> bool:
         return "." not in host or host.endswith((".local", ".localhost", ".lan", ".internal", ".test"))
 
 
+_VERSION_RE = re.compile(r"/(v\d\w*|openai)$")
+
+
+def _with_version(address: str) -> str:
+    """Put /v1 behind an address that names no version. Sarvam has /v2, and Google ends with /openai."""
+    return address if _VERSION_RE.search(address) else f"{address}/v1"
+
+
 def service_at(address: str) -> Service:
     """Describe the server at an address that the user typed, with or without its version or a path."""
     base = re.sub(r"/(chat/completions|completions|models|messages)$", "", address.strip().rstrip("/"))
     base = base if "://" in base else f"https://{base}"
-    if not re.search(r"/(v\d\w*|openai)$", base):
-        base += "/v1"
+    base = _with_version(base)
     host = urlsplit(base).hostname or base
     known = next((s for s in SERVICES if urlsplit(s.url).hostname == host), None)
     if known:
@@ -108,6 +115,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
 
     def __init__(self, config: HarnessConfig, client: httpx.AsyncClient | None = None) -> None:
         self.base_url = normalize_openai_base_url(config.custom_url)
+        self._api = _with_version(self.base_url)
         self._key = config.custom_api_key
         self._config = config
         self._ask_again_at = 0.0
@@ -159,7 +167,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
         if self._own_away:
             start = f"{PREFIX}own/"
             return [m.model_copy(update={"model_id": m.model_id.removeprefix(start)}) for m in await self._own_away.list_models()]
-        url = f"{self.base_url}/v1/models"
+        url = f"{self._api}/models"
         try:
             response = await self._client.get(url, headers=self._headers(), timeout=10)
         except (httpx.HTTPError, httpx.InvalidURL) as exc:
@@ -256,7 +264,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
             finally:  # an answer that was stopped has a price as well
                 await self._count(request, *away, seen)
             return
-        url = f"{self.base_url}/v1/chat/completions"
+        url = f"{self._api}/chat/completions"
         if not self._config.plain_server:
             async for chunk in stream_openai_chat(self._client, url, self._headers(), request, cancel_event):
                 yield chunk

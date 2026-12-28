@@ -354,6 +354,28 @@ async def test_a_web_server_of_the_user_is_left_in_peace() -> None:
     assert asked == ["127.0.0.1"] * 2  # each one is asked once, and then left alone for a while
 
 
+@pytest.mark.parametrize(("typed", "asked"), [
+    ("http://127.0.0.1:8080", "http://127.0.0.1:8080/v1"),
+    ("http://127.0.0.1:8080/v1/", "http://127.0.0.1:8080/v1"),
+    ("https://api.sarvam.ai/v2", "https://api.sarvam.ai/v2"),
+    ("https://api.z.ai/api/paas/v4", "https://api.z.ai/api/paas/v4"),
+    ("https://generativelanguage.googleapis.com/v1beta/openai", "https://generativelanguage.googleapis.com/v1beta/openai"),
+])  # fmt: skip
+async def test_the_version_in_an_address_stays(typed: str, asked: str) -> None:
+    """`harnassllm run --base-url https://api.sarvam.ai/v2` asked /v2/v1/chat/completions, and got a 404."""
+    seen: list[str] = []
+
+    def server(request: httpx.Request) -> httpx.Response:
+        seen.append(str(request.url))
+        return httpx.Response(200, json={"data": [{"id": "m"}]}) if request.method == "GET" else says()
+
+    config = HarnessConfig(custom_url=typed, plain_server=True)
+    link = OpenAICompatAdapter(config, httpx.AsyncClient(transport=httpx.MockTransport(server)))
+    await link.list_models()
+    assert text_of([c async for c in link.stream_chat(ProviderRequest(model_id="m", messages=[{"role": "user", "content": "hi"}]))]) == "hello"
+    assert seen == [f"{asked}/models", f"{asked}/chat/completions"]
+
+
 def test_the_own_server_nearby_is_still_asked_as_before(tmp_path: Path) -> None:
     assert openai_compat.OpenAICompatAdapter(HarnessConfig(custom_url="http://127.0.0.1:9"))._own_away is None
     assert openai_compat.OpenAICompatAdapter(HarnessConfig(custom_url="https://x.example", plain_server=True))._own_away is None
