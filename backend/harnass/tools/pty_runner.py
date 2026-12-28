@@ -6,7 +6,6 @@ import asyncio
 import errno
 import os
 import re
-import shlex
 import shutil
 import signal
 import subprocess
@@ -21,6 +20,7 @@ else:
     pty = None  # type: ignore[assignment]
 
 from harnass.config import HarnessConfig, TerminalMode
+from harnass.end_program import end_with_children
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.permissions.policy import is_elevated_package_command, uses_only_system_programs
@@ -163,15 +163,7 @@ def _spawn_argv(command: str, mode: TerminalMode) -> tuple[list[str], str | None
 async def _terminate_process_group(pid: int) -> None:
     """Terminate an entire child session/process group safely (SIGTERM then SIGKILL, or taskkill)."""
     if sys.platform == "win32":
-        with suppress(OSError, subprocess.SubprocessError):
-            subprocess.run(
-                ["taskkill", "/T", "/F", "/PID", str(pid)],
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=5,
-                check=False,
-            )
+        await asyncio.to_thread(end_with_children, pid)
         return
     pgid: int | None = None
     with suppress(ProcessLookupError, PermissionError):

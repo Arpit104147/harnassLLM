@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from harnass import __version__
+from harnass.end_program import end_with_children
 
 
 NEWEST = "2026-07-28"
@@ -271,19 +272,8 @@ class ProgramLink:
         """Send a signal to the program and everything it started."""
         assert self._process is not None
         if sys.platform == "win32":
-            import subprocess
-
-            if self._process.returncode is not None:
-                return
-            with contextlib.suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(self._process.pid)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                )
+            if self._process.returncode is None:
+                end_with_children(self._process.pid)
             return
         with contextlib.suppress(ProcessLookupError):
             os.killpg(self._process.pid, number)

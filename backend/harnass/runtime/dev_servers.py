@@ -6,22 +6,21 @@ import asyncio
 import html
 import os
 import re
-import shlex
-import shutil
 import signal
 import sys
 import time
 import uuid
 from collections import deque
+from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
 from urllib.parse import urljoin, urlparse
 
 import httpx
 from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
+from harnass.end_program import end_with_children
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
 from harnass.scrubber import SecretScrubber
@@ -114,26 +113,12 @@ async def _kill_process_group(proc: asyncio.subprocess.Process, grace_s: float =
     if not pid:
         return
     if sys.platform == "win32":
-        import subprocess
-
-        try:
+        # The tree has to go first: `npm run dev` is a shell, and without it nobody finds the server below any more
+        await asyncio.to_thread(end_with_children, pid)
+        with suppress(ProcessLookupError, OSError):
             proc.terminate()
-        except (ProcessLookupError, OSError):
-            return
-        try:
+        with suppress(asyncio.TimeoutError):
             await asyncio.wait_for(proc.wait(), timeout=grace_s)
-        except asyncio.TimeoutError:
-            with suppress(OSError, subprocess.SubprocessError):
-                subprocess.run(
-                    ["taskkill", "/T", "/F", "/PID", str(pid)],
-                    stdin=subprocess.DEVNULL,
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=5,
-                    check=False,
-                )
-            with suppress(asyncio.TimeoutError):
-                await asyncio.wait_for(proc.wait(), timeout=2.0)
         return
     try:
         os.killpg(os.getpgid(pid), signal.SIGTERM)
