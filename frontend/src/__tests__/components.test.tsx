@@ -828,7 +828,7 @@ describe("first screen", () => {
     const onIdea = vi.fn();
     window.localStorage.setItem("harnass_look", "rooms");
     const { rerender } = render(<Ideas mode="chat" onIdea={onIdea} onDesigns={vi.fn()} />);
-    expect(screen.queryByText("The app comes in four designs.")).toBeNull();
+    expect(screen.queryByText("The app comes in eight designs.")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Quiz me" }));
     expect(onIdea).toHaveBeenCalledWith("Ask me five questions, one by one, about ");
     rerender(<Ideas mode="code" onIdea={onIdea} onDesigns={vi.fn()} />);
@@ -846,9 +846,9 @@ describe("first screen", () => {
     render(<Ideas mode="chat" onIdea={vi.fn()} onDesigns={onDesigns} />);
     fireEvent.click(screen.getByRole("button", { name: "Choose one" }));
     expect(onDesigns).toHaveBeenCalledOnce();
-    expect(screen.getByText("The app comes in four designs.")).toBeInTheDocument();
+    expect(screen.getByText("The app comes in eight designs.")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Keep this one" }));
-    expect(screen.queryByText("The app comes in four designs.")).toBeNull();
+    expect(screen.queryByText("The app comes in eight designs.")).toBeNull();
     expect(window.localStorage.getItem("harnass_look")).toBe("rooms");
   });
 

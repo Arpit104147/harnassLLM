@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ChatTitle } from "../features/conversation/ChatTitle";
 import { CommandRunnerContext, Markdown } from "../features/conversation/Markdown";
@@ -43,15 +43,22 @@ describe("v0.4.6 appearance controls", () => {
     fireEvent.click(screen.getByRole("radio", { name: "Glass" }));
     expect(page).toHaveAttribute("data-look", "glass");
     expect(window.localStorage.getItem(LOOK_KEY)).toBe("glass");
+    // All eight belong together, so the arrow keys go through them
+    const designs = within(screen.getByRole("group", { name: "Design" })).getAllByRole("radio");
+    expect(designs.map((d) => d.getAttribute("aria-label"))).toEqual(
+      ["Rooms", "Glass", "Block", "Blueprint", "Paper", "Journal", "Graphite", "Terminal"],
+    );
+    expect(screen.getByRole("radio", { name: "Journal" })).toHaveAccessibleDescription("The letters of a book");
 
     fireEvent.click(screen.getByRole("radio", { name: "Dark" }));
     expect(page).toHaveAttribute("data-theme", "dark");
     fireEvent.click(screen.getByRole("radio", { name: "Like the computer" }));
     expect(page).toHaveAttribute("data-theme", "light"); // what the test computer says
 
-    fireEvent.change(screen.getByLabelText("Text size"), { target: { value: "large" } });
+    const sizes = screen.getByRole("radiogroup", { name: "Text size" });
+    fireEvent.click(within(sizes).getByRole("radio", { name: "Large" }));
     expect(page).toHaveAttribute("data-size", "large");
-    fireEvent.change(screen.getByLabelText("Reading width"), { target: { value: "wide" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Wide" }));
     expect(page).toHaveAttribute("data-width", "wide");
     fireEvent.click(screen.getByRole("switch", { name: "Animations" }));
     expect(page).toHaveAttribute("data-visuals", "calm");

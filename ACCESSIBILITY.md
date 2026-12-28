@@ -4,7 +4,7 @@ Everyone should be able to use harnassLLM. The goal is level AA of the [Web Cont
 
 ## What works today
 
-- **Contrast:** in all four designs, light and dark, all text colours have a contrast of at least 4.5 to 1, also on the see-through panels of the design Glass. The high-contrast colours, which replace those of the design, have at least 7 to 1 (WCAG AAA). Automatic tests check all of them.
+- **Contrast:** in all eight designs, light and dark, all text colours have a contrast of at least 4.5 to 1, also on the see-through panels of the design Glass. The high-contrast colours, which replace those of the design, have at least 7 to 1 (WCAG AAA). Automatic tests check all of them.
 - **Text size and reading width:** Small, Default and Large text, and a Standard and a Wide column, can be chosen under **Settings**, **Design**.
 - **Less movement:** the switch **Animations** under **Settings**, **Design** turns all small movements off, and so does the setting of your system for less motion.
 - **Keyboard:** menus, dialogs, tabs and buttons can be reached and used without a mouse. `Ctrl+K` opens a list of everything the app can do, `Ctrl+1` to `Ctrl+5` go to the five screens (in the app's own window), `Ctrl+B` hides the list at the side, and `Esc` closes windows or stops an answer.

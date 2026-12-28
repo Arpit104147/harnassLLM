@@ -74,7 +74,7 @@ export function Ideas({
       {!chosen && (
         <p className="start-note">
           <Palette size={15} aria-hidden="true" />
-          The app comes in four designs.
+          The app comes in eight designs.
           <button type="button" className="text-link" onClick={onDesigns}>
             Choose one
           </button>

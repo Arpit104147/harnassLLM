@@ -193,14 +193,18 @@ Everything runs on your own computer, unless you want something else. In **Setti
 - **What it costs:** the top of a chat shows what it has cost so far, and the card at the bottom left shows today and this month. The app counts this itself from the prices the service publishes, without tax. It keeps only the numbers, on your computer.
 - Every service leaves out something else of the OpenAI format. The app sends what all of them know, and when one refuses a setting, it changes that and remembers it.
 
-### Four designs
+### Eight designs
 
 In **Settings**, then **Design**, you choose how the app looks:
 
 - **Rooms:** every screen has a colour of its own, so you always see where you are.
-- **Graphite:** black and white, with orange signs.
 - **Glass:** floating panels on coloured light.
+- **Block:** thick lines, strong colours and hard shadows.
+- **Blueprint:** a technical drawing on grid paper.
 - **Paper:** warm and quiet, with the colours of the versions before 0.7.
+- **Journal:** the letters of a book and fine lines, for long reading.
+- **Graphite:** black and white, with orange signs.
+- **Terminal:** the letters of code everywhere, and your messages look like commands.
 
 Each one comes in light and dark, and **High contrast** works with all of them. The text size and the width of the text are there too.
 
@@ -419,7 +423,7 @@ Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and
 - **Code mode**: Gemini 4 Hydrogen, with small fixes in the skills and the testing by Claude Opus 5.6
 - **Versions 0.4.5 to 0.6.4** (spaces, memory, voice, previews, Git, Mac and Windows): Gemini 4 Neon. Repairs in 0.6.5: Claude Opus 5.6
 - **Built-in engine, Models page, extra tools (MCP) and installer**: Claude Opus 5.6
-- **The new layout and the four designs**: Claude Opus 5.6
+- **The layout since 0.7.0 and the eight designs**: Claude Opus 5.6
 
 ## License
 

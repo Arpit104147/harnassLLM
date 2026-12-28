@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
 /** How the app looks. All of it is kept in this window's storage and set as attributes on the page. */
-export type Look = "rooms" | "graphite" | "glass" | "paper";
+export const LOOK_IDS = ["rooms", "glass", "block", "blueprint", "paper", "journal", "graphite", "terminal"] as const;
+export type Look = (typeof LOOK_IDS)[number];
 export type ThemeChoice = "light" | "dark" | "system";
 export type TextSize = "small" | "default" | "large";
 export type ReadingWidth = "standard" | "wide";
@@ -56,7 +57,7 @@ function useAppearance<T>(get: () => T): T {
   return value;
 }
 
-export const getLook = (): Look => read(LOOK_KEY, ["rooms", "graphite", "glass", "paper"], "rooms");
+export const getLook = (): Look => read(LOOK_KEY, LOOK_IDS, "rooms");
 export const setLook = (look: Look): void => write(LOOK_KEY, look);
 /** Whether somebody chose a design, or said that this one is fine */
 export function isLookChosen(): boolean {

@@ -309,7 +309,7 @@ test("the design can be changed, and the app keeps it", async ({ page }) => {
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Design" }).click();
-  await settings.getByText("Floating panels on coloured light").click();
+  await settings.getByText("Panels on coloured light").click();
   await expect(settings.getByRole("radio", { name: "Glass" })).toBeChecked();
   await expect(html).toHaveAttribute("data-look", "glass");
   await page.reload();
@@ -327,7 +327,8 @@ test("the message box holds its buttons in every window size and design", async 
   const { details, modelButton } = parts(page);
   const headers = { Authorization: "Bearer e2e-secret-token" };
   await request.put("http://127.0.0.1:18765/cloud/sarvam", { headers, data: { key: "sk_demo1234567890" } });
-  for (const look of ["rooms", "glass"]) {
+  // Terminal has the widest letters, and Block the thickest lines
+  for (const look of ["rooms", "glass", "terminal", "block"]) {
     await page.goto("/");
     await page.evaluate((id) => localStorage.setItem("harnass_look", id), look);
     await page.reload();

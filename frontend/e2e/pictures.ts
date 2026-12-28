@@ -1,13 +1,30 @@
 // Takes the pictures in docs/pictures from invented demo data. Run with `npm run pictures`.
+// To look at all pages in one design: LOOK=terminal THEME=dark PICTURES=/tmp/terminal npm run pictures
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { type Page, expect, test } from "@playwright/test";
 
-const FOLDER = resolve("../docs/pictures");
+const FOLDER = resolve(process.env.PICTURES ?? "../docs/pictures");
+const { LOOK, THEME } = process.env;
 
 /** The demo backend answers at once, so the speed under an answer would be nonsense. */
 const HIDE = ".answer-stats { visibility: hidden !important; }";
+
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(
+    ([look, theme]) => {
+      if (look) localStorage.setItem("harnass_look", look);
+      if (theme) localStorage.setItem("harnass_theme", theme);
+    },
+    [LOOK, THEME],
+  );
+});
+
+/** Changes to the other theme, unless all pages are looked at in the same one. */
+async function wear(page: Page, theme: "light" | "dark") {
+  if (!THEME) await page.getByRole("button", { name: `Switch to ${theme} theme` }).click();
+}
 
 async function open(page: Page, mode: "Chat" | "Research" | "Code" | "Models") {
   await page.goto("/");
@@ -70,12 +87,12 @@ test("code asks before it changes a file", async ({ page }) => {
   await ask(page, "New session in workspace", "edit app: raise the version number");
   await expect(page.getByRole("dialog", { name: "Permission Required" })).toBeVisible();
   await picture(page, "code");
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await wear(page, "dark");
   await page.getByRole("button", { name: "Allow once" }).click();
   await page.getByRole("tab", { name: "Changes" }).click();
   await expect(page.getByRole("button", { name: "Undo" })).toBeVisible();
   await picture(page, "code-dark");
-  await page.getByRole("button", { name: "Switch to light theme" }).click();
+  await wear(page, "light");
 });
 
 test("a long job waits after a task that did not work", async ({ page }) => {
@@ -153,7 +170,7 @@ test("cloud services", async ({ page, request }) => {
 
 test("profile", async ({ page }) => {
   await open(page, "Chat");
-  await page.getByRole("button", { name: "Switch to dark theme" }).click();
+  await wear(page, "dark");
   await page.getByRole("button", { name: "Settings", exact: true }).click();
   const settings = page.getByRole("dialog", { name: "Settings" });
   await settings.getByRole("tab", { name: "Profile" }).click();

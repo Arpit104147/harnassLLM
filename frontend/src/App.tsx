@@ -43,7 +43,7 @@ import { isBegun } from "./state/useJob";
 import { ResearchView } from "./features/research/ResearchView";
 import { followUps, isWorking } from "./features/research/report";
 import { costWords } from "./utils/cloudKeys";
-import { setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } from "./utils/appearance";
+import { LOOK_IDS, setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } from "./utils/appearance";
 import { modelName } from "./utils/describe";
 import { chatToMarkdown, saveTextFile } from "./utils/exportChat";
 import { contextUse } from "./utils/models";
@@ -563,9 +563,9 @@ export function App() {
       run: () => setReadingWidth(readingWidth === "standard" ? "wide" : "standard"),
     },
     { id: "theme", label: `Switch to ${theme === "light" ? "dark" : "light"} theme`, run: toggleTheme },
-    ...LOOKS.filter(([id]) => id !== look).map(([id, name]) => ({
+    ...LOOK_IDS.filter((id) => id !== look).map((id) => ({
       id: `look-${id}`,
-      label: `Change the design to ${name}`,
+      label: `Change the design to ${LOOKS[id][0]}`,
       run: () => setLook(id),
     })),
   ];

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import LOOKS from "../styles/looks.css?raw";
 import CSS from "../styles/theme.css?raw";
+import { LOOK_IDS } from "../utils/appearance";
 
 function colours(selector: string): Record<string, string> {
   const start = CSS.indexOf(selector);
@@ -22,17 +23,16 @@ function contrast(a: string, b: string): number {
 }
 
 /** 4.5 to 1 is what the accessibility guidelines ask for (WCAG 2.2, level AA). */
-const DESIGNS = (["light", "dark"] as const).flatMap((theme) => [
-  { name: `Paper, ${theme}`, look: "paper", theme, room: "" },
-  { name: `Graphite, ${theme}`, look: "graphite", theme, room: "" },
-  { name: `Glass, ${theme}`, look: "glass", theme, room: "" },
-  ...["chat", "research", "code", "models", "editor"].map((room) => ({
-    name: `Rooms, ${room}, ${theme}`,
-    look: "rooms",
-    theme,
-    room,
-  })),
-]);
+const DESIGNS = (["light", "dark"] as const).flatMap((theme) =>
+  LOOK_IDS.flatMap((look: string) =>
+    (look === "rooms" ? ["chat", "research", "code", "models", "editor"] : [""]).map((room) => ({
+      name: [look, room, theme].filter(Boolean).join(", "),
+      look,
+      theme,
+      room,
+    })),
+  ),
+);
 
 /** All values of a design, put together in the order in which the page does it. */
 function valuesOf({ look, theme, room }: (typeof DESIGNS)[number]): Record<string, string> {
@@ -52,6 +52,7 @@ function valuesOf({ look, theme, room }: (typeof DESIGNS)[number]): Record<strin
 it("reads the values of every design, and not only those of Paper", () => {
   const grounds = DESIGNS.map((d) => valuesOf(d)).map((t) => `${t.rail} ${t["accent-fill"]}`);
   expect(new Set(grounds).size).toBe(DESIGNS.length);
+  expect(DESIGNS).toHaveLength(24); // eight designs, one of them with five rooms, in light and dark
 });
 
 describe.each(DESIGNS)("text in $name", (design) => {

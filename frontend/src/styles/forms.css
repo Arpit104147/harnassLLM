@@ -1,0 +1,221 @@
+/* What a design changes besides colours, corners and letters: lines, signs and shapes. It is read last.
+ * Rooms, Graphite, Glass and Paper have the few changes they need beside the parts themselves (app.css and frame.css). */
+
+/* ---------------------------------------------------------------- Blueprint: a technical drawing on grid paper */
+
+[data-look="blueprint"] :is(.list-label, .rail-item, .tool-item, .new-button, .idea-name) {
+  font-family: var(--font-mono);
+}
+[data-look="blueprint"] :is(h1, h2, h3) {
+  letter-spacing: -0.015em;
+}
+[data-look="blueprint"] :is(.rail-item, .tool-item) {
+  font-size: 10px;
+}
+[data-look="blueprint"] :is(.topbar h1, .list-head h2) {
+  font-size: 14px;
+  font-weight: 600;
+}
+[data-look="blueprint"] .welcome h2 {
+  font-size: 27px;
+  font-weight: 560;
+}
+/* A line that says how far something goes, as beside a measure in a drawing */
+[data-look="blueprint"] .list-label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+[data-look="blueprint"] .list-label::after {
+  content: "";
+  flex: 1;
+  height: 7px;
+  background:
+    linear-gradient(var(--border-strong), var(--border-strong)) 0 50% / 100% 1px no-repeat,
+    linear-gradient(var(--border-strong), var(--border-strong)) 100% 0 / 1px 100% no-repeat;
+}
+[data-look="blueprint"] .composer {
+  border-color: var(--accent);
+  outline: 1px solid var(--border-hairline);
+  outline-offset: 5px;
+  box-shadow: none;
+}
+[data-look="blueprint"] .user-bubble {
+  border: 1px dashed var(--border-strong);
+  border-radius: 2px;
+}
+/* A cross, as where two lines of the drawing meet */
+[data-look="blueprint"] .answer::before {
+  top: 7px;
+  left: -18px;
+  width: 11px;
+  height: 11px;
+  background:
+    linear-gradient(var(--core), var(--core)) 50% 0 / 1.5px 100% no-repeat,
+    linear-gradient(var(--core), var(--core)) 0 50% / 100% 1.5px no-repeat;
+}
+[data-look="blueprint"] .hold > i {
+  border: 1.5px dashed var(--border-strong);
+}
+[data-look="blueprint"] .hold > i:first-child {
+  border-right: 0;
+}
+[data-look="blueprint"] .hold > i:last-child {
+  border-left: 0;
+}
+
+/* ---------------------------------------------------------------- Terminal: the letters of code everywhere */
+
+/* They are wider than others, so everything gets a little smaller and closer */
+[data-look="terminal"] body {
+  font-size: calc(var(--base-font-size) - 1px);
+  letter-spacing: -0.02em;
+}
+[data-look="terminal"] :is(code, pre, .mono) {
+  letter-spacing: 0;
+}
+[data-look="terminal"] :is(.rail-item, .tool-item) {
+  font-size: 10px;
+}
+[data-look="terminal"] :is(.topbar h1, .list-head h2) {
+  font-size: 14px;
+  letter-spacing: 0;
+}
+[data-look="terminal"] .welcome h2 {
+  font-size: 26px;
+  font-weight: 560;
+}
+[data-look="terminal"] .list-label::before {
+  content: "# ";
+  color: var(--accent-text);
+}
+/* What the person writes looks like a command, and the chosen chat like a marked line */
+[data-look="terminal"] .user-message {
+  align-items: flex-start;
+}
+[data-look="terminal"] .user-bubble {
+  max-width: 100%;
+  padding: 0 0 0 20px;
+  border-radius: 0;
+  background: transparent;
+  color: var(--accent-text);
+  text-indent: -20px;
+}
+[data-look="terminal"] .user-bubble > * {
+  text-indent: 0;
+}
+[data-look="terminal"] .user-bubble::before {
+  content: "❯ ";
+  color: var(--accent);
+  font-weight: 700;
+}
+[data-look="terminal"] .composer {
+  box-shadow: none;
+}
+[data-look="terminal"] .composer textarea {
+  caret-color: var(--accent);
+  font-size: 13.6px;
+}
+[data-look="terminal"] .session-row.active {
+  background: var(--accent-fill);
+}
+[data-look="terminal"] .session-row.active :not(.core) {
+  color: var(--on-accent);
+}
+
+/* ---------------------------------------------------------------- Block: thick lines and hard shadows */
+
+[data-look="block"] :is(.composer, .user-bubble, .idea, .dialog, .menu, .search-box, .engine-card, .code-block, .btn, .send-button) {
+  border: 2px solid var(--border-strong);
+}
+[data-look="block"] :is(.btn.plain, .send-button:disabled) {
+  border-color: transparent;
+}
+[data-look="block"] :is(.sidebar, .rail) {
+  border-right: 2px solid var(--border-strong);
+}
+[data-look="block"] .topbar {
+  border-bottom: 2px solid var(--border-strong);
+}
+[data-look="block"] .main.start .topbar {
+  border-bottom-color: transparent;
+}
+[data-look="block"] :is(.btn.primary, .idea) {
+  box-shadow: 3px 3px 0 var(--border-strong);
+}
+[data-look="block"] :is(.btn.primary, .idea):active:not(:disabled) {
+  box-shadow: none;
+  transform: translate(3px, 3px);
+}
+[data-look="block"] :is(h1, h2) {
+  font-weight: 800;
+}
+[data-look="block"] .answer::before {
+  left: -18px;
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--border-strong);
+}
+
+/* ---------------------------------------------------------------- Journal: book letters and fine lines, for long reading */
+
+[data-look="journal"] :is(h1, h2, h3, h4) {
+  font-weight: 600;
+  letter-spacing: -0.005em;
+}
+[data-look="journal"] .prose {
+  font-size: 1.04em;
+  line-height: 1.68;
+}
+[data-look="journal"] .prose :is(code, pre) {
+  font-size: 0.88em;
+}
+[data-look="journal"] .welcome h2 {
+  font-size: 36px;
+  font-weight: 500;
+}
+[data-look="journal"] .rail {
+  border-right: 1px solid var(--border-hairline);
+}
+[data-look="journal"] .topbar {
+  border-bottom: 3px double var(--border-strong);
+}
+[data-look="journal"] .main.start .topbar {
+  border-bottom-color: transparent;
+}
+[data-look="journal"] .list-label {
+  font: italic 500 13px var(--font-book);
+}
+/* The question is a quotation, and the answer the text below it */
+[data-look="journal"] .user-message {
+  align-items: flex-start;
+}
+[data-look="journal"] .user-bubble {
+  max-width: 100%;
+  padding: 1px 0 1px 15px;
+  border-left: 3px solid var(--accent);
+  border-radius: 0;
+  background: transparent;
+  font: italic 1.1em/1.6 var(--font-book);
+}
+[data-look="journal"] .answer::before {
+  display: none;
+}
+[data-look="journal"] .code-block {
+  border-width: 1px 0;
+  border-radius: 0;
+}
+[data-look="journal"] .composer {
+  box-shadow: none;
+}
+[data-look="journal"] .hold > i {
+  border-width: 3px;
+  border-color: var(--border-strong);
+}
+[data-look="journal"] .hold > i:first-child {
+  border-right: 0;
+}
+[data-look="journal"] .hold > i:last-child {
+  border-left: 0;
+}

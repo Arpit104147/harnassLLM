@@ -5,6 +5,7 @@ import "./styles/theme.css";
 import "./styles/looks.css";
 import "./styles/app.css";
 import "./styles/frame.css";
+import "./styles/forms.css";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { App } from "./App";
 import { applyAppearance } from "./utils/appearance";

@@ -1,19 +1,35 @@
-/* The page "Design" in the settings: four small drawings of the app to choose from */
+/* The page "Design" in the settings: a small drawing of the app for each design, in two rows */
 .looks {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px 16px;
+  gap: 18px;
   min-width: 0;
+  margin: 0;
+  padding: 16px 0 18px;
   border: 0;
 }
 .looks legend {
-  margin-bottom: 10px;
+  float: left;
+  width: 100%;
   padding: 0;
-  font-size: 13.5px;
+  font-size: 14px;
+}
+.looks legend + * {
+  clear: both;
+}
+.look-row {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 9px 14px;
+}
+.look-row-name {
+  grid-column: 1 / -1;
+  color: var(--text-muted);
+  font-size: 12.5px;
 }
 .look {
   position: relative;
   display: grid;
+  align-content: start;
   gap: 1px;
   cursor: pointer;
 }
@@ -22,29 +38,39 @@
   opacity: 0;
 }
 .look-name {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   margin-top: 8px;
   font-size: 13.5px;
   font-weight: 600;
 }
-.look-name svg {
+.look input:checked ~ .look-name {
   color: var(--accent-text);
 }
 .look small {
   color: var(--text-muted);
-  font-size: 12.5px;
-  line-height: 1.45;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.look-chosen {
+  position: absolute;
+  top: -7px;
+  right: -7px;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--accent-fill);
+  color: var(--on-accent);
+  box-shadow: 0 0 0 2px var(--bg-canvas);
 }
 .look-preview {
   position: relative;
   display: flex;
   gap: calc(var(--frame-gap) * 0.45);
-  height: 124px;
+  height: 98px;
   padding: calc(var(--frame-gap) * 0.45);
   outline: 1px solid var(--border-strong);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--frame);
   overflow: hidden;
 }
@@ -67,20 +93,20 @@
   flex: none;
   flex-direction: column;
   align-items: center;
-  gap: 7px;
-  width: 22px;
-  padding-top: 8px;
+  gap: 5px;
+  width: 16px;
+  padding-top: 7px;
   background: var(--panel-rail);
 }
 .pv-core {
-  width: 8px;
-  height: 8px;
-  margin-bottom: 4px;
+  width: 7px;
+  height: 7px;
+  margin-bottom: 3px;
   background: var(--core);
 }
 .pv-dot {
-  width: 9px;
-  height: 5px;
+  width: 7px;
+  height: 4px;
   border-radius: 2px;
   background: var(--rail-ink-2);
   opacity: 0.75;
@@ -89,20 +115,20 @@
   display: grid;
   flex: none;
   align-content: start;
-  gap: 7px;
-  width: 26%;
-  padding: 9px 8px;
+  gap: 6px;
+  width: 27%;
+  padding: 7px 6px;
   border-right: 1px solid var(--border-hairline);
   background: var(--panel-list);
 }
 .pv-list i {
-  height: 5px;
-  border-radius: 3px;
+  height: 4px;
+  border-radius: min(var(--r-small), 2px);
   background: var(--border-strong);
 }
 .pv-list .pv-new {
-  height: 12px;
-  margin-bottom: 3px;
+  height: 9px;
+  margin-bottom: 2px;
   border-radius: calc(var(--r-control) * 0.45);
   background: var(--accent-fill);
 }
@@ -110,7 +136,9 @@
   position: relative;
   display: grid;
   flex: 1;
-  place-items: center;
+  align-content: center;
+  justify-items: center;
+  gap: 4px;
   background: var(--panel);
 }
 /* The brackets of the start page */
@@ -118,27 +146,32 @@
 .pv-main::after {
   content: "";
   position: absolute;
-  top: 21px;
-  bottom: 21px;
-  width: 18px;
-  border: 7px solid var(--mark);
+  top: 12px;
+  bottom: 12px;
+  width: 11px;
+  border: 5px solid var(--mark);
 }
 .pv-main::before {
-  left: 10px;
+  left: 6px;
   border-right: 0;
 }
 .pv-main::after {
-  right: 10px;
+  right: 6px;
   border-left: 0;
+}
+.pv-letters {
+  position: relative;
+  color: var(--text-primary);
+  font: 600 14px/1.1 var(--font-head);
 }
 .pv-box {
   position: relative;
   display: flex;
   align-items: flex-end;
   justify-content: space-between;
-  width: 62%;
-  height: 32px;
-  padding: 5px;
+  width: 64%;
+  height: 25px;
+  padding: 4px;
   border: 1px solid var(--border-strong);
   border-radius: calc(var(--r-card) * 0.5);
   background: var(--bg-elevated);
@@ -151,30 +184,69 @@
   background: var(--border-strong);
 }
 .pv-send {
-  width: 11px;
-  height: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: calc(var(--r-control) * 0.4);
   background: var(--accent-fill);
 }
 .pv-rooms {
   position: absolute;
-  right: 8px;
-  bottom: 7px;
+  right: 5px;
+  bottom: 5px;
   display: flex;
-  gap: 3px;
+  gap: 2px;
 }
 .pv-rooms i {
-  width: 11px;
-  height: 7px;
-  border-radius: 2px;
+  width: 7px;
+  height: 5px;
+  border-radius: 1px;
   background: var(--accent-fill);
 }
+/* What is typical for a design, small enough for the drawing (forms.css has it for the app) */
 [data-look="glass"].look-preview :is(.pv-rail, .pv-list, .pv-main) {
   border: 1px solid var(--border-hairline);
-  border-radius: 7px;
+  border-radius: 6px;
 }
-@media (max-width: 640px) {
-  .looks {
-    grid-template-columns: minmax(0, 1fr);
+[data-look="block"].look-preview .pv-letters {
+  font-weight: 800;
+}
+[data-look="block"].look-preview :is(.pv-box, .pv-new) {
+  border: 1.5px solid var(--border-strong);
+  box-shadow: 2px 2px 0 var(--border-strong);
+}
+[data-look="block"].look-preview :is(.pv-rail, .pv-list) {
+  border-right: 1.5px solid var(--border-strong);
+}
+[data-look="blueprint"].look-preview .pv-main {
+  background-size:
+    40px 40px,
+    40px 40px,
+    8px 8px,
+    8px 8px,
+    auto;
+}
+[data-look="blueprint"].look-preview .pv-box {
+  border-color: var(--accent);
+}
+[data-look="blueprint"].look-preview .pv-main::before,
+[data-look="blueprint"].look-preview .pv-main::after {
+  border: 1px dashed var(--border-strong);
+}
+[data-look="journal"].look-preview .pv-main {
+  border-top: 3px double var(--border-strong);
+}
+[data-look="journal"].look-preview .pv-main::before,
+[data-look="journal"].look-preview .pv-main::after {
+  border: 1.5px solid var(--border-strong);
+}
+:is([data-look="blueprint"], [data-look="journal"]).look-preview .pv-main::before {
+  border-right: 0;
+}
+:is([data-look="blueprint"], [data-look="journal"]).look-preview .pv-main::after {
+  border-left: 0;
+}
+@media (max-width: 820px) {
+  .look-row {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }

@@ -203,9 +203,12 @@
   --track: #4a4a4a;
 }
 
-/* Corners and the room between the large areas. A design can change them */
+/* Corners, letters and the room between the large areas. A design can change them */
 :root,
 [data-look] {
+  --font-ui: "Inter", "Ubuntu Sans", "Ubuntu", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-head: var(--font-ui);
+  --font-read: var(--font-ui); /* the answers */
   --r-card: 12px;
   --r-control: 8px;
   --r-small: 6px;
@@ -216,8 +219,9 @@
   --rail-width: 74px;
   --list-width: 268px;
   --tools-width: 64px;
-  --font-ui: "Inter", "Ubuntu Sans", "Ubuntu", system-ui, -apple-system, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono", "Ubuntu Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* These come with the computer: Charter on a Mac, Georgia on Windows, Noto Serif on Ubuntu */
+  --font-book: "Charter", "Iowan Old Style", "Noto Serif", Georgia, "Liberation Serif", serif;
   --shadow-pop: 0 10px 30px -8px rgba(12, 16, 30, 0.28), 0 2px 6px rgba(12, 16, 30, 0.08);
   --shadow-box: 0 12px 28px -20px rgba(12, 16, 30, 0.4);
 }
@@ -259,6 +263,20 @@ body,
   font-size: var(--base-font-size, 14.5px);
   line-height: 1.6;
   -webkit-font-smoothing: antialiased;
+}
+
+h1,
+h2,
+h3,
+h4 {
+  font-family: var(--font-head);
+}
+
+.prose {
+  font-family: var(--font-read);
+}
+.prose :is(button, .code-block-head) {
+  font-family: var(--font-ui);
 }
 
 code,
