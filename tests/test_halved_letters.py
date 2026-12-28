@@ -144,3 +144,24 @@ async def test_what_no_name_and_no_number_can_be(tmp_path: Path) -> None:
             await page.delete(f"/memories/{10**30}"),
         ):
             assert answer.status_code in (404, 422) and "detail" in answer.json(), answer.text
+
+
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_a_page_that_goes_away_while_it_asks(tmp_path: Path, method: str) -> None:
+    """Every such request was written down as an error of the app."""
+    app = create_app(HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "g", auto_index_graph=False), auth_token="t")
+    headers = [(b"host", b"127.0.0.1"), (b"content-type", b"application/json"), (b"authorization", b"Bearer t")]
+    scope = {
+        "type": "http", "http_version": "1.1", "method": method, "path": "/sessions", "raw_path": b"/sessions", "query_string": b"",
+        "root_path": "", "scheme": "http", "headers": headers, "server": ("127.0.0.1", 80), "client": ("127.0.0.1", 1),
+    }  # fmt: skip
+    sent: list[Any] = []
+
+    async def gone() -> dict[str, str]:
+        return {"type": "http.disconnect"}
+
+    async def send(message: Any) -> None:
+        sent.append(message)
+
+    async with app.router.lifespan_context(app):
+        await app(scope, gone, send)

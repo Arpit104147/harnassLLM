@@ -25,21 +25,19 @@ class _WholeLetters:
         kind = dict(scope.get("headers") or ()).get(b"content-type", b"") if scope["type"] == "http" else b""
         if not kind.startswith(b"application/json"):
             return await self._app(scope, receive, send)
-        parts, more = [], True
-        while more:
-            message = await receive()
-            if message["type"] != "http.request":  # the page went away
-                return None
-            parts.append(message.get("body", b""))
-            more = message.get("more_body", False)
-        body = cleaned_json(b"".join(parts))
-        waiting = [{"type": "http.request", "body": body, "more_body": False}]
+        seen, body = [await receive()], b""
+        while seen[-1]["type"] == "http.request" and seen[-1].get("more_body"):
+            seen.append(await receive())
+        if seen[-1]["type"] == "http.request":  # else the page went away, and what comes behind decides about that
+            body = cleaned_json(b"".join(message.get("body", b"") for message in seen))
+            seen = [{"type": "http.request", "body": body, "more_body": False}]
+            sizes = {b"content-length": str(len(body)).encode()}
+            scope = {**scope, "headers": [(name, sizes.get(name, value)) for name, value in scope["headers"]]}
 
         async def again() -> Message:
-            return waiting.pop() if waiting else await receive()
+            return seen.pop(0) if seen else await receive()
 
-        headers = [(name, str(len(body)).encode() if name == b"content-length" else value) for name, value in scope["headers"]]
-        await self._app({**scope, "headers": headers}, again, send)
+        await self._app(scope, again, send)
 
 
 _FULL = 507, "The disk is full. Make some room and try it again."
