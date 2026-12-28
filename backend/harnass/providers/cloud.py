@@ -289,16 +289,13 @@ class CloudConnection:
             if response.status_code >= 400:
                 text = (await response.aread()).decode("utf-8", errors="replace")
                 raise _Refused(response.status_code, text, _seconds(response.headers.get("retry-after")))
-            events = _iter_sse_json(response, cancel_event)
+            events = _refusals_raised(_iter_sse_json(response, cancel_event))
             if claude:
                 async for chunk in read_anthropic_events(_keeping_blocks(events)):
                     yield chunk
                 return
             thinking, calls = "", []
-            async for event, data in events:
-                if problem := _extract_sse_error(event, data):
-                    code = data["error"].get("code") if isinstance(data.get("error"), dict) else None
-                    raise _Refused(code if isinstance(code, int) else 500, problem)
+            async for _event, data in events:
                 if not (chunk := read_openai_chunk(data)):
                     continue
                 thinking += chunk.thinking_delta
@@ -415,6 +412,25 @@ async def _pause(seconds: float, cancel_event: asyncio.Event | None) -> None:
         await asyncio.wait_for(cancel_event.wait(), seconds)
     except TimeoutError:
         pass
+
+
+# Claude says it in words when something goes wrong after the answer has begun
+_CLAUDES_ERRORS = {
+    "invalid_request_error": 400, "authentication_error": 401, "billing_error": 402, "permission_error": 403, "not_found_error": 404,
+    "request_too_large": 413, "rate_limit_error": 429, "api_error": 500, "timeout_error": 504, "overloaded_error": 529,
+}  # fmt: skip
+
+
+async def _refusals_raised(
+    events: AsyncIterator[tuple[str | None, dict[str, Any]]],
+) -> AsyncIterator[tuple[str | None, dict[str, Any]]]:
+    """Pass the events of an answer on. An error among them counts like an answer with this error."""
+    async for event, data in events:
+        if problem := _extract_sse_error(event, data):
+            error = data["error"] if isinstance(data.get("error"), dict) else {}
+            code = error.get("code")
+            raise _Refused(code if isinstance(code, int) else _CLAUDES_ERRORS.get(str(error.get("type")), 500), problem)
+        yield event, data
 
 
 async def _keeping_blocks(

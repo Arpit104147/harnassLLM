@@ -214,6 +214,25 @@ async def test_a_busy_service_is_asked_again_and_an_empty_account_is_not(nothing
     assert len(nothing_known) == 2
 
 
+@pytest.mark.parametrize("service", ["openrouter", "anthropic"])
+async def test_busy_in_the_middle_of_the_line_is_asked_again(nothing_known: list[float], service: str) -> None:
+    """The line opens with "200 OK", and only then the service says that it is overloaded. Claude ended the whole work like this."""
+
+    def says_in_the_stream(kind: str) -> httpx.Response:
+        error = json.dumps({"type": "error", "error": {"type": kind, "message": f"{kind} {KEY}"}})
+        return httpx.Response(200, headers={"content-type": "text/event-stream"}, text=f"event: error\ndata: {error}\n\n")
+
+    text = 'event: content_block_delta\ndata: {"index": 0, "delta": {"type": "text_delta", "text": "hello"}}\n\n'
+    fine = httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text) if service == "anthropic" else None
+    answers = [says_in_the_stream("overloaded_error"), fine]
+    assert text_of(await ask(StandIn(lambda body: answers.pop(0)).connect(BY_ID[service]))) == "hello"
+    assert nothing_known == [3]
+    if service == "anthropic":
+        with pytest.raises(ProviderError, match=r"does not accept your key.*\(key\)") as problem:
+            await ask(StandIn(lambda body: says_in_the_stream("authentication_error")).connect(BY_ID[service]))
+        assert KEY not in str(problem.value) and not problem.value.passing
+
+
 def test_the_lists_of_the_services_are_read() -> None:
     def model(service: str, **item: Any) -> Any:
         return describe(BY_ID[service], item)
