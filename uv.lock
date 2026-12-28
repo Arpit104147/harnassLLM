@@ -324,7 +324,7 @@ wheels = [
 
 [[package]]
 name = "harnassllm"
-version = "0.8.10"
+version = "0.8.11"
 source = { editable = "." }
 dependencies = [
     { name = "aiosqlite" },

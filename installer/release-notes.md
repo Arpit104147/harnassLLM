@@ -2,6 +2,16 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.11 understands what you forbid, and what you only describe.**
+
+- **"Without changing the list" no longer means "change nothing".** You write "Write a function that returns a sorted copy without changing the list", and the app read that as a wish to leave all files alone. So it picked no fitting skill, and a small model could end with an explanation instead of the code. The same happened with "add a dark mode, but don't touch the header". Now these are orders again, and only the list or the header is left alone.
+- **When you really want nothing changed, the app notices more often:** "don't write any code yet", "leave the files as they are", "I'm not asking for a fix, just explain it", also with typing mistakes such as "dont chnage anyting". This is still a hint for the model and no lock. To be sure, use **Ask before edits** or **Only read and test**.
+- **"The numbers don't change when I add an item"** is a report about a mistake, and gets a repair instead of an explanation.
+- **How well it works:** a small model wrote 61 new messages that the app had never seen. It read 59 of them right, and 0.8.10 read 41. For 5,546 older messages, the choice of skills is the same as before.
+- **Command line:** an address that ends with `/v2`, such as `--base-url https://api.sarvam.ai/v2`, gave error 404. Now it keeps its version, as in **Settings**.
+
+Earlier highlights:
+
 **0.8.10 brings four more designs and chats of up to 1 million tokens, and it lets a model go on that has thought for too long.**
 
 - **Four more designs, so there are eight:** **Blueprint** is a technical drawing on grid paper. **Terminal** has the letters of code everywhere, and your messages look like commands. **Block** has thick lines, strong colours and hard shadows. **Journal** has the letters of a book and fine lines, for long reading. All of them come in light and dark. Your own design stays until you choose another one.
