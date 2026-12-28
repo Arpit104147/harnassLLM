@@ -226,3 +226,30 @@ test("a model for a new chat leaves the chat alone that was open", async ({ page
   expect(await source()).toBe(before);
   expect(before).toMatch(/^lmstudio /);
 });
+
+test("a list of models that comes right after a click does not undo it", async ({ page, request }) => {
+  await two(page, request, "india");
+  await page.getByRole("tab", { name: "Models" }).click();
+  await page.getByRole("button", { name: "Tiny Talker 3B", exact: true }).click();
+  // Two lists come at once: the one for the click, and the one that the app reads now and then. It is a moment later,
+  // but before the page is drawn again
+  await page.evaluate(() => {
+    const ask = window.fetch.bind(window);
+    const waiting: (() => void)[] = [];
+    window.fetch = async (...args) => {
+      const answer = await ask(...args);
+      if (!String(args[0]).includes("/models?provider=llamacpp") || waiting.length > 1) return answer;
+      const data = await answer.json();
+      const second = waiting.length === 1;
+      await new Promise<void>((go) => {
+        waiting.push(go);
+        if (second) for (const free of waiting) free();
+      });
+      for (let i = 0; second && i < 60; i++) await Promise.resolve();
+      return { ok: true, status: 200, json: () => Promise.resolve(data) } as Response;
+    };
+  });
+  await page.getByRole("button", { name: "Use in new chat" }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("button", { name: /^Model:/ })).toHaveAccessibleName(/Tiny Talker 3B/, { timeout: 6_000 });
+});

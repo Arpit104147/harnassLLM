@@ -149,6 +149,12 @@ export function useHarness() {
 
   // ------------------------------------------------------------------ models
 
+  /** Take a model. A list that arrives before the next render must not bring back the one before. */
+  const showModel = useCallback((id: string) => {
+    now.current.activeModelId = id;
+    setActiveModelId(id);
+  }, []);
+
   const refreshModels = useCallback(async (): Promise<void> => {
     const { client: api, provider: source } = now.current;
     if (!api) return;
@@ -202,7 +208,7 @@ export function useHarness() {
     (id: string) => {
       const before = now.current.activeModelId;
       modelPicked.current = true;
-      setActiveModelId(id);
+      showModel(id);
       save("model", id);
       if (id === before) return;
       void updateSession({ active_model_id: id });
@@ -215,7 +221,7 @@ export function useHarness() {
         { kind: "divider", id: "model_change", text: `Model changed to ${modelName(id)}` },
       ]);
     },
-    [setTimeline, updateSession],
+    [setTimeline, showModel, updateSession],
   );
 
   const changeProvider = useCallback(
@@ -325,7 +331,7 @@ export function useHarness() {
       setProvider(session.provider);
       const placeholder = session.active_model_id === PLACEHOLDER_MODEL;
       modelPicked.current = !placeholder;
-      if (!placeholder) setActiveModelId(session.active_model_id);
+      if (!placeholder) showModel(session.active_model_id);
       if (session.provider !== before) {
         now.current.provider = session.provider;
         setModels([]);
@@ -357,7 +363,7 @@ export function useHarness() {
       loading.current = load();
       await loading.current;
     },
-    [clearView, ifViewed, refreshModels, setTimeline, showSession],
+    [clearView, ifViewed, refreshModels, setTimeline, showModel, showSession],
   );
 
   const changeMode = useCallback(
