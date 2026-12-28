@@ -738,12 +738,14 @@ export function useHarness() {
     async (entry: UserEntry, text: string, skill?: string, session = now.current.activeSession) => {
       const { client: api } = now.current;
       if (!api || !session || entry.messageId === undefined) return null;
-      if (liveTurns.current.has(session.id)) return null;
+      // The old question stays where it is. Only what was changed in it would be lost
+      const kept = (why: string) => (text === entry.text ? null : why);
+      if (liveTurns.current.has(session.id)) return kept("This chat is still answering.");
       try {
         await api.rewind(session.id, entry.messageId);
       } catch (err) {
         setBanner(message(err));
-        return null;
+        return kept(message(err));
       }
       if (viewedId.current === session.id) {
         const at = timelineRef.current.findIndex((e) => e.id === entry.id);

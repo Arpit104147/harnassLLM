@@ -69,6 +69,22 @@ test("a question that is sent again stays in its chat", async ({ page, request }
   await expect(chat(page).getByText("alpha edited", { exact: true })).toBeVisible();
 });
 
+test("an edited question that cannot be replaced goes into the message box", async ({ page, request }) => {
+  const { ids, names } = await two(page, request, "golf");
+  await page.route(/\/rewind$/, (route) =>
+    route.request().method() === "OPTIONS"
+      ? route.continue()
+      : route.fulfill({ status: 500, headers: { "access-control-allow-origin": "*" }, json: { detail: "The disk is full." } }),
+  );
+  await chat(page).getByRole("button", { name: "Edit message" }).click();
+  await chat(page).getByRole("textbox", { name: "Edit message" }).fill("golf, in more words");
+  await chat(page).getByRole("button", { name: "Send" }).click();
+  await expect(page.getByText("The disk is full.")).toBeVisible();
+  await expect(box(page)).toHaveValue("golf, in more words");
+  expect(await said(request, ids[0])).toEqual([names[0], "answer"]);
+  await expect(chat(page).getByText(names[0], { exact: true })).toBeVisible();
+});
+
 test("a message that is sent while its chat still loads stays there", async ({ page, request }) => {
   const { ids, names } = await two(page, request, "bravo");
   const history = await hold(page, /\/transcript$/);
