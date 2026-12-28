@@ -10,6 +10,7 @@ import re
 from itertools import pairwise
 from pathlib import PurePath
 
+from harnass.error_lines import named_error
 from harnass.permissions.shell_parse import ShellCommand, parse_shell
 
 _SEARCHES = frozenset(
@@ -18,14 +19,12 @@ _SEARCHES = frozenset(
 _QUESTIONS = frozenset({"test", "[", "[["})  # they answer with their exit code alone
 _WRAPPERS = frozenset({"sudo", "time", "nice", "env", "command", "xargs"})
 _ASSIGNMENT_RE = re.compile(r"[A-Za-z_]\w*=")
-_NAMED_ERROR_RE = re.compile(r"(?:[\w.]+\.)?\w*(?:Error|Exception)(?: \[\w+\])?: \S")
 
 
 def what_went_wrong(output: str) -> str:
     """The line that names the error, or else the last two lines. Node puts a long list of places after it."""
     lines = [line.strip() for line in output.splitlines() if line.strip()]
-    named = [line for line in lines if _NAMED_ERROR_RE.match(line)]
-    return (named[-1] if named else " | ".join(lines[-2:]))[:240] or "no output"
+    return named_error(output) or " | ".join(lines[-2:])[:240] or "no output"
 
 
 def said_no(command: str, code: int, output: str) -> str:

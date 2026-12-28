@@ -114,6 +114,7 @@ async def note_changes(turn: Turn) -> None:
             turn.warned = False
             written = res.files or [str(tc.argument("path", "file_path") or "").strip()]
             turn.craft_changed_files |= {name for name in written if name}
+            turn.attempts.changed(Path(written[0]).name if written else "", res.diff or "")
             if turn.finishing:
                 turn.finishing.after_change(written)
             if res.files and not res.output.startswith("(command exited with code 0"):
@@ -155,6 +156,9 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
             else:
                 turn.warned = True
                 payload += f"\n{_LAST_WARNING_TEXT}"
+        if tc.name in COMMAND_TOOLS and not res.ok and not turn.stopped and tc.id not in turn.blocked_calls:
+            if circle := turn.attempts.failed(str(tc.argument("command") or ""), res.output or res.error or ""):
+                payload += f"\n{circle}"
         if tc is last and turn.progress.reminder and not turn.session.chat_only:
             payload += f"\n{turn.progress.reminder}"
         await turn.save(
@@ -175,7 +179,8 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
                 "recent_errors": turn.recent_errors[-3:],
             },
         )
-    if doom_tripped or (turn.progress.circling and not turn.stopped):
+    circling = turn.progress.circling or turn.attempts.hopeless
+    if doom_tripped or (circling and not turn.stopped):
         yield await turn.end_because("doom_loop_breaker" if doom_tripped else "circling", turn.parsed.content)
 
 

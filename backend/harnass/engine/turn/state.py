@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
+from harnass.engine.attempts import Attempts
 from harnass.engine.parser import parse_model_output
 from harnass.engine.progress import TurnProgress
 from harnass.engine.prompt import AssembledPrompt, estimate_tokens
@@ -182,6 +183,7 @@ class Turn:
     call_ids: set[str] = field(default_factory=set)
     web_outputs: list[str] = field(default_factory=list)
     progress: TurnProgress = field(default_factory=TurnProgress)
+    attempts: Attempts = field(default_factory=Attempts)
     failures: dict[str, int] = field(default_factory=dict)  # how often each call failed
     recent_errors: list[str] = field(default_factory=list)
     warned: bool = False  # that the same call failed again and again

@@ -19,7 +19,7 @@ _EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
 
 # Differs on every run, also when the result is the same: how long it took, the time of day,
 # addresses in memory, and the numbers of saved logs and snapshots
-_ALWAYS_DIFFERENT = re.compile(
+ALWAYS_DIFFERENT = re.compile(
     r"\b\d+(?:\.\d+)?\s?(?:ms|s|sec|secs|seconds?)\b|\b\d\d:\d\d:\d\d\b"
     r"|\b0x[0-9a-fA-F]+\b|\bcmd_\d+\.log\b|\bstep_\d+\b"
 )
@@ -62,7 +62,7 @@ class TurnProgress:
             return
         self.steps_without_edit += 1
         outcomes = {
-            hash((call_signature(tc), res.ok, _ALWAYS_DIFFERENT.sub("", f"{res.output}\n{res.error}")))
+            hash((call_signature(tc), res.ok, ALWAYS_DIFFERENT.sub("", f"{res.output}\n{res.error}")))
             for tc, res in zip(calls, results, strict=True)
         }
         self._nothing_new = 0 if outcomes - self._seen else self._nothing_new + 1

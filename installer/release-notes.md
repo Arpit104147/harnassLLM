@@ -2,13 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
-**0.8.12 lets chats with online models grow longer, where that costs about the same or less.**
+**0.8.12 lets chats with online models grow longer, and tells a model when it goes round in circles.**
 
 - **A limit of their own for online models:** every chat was shortened at 10,000 tokens, also with models that hold a hundred thousand or a million. In a real task with Sarvam 105B, that happened five times in one message, and the model had to read six files again. Under **Settings**, **Long chats**, online models now have a slider of their own.
 - **Auto looks at the price.** As long as you choose no number, the limit is 40,000 tokens where a service asks at most a tenth of its price for text that it has just read: for example Sarvam 105B, DeepSeek, Claude, and the newer GPT and Gemini models. Everywhere else it stays at 10,000, because a longer chat would cost clearly more there. When the task with Sarvam 105B was played again with the recorded answers, the chat was never shortened, and reading cost a fifth less.
 - **The page says what counts for your model:** when a chat with it is shortened, how much stays, and what it costs to read a full chat.
 - **What you have chosen stays.** If you had moved the old slider, your number also counts for online models. Models on your computer work as before.
 - **New accounts** may often send only so many tokens in a minute. If the service names this limit in its answers, the app keeps a chat below half of it.
+- **Going round in circles:** in a test, a model tried the same four wrong ways ten times in turn, and the app only stopped it after 60 steps. Every try changed a file, so nothing looked like a repetition. Now the app notices when an error comes back after others, and when a model changes one line three times and gets another error each time. It shows the model everything that has failed already, and asks it to look for the cause somewhere else. If that does not help three times, the app stops, and you can go on with **Continue**.
 
 Earlier highlights:
 
