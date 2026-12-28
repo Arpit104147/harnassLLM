@@ -2,6 +2,15 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.8.10 lets a model go on when it has thought for too long.**
+
+- **A long thought is no longer the end.** Some models write a whole program in their thoughts, until there is no room left for the answer. Then the app stopped, and no file was changed. In a test, that happened with Sarvam 105B. Now the app tells the model to begin, and gives it the end of its thoughts back, which often holds the finished plan. For that step, the model thinks only shortly. This works in Code mode and in Chat, with models on your computer and with online services.
+- **Going in circles:** a model that thinks the same thing again and again now also gets a short thought for its next step.
+- **It does not go on forever.** If a model cannot think less, the app stops after the second long thought and tells you. That saves time, and money with an online service.
+- **Online services** no longer get an empty message for a step in which the model only thought. Some of them refuse that.
+
+Earlier highlights:
+
 **0.8.9 repairs two mistakes in Code mode and tidies up the code inside the app.**
 
 - **The review of larger edits works again.** With "Run a one-pass code craft review on larger edits" switched on (Settings, General, off at first), every answer in Code mode ended with an error. That was so since 0.6.0. Now the model looks once more at what it has changed, as it should.
