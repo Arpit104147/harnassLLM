@@ -52,7 +52,9 @@ async def read_answer(turn: Turn) -> AsyncIterator[StreamEvent]:
     if not (parsed.content.strip() or parsed.thinking.strip() or parsed.tool_calls or turn.cut_off):
         server = _SERVERS.get(turn.session.provider, str(turn.session.provider))
         yield await turn.end_with_error(
-            f"The model gave an empty answer. {server} may have crashed or restarted. Its log can say more."
+            "The service refused to answer this. Its own rules decide that. Say it in other words, or take another model."
+            if reply.finish_reason in ("content_filter", "refusal")
+            else f"The model gave an empty answer. {server} may have crashed or restarted. Its log can say more."
         )
         return
     parsed.tool_calls = _with_unique_ids(parsed.tool_calls, turn=turn.index, step=turn.step, seen=turn.call_ids)

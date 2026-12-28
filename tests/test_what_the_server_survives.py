@@ -17,11 +17,16 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.models import ChatMessage, LoadedModelInfo
+from harnass.providers._streaming import read_openai_chunk
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
+from tests.fakes.jobs import call
 
 
 class _Model(BaseProviderAdapter):
+    def __init__(self) -> None:
+        self.steps: list[ProviderStreamChunk] = []
+
     async def list_models(self) -> list[LoadedModelInfo]:
         return [LoadedModelInfo(model_id="m1", context_length=16_384, provider=ProviderType.LM_STUDIO)]
 
@@ -29,11 +34,12 @@ class _Model(BaseProviderAdapter):
         return True
 
     async def stream_chat(self, request: ProviderRequest, cancel_event: Any = None) -> AsyncIterator[ProviderStreamChunk]:
-        yield ProviderStreamChunk(content_delta="ok")
+        yield self.steps.pop(0) if self.steps else ProviderStreamChunk(content_delta="ok")
 
 
 class _Page(httpx.AsyncClient):
     app: Any
+    model: _Model
     project: Path
 
     async def session(self, **more: Any) -> str:
@@ -56,7 +62,7 @@ async def _open(folder: Path) -> AsyncIterator[_Page]:
     app = create_app(config, adapter_overrides={kind: model for kind in ProviderType})
     way = httpx.ASGITransport(app=app, raise_app_exceptions=False)
     async with app.router.lifespan_context(app), _Page(transport=way, base_url="http://127.0.0.1", timeout=60) as page:
-        page.app, page.project = app, project
+        page.app, page.model, page.project = app, model, project
         yield page
 
 
@@ -182,3 +188,37 @@ def test_a_mistyped_folder_is_not_made(tmp_path: Path, command: list[str]) -> No
     )
     assert done.returncode == 1 and "my-projcet is not there any more" in done.stderr and "Traceback" not in done.stderr
     assert not typo.exists()
+
+
+async def test_a_plan_changes_nothing(tmp_path: Path) -> None:
+    """`/plan` promises to wait for the user's OK. In "accept edits", the model could change files all the same."""
+    async with _open(tmp_path) as page:
+        session = await page.session(terminal_mode="accept_edits")
+        write = call("edit", path="new.py", new="x = 1\n")
+        page.model.steps = [write, call("run", command="touch made.txt"), ProviderStreamChunk(content_delta="1. Add new.py")]
+        answer = await page.post(f"/sessions/{session}/chat", json={"message": "add a module", "plan_mode": True})
+        assert "event: done" in answer.text and "Describe the change instead" in answer.text
+        assert {path.name for path in page.project.iterdir()} == {".harness"}
+        page.model.steps = [write]
+        assert "event: done" in (await page.say(session, "OK, do it")).text
+        assert (page.project / "new.py").read_text() == "x = 1\n"
+
+
+async def test_a_service_that_does_not_want_to_answer(tmp_path: Path) -> None:
+    async with _open(tmp_path) as page:
+        page.model.steps = [ProviderStreamChunk(finish_reason="content_filter")]
+        answer = (await page.say(await page.session(chat_only=True))).text
+        assert "Its own rules decide that" in answer and "crashed" not in answer
+
+
+def test_thinking_and_answer_in_parts() -> None:
+    """How the reasoning models of Mistral answer: docs.mistral.ai/capabilities/reasoning"""
+    def read(content: Any) -> tuple[str, str]:
+        chunk = read_openai_chunk({"choices": [{"delta": {"content": content}}]})
+        assert chunk
+        return chunk.thinking_delta, chunk.content_delta
+
+    thought = {"type": "thinking", "thinking": [{"type": "text", "text": "Let me see."}]}
+    assert read([thought]) == ("Let me see.", "")
+    assert read([thought, {"type": "text", "text": "It is 4"}]) == ("Let me see.", "It is 4")
+    assert read(".") == ("", ".") and read(None) == ("", "") and read([]) == ("", "")

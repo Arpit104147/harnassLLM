@@ -175,3 +175,30 @@ async def test_a_change_that_is_done_already_is_not_an_unknown_line(tmp_path: Pa
     _, messages = await _send(tmp_path, _Loops(("edit", again)))
     told = next(m.content for m in messages if m.role == "tool")
     assert "This is done already: the file has the new text in line 2" in told and "still missing" in told
+
+
+_CARD = '    <div class="card">\n      <img src="placeholder.png" alt="Product">\n      <h3>Product name</h3>\n      <p>A short text.</p>\n    </div>\n'
+_PAGES = {
+    "eight cards": _CARD * 8,
+    "nine long cards": _CARD.replace("card", "card rounded-lg border bg-white p-4 shadow-sm hover:shadow-md transition " * 4) * 9,
+    "a chess board": '  <div class="square"></div>\n' * 64,
+}
+
+
+@pytest.mark.parametrize("middle", _PAGES.values(), ids=_PAGES)
+@pytest.mark.parametrize("kind", ["edit", "text"])
+async def test_a_page_may_hold_the_same_card_many_times(tmp_path: Path, kind: str, middle: str) -> None:
+    """The file had one card, and nothing of what came after them."""
+    page = f'<!doctype html>\n<body>\n  <div class="grid">\n{middle}  </div>\n  <footer>Contact us</footer>\n</body>\n'
+    said = json.dumps({"path": "index.html", "old": "", "new": page}) if kind == "edit" else page
+    _, messages = await _send(tmp_path, _Loops((kind, said)))
+    assert ((tmp_path / "index.html").read_text() if kind == "edit" else messages[1].content + "\n") == page
+
+
+@pytest.mark.parametrize("block", ["</div>\n", _CARD, _CARD * 8], ids=["ends", "cards", "whole grids"])
+async def test_a_page_in_a_loop_is_still_stopped(tmp_path: Path, block: str) -> None:
+    call = json.dumps({"path": "index.html", "old": "", "new": "<!doctype html>\n<body>\n" + block * 3_000})
+    model = _Loops(("edit", call))
+    _, messages = await _send(tmp_path, model)
+    assert model.written < 14_000 and (tmp_path / "index.html").read_text().startswith("<!doctype html>\n<body>\n")
+    assert "You wrote the same lines again and again" in next(m.content for m in messages if m.role == "tool")

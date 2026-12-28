@@ -145,7 +145,9 @@ class Beginnings:
                 cancel=turn.cancel,
                 web=web if session.web_enabled else None,
             ).run(body.message, attachments)
-        loop = self.new_loop(turn, session, attach_tests=True)
+        # A plan waits for the user's OK, also where edits are allowed
+        mode = TerminalMode.BASIC if body.plan_mode and not session.chat_only else None
+        loop = self.new_loop(turn, session, mode, attach_tests=True)
         return loop.run_turn(
             session=session,
             attachments=attachments,

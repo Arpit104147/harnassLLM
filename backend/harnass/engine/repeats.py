@@ -13,6 +13,9 @@ from typing import Any
 
 _SHORTEST, _TIMES, _ALTOGETHER = 24, 6, 600
 _LOOK_EVERY, _LOOK_BACK = 240, 12_000
+# A page can hold eight equal cards or 64 equal cells because the user wants it so
+_TAG_RE = re.compile(r"</?[A-Za-z][\w-]*[\s/>]")
+_TIMES_IN_A_PAGE, _ALTOGETHER_IN_A_PAGE = 16, 3_000
 
 
 def repeated(text: str) -> tuple[int, int] | None:
@@ -20,9 +23,11 @@ def repeated(text: str) -> tuple[int, int] | None:
     text = text[-_LOOK_BACK:] if (cut := len(text) - _LOOK_BACK) > 0 else text
     end = text[-_SHORTEST:]
     before = text.rfind(end, 0, -1)
-    # Empty lines, dots and bars of a table are no loop
-    if len(text) < _ALTOGETHER or before < 0 or len(set(re.sub(r"[\W\d_]", "", text[before:]))) < 5:
+    if len(text) < _ALTOGETHER or before < 0:
         return None
+    in_a_page = _TAG_RE.search(text[before:]) is not None
+    if not in_a_page and len(set(re.sub(r"[\W\d_]", "", text[before:]))) < 5:
+        return None  # empty lines, dots and bars of a table are no loop
     one = len(text) - _SHORTEST - before
     one *= -(-_SHORTEST // one)
     rounds = 1
@@ -30,6 +35,10 @@ def repeated(text: str) -> tuple[int, int] | None:
         rounds += 1
     if rounds < _TIMES or rounds * one < _ALTOGETHER:
         return None
+    if in_a_page:
+        many = rounds >= _TIMES_IN_A_PAGE and rounds * one >= _ALTOGETHER_IN_A_PAGE
+        if not many and (rounds + 1) * one <= _LOOK_BACK:  # beyond that, there is nothing else to see
+            return None
     return max(cut, 0) + len(text) - rounds * one, one
 
 

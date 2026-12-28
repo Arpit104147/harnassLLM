@@ -373,6 +373,16 @@ async def count_prompt_tokens(
         return None
 
 
+def _of_parts(content: Any) -> tuple[str, str]:
+    """Return what is said and what is thought. The reasoning models of Mistral send both as parts of one list."""
+    if not isinstance(content, list):
+        return content or "", ""
+    parts = [part for part in content if isinstance(part, dict)]
+    said = "".join(str(part.get("text") or "") for part in parts if part.get("type") != "thinking")
+    thoughts = [part.get("thinking") for part in parts if part.get("type") == "thinking"]
+    return said, "".join(_of_parts(thought)[0] for thought in thoughts)
+
+
 def read_openai_chunk(data: dict[str, Any]) -> ProviderStreamChunk | None:
     """Read one piece of an answer in OpenAI's format. None when it says nothing."""
     usage = data.get("usage") or {}
@@ -392,9 +402,10 @@ def read_openai_chunk(data: dict[str, Any]) -> ProviderStreamChunk | None:
         return ProviderStreamChunk(**counts) if told else None
     choice = choices[0]
     delta = choice.get("delta") or {}
+    said, thought = _of_parts(delta.get("content"))
     return ProviderStreamChunk(
-        content_delta=delta.get("content") or "",
-        thinking_delta=delta.get("reasoning") or delta.get("reasoning_content") or "",
+        content_delta=said,
+        thinking_delta=delta.get("reasoning") or delta.get("reasoning_content") or thought,
         tool_call_deltas=delta.get("tool_calls") or [],
         finish_reason=choice.get("finish_reason"),
         **counts,

@@ -455,6 +455,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 bundle,
                 store,
                 cancel_event=cancel_ev,
+                terminal_mode=TerminalMode.BASIC if plan_mode else None,
             )
             try:
                 async for ev in loop.run_turn(
