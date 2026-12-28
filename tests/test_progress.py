@@ -8,7 +8,7 @@ import pytest
 
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine.progress import TurnProgress
-from harnass.models import StreamEvent, ToolCall, ToolExecutionResult
+from harnass.models import CRAFT_REVIEW, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import ProviderStreamChunk
 from harnass.server import create_app
 from test_stopping_turns import _Engine, _tool_call
@@ -307,3 +307,18 @@ async def test_the_most_steps_are_a_setting(tmp_path: Path) -> None:
         for steps, status in ((9, 422), (10, 200), (501, 422), (500, 200)):
             assert (await client.patch("/settings", json={"max_steps_per_turn": steps})).status_code == status
     assert load().max_steps_per_turn == 500
+
+
+async def test_the_review_of_larger_edits_is_asked_for_once(project: Project) -> None:
+    """With this setting on, every answer in Code mode ended with an error (0.6.0 to 0.8.8)."""
+    project.loop.config.code_craft_review = True
+
+    async def reviews(*steps: tuple) -> int:
+        _, events = await _say(project, *steps)
+        assert (events[-1].type, events[-1].data["content"]) == ("done", "ok"), events[-1]
+        told = await project.store.get_active_messages(project.session.id)
+        return sum(m.name == CRAFT_REVIEW for m in told)
+
+    assert await reviews(_read(0)) == 0
+    assert await reviews(_edit("text 0", "one"), _edit("one", "two")) == 0  # twice the same small file
+    assert await reviews(_edit("two", "three"), ("edit", {"path": "f1.txt", "old": "text 1", "new": "four"})) == 1

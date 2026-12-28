@@ -846,6 +846,7 @@ class AgentLoop:
         verify_nudged = False
         unverified_code_files: set[str] = set()
         craft_reviewed = False
+        craft_changed_files: set[str] = set()
         craft_changed_lines = 0
         long_from, shorten_to = chat_limits(self.config, engine_context_length)
         while loop_idx < last_step:
@@ -1519,7 +1520,7 @@ class AgentLoop:
                 and not craft_reviewed
                 and loop_idx < last_step
                 and (
-                    len(steps_so_far.changed_files) >= _CRAFT_REVIEW_MIN_FILES
+                    len(craft_changed_files) >= _CRAFT_REVIEW_MIN_FILES
                     or craft_changed_lines >= _CRAFT_REVIEW_MIN_LINES
                 )
             ):
@@ -1698,6 +1699,7 @@ class AgentLoop:
                 if changed_a_file(res):
                     warned = False
                     written = res.files or [str(tc.argument("path", "file_path") or "").strip()]
+                    craft_changed_files |= {name for name in written if name}
                     if finishing:
                         finishing.after_change(written)
                     if res.files and not res.output.startswith("(command exited with code 0"):
