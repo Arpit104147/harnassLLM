@@ -2,11 +2,13 @@
 
 import json
 import re
+import time
 from pathlib import Path
 
 import httpx
 import pytest
 
+from evals import no_changes
 from evals.skill_messages import BY_HAND, COVERAGE
 from evals.tuning import benchmark_skill_router
 from harnass.config import HarnessConfig, ProviderType
@@ -643,10 +645,44 @@ async def test_the_interface_can_do_all_of_it(tmp_path: Path) -> None:
         assert await shown("the second option") == ["model-handoff"]
 
 
+def _misread(messages: list[str], wish: bool) -> list[str]:
+    return [text for text in messages if _read(text, ()).leave_alone is not wish]
+
+
+def test_who_wants_nothing_changed_gets_no_skill_that_edits() -> None:
+    messages = no_changes.WISHES + no_changes.WISHES_BY_MODEL
+    assert not _misread(messages, wish=True)
+    for text in messages:
+        routed = choose_skills(text, builtin_skills(), Situation())
+        assert not [r.skill.name for r in routed if r.skill.changes], text
+        assert not asks_for_change(text, routed), text
+
+
+def test_an_order_with_a_limit_is_still_an_order() -> None:
+    """ "A copy without changing the list" was read as "change nothing": no fitting skill, and small models only explained."""
+    assert not _misread(no_changes.ORDERS + no_changes.ORDERS_BY_MODEL, wish=False)
+    for text in no_changes.ORDERS:
+        assert "repo-explore" not in [r.skill.name for r in choose_skills(text, builtin_skills(), Situation())], text
+
+
+def test_a_report_about_something_that_does_not_change_is_no_wish() -> None:
+    """ "The numbers don't change when I add an item" got an explanation instead of a repair."""
+    assert not _misread(no_changes.REPORTS, wish=False)
+
+
+def test_a_long_text_does_not_hold_up_the_choice() -> None:
+    for text in ("don't change the header " * 400, "do not\n" * 3000 + "change anything", "without changing " + "a.b/c-" * 4000, "make a very " * 500 + "plan"):
+        start = time.perf_counter()
+        _read(text, ())
+        assert time.perf_counter() - start < 0.5
+
+
 @pytest.mark.parametrize(
     ("text", "wanted"),
     [
         ("Cart.total() in cart.py only returns the price of the last item. Fix it.", True),
+        ("write a function that sorts a copy without changing the original list", True),
+        ("fix the login bug, but don't touch the tests", True),
         ("plz fix teh crash", True),
         ("can you rename format_price to show_price?", True),
         ("the tests are red, make them green", True),

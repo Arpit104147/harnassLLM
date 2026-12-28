@@ -15,7 +15,10 @@ from collections import Counter, defaultdict
 from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import groupby
+from operator import itemgetter
 
+from harnass.engine.no_changes import wants_no_changes
 from harnass.engine.skills import (
     Examples,
     SkillDocument,
@@ -52,14 +55,6 @@ _LIST_ITEM_RE = re.compile(
     r"^\s*(?:\d+[.)]|[-*])\s+(?![\w-]+:(?:\s|$))\S|(?<=\s)\d[.)]\s+\S", re.MULTILINE
 )
 _FIRST_ACTION_RE = re.compile(r"[\s\d)*-]*(?:(?:first|finally|afterwards|please|pls|just) )*(\w+)")
-_LEAVE_ALONE_RE = re.compile(
-    r"\b(?:(?:do ?n[o']?t|dont|without|never) (?:change|changing|edit|editing|touch|touching|modify|modifying)"
-    r"|(?:no|without) (?:changes|edits))\b"
-    # "Without changing the logic" is how people ask for a clean-up
-    r"(?! (?:to |in |of |any )*(?:the |its |my |our |any )?(?:logic|behaviou?r|function|functionality|features?|output|result|api|what|how))"
-    r"|\b(?:only|just) (?:explain|tell|describe|look|show(?! me (?:an? |the )?(?:[\w.]+ ){0,3}(?:script|code|example|function|program|query|command)\b))\b"
-    r"|\bchange nothing\b"
-)
 # Something in this project, not programming in general
 _HERE_RE = re.compile(r"\b(?:the|this|these|our|my|we|it|here)\b|\w+\.\w+|\w+\(\)|\w_\w|/\w")
 _IN_GENERAL_RE = re.compile(
@@ -393,6 +388,22 @@ _SMALL_TALK_RE = re.compile(
 )
 # Too short for the general search for typos, but common
 _SMALL_TYPOS = {"teh": "the", "hte": "the", "adn": "and", "nad": "and", "taht": "that", "thsi": "this", "fo": "of"}
+# A wish such as "dont chnage anyting" must not be missed because of one letter
+_SMALL_TYPOS |= {
+    typo: word
+    for word, typos in {
+        "change": "chnage chagne chnge cahnge chaneg",
+        "changing": "chnaging chaging changeing chaning cahnging",
+        "changes": "chnages cahnges changs",
+        "touch": "toch tuch tocuh touhc toutch",
+        "edit": "eidt edti eddit",
+        "modify": "modifiy modfiy mofify modifi",
+        "anything": "anyting anythign anythin anyhting anythng enything",
+        "without": "witout wihtout withot withouth whithout wthout",
+        "dont": "dnt donot dotn dond",
+    }.items()
+    for typo in typos.split()
+}
 _SMALL_TYPOS_RE = re.compile(r"\b(?:" + "|".join(_SMALL_TYPOS) + r")\b")
 # Lists of tasks are shorter than this. Longer ones are pasted data
 _MAX_LIST = 6_000
@@ -710,13 +721,15 @@ def _read(text: str, own: Sequence[str]) -> _Message:
     prose = _CODE_BLOCK_RE.sub(" ", text)
     lines = [line for line in prose.splitlines() if not _OUTPUT_LINE_RE.match(line)]
     # A long stretch without spaces is no word, and would make the patterns below slow
-    typed = [word[:80] for word in " ".join(lines).split()]
+    typed = [(word[:80], number) for number, line in enumerate(lines) for word in line.split()]
     if len(typed) > _FIRST_WORDS + _LAST_WORDS:
-        typed = [*typed[:_FIRST_WORDS], ".", *typed[-_LAST_WORDS:]]
+        typed = [*typed[:_FIRST_WORDS], (".", typed[_FIRST_WORDS - 1][1]), *typed[-_LAST_WORDS:]]
+    in_lines = "\n".join(" ".join(word for word, _ in line) for _, line in groupby(typed, key=itemgetter(1)))
     # Without accents, because the words are compared letter by letter
-    plain = unicodedata.normalize("NFKD", " ".join(typed).lower().replace("’", "'"))
-    plain = "".join(c for c in plain if not unicodedata.combining(c))
-    plain = _SMALL_TYPOS_RE.sub(lambda m: _SMALL_TYPOS[m[0]], plain)
+    said = unicodedata.normalize("NFKD", in_lines.lower().replace("’", "'"))
+    said = "".join(c for c in said if not unicodedata.combining(c))
+    said = _SMALL_TYPOS_RE.sub(lambda m: _SMALL_TYPOS[m[0]], said)
+    plain = said.replace("\n", " ")
     learned = examples()
 
     def corrected(part: str) -> list[str]:
@@ -734,24 +747,24 @@ def _read(text: str, own: Sequence[str]) -> _Message:
     asks = bool(_ASKING_RE.match(request)) or (plain.strip().endswith("?") and first not in _ACTIONS)
     in_general = bool(_IN_GENERAL_RE.search(plain)) and not _THIS_PROJECT_RE.search(plain)
     failed, setup_failed = bool(_ERROR_RE.search(text)), bool(_SETUP_ERROR_RE.search(text))
+    parts = [_POLITE_RE.sub("", part.strip(), count=1) for part in _PART_RE.split(plain)]
+    orders = [part for part in parts if part.split() and part.split(maxsplit=1)[0] in _ACTIONS - _NOT_IN_FILES]
+    makes = bool(_MAKES_RE.search(plain))
     return _Message(
         words=words,
         plain=plain,
         clauses=clauses,
         failed=failed,
         setup_failed=setup_failed,
-        leave_alone=bool(_LEAVE_ALONE_RE.search(plain)),
+        leave_alone=wants_no_changes(said, parts, orders, makes, asks),
         broken=bool(_BROKEN_RE.search(_ONLY_A_CONDITION_RE.sub(" ", plain) if first in _ORDERS else plain)),
         adds=bool(_ADDS_RE.search(plain)),
-        makes=bool(_MAKES_RE.search(plain)),
+        makes=makes,
         edits=bool(_EDITS_RE.match(request)),
         renames=bool(_RENAMES_RE.match(request)),
         asks=asks,
         happens=bool(_HAPPENS_RE.search(plain.strip())) and not _WISH_RE.search(plain) and not _RESOLVED_RE.search(plain),
-        orders_change=any(
-            words and words[0] in _ACTIONS - _NOT_IN_FILES
-            for words in (_POLITE_RE.sub("", part.strip(), count=1).split() for part in _PART_RE.split(plain))
-        ),
+        orders_change=bool(orders),
         in_general=in_general,
         about_project=bool(_HERE_RE.search(plain)) and not in_general,
         tasks=max(_count_tasks("\n".join(lines)[:_MAX_LIST], asks), 3 * bool(_SO_MANY_THINGS_RE.search(plain))),

@@ -86,6 +86,7 @@ A skill is a folder in `backend/harnass/builtin_skills` with a `SKILL.md` in the
 - **Say only what a small model would otherwise forget.** At most 115 tokens. The tests check this.
 - **Show the app when it fits.** Add a part with the name of the skill to `backend/harnass/builtin_skills/examples.txt`, with at least five messages, better thirty. Write them the way people type, short ones and long ones. The line `words:` has typical words and short phrases. The app compares every message with this file, so built-in skills need no `triggers`. Those are for the skills people write for themselves.
 - **Add other messages to `evals/skill_messages.py`,** so the tests show that the right skill is chosen. Do not copy them into the examples, or the test proves nothing.
+- **Does the app misread words such as "don't change …"?** Add the message to `evals/no_changes.py`, under what the person really wants.
 
 `uv run harnassllm eval --tune` shows how many messages get the right skill, and which do not. If a message gets a wrong skill, one more line in the examples usually helps.
 
