@@ -12,7 +12,6 @@ import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, suppress
 from dataclasses import dataclass
-from pathlib import Path
 
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine import second_look
@@ -31,7 +30,8 @@ from harnass.engine.job_texts import (
     read_tasks,
     task_text,
 )
-from harnass.engine.loop import AgentLoop, until_cancelled
+from harnass.engine.loop import AgentLoop
+from harnass.engine.stopping import until_cancelled
 from harnass.engine.parser import parse_model_output
 from harnass.engine.project_facts import find_test_command
 from harnass.engine.task_changes import TaskChanges

@@ -8,7 +8,8 @@ from pathlib import Path
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.loop import AgentLoop, _targeted_recovery_hint
+from harnass.engine.loop import AgentLoop
+from harnass.engine.turn.tools import recovery_hint
 from harnass.engine.prompt import CHAT_SYSTEM_PROMPT
 from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
@@ -480,7 +481,7 @@ def test_typical_mistakes_with_commands_get_a_hint(
 ) -> None:
     monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/python3" if name == "python3" else None)
     result = ToolExecutionResult(tool_call_id="1", tool_name="run", ok=False, output="", error=error, exit_code=code)
-    found = _targeted_recovery_hint(result)
+    found = recovery_hint(result)
     assert hint in found and bool(found) == bool(hint)
 
 
@@ -509,7 +510,7 @@ async def test_a_missing_program_is_explained_even_behind_a_pipe(
 
 async def test_the_screen_hears_what_is_being_written(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """A long file takes a while. Without this, the screen said "Thinking" until it was done."""
-    monkeypatch.setattr("harnass.engine.loop._TELL_EVERY_S", 0.0)
+    monkeypatch.setattr("harnass.engine.turn.asking._TELL_EVERY_S", 0.0)
     call = json.dumps({"path": "todo.py", "old": "", "new": "one\ntwo\nthree\n"})
     pieces = [call[i : i + 9] for i in range(0, len(call), 9)]
 

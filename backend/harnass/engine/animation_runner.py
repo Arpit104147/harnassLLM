@@ -18,6 +18,7 @@ from harnass.engine import research_checks as checks
 from harnass.engine.animation import Animation
 from harnass.engine.doc_text import rough_tokens
 from harnass.engine.small_jobs import SmallJobs, Stopped
+from harnass.engine.titles import derive_session_title
 from harnass.models import Attachment, ChatMessage, SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter, ProviderError
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
@@ -99,8 +100,6 @@ class AnimationRunner:
 
     async def run(self, question: str, attachments: list[Attachment] | None = None) -> AsyncIterator[StreamEvent]:
         """Yield the events of the answer."""
-        from harnass.engine.loop import derive_session_title
-
         before = [r.message for r in await self.store.get_all_messages(self.session.id)]
         if self.session.title.strip() in ("", "New Session", "Untitled") and (title := derive_session_title(question)):
             await self.store.update_session_settings(self.session.id, title=title)

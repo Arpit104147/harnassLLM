@@ -20,7 +20,7 @@ from typing import Any, Protocol, TypeVar
 from harnass.engine import doc_text, research_compare, research_discover, research_files, research_solve
 from harnass.engine import research_checks as checks
 from harnass.engine import research_texts as texts
-from harnass.engine.loop import derive_session_title
+from harnass.engine.titles import derive_session_title
 from harnass.engine.research import (
     CITE_RE,
     MAX_PAGES,

@@ -1,0 +1,368 @@
+"""Asking the model: keeping the chat short enough, putting the prompt together, and listening to the answer."""
+
+from __future__ import annotations
+
+import os
+import time
+from collections.abc import AsyncIterator, Iterator
+from contextlib import aclosing
+
+from harnass.config import RolloverMode
+from harnass.engine import token_scale
+from harnass.engine.archive import (
+    apply_pruned_tool_stubs,
+    build_archive_manifest,
+    prune_intra_turn_tool_outputs,
+    trim_stale_thinking_turns,
+)
+from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
+from harnass.engine.prompt import AssembledPrompt, PromptAssembler
+from harnass.engine.repeats import Brake
+from harnass.engine.stopping import until_cancelled
+from harnass.engine.turn.opening import look_in_files, look_up_earlier
+from harnass.engine.turn.state import Reply, Then, Turn
+from harnass.models import ChatMessage, StreamEvent, ToolCall, ToolExecutionResult
+from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
+from harnass.storage import TranscriptLogger
+
+# Tokens per second each model last read prompts with, to estimate the next wait
+READ_SPEED: dict[str, float] = {}
+
+_MAX_BROKEN_OFF = 5
+_TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
+
+
+async def stop_if_wanted(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """Begin no other step when the user has pressed Stop."""
+    if turn.stop_wanted:
+        await turn.save(
+            ChatMessage(
+                role="assistant", name="stream_aborted", content="[Aborted by user]", model_id=turn.session.active_model_id
+            )
+        )
+        yield turn.end_stopped()
+
+
+async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """Put old messages away when the chat has become too long, and say at the first step what was found for the question."""
+    turn.rollover = await turn.archiver.compress_turns(
+        session=turn.session,
+        layout=turn.ws_layout,
+        force=False,
+        # In a job, the task stays in sight until it is done. Long outputs are shortened below
+        protect_turn_index=0 if turn.in_job else turn.index,
+        preserve_handoff_note=turn.model_switched,
+        context_length=turn.context_length,
+    )
+    if turn.rollover.triggered:
+        turn.forget_prefix()
+        turn.session = await turn.store.get_session(turn.session.id) or turn.session
+        turn.basis = PromptAssembler.basis(turn.config, turn.ws_layout, turn.session)
+        turn.pending_handoff = turn.session.active_handoff_note
+        yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
+    elif turn.rollover.kind == "suggested" and turn.step == 1:
+        yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
+
+    if turn.step == 1 and turn.rollover.triggered:  # this message itself made the chat too long
+        turn.earlier = await look_up_earlier(turn)
+        # A file that was whole in an older message may be out of sight now
+        rows_now = await turn.store.get_all_messages(turn.session.id, include_archived=True)
+        turn.from_files, turn.sources = await look_in_files(turn, [r for r in rows_now if r.id != turn.user_message_id])
+        await turn.store.set_note(turn.user_message_id, turn.note_for_question(), turn.sources)
+    if turn.step == 1 and (turn.sources or turn.attached):
+        # Also the files, because only now is it settled how the model gets them
+        seen = {"attachments": [a.model_dump() for a in turn.attached], "sources": [s.model_dump() for s in turn.sources]}
+        yield StreamEvent(type="files", data=seen)
+    if turn.step == 1 and turn.earlier:
+        # Shown like a step of the model, so that the user sees what was added
+        look_up = ToolCall(id="earlier", name="recall")
+        found = ToolExecutionResult(
+            tool_call_id=look_up.id, tool_name=look_up.name, ok=True, output=turn.earlier
+        )
+        yield StreamEvent(type="tool_call", data=look_up.model_dump())
+        yield StreamEvent(type="tool_result", data=found.model_dump())
+
+
+def _put_together(turn: Turn, messages: list[ChatMessage], archive_manifest: str) -> AssembledPrompt:
+    return PromptAssembler.assemble(
+        **turn.basis,
+        space_instructions=turn.space_instructions,
+        pinned_memory_block=turn.pinned_memory_block,
+        voice_mode=turn.voice_mode,
+        data_enabled=turn.data_enabled,
+        servers_enabled=turn.servers_enabled,
+        active_messages=messages,
+        archive_manifest=archive_manifest,
+        handoff_block=turn.pending_handoff,
+        injected_skill_note=turn.pending_skill_note,
+        previous_prefix_len=turn.prev_prefix_len,
+        last_prompt_path=turn.paths.last_prompt_path,
+    )
+
+
+def _size(turn: Turn, prompt: AssembledPrompt) -> int:
+    """Return the size as the model counts it, as far as that is known."""
+    return token_scale.correct(
+        turn.session.id, turn.session.active_model_id, prompt.estimated_tokens
+    )
+
+
+async def assemble(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """Put the prompt together, and shorten what this turn itself has added when it became too much."""
+    archive_manifest = turn.rollover.manifest or build_archive_manifest(
+        await turn.store.list_archive_chunks(turn.session.id), chat_only=turn.session.chat_only, long_from=turn.long_from
+    )
+    if turn.in_job:  # the message itself says what was done before
+        archive_manifest = ""
+
+    active_turns = await turn.store.get_active_turns(turn.session.id)
+    active_messages = apply_pruned_tool_stubs(
+        [r.message for r in active_turns],
+        turn.pruned_tool_stubs,
+    )
+    turn.assembled = _put_together(turn, active_messages, archive_manifest)
+    if turn.session.preserve_thinking:
+        trimmed_turns, trimmed_thinking_count = trim_stale_thinking_turns(
+            active_turns,
+            active_turn_index=turn.index,
+            before_tokens=_size(turn, turn.assembled),
+            soft_token_cap=turn.long_from,
+        )
+        if trimmed_thinking_count:
+            active_turns = trimmed_turns
+            active_messages = apply_pruned_tool_stubs(
+                [r.message for r in active_turns],
+                turn.pruned_tool_stubs,
+            )
+            turn.assembled = _put_together(turn, active_messages, archive_manifest)
+    if turn.session.rollover_mode == RolloverMode.AUTO and turn.step >= 3 and _size(turn, turn.assembled) > turn.long_from:
+        async with aclosing(_shorten_this_turn(turn, active_messages, archive_manifest)) as events:
+            async for event in events:
+                yield event
+    # Only inject turn-specific notes on step 1 of this turn
+    turn.pending_skill_note = ""
+
+
+async def _shorten_this_turn(
+    turn: Turn, active_messages: list[ChatMessage], archive_manifest: str
+) -> AsyncIterator[StreamEvent]:
+    """Shorten long outputs of tools first, and put whole steps away when that was not enough."""
+    pruned_msgs, prune_outcome = prune_intra_turn_tool_outputs(
+        messages=active_messages,
+        pruned_stubs=turn.pruned_tool_stubs,
+        scratch_dir=turn.ws_layout.scratch_dir,
+        turn_index=turn.index,
+        before_tokens=_size(turn, turn.assembled),
+        soft_token_cap=turn.long_from,
+        target_floor_tokens=turn.shorten_to,
+    )
+    if prune_outcome is not None:
+        turn.forget_prefix()
+        turn.assembled = _put_together(turn, pruned_msgs, archive_manifest)
+        prune_outcome.after_tokens = _size(turn, turn.assembled)
+        TranscriptLogger.append_marker(
+            turn.paths.transcript_path,
+            "intra_turn_prune",
+            {
+                "turn_index": turn.index,
+                "pruned_outputs": prune_outcome.archived_messages,
+                "before_tokens": prune_outcome.before_tokens,
+                "after_tokens": prune_outcome.after_tokens,
+            },
+        )
+        yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
+    if _size(turn, turn.assembled) > turn.long_from:  # what the model wrote itself can be the largest part
+        fewer = await turn.archiver.put_away_steps(
+            session=turn.session, layout=turn.ws_layout, turn_index=turn.index, context_length=turn.context_length
+        )
+        if fewer.triggered:
+            turn.forget_prefix()
+            archive_manifest = "" if turn.in_job else fewer.manifest
+            left = [r.message for r in await turn.store.get_active_turns(turn.session.id)]
+            turn.assembled = _put_together(turn, apply_pruned_tool_stubs(left, turn.pruned_tool_stubs), archive_manifest)
+            yield StreamEvent(type="rollover", data=fewer.model_dump())
+
+
+async def make_request(turn: Turn) -> None:
+    """Decide how the model is asked: how much it thinks, how freely it writes, and how long the answer may be."""
+    if not turn.prev_prefix_hash or turn.prev_prefix_len == 0:
+        turn.kv_status = "Cold"
+    elif turn.model_switched and turn.step == 1:
+        turn.kv_status = "Re-prefilled"
+    elif turn.assembled.kv_hit_check_hash == turn.prev_prefix_hash:
+        turn.kv_status = "Warm"
+    else:
+        turn.kv_status = "Re-prefilled"
+
+    turn.effective_level = ModelDialectRegistry.resolve_reasoning_level(
+        turn.session.active_model_id,
+        turn.session.reasoning_mode,
+        turn.session.reasoning_level or None,
+    )
+    extra_body = ModelDialectRegistry.build_reasoning_extra_body(
+        turn.session.active_model_id,
+        turn.session.reasoning_mode,
+        reasoning_level=turn.session.reasoning_level or None,
+        preserve_thinking=turn.session.preserve_thinking,
+    )
+    turn.request = ProviderRequest(
+        model_id=turn.session.active_model_id,
+        messages=turn.assembled.messages,
+        tools=turn.assembled.tools,
+        max_tokens=turn.config.max_output_tokens,
+        reasoning_mode=turn.session.reasoning_mode,
+        dialect=turn.dialect,
+        use_anthropic_endpoint=turn.config.prefer_anthropic_endpoint,
+        cache_prompt=turn.config.cache_prompt,
+        extra_body=extra_body,
+        chat_id=turn.session.id,
+    )
+    if turn.session.chat_only:
+        # An answer that has to keep to something is written with less freedom
+        grounded = _keeps_to_something(turn)
+        turn.request.temperature, turn.request.top_p = (0.2, 0.9) if grounded else (None, None)
+
+    exact_size = await turn.adapter.count_tokens(turn.request)
+    if exact_size is not None:
+        token_scale.learn(
+            turn.session.id, turn.session.active_model_id, turn.assembled.estimated_tokens, exact_size
+        )
+    turn.prompt_size = exact_size or _size(turn, turn.assembled)
+    if isinstance(turn.context_length, int) and turn.context_length > 512:
+        headroom = max(512, turn.context_length - turn.prompt_size - 128)
+        turn.request.max_tokens = min(turn.request.max_tokens, headroom)
+        turn.request.room = headroom
+
+
+def _keeps_to_something(turn: Turn) -> bool:
+    return bool(
+        turn.in_plain_chat
+        and (
+            turn.calc_check is not None
+            or turn.sources
+            or any(a.kind != "image" for a in turn.attached)
+            or turn.web_outputs
+            or (turn.session.web_enabled and turn.web_note)
+        )
+    )
+
+
+async def ask_model(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """Ask the model, and pass on what it writes while it writes."""
+    segmenter = StreamSegmenter(dialect=turn.dialect)
+    # A warm cache means the engine only reads what was added since its last answer
+    warm = turn.kv_status == "Warm"
+    reply = turn.reply = Reply(
+        away=turn.adapter.is_away(turn.session.active_model_id),
+        unread_tokens=turn.assembled.tokens_from(turn.prev_prefix_len) if warm else turn.assembled.estimated_tokens,
+        # In a plan and in Chat mode, a call in a code block is only an example
+        calls_as_code=not turn.session.chat_only and not turn.plan_mode,
+    )
+    read_speed = READ_SPEED.get(turn.session.active_model_id)
+    prefill_label = (
+        f"Processing prompt (~{turn.prompt_size:,} tok · KV {turn.kv_status}) · waiting for model"
+        if turn.step == 1
+        else f"Analyzing tool output (step {turn.step} · ~{turn.prompt_size:,} tok · KV {turn.kv_status})"
+    )
+    yield StreamEvent(
+        type="status",
+        data={
+            "stage": "prefill",
+            "label": prefill_label,
+            "step": turn.step,
+            "prompt_tokens": turn.prompt_size,
+            # What a service on the internet keeps in its memory is not known here
+            "kv_status": None if reply.away else turn.kv_status,
+            "model_id": turn.session.active_model_id,
+            "expected_seconds": round(reply.unread_tokens / read_speed, 1) if read_speed else None,
+            "user_message_id": turn.user_message_id,
+        },
+    )
+
+    try:
+        async with aclosing(_listen(turn, reply, segmenter)) as events:
+            async for event in events:
+                yield event
+    except ProviderError as exc:
+        can_ask_again = turn.broken_off < _MAX_BROKEN_OFF and turn.step < turn.last_step and not turn.stop_wanted
+        if exc.passing and reply.away and can_ask_again:
+            # Half an answer is no use, and nothing of it was carried out. So the same question again
+            turn.broken_off += 1
+            if reply.shown:
+                yield StreamEvent(type="content_recalled", data={"text": reply.shown})
+            label = "The connection broke off in the middle of the answer. Asking again"
+            yield StreamEvent(type="status", data={"stage": "waiting", "label": label})
+            turn.then = Then.NEXT_STEP
+            return
+        partial = reply.read(turn.dialect)
+        yield await turn.end_with_error(str(exc), partial.content, partial.thinking)
+        return
+
+    rem_vis, rem_think = segmenter.flush()
+    if rem_think:
+        yield StreamEvent(type="thinking_delta", data={"delta": rem_think})
+    if rem_vis:
+        yield StreamEvent(type="content_delta", data={"delta": rem_vis})
+
+
+async def _listen(turn: Turn, reply: Reply, segmenter: StreamSegmenter) -> AsyncIterator[StreamEvent]:
+    """Pass on what the engine sends, until the answer is whole, the user stops it, or it repeats itself."""
+    brake, told_at = Brake(), 0.0
+    stream = turn.adapter.stream_chat(turn.request, turn.cancel)
+    async with aclosing(until_cancelled(stream, turn.cancel)) as chunks:
+        async for chunk in chunks:
+            if turn.stop_wanted:
+                break
+            if chunk.waiting:
+                yield StreamEvent(type="status", data={"stage": "waiting", "label": chunk.waiting})
+                reply.t_start = time.perf_counter()  # waiting for the internet is not part of the answer
+                continue
+            for event in _news_of_the_engine(chunk, reply):
+                yield event
+            reply.take_numbers(chunk)
+            if (
+                chunk.tool_call_deltas and brake.loops_in_call(chunk.tool_call_deltas)
+                or chunk.content_delta and brake.loops("answer", chunk.content_delta)
+                or chunk.thinking_delta and brake.loops("thinking", chunk.thinking_delta)
+            ):
+                reply.looped = True
+            if chunk.tool_call_deltas:
+                reply.tool_deltas.extend(chunk.tool_call_deltas)
+                if (now := time.perf_counter()) - told_at >= _TELL_EVERY_S:
+                    told_at = now
+                    yield StreamEvent(type="tool_writing", data=what_is_written(reply.tool_deltas))
+            if chunk.thinking_delta:
+                reply.api_thinking_parts.append(chunk.thinking_delta)
+                yield StreamEvent(type="thinking_delta", data={"delta": chunk.thinking_delta})
+            if chunk.content_delta:
+                reply.raw_content_parts.append(chunk.content_delta)
+                visible, thought = segmenter.feed(chunk.content_delta)
+                if recalled := segmenter.take_recalled():
+                    reply.shown = ""
+                    yield StreamEvent(type="content_recalled", data={"text": recalled})
+                if thought:
+                    yield StreamEvent(type="thinking_delta", data={"delta": thought})
+                if visible:
+                    reply.shown += visible
+                    yield StreamEvent(type="content_delta", data={"delta": visible})
+                if reply.calls_as_code and "`" in visible and not reply.tool_deltas:
+                    called, rest = take_written_calls(reply.shown)
+                    if called:  # what comes now would be guesses about the result
+                        kept = os.path.commonprefix([reply.shown, rest])
+                        yield StreamEvent(type="content_recalled", data={"text": reply.shown.removeprefix(kept)})
+                        break
+            if reply.looped:
+                break
+
+
+def _news_of_the_engine(chunk: ProviderStreamChunk, reply: Reply) -> Iterator[StreamEvent]:
+    """Say how far the engine is with loading the model and with reading the prompt."""
+    if loading := chunk.load_progress:
+        yield StreamEvent(type="model_loading", data={"model": loading.model, "fraction": loading.fraction})
+        reply.t_start = time.perf_counter()  # loading is not part of the answer
+    if progress := chunk.prompt_progress:
+        yield StreamEvent(
+            type="prompt_progress",
+            data={"fraction": round(progress.fraction, 3), "seconds_left": progress.seconds_left},
+        )

@@ -20,6 +20,7 @@ from harnass.engine import name_check, page_check
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
 from harnass.engine.rule_check import Note, RuleBook
+from harnass.engine.stopping import until_cancelled
 from harnass.engine.unused_code import Unused, unused_code
 from harnass.models import SessionInfo, StreamEvent
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ReasoningMode
@@ -341,8 +342,6 @@ class FinishChecks:
 
     async def _ask(self, adapter: BaseProviderAdapter, session: SessionInfo, prompt: str) -> str:
         """One question beside the chat, without tools. Empty means that it did not work."""
-        from harnass.engine.loop import until_cancelled  # which needs this module
-
         model = session.active_model_id
         dialect = ModelDialectRegistry.detect(model)
         request = ProviderRequest(

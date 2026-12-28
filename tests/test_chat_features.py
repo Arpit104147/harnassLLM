@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine import loop as loop_module
+from harnass.engine.turn import asking
 from harnass.providers._streaming import (
     build_anthropic_payload,
     build_openai_payload,
@@ -177,7 +177,7 @@ async def test_reading_progress_reaches_the_interface(tmp_path: Path, monkeypatc
         app.engine.chunks = [ProviderStreamChunk(prompt_progress=progress), *app.engine.chunks]
         assert 'event: prompt_progress\ndata: {"fraction": 0.62, "seconds_left": 9.0}' in await app.say("hi")
         # Without real progress, the last known speed gives an estimate
-        monkeypatch.setitem(loop_module._READ_SPEED, "m", 10.0)
+        monkeypatch.setitem(asking.READ_SPEED, "m", 10.0)
         assert '"expected_seconds": ' in await app.say("hi")
 
 

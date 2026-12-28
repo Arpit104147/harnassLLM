@@ -15,6 +15,7 @@ from typing import Any
 from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
+from harnass.engine.stopping import until_cancelled
 from harnass.models import SessionInfo
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
 
@@ -74,8 +75,6 @@ class SmallJobs:
         self, prompt: str, form: dict[str, Any], max_tokens: int, *, temperature: float = 0.1, seed: int | None = None
     ) -> AsyncIterator[str]:
         """Yield the answer as far as it is written, and the whole answer at last."""
-        from harnass.engine.loop import until_cancelled  # it needs this module's neighbours first
-
         model = self.session.active_model_id
         dialect = ModelDialectRegistry.detect(model)
         quick = ModelDialectRegistry.build_reasoning_extra_body(

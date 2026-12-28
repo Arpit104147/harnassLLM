@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from harnass.engine.loop import derive_session_title
+from harnass.engine.titles import derive_session_title
 from harnass.engine.prompt import PromptAssembler, scale_context_breakdown
 from harnass.models import ChatMessage, ContextBreakdown
 
