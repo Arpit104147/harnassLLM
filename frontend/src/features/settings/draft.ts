@@ -21,6 +21,7 @@ export function editable(s: RuntimeSettingsResponse) {
     custom_url: s.custom_url,
     custom_api_key: "",
     soft_token_cap: s.soft_token_cap,
+    online_token_cap: s.online_token_cap ?? 0,
     rollover_floor_tokens: s.rollover_floor_tokens,
     max_output_tokens: s.max_output_tokens,
     max_steps_per_turn: s.max_steps_per_turn,

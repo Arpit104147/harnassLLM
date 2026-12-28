@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
@@ -47,6 +47,7 @@ class RuntimeSettingsResponse(BaseModel):
     keep_read_chats_gb: int
     prefer_anthropic_endpoint: bool
     soft_token_cap: int
+    online_token_cap: int = 0
     rollover_floor_tokens: int
     checkpoint_floor_tokens: int
     rollover_mode: RolloverMode
@@ -95,6 +96,7 @@ class UpdateSettingsRequest(BaseModel):
     unsloth_api_key: str | None = None
     prefer_anthropic_endpoint: bool | None = None
     soft_token_cap: int | None = Field(default=None, ge=2_000, le=1_000_000)
+    online_token_cap: Literal[0] | Annotated[int, Field(ge=2_000, le=1_000_000)] | None = None  # 0: the app decides
     rollover_floor_tokens: int | None = Field(default=None, ge=500, le=1_000_000)
     checkpoint_floor_tokens: int | None = Field(default=None, ge=200, le=1_000_000)
     rollover_mode: RolloverMode | None = None

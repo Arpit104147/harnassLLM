@@ -1212,9 +1212,30 @@ describe("settings", () => {
       cleanup();
       return found;
     };
-    expect(texts({ context_length: 1_048_576, price })).toMatch(/With DeepSeek, reading 10,000 tokens costs up to ₹0.14, and under ₹0.01 while the service still remembers them/);
-    expect(texts({ price: null })).toMatch(/online service, every message sends the whole chat again/);
-    expect(texts({ service: "", price: null })).not.toMatch(/sends the whole chat/);
+    expect(texts({ context_length: 1_048_576, price, long_chat: 40_000 })).toContain(
+      "A chat with DeepSeek is shortened at 40,000 tokens, to about 11,200. Every message sends the whole chat again, so a longer one costs more. " +
+        "Reading 40,000 tokens costs up to ₹0.56, and ₹0.01 while the service still remembers them.",
+    );
+    expect(texts({ context_length: 32_000, long_chat: 40_000 })).toContain("shortened at 24,000 tokens, to about 6,720, because it can hold 32,000.");
+    expect(texts({ price: null, long_chat: 0 })).toMatch(/shortened at 10,000 tokens, to about 2,800\. Every message sends the whole chat again, so a longer one costs more\.$/);
+    expect(texts({ price: { ...price, read: 0 }, long_chat: 40_000 })).not.toMatch(/costs/);
+    expect(texts({ service: "", price: null })).not.toMatch(/sends the whole chat|A chat with/);
+  });
+
+  it("has a limit of its own for online models, which the app decides until somebody chooses one", async () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "Long chats" }));
+    const online = screen.getByRole("textbox", { name: "With online models, in tokens" });
+    expect(online).toHaveValue("Auto");
+    expect(screen.getByRole("slider", { name: "With online models, in tokens slider" })).toHaveAttribute("aria-valuetext", "Auto");
+    fireEvent.change(online, { target: { value: "300000" } });
+    fireEvent.blur(online);
+    expect(online).toHaveValue("300,000");
+    expect(screen.getByRole("textbox", { name: "Long means more than, in tokens" })).toHaveValue("10,000");
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ online_token_cap: 300_000 }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to standard for With online models, in tokens" }));
+    expect(online).toHaveValue("Auto");
   });
 
   it("says what a model will hold before it is loaded, and leads to the window that changes it", () => {

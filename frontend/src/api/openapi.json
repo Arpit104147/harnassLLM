@@ -10225,6 +10225,11 @@
             "type": "string",
             "title": "Model Id"
           },
+          "long_chat": {
+            "type": "integer",
+            "title": "Long Chat",
+            "default": 0
+          },
           "provider": {
             "$ref": "#/components/schemas/ProviderType"
           },
@@ -12127,6 +12132,11 @@
           "soft_token_cap": {
             "type": "integer",
             "title": "Soft Token Cap"
+          },
+          "online_token_cap": {
+            "type": "integer",
+            "title": "Online Token Cap",
+            "default": 0
           },
           "rollover_floor_tokens": {
             "type": "integer",
@@ -14121,6 +14131,23 @@
               }
             ],
             "title": "Soft Token Cap"
+          },
+          "online_token_cap": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "const": 0
+              },
+              {
+                "type": "integer",
+                "maximum": 1000000.0,
+                "minimum": 2000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online Token Cap"
           },
           "rollover_floor_tokens": {
             "anyOf": [

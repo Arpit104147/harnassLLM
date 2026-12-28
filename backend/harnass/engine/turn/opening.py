@@ -331,4 +331,4 @@ async def save_question(turn: Turn) -> None:
     turn.call_ids = {tc.id for m in turn.prior_messages for tc in m.tool_calls}
     turn.most_steps = turn.last_step = turn.config.max_steps_per_turn
     turn.very_last_step = turn.most_steps * _MOST_COUNTS
-    turn.long_from, turn.shorten_to = chat_limits(turn.config, turn.context_length)
+    turn.long_from, turn.shorten_to = chat_limits(turn.config, turn.context_length, turn.session)

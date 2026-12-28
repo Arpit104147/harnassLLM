@@ -23,7 +23,7 @@ import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
 import { costWords } from "../../utils/cloudKeys";
 import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from "../../utils/describe";
-import { contextUse } from "../../utils/models";
+import { contextUse, ownLimit } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { JobPanel } from "../job/JobPanel";
@@ -98,7 +98,7 @@ interface LimitActions {
 function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitActions) {
   const { telemetry: t, activeSession: session, modelContext, longFrom } = h;
   const use = contextUse(t, longFrom);
-  const own = h.settings?.soft_token_cap ?? longFrom;
+  const own = h.settings ? ownLimit(h.settings, h.model) : longFrom;
   const busy = h.live !== null;
   const away = Boolean(h.model?.service); // how fast a service reads, and what it remembers, is not known here
   const timing = t?.timing;

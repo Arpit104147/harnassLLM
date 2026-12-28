@@ -78,6 +78,7 @@ USER_SETTINGS = (
     "keep_read_chats_gb",
     "prefer_anthropic_endpoint",
     "soft_token_cap",
+    "online_token_cap",
     "rollover_floor_tokens",
     "checkpoint_floor_tokens",
     "rollover_mode",
@@ -222,6 +223,7 @@ class HarnessConfig(BaseModel):
 
     # iGPU Hot-Prompt & Rollover thresholds
     soft_token_cap: int = 10_000
+    online_token_cap: int = 0  # the same for models at a service. 0: the app decides, see `chat_limits`
     rollover_floor_tokens: int = 2_800
     checkpoint_floor_tokens: int = 1_500
     max_output_tokens: int = 3_072
@@ -341,13 +343,17 @@ class HarnessConfig(BaseModel):
         for k, v in overrides.items():
             if v is not None:
                 data[k] = v
+        if "online_token_cap" not in data and data.get("soft_token_cap"):
+            # Up to 0.8.11, one number was for all models. Who chose it keeps it for the ones at a service, too
+            chosen = data["soft_token_cap"] != cls.model_fields["soft_token_cap"].default
+            data["online_token_cap"] = data["soft_token_cap"] if chosen else 0
         cfg = cls(**data)
         cfg._store, cfg._stored, cfg._locked = store, stored, locked
         if cfg.benchmark_mode:
             if overrides.get("max_steps_per_turn") is None:
                 cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
             if overrides.get("soft_token_cap") is None:
-                cfg.soft_token_cap = BENCHMARK_SOFT_TOKEN_CAP
+                cfg.soft_token_cap = cfg.online_token_cap = BENCHMARK_SOFT_TOKEN_CAP
             if overrides.get("test_after_answer") is None:
                 cfg.test_after_answer = True
             if overrides.get("verify_after_edit") is None:
@@ -376,9 +382,9 @@ class HarnessConfig(BaseModel):
         elif active:
             updates["max_steps_per_turn"] = BENCHMARK_MAX_STEPS
         if soft_token_cap is not None:
-            updates["soft_token_cap"] = soft_token_cap
+            updates["soft_token_cap"] = updates["online_token_cap"] = soft_token_cap
         elif active:
-            updates["soft_token_cap"] = BENCHMARK_SOFT_TOKEN_CAP
+            updates["soft_token_cap"] = updates["online_token_cap"] = BENCHMARK_SOFT_TOKEN_CAP
         if test_after_answer is not None:
             updates["test_after_answer"] = test_after_answer
         elif active:

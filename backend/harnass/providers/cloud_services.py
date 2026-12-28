@@ -10,6 +10,7 @@ from harnass.config import ProviderType
 from harnass.models import LoadedModelInfo, ModelPrice
 
 PREFIX = "cloud/"  # the id of a model is cloud/<service>/<its name there>
+LONG_CHAT = 40_000  # tokens
 
 
 @dataclass(frozen=True)
@@ -25,24 +26,26 @@ class Service:
     style: Literal["openai", "anthropic"] = "openai"
     public_list: bool = False  # shows its models to everybody, so a list does not prove that a key is right
     thinking_back: bool = False  # wants the thinking of a step with tools back in the next one
+    # Its list has no prices. For models with these names it asks at most a tenth for text that it has just read
+    cheap_again: str = ""
 
 
 SERVICES: tuple[Service, ...] = (
     Service("sarvam", "Sarvam", "https://api.sarvam.ai/v2", "https://dashboard.sarvam.ai",
             "Indian languages, and open models such as DeepSeek and GLM", ("sk_",), public_list=True),
     Service("openai", "OpenAI", "https://api.openai.com/v1", "https://platform.openai.com/api-keys",
-            "The GPT models", ("sk-proj-", "sk-svcacct-", "sk-")),
+            "The GPT models", ("sk-proj-", "sk-svcacct-", "sk-"), cheap_again=r"gpt-[5-9]"),
     Service("anthropic", "Anthropic", "https://api.anthropic.com/v1", "https://platform.claude.com/settings/keys",
-            "The Claude models", ("sk-ant-",), style="anthropic"),
+            "The Claude models", ("sk-ant-",), style="anthropic", cheap_again="claude"),
     Service("google", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai",
-            "https://aistudio.google.com/apikey", "The Gemini models", ("AIza", "AQ.")),
+            "https://aistudio.google.com/apikey", "The Gemini models", ("AIza", "AQ."), cheap_again=r"gemini-(2\.5|[3-9])"),
     Service("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "https://openrouter.ai/settings/keys",
             "Hundreds of models of many makers with one key", ("sk-or-",), public_list=True),
     Service("groq", "Groq", "https://api.groq.com/openai/v1", "https://console.groq.com/keys",
             "Open models, very fast", ("gsk_",)),
     Service("mistral", "Mistral", "https://api.mistral.ai/v1", "https://console.mistral.ai/api-keys", "The Mistral models"),
     Service("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "https://platform.deepseek.com/api_keys",
-            "The DeepSeek models", ("sk-",), thinking_back=True),
+            "The DeepSeek models", ("sk-",), thinking_back=True, cheap_again="deepseek"),
     Service("xai", "xAI", "https://api.x.ai/v1", "https://console.x.ai", "The Grok models", ("xai-",)),
     Service("together", "Together AI", "https://api.together.xyz/v1", "https://api.together.ai/settings/api-keys",
             "Open models", ("tgp_",)),
@@ -54,7 +57,7 @@ SERVICES: tuple[Service, ...] = (
     Service("huggingface", "Hugging Face", "https://router.huggingface.co/v1", "https://huggingface.co/settings/tokens",
             "Open models at many hosts with one key", ("hf_",), public_list=True),
     Service("moonshot", "Moonshot AI", "https://api.moonshot.ai/v1", "https://platform.moonshot.ai/console/api-keys",
-            "The Kimi models", ("sk-",), thinking_back=True),
+            "The Kimi models", ("sk-",), thinking_back=True, cheap_again=r"kimi-k[3-9]"),
     Service("zai", "Z.ai", "https://api.z.ai/api/paas/v4", "https://z.ai/manage-apikey/apikey-list", "The GLM models"),
     Service("qwen", "Alibaba Qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
             "https://modelstudio.console.alibabacloud.com", "The Qwen models", ("sk-",)),
@@ -157,6 +160,19 @@ def _price(item: dict[str, Any]) -> ModelPrice | None:
     )
 
 
+def _long_chat(service: Service, name: str, price: ModelPrice | None) -> int:
+    """After a chat was shortened, the model reads its files again. A longer one is read again as a whole, in every step.
+
+    In a real task of 31 steps, that cost the same or less where text that was just read costs a tenth or less of its
+    price. With a sixth it cost 12 percent more, and without a lower price 62 percent.
+    """
+    if price is None:
+        cheap = bool(service.cheap_again and re.search(service.cheap_again, name))
+    else:
+        cheap = price.read == 0 or (price.cached is not None and price.cached * 10 <= price.read)
+    return LONG_CHAT if cheap else 0
+
+
 def _name(raw: str, item: dict[str, Any]) -> str:
     said = str(item.get("display_name") or item.get("name") or "")
     if said and said != raw:
@@ -186,6 +202,7 @@ def describe(service: Service, item: Any) -> LoadedModelInfo | None:
         item["modalities"].get("input") if isinstance(item.get("modalities"), dict) else None
     )  # fmt: skip
     levels, standard = _levels(service, raw, item)
+    price = _price(item)
     context = _number(
         item.get("context_length"), item.get("context_window"), item.get("max_context_length"), item.get("context_size"),
         item.get("max_input_tokens"), item.get("max_model_len"), meta.get("context_length"), top.get("context_length"),
@@ -216,5 +233,6 @@ def describe(service: Service, item: Any) -> LoadedModelInfo | None:
             _has(item.get("supported_parameters"), "tools"), _has(item.get("features"), "function-calling", "tools"),
             any(h.get("supports_tools") for h in hosts) if hosts else None,
         ),  # fmt: skip
-        price=_price(item),
+        price=price,
+        long_chat=_long_chat(service, raw, price),
     )

@@ -66,6 +66,18 @@ export function contextOf(model: Partial<LoadedModelInfo> | null | undefined): n
 }
 
 /**
+ * What the person set as the limit for chats with this model, or the standard. Models at a service have one of their
+ * own, because reading again costs little at most of them. The same rule as `chat_limits` in the backend.
+ */
+export function ownLimit(
+  settings: { soft_token_cap: number; online_token_cap?: number } | null | undefined,
+  model: Partial<LoadedModelInfo> | null | undefined,
+): number {
+  const usual = settings?.soft_token_cap ?? 10_000;
+  return model?.service ? settings?.online_token_cap || Math.max(usual, model.long_chat ?? 0) : usual;
+}
+
+/**
  * From how many tokens on a chat is shortened. The same sum as `chat_limits` in the backend: the limit of the
  * person counts, but a quarter of what the model can hold stays free for the answer.
  */
@@ -75,10 +87,11 @@ export function chatLimit(own: number, context: number): number {
 
 /**
  * How short a long chat gets. The standard fits the standard limit of 10,000 tokens, and a larger chat keeps the
- * same share: from 100,000 down to 2,800 would throw nearly everything away.
+ * same share: from 100,000 down to 2,800 would throw nearly everything away. What somebody chose belongs to the
+ * limit for this computer (`usual`), and online models keep the same share of theirs.
  */
-export function shortenTo(longFrom: number, floor: number): number {
-  const wanted = floor === 2_800 ? Math.max(floor, Math.floor(longFrom * 0.28)) : floor;
+export function shortenTo(longFrom: number, floor: number, usual = longFrom): number {
+  const wanted = floor === 2_800 ? Math.max(floor, Math.floor(longFrom * 0.28)) : Math.floor((floor * longFrom) / usual);
   return Math.min(wanted, Math.floor((longFrom * 2) / 3));
 }
 

@@ -4422,6 +4422,11 @@ export interface components {
         LoadedModelInfo: {
             /** Model Id */
             model_id: string;
+            /**
+             * Long Chat
+             * @default 0
+             */
+            long_chat: number;
             provider: components["schemas"]["ProviderType"];
             /** Context Length */
             context_length?: number | null;
@@ -5422,6 +5427,11 @@ export interface components {
             prefer_anthropic_endpoint: boolean;
             /** Soft Token Cap */
             soft_token_cap: number;
+            /**
+             * Online Token Cap
+             * @default 0
+             */
+            online_token_cap: number;
             /** Rollover Floor Tokens */
             rollover_floor_tokens: number;
             /** Checkpoint Floor Tokens */
@@ -6457,6 +6467,8 @@ export interface components {
             prefer_anthropic_endpoint?: boolean | null;
             /** Soft Token Cap */
             soft_token_cap?: number | null;
+            /** Online Token Cap */
+            online_token_cap?: 0 | number | null;
             /** Rollover Floor Tokens */
             rollover_floor_tokens?: number | null;
             /** Checkpoint Floor Tokens */

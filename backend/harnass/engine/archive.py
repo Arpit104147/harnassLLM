@@ -37,6 +37,8 @@ from harnass.models import (
     utc_now_iso,
 )
 from harnass.providers.base import BaseProviderAdapter
+from harnass.providers.cloud import known
+from harnass.providers.cloud_services import PREFIX
 from harnass.scrubber import SecretScrubber
 from harnass.storage import SessionStore, TranscriptLogger, WorkspaceLayout
 
@@ -367,18 +369,25 @@ def _list_of_chunks(chunks: list[ArchiveChunkRecord], chat_only: bool, max_recen
     return "\n".join(lines)
 
 
-def chat_limits(config: HarnessConfig, context_length: int | None) -> tuple[int, int]:
+def chat_limits(config: HarnessConfig, context_length: int | None, session: SessionInfo | None = None) -> tuple[int, int]:
     """Return from how many tokens on a chat is long, and how short it gets then.
 
     What the user chose counts, but a chat is always shortened before the context of the model is
-    full. A quarter of it stays free for the next message and the answer.
+    full. A quarter of it stays free for the next message and the answer. Models at a service have a
+    limit of their own: they read fast, and most of them ask little for text that they have just read.
     """
-    long_from = config.soft_token_cap
+    long_from = usual = config.soft_token_cap
+    model = known(session.active_model_id) if session and session.provider == ProviderType.OPENAI_COMPAT else None
+    online = model is not None or (session is not None and session.active_model_id.startswith(PREFIX))
+    if online:
+        long_from = config.online_token_cap or max(usual, model.long_chat if model else 0)
     if isinstance(context_length, int) and context_length > 512:
         long_from = min(long_from, context_length * 3 // 4)
     floor = config.rollover_floor_tokens
     if floor == _STANDARD_FLOOR:  # it fits the standard limit of 10,000. A larger chat keeps the same share
         floor = max(floor, long_from * 28 // 100)
+    elif online:
+        floor = floor * long_from // usual  # the user chose it for the chats on this computer
     return long_from, min(floor, long_from * 2 // 3)
 
 
@@ -620,7 +629,7 @@ class ChunkArchiver:
         Returns `(outcome, raw_turns_affected)` so callers like `/fast-compress` and `/compress`
         can summarize the exact turns that were moved out of hot context.
         """
-        long_from, floor = chat_limits(self.config, context_length)
+        long_from, floor = chat_limits(self.config, context_length, session)
         active_turns = await self.store.get_active_turns(session.id, use_compact=True)
         raw_active_turns = await self.store.get_active_turns(session.id, use_compact=False)
         raw_by_id = {r.id: r for r in raw_active_turns}
@@ -820,7 +829,7 @@ class ChunkArchiver:
         One message can have sixty steps, and each of them can write a whole file. What the user wrote stays,
         with a few lines about what was done, because the model cannot see it any more.
         """
-        long_from, floor = chat_limits(self.config, context_length)
+        long_from, floor = chat_limits(self.config, context_length, session)
         rows = await self.store.get_active_turns(session.id, use_compact=True)
         chunks = await self.store.list_archive_chunks(session.id)
         asked = next((r for r in rows if r.turn_index == turn_index and r.message.role == "user"), None)
@@ -928,7 +937,7 @@ class ChunkArchiver:
 
         When the app does it `by_itself`, it only goes as far as the user has set. The command puts all away that it can.
         """
-        long_from, _ = chat_limits(self.config, context_length)
+        long_from, _ = chat_limits(self.config, context_length, session)
         raw_before = await self.store.get_active_turns(session.id, use_compact=False)
         if not raw_before and not session.compressed_summary:
             chunks = await self.store.list_archive_chunks(session.id)
@@ -1025,7 +1034,7 @@ class ChunkArchiver:
         context_length: int | None = None,
     ) -> RolloverOutcome:
         """Option B (`/compress`): 2-Stage Hybrid low-budget LLM summary + lossless archive."""
-        long_from, _ = chat_limits(self.config, context_length)
+        long_from, _ = chat_limits(self.config, context_length, session)
         raw_before = await self.store.get_active_turns(session.id, use_compact=False)
         if not raw_before and not session.compressed_summary:
             chunks = await self.store.list_archive_chunks(session.id)
@@ -1132,7 +1141,7 @@ class ChunkArchiver:
         also updates the deterministic 0-LLM State Card.
         """
         if not force and self.config.auto_rollover_strategy == "fast_compress":
-            long_from, _ = chat_limits(self.config, context_length)
+            long_from, _ = chat_limits(self.config, context_length, session)
             active_turns = await self.store.get_active_turns(session.id, use_compact=True)
             chunks = await self.store.list_archive_chunks(session.id)
             est = self._estimate_active_tokens(
@@ -1172,7 +1181,7 @@ class ChunkArchiver:
         note: str = "",
     ) -> RolloverOutcome:
         """Archive completed subtask turns cleanly into `task_NNN.md` and reset hot prompt."""
-        long_from, _ = chat_limits(self.config, None)
+        long_from, _ = chat_limits(self.config, None, session)
         active_turns = await self.store.get_active_turns(session.id)
         chunks = await self.store.list_archive_chunks(session.id)
         before_tokens = self._estimate_active_tokens(

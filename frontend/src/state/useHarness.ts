@@ -28,7 +28,7 @@ import { prepareFile } from "../features/composer/prepareFile";
 import { ANIMATION, answerArrived } from "../features/animation/arrival";
 import type { SendOptions } from "../features/composer/Composer";
 import { modelName } from "../utils/describe";
-import { chatLimit, contextOf, currentEffort, findMatchingModel, pickPreferredModel } from "../utils/models";
+import { chatLimit, contextOf, currentEffort, findMatchingModel, ownLimit, pickPreferredModel } from "../utils/models";
 import { normalizeWorkspacePath, sameWorkspace } from "../utils/workspace";
 import { applyTurnEvent, newTurn } from "./liveTurn";
 import { type AssistantEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry } from "./timeline";
@@ -333,7 +333,7 @@ export function useHarness() {
           setScratch(files);
           const model = findMatchingModel(now.current.models, session.active_model_id);
           setTelemetry(
-            (t) => t ?? restingTelemetry(session, now.current.settings?.soft_token_cap ?? 10_000, model),
+            (t) => t ?? restingTelemetry(session, ownLimit(now.current.settings, model), model),
           );
         } catch (err) {
           ifViewed(id, setBanner)(message(err));
@@ -1096,7 +1096,7 @@ export function useHarness() {
 
   /** What the model can hold, and from how many tokens on the app shortens a chat with it */
   const modelContext = contextOf(model) || telemetry?.engine_context_length || 0;
-  const longFrom = chatLimit(settings?.soft_token_cap ?? telemetry?.soft_token_cap ?? 10_000, modelContext);
+  const longFrom = chatLimit(settings ? ownLimit(settings, model) : (telemetry?.soft_token_cap ?? 10_000), modelContext);
 
   return {
     bootError, connected: client !== null, client, mode, banner, setBanner,

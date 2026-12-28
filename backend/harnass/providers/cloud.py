@@ -28,7 +28,7 @@ from harnass.providers._streaming import (
     read_openai_chunk,
 )
 from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
-from harnass.providers.cloud_services import PREFIX, Service, describe
+from harnass.providers.cloud_services import LONG_CHAT, PREFIX, Service, describe
 
 LIST_MINUTES = 15
 WAITS = (3, 10, 25, 40)  # seconds, when a service is busy and does not say how long
@@ -49,12 +49,19 @@ class _Learned:
     thinking_back: bool | None = None
     no_thinking: bool = False
     header: int = 0  # which way to send the key works
+    per_minute: int | None = None  # so many tokens may be sent in a minute
 
 
 _learned: dict[tuple[str, str], _Learned] = {}
 _lists: dict[str, tuple[float, list[LoadedModelInfo]]] = {}
 # What a service wants back with a tool call, by the id of the call. Only for the running answers, so not on disk
 _kept: OrderedDict[str, dict[str, Any]] = OrderedDict()
+
+
+def known(model_id: str) -> LoadedModelInfo | None:
+    """What the services have said about a model so far. One at an address of the user's own has no prefix in its name."""
+    ids = (model_id, f"{PREFIX}own/{model_id}")
+    return next((m for _, models in _lists.values() for m in models if m.model_id in ids), None)
 
 
 def _keep(call_id: str, **facts: Any) -> None:
@@ -113,8 +120,22 @@ class CloudConnection:
         found = list({m.model_id: m for m in (describe(self.service, i) for i in items) if m}.values())
         if self.service.id == "own":
             await self._try_key(found)
+        for model in found:
+            self._keep_below(model)
         _lists[self._list_id] = (time.monotonic(), found)
         return found
+
+    def _keep_below(self, model: LoadedModelInfo) -> None:
+        """A new account may send only so many tokens in a minute. One question must not need more than half of them."""
+        per_minute = self._about(model.model_id.split("/", 2)[2]).per_minute
+        if per_minute and model.long_chat:
+            model.long_chat = min(LONG_CHAT, per_minute // 2)
+
+    def _learn_limit(self, name: str, headers: httpx.Headers) -> None:
+        said = headers.get("anthropic-ratelimit-input-tokens-limit") or headers.get("x-ratelimit-limit-tokens") or ""
+        if said.isdigit() and int(said) and (facts := self._facts("", name)):
+            self._about(name).per_minute = int(said)
+            self._keep_below(facts)
 
     def _facts(self, model_id: str, name: str) -> LoadedModelInfo | None:
         ids = (model_id, f"{PREFIX}{self.service.id}/{name}")
@@ -264,6 +285,7 @@ class CloudConnection:
         claude = self.service.style == "anthropic"
         url = f"{self.service.url}/{'messages' if claude else 'chat/completions'}"
         async with self._client.stream("POST", url, headers=self._headers(self._about("").header), json=body) as response:
+            self._learn_limit(name, response.headers)
             if response.status_code >= 400:
                 text = (await response.aread()).decode("utf-8", errors="replace")
                 raise _Refused(response.status_code, text, _seconds(response.headers.get("retry-after")))

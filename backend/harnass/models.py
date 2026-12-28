@@ -95,6 +95,8 @@ class LoadedModelInfo(BaseModel):
     """Discovered model instance from LM Studio or Unsloth Studio."""
 
     model_id: str
+    # From how many tokens on a chat with it is long, when it runs at a service. 0: like one on this computer
+    long_chat: int = 0
     provider: ProviderType
     context_length: int | None = None
     max_context_length: int | None = None

@@ -7,7 +7,9 @@ import {
   currentEffort,
   findMatchingModel,
   formatContext,
+  ownLimit,
   pickPreferredModel,
+  shortenTo,
 } from "../utils/models";
 
 function model(id: string, extra: Partial<LoadedModelInfo> = {}): LoadedModelInfo {
@@ -89,6 +91,25 @@ describe("context", () => {
     expect(chatLimit(100_000, 16_384)).toBe(12_288); // a quarter stays free for the answer
     expect(chatLimit(10_000, 16_384)).toBe(10_000);
     expect(chatLimit(10_000, 0)).toBe(10_000); // nobody says what the model can hold
+  });
+
+  it("gives models at a service a limit of their own", () => {
+    const cheap = { service: "Sarvam", long_chat: 40_000 };
+    const dear = { service: "Groq", long_chat: 0 };
+    const start = { soft_token_cap: 10_000, online_token_cap: 0 };
+    expect([null, {}, cheap, dear].map((model) => ownLimit(start, model))).toEqual([10_000, 10_000, 40_000, 10_000]);
+    const chosen = { soft_token_cap: 90_000, online_token_cap: 5_000 };
+    expect([null, {}, cheap, dear].map((model) => ownLimit(chosen, model))).toEqual([90_000, 90_000, 5_000, 5_000]);
+    // Somebody whose chats here are longer than that does not get shorter ones online
+    expect(ownLimit({ soft_token_cap: 90_000 }, cheap)).toBe(90_000);
+    expect(ownLimit(null, cheap)).toBe(40_000);
+  });
+
+  it("keeps the same share of a longer chat online", () => {
+    expect(shortenTo(40_000, 2_800, 10_000)).toBe(11_200);
+    expect(shortenTo(40_000, 5_000, 10_000)).toBe(20_000);
+    expect(shortenTo(10_000, 5_000)).toBe(5_000);
+    expect(shortenTo(6_000, 5_000, 6_000)).toBe(4_000);
   });
 
   it("knows what a model would hold before it is loaded", () => {
