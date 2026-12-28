@@ -2,8 +2,10 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
-**0.8.10 lets a model go on when it has thought for too long, and takes chats of up to 1 million tokens.**
+**0.8.10 brings four more designs and chats of up to 1 million tokens, and it lets a model go on that has thought for too long.**
 
+- **Four more designs, so there are eight:** **Blueprint** is a technical drawing on grid paper. **Terminal** has the letters of code everywhere, and your messages look like commands. **Block** has thick lines, strong colours and hard shadows. **Journal** has the letters of a book and fine lines, for long reading. All of them come in light and dark. Your own design stays until you choose another one.
+- **A better page for choosing:** under **Settings**, **Design**, you see all eight at once, each with its letters and lines. Light or dark comes first, because it changes all the previews. Text size and reading width are buttons now.
 - **A long thought is no longer the end.** Some models write a whole program in their thoughts, until there is no room left for the answer. Then the app stopped, and no file was changed. In a test, that happened with Sarvam 105B. Now the app tells the model to begin, and gives it the end of its thoughts back, which often holds the finished plan. For that step, the model thinks only shortly. This works in Code mode and in Chat, with models on your computer and with online services. If a model cannot think less, the app stops after the second long thought and tells you.
 - **Chats of up to 1 million tokens:** the slider under **Settings**, **Long chats** ended at 100,000. Some models at online services hold ten times as much. A quarter of what your model holds always stays free for the answer. Every message sends the whole chat again, so the page now shows what reading a full chat costs.
 - **Your rules stay in sight.** When a long chat is shortened, the sentences in which you say how something has to be now stay, also those from the oldest messages. In a test with a chat of 1 million tokens, 100 of 100 rules stayed. Before, it was 44.
