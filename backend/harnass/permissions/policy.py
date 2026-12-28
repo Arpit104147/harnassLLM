@@ -7,6 +7,7 @@ so commands that are not clearly harmless always ask first.
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import fnmatch
 import glob
@@ -72,7 +73,7 @@ def _unwrap(words: list[ShellWord], *, through_sudo: bool) -> list[ShellWord]:
         if text in _RESERVED_WORDS or _ASSIGNMENT_RE.match(text):
             cur = cur[1:]
             continue
-        head = Path(text).name
+        head = _program(text)
         if head not in _WRAPPERS or (head in _ELEVATORS and not through_sudo):
             return cur
         if head == "command" and any(w.text in ("-v", "-V") for w in cur[1:]):
@@ -137,7 +138,7 @@ def _shell_scripts(command: ShellCommand, words: list[ShellWord]) -> Iterator[st
     """Yield shell code this command runs from its arguments or a here-document."""
     if not words:
         return
-    head, args = Path(words[0].text).name, words[1:]
+    head, args = _program(words[0].text), words[1:]
     if head == "eval":
         yield " ".join(w.text for w in args)
     elif head in _SHELLS:
@@ -156,15 +157,17 @@ def _shell_scripts(command: ShellCommand, words: list[ShellWord]) -> Iterator[st
 
 _FORK_BOMB_RE = re.compile(r"([\w:.]+)\s*\(\)\s*\{\s*\1\s*\|\s*\1\s*&\s*\}")
 _RAW_DISK_RE = re.compile(
-    r"/dev/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|md\d|dm-\d|disk/|mapper/)"
+    r"/dev/(?:sd[a-z]|hd[a-z]|vd[a-z]|xvd[a-z]|nvme\d|mmcblk\d|md\d|dm-\d|disk/|mapper/|r?disk\d)"
 )
 _DISK_TOOLS_RE = re.compile(
-    r"mkfs(?:\..+)?|wipefs|mkswap|blkdiscard|shred|[cs]?fdisk|s?gdisk|parted|dd|tee|cp|mv"
+    r"mkfs(?:\..+)?|newfs_\w+|wipefs|mkswap|blkdiscard|shred|[cs]?fdisk|s?gdisk|parted|dd|tee|cp|mv"
 )
 _BOOT_PATH_RE = re.compile(r"/(?:boot|sys/firmware|proc/sysrq-trigger)(?:/|$)")
 _SYSTEM_TREES = frozenset(
-    "/bin /boot /dev /etc /lib /lib32 /lib64 /proc /sbin /sys /usr /var".split()
+    "/bin /boot /dev /etc /lib /lib32 /lib64 /proc /sbin /sys /usr /var /private /Library /System".split()
 )
+_FOR_TEMPORARY_FILES = ("/var/tmp/", "/private/tmp/", "/private/var/tmp/", "/private/var/folders/", "/var/folders/")
+_DISKUTIL_ERASES_RE = re.compile(r"erase|partition|zero|random|secureerase|reformat|delete", re.I)
 _DOWNLOADERS = frozenset({"curl", "wget", "aria2c"})
 _WIPE_REASON = "Blocked: this would delete or take over a system folder or a home folder."
 _PIPE_REASON = "Blocked: this runs code from the internet without anyone reading it first."
@@ -172,9 +175,26 @@ _PIPE_REASON = "Blocked: this runs code from the internet without anyone reading
 
 _WINDOWS = sys.platform == "win32"
 # In PowerShell and in cmd
-_WINDOWS_DELETES = frozenset({"rm", "ri", "remove-item", "rd", "rmdir", "del", "erase"})
+_CMD_DELETES = frozenset({"rd", "rmdir", "del", "erase"})
+_WINDOWS_DELETES = _CMD_DELETES | {"rm", "ri", "remove-item"}
 _WINDOWS_TREES = ("/c/windows", "/c/program files", "/c/program files (x86)", "/c/programdata")
-_WINDOWS_DISK_TOOLS = frozenset({"format", "format.com", "format-volume", "clear-disk", "initialize-disk", "diskpart", "diskpart.exe"})
+_WINDOWS_DISK_TOOLS = frozenset({"format", "format.com", "format-volume", "clear-disk", "initialize-disk", "diskpart"})
+_WINDOWS_STARTERS = frozenset({"cmd", "powershell", "pwsh", "start", "start-process", "sudo", "gsudo", "runas"})
+_WINDOWS_PLACES = {
+    "userprofile": "", "home": "", "systemroot": "/c/windows", "windir": "/c/windows", "systemdrive": "/c", "homedrive": "/c",
+    "programfiles": "/c/program files", "programfiles(x86)": "/c/program files (x86)", "programdata": "/c/programdata",
+}  # fmt: skip
+# PowerShell runs a text with these, and gets one from the internet with those
+_RUNS_A_TEXT_RE = re.compile(r"\b(?:iex|invoke-expression)\b|scriptblock\]::create", re.I)
+_LOADS_A_TEXT_RE = re.compile(
+    r"\b(?:irm|iwr|curl|wget|invoke-(?:restmethod|webrequest)|start-bitstransfer)\b|\.download(?:string|data|file)\b|net\.webclient", re.I
+)
+
+
+def _program(text: str) -> str:
+    """The name of a program without its folder. On Windows, `C:\\x\\CURL.EXE` is `curl`."""
+    name = Path(text).name
+    return name.lower().removesuffix(".exe") if _WINDOWS else name
 
 
 def _plain(path: str) -> str:
@@ -196,7 +216,8 @@ def _known_folder(text: str, here: str | None) -> str | None:
     """
     home = _home()
     if _WINDOWS:
-        text = re.sub(r"\$env:(?:userprofile|home)\b|%userprofile%", lambda _m: home, _plain(text))
+        names = "|".join(map(re.escape, sorted(_WINDOWS_PLACES, key=len, reverse=True)))
+        text = re.sub(rf"\$\{{?env:({names})\}}?|%({names})%", lambda m: _WINDOWS_PLACES[m[1] or m[2]] or home, _plain(text))
     text = re.sub(r"^~(?=/|$)|\$HOME\b|\$\{HOME\}", lambda _m: home, text, flags=re.I if _WINDOWS else 0)
     if here is not None:
         text = re.sub(r"\$PWD\b|\$\{PWD\}", lambda _m: here, text)
@@ -229,7 +250,7 @@ def _is_vital(path: str, workspace: str, *, inside_system: bool = True) -> bool:
         return True
     if _WINDOWS and inside_system and any(path == tree or path.startswith(f"{tree}/") for tree in _WINDOWS_TREES):
         return True
-    return inside_system and top in _SYSTEM_TREES and not path.startswith("/var/tmp/")
+    return inside_system and top in _SYSTEM_TREES and not path.startswith(_FOR_TEMPORARY_FILES)
 
 
 def _wipes_vital_folder(head: str, args: list[str], here: str | None, workspace: str) -> bool:
@@ -239,10 +260,12 @@ def _wipes_vital_folder(head: str, args: list[str], here: str | None, workspace:
         known = (_known_folder(p, here) for p in paths)
         return any(k and _is_vital(k, workspace, inside_system=inside_system) for k in known)
 
-    if _WINDOWS and head.lower() in _WINDOWS_DELETES:
-        recursive = "/s" in (a.lower() for a in args) or _has_short_flag(options, "rR") or any(o.startswith("--r") for o in options)
+    if _WINDOWS and head in _WINDOWS_DELETES:
+        # The ones of cmd have switches such as `/s /q`, or `/s/q` in one piece
+        switches = {a for a in operands if head in _CMD_DELETES and re.fullmatch(r"(?:/\w)+", a)}
+        recursive = any("/s" in s.lower() for s in switches) or _has_short_flag(options, "rR") or any(o.startswith("--r") for o in options)
         everything = "--no-preserve-root" in options
-        return everything or (recursive and _vital([place for place in operands if not re.fullmatch(r"/\w", place)]))
+        return everything or (recursive and _vital([place for place in operands if place not in switches]))
     if head == "rm":
         if "--no-preserve-root" in options:
             return True
@@ -281,7 +304,7 @@ def _reads_code_from_stdin(head: str, args: list[str]) -> bool:
 
 def _downloads(commands: list[ShellCommand]) -> bool:
     heads = (_unwrap(c.words, through_sudo=True)[:1] for c in commands)
-    return any(Path(h[0].text).name in _DOWNLOADERS for h in heads if h)
+    return any(_program(h[0].text) in _DOWNLOADERS for h in heads if h)
 
 
 # These also start a program that stands in their arguments. The ones above are only the most common
@@ -295,18 +318,25 @@ _CAN_HARM_RE = re.compile(rf"rm|find|mv|chmod|chown|chgrp|eval|{'|'.join(sorted(
 def _started_inside(command: ShellCommand) -> Iterator[list[ShellCommand]]:
     """Everything that a program such as `xargs` could start, whichever of its options take a value."""
     words = list(itertools.dropwhile(lambda w: w.text in _RESERVED_WORDS or _ASSIGNMENT_RE.match(w.text), command.words))
-    if not words or Path(words[0].text).name not in _STARTERS:
+    starter = _program(words[0].text) if words else ""
+    if starter not in _STARTERS and not (_WINDOWS and starter in _WINDOWS_STARTERS):
         return
     starts = 0
     for at, word in enumerate(words[1:], 1):
         before = words[at - 1].text
-        if starts < 50 and _CAN_HARM_RE.fullmatch(Path(word.text).name):
+        name = _program(word.text)
+        if starts < 50 and (_CAN_HARM_RE.fullmatch(name) or (_WINDOWS and name in _WINDOWS_DELETES | _WINDOWS_DISK_TOOLS)):
             starts += 1
             yield [ShellCommand(words=words[at:])]
         # A whole command as one text, such as `env -S "..."` or `su -c "..."`
         text = re.sub(r"^(?:-v?S|--split-string=|--command=)", "", word.text)
+        if _WINDOWS and re.fullmatch(r"[-/]e(?:nc?|ncodedcommand)?", before, re.I):
+            with contextlib.suppress(ValueError):
+                text = base64.b64decode(word.text).decode("utf-16-le").replace("\\", "/")
         if re.search(r"\s", text) and (
-            text != word.text or re.fullmatch(r"-v?S|-c|--(?:split-string|command)", before) or words[0].text in ("watch", "parallel")
+            text != word.text
+            or re.fullmatch(r"-v?S|-c|--(?:split-string|command)", before)
+            or starter in ("watch", "parallel", "cmd", "powershell", "pwsh")
         ):
             with contextlib.suppress(ValueError):
                 yield parse_shell(text)
@@ -331,7 +361,7 @@ def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str, *
         words = _unwrap(command.words, through_sudo=True)
         if not words:
             continue
-        head, args = Path(words[0].text).name, [w.text for w in words[1:]]
+        head, args = _program(words[0].text), [w.text for w in words[1:]]
         if head == "cd":
             here = _known_folder(args[0] if args else "~", here)
             continue
@@ -340,7 +370,9 @@ def _find_harm(commands: list[ShellCommand], here: str | None, workspace: str, *
         ):
             if not (head == "dd" and not any(a.startswith("of=/dev/") for a in args)):
                 return "Blocked: this would overwrite or erase a disk."
-        if _WINDOWS and head.lower() in _WINDOWS_DISK_TOOLS:
+        if _WINDOWS and head in _WINDOWS_DISK_TOOLS:
+            return "Blocked: this would overwrite or erase a disk."
+        if head == "diskutil" and any(_DISKUTIL_ERASES_RE.match(a) for a in args[:2]):
             return "Blocked: this would overwrite or erase a disk."
         if _wipes_vital_folder(head, args, here, workspace):
             return _WIPE_REASON
@@ -854,6 +886,8 @@ class TerminalPolicyEngine:
             return _refuse("Blocked fork bomb pattern.", "harmful")
         if harm := _find_harm(commands, here, workspace):
             return _refuse(harm, "harmful")
+        if _WINDOWS and _RUNS_A_TEXT_RE.search(cmd) and _LOADS_A_TEXT_RE.search(cmd):
+            return _refuse(_PIPE_REASON, "harmful")
 
         # 1b. Explicit GUI-authenticated package installs when enabled in Chat Terminal mode
         if allow_elevated and mode != TerminalMode.BASIC and is_elevated_package_command(cmd) is not None:
