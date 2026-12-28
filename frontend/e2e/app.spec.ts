@@ -288,10 +288,22 @@ test("projects keep their own sessions, rules and settings", async ({ page }) =>
   await expect(second.getByRole("button", { name: "From the second project", exact: true })).toBeVisible();
   await expect(second.locator("[aria-current=page]")).toHaveText("From the second project");
 
+  // Until its own rules are there, the first project does not show those of the second one
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/workspace/prompts*", async (route) => {
+    await held;
+    await route.continue();
+  });
   await page.getByRole("button", { name: "New session in workspace", exact: true }).click();
   await page.getByRole("button", { name: "Settings" }).click();
   await settings.getByRole("tab", { name: "This project" }).click();
-  await expect(settings.getByLabel("Rules the model must follow")).toHaveValue("");
+  const rules = settings.getByLabel("Rules the model must follow");
+  await expect(rules).toBeDisabled();
+  await expect(rules).toHaveValue("");
+  answer();
+  await expect(rules).toBeEnabled();
+  await expect(rules).toHaveValue("");
   await page.keyboard.press("Escape");
 
   await page.getByRole("button", { name: "Delete project workspace_two from this list" }).click();
@@ -538,6 +550,12 @@ async function openWindow(page: Page, name: string) {
   return page.getByRole("dialog", { name: `Load ${name}` });
 }
 
+/** Unload the model and wait until it is gone. A page that closes at once would take the request with it. */
+async function unload(page: Page) {
+  await page.getByRole("button", { name: "Unload the model" }).click();
+  await expect(page.locator(".engine-card")).toContainText("Loads with your first message");
+}
+
 async function openModels(page: Page) {
   await page.goto("/");
   await page.getByRole("tab", { name: "Models" }).click();
@@ -574,8 +592,7 @@ test.describe("loading models", () => {
     await expect(chat.getByText(/^Hello from demo\/tiny-talker-3b/)).toBeVisible();
     await expect(chat.getByLabel("Speed of this answer")).toContainText("10.0 tok/s");
 
-    await page.getByRole("button", { name: "Unload the model" }).click();
-    await expect(card).toContainText("Loads with your first message");
+    await unload(page);
     // The limit is right before the model is loaded again, and the way to change it is beside it
     await page.getByRole("button", { name: "Details", exact: true }).click();
     await expect(details.getByText(/ of 6,144 tokens$/)).toBeVisible();
@@ -646,7 +663,7 @@ test.describe("loading models", () => {
     const found = await settings();
     expect(found.in_use.context_length).toBe(32768);
     expect(found.settings.load.context_length).toBeNull();
-    await page.getByRole("button", { name: "Unload the model" }).click();
+    await unload(page);
   });
 
   test("the context length of the window reaches the engine, and is saved only with the tick", async ({ page, request }) => {
@@ -711,7 +728,7 @@ test.describe("loading models", () => {
     expect(given(await askBackend(request, "/e2e/arguments"), "--ctx-size")).toBe("12288");
     expect(await saved()).toBe(12288);
     await expect(dot).toBeVisible();
-    await panel.getByRole("button", { name: "Unload", exact: true }).click();
+    await unload(page);
   });
 
   test("the menus of the window are its own, and experts have rows of their own", async ({ page }) => {
@@ -786,7 +803,7 @@ test.describe("loading models", () => {
     await expect(dialog).toHaveCount(0);
     await expect(page.locator(".engine-card")).toContainText("Loaded ·");
     expect(given(await askBackend(request, "/e2e/arguments"), "--load-mode")).toBe("mmap");
-    await page.getByRole("button", { name: "Unload the model" }).click();
+    await unload(page);
   });
 
   test("arguments can be taken out, added, copied and read back, and the engine starts with them", async ({
@@ -818,7 +835,7 @@ test.describe("loading models", () => {
     expect(args).not.toContain("--cache-ram");
     expect(given(args, "--threads")).toBe("3");
     expect(given(args, "--seed")).toBe("7");
-    await page.getByRole("button", { name: "Unload the model" }).click();
+    await unload(page);
   });
 
   test("in a small window only the rows scroll, edges line up, and leaving throws changes away", async ({ page }) => {

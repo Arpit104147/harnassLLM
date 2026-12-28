@@ -110,8 +110,8 @@ def research_answer(request: ProviderRequest) -> str | None:
             short = short[int(request.extra_body.get("seed", 1)) - 1]
         return json.dumps({"answer": short})
     if kind == "queries":
-        words = "java library balanced tree" if part == LIBRARIES else "database file system B-tree"
-        return json.dumps({"queries": [words]})
+        words = {LIBRARIES: "java library balanced tree", DATABASES: "database file system B-tree"}
+        return json.dumps({"queries": [words.get(part, "balanced tree rotation")]})
     if kind == "facts":
         shown = " ".join(prompt.split())
         about = [(f, q) for f, q in _FACTS if q in shown or (part == DATABASES and q.startswith("every"))]
@@ -161,14 +161,20 @@ class DemoWeb(FakeWeb):
 
     def __init__(self) -> None:
         super().__init__({**_BALANCE_PAGES, **_DATABASE_PAGES, **_LIBRARY_PAGES})
+        self._begun: set[str] = set()
 
     def search(self, query: str, max_results: int) -> list[dict[str, Any]]:
         words = query.lower()
-        wanted = _LIBRARY_PAGES if "librar" in words or "java" in words else _DATABASE_PAGES
-        if "balance" in words and wanted is _DATABASE_PAGES:
-            wanted = _BALANCE_PAGES
+        wanted = _BALANCE_PAGES
+        if "librar" in words or "java" in words:
+            wanted = _LIBRARY_PAGES
+        elif "database" in words or "file system" in words:
+            wanted = _DATABASE_PAGES
         return [{"href": url, "title": title, "body": text[:200]} for url, (title, text) in wanted.items()]
 
     async def fetch(self, url: str) -> tuple[str, str]:
-        await asyncio.sleep(2)
+        # The part about databases is stopped while it reads, so there is time for that on a slow computer, too
+        first = url in _DATABASE_PAGES and url not in self._begun
+        self._begun.add(url)
+        await asyncio.sleep(6 if first else 2)
         return await super().fetch(url)

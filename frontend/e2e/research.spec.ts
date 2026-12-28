@@ -28,6 +28,7 @@ test("a research can be watched, stopped, continued, checked and asked about", a
 
   const research = page.getByRole("article", { name: "Research" });
   await expect(research.getByRole("heading", { name: QUESTION })).toBeVisible();
+  await expect(research.getByRole("button", { name: "Continue" })).toHaveCount(0, { timeout: 1 }); // it has only just begun
   const parts = research.getByRole("list", { name: "Parts of the question" }).getByRole("listitem");
   await expect(parts).toHaveCount(4);
   await expect(page.getByRole("heading", { level: 1 })).toContainText("Balanced search trees");

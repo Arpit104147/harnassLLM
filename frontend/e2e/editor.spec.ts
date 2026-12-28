@@ -115,10 +115,10 @@ test("new, renamed and deleted files, with the keyboard too", async ({ page, pro
   await question.getByRole("button", { name: "Delete", exact: true }).click();
   // Without a trash for temporary folders it asks once more
   const forGood = question.getByRole("button", { name: "Delete for good" });
-  await expect(forGood.or(entry(page, "notes.txt")).first()).toBeVisible();
-  await page.waitForTimeout(300);
-  if (await forGood.isVisible()) await forGood.click();
-  await expect(entry(page, "src")).toHaveCount(0);
+  await expect(async () => {
+    if (await forGood.isVisible()) await forGood.click();
+    await expect(entry(page, "src")).toHaveCount(0, { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
   expect(existsSync(join(project, "src"))).toBe(false);
 });
 

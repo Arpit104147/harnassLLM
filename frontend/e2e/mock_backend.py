@@ -14,6 +14,7 @@ import shutil
 import sys
 import tempfile
 
+from starlette.types import ASGIApp, Receive, Scope, Send
 import uvicorn
 
 # The code of this checkout, also when another copy is installed
@@ -694,7 +695,19 @@ def main() -> None:
 
     app.add_api_route("/e2e/arguments", engine_arguments)
     port = int(os.environ.get("HARNASS_E2E_PORT", "18765"))
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(_slowly(app), host="127.0.0.1", port=port, log_level="warning")
+
+
+def _slowly(app: ASGIApp) -> ASGIApp:
+    """Let every answer wait, as on a slow computer: E2E_SLOW_MS=400 npm run test:e2e finds what only works when it is quick."""
+    wait = int(os.environ.get("E2E_SLOW_MS", "0")) / 1000
+
+    async def slow(scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http" and scope["path"] != "/health":
+            await asyncio.sleep(wait)
+        await app(scope, receive, send)
+
+    return slow if wait else app
 
 
 if __name__ == "__main__":
