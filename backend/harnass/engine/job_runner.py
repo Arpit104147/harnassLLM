@@ -575,7 +575,9 @@ class JobRunner:
 
     async def _put_away(self, note: str = "") -> None:
         """Let the next message start light. What was said can still be found."""
-        await self.archiver.checkpoint(session=await self._session(), layout=self.layout, note=note)
+        await self.archiver.checkpoint(
+            session=await self._session(), layout=self.layout, note=note, context_length=self.engine_context_length
+        )
 
     async def _session(self) -> SessionInfo:
         """Return the session as it is now. The user may have changed the model or what is allowed."""

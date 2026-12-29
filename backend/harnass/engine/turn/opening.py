@@ -37,6 +37,7 @@ async def open_session(turn: Turn) -> AsyncIterator[StreamEvent]:
     workspace_root = Path(turn.session.workspace_root)
     turn.ws_layout = WorkspaceLayout(workspace_root, turn.loop.layout.global_config_dir)
     turn.paths = turn.ws_layout.session_paths(turn.session.id)
+    turn.context_length = await turn.archiver.resolve_context(turn.session, turn.context_length)
     turn.dialect = ModelDialectRegistry.detect(turn.session.active_model_id)
     turn.basis = PromptAssembler.basis(turn.config, turn.ws_layout, turn.session)
 

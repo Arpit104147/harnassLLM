@@ -7,6 +7,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import date
 from enum import StrEnum
+import hashlib
 import json
 import re
 import uuid
@@ -14,7 +15,7 @@ from pathlib import Path
 
 import aiosqlite
 
-from harnass.config import ProviderType, ReasoningMode, RolloverMode, TerminalMode
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode, RolloverMode, TerminalMode
 from harnass.models import (
     AnswerTiming,
     ArchiveChunkRecord,
@@ -202,6 +203,11 @@ CREATE TABLE IF NOT EXISTS space_documents (
 CREATE INDEX IF NOT EXISTS idx_space_docs_space
     ON space_documents(space_id, id);
 
+CREATE TABLE IF NOT EXISTS online_contexts (
+    model_id TEXT PRIMARY KEY,
+    context_length INTEGER NOT NULL
+);
+
 -- What services on the internet took, only as numbers. The sums stay when a chat is deleted
 CREATE TABLE IF NOT EXISTS cloud_use (
     day TEXT NOT NULL,
@@ -218,6 +224,13 @@ CREATE TABLE IF NOT EXISTS cloud_use (
 """
 
 
+_SESSIONS = """
+    SELECT sessions.*, online_contexts.context_length AS online_context_length
+    FROM sessions LEFT JOIN online_contexts
+    ON sessions.provider = 'openai_compat' AND context_key(sessions.active_model_id) = online_contexts.model_id
+"""
+
+
 class SameMemory(Exception):
     """A memory would get the text of another one."""
 
@@ -230,8 +243,9 @@ def _known[Member: StrEnum](kind: type[Member], value: str, otherwise: Member) -
 class SessionStore:
     """Manages async SQLite storage for sessions, active turns, and step history."""
 
-    def __init__(self, db_path: Path) -> None:
+    def __init__(self, db_path: Path, *, config: HarnessConfig | None = None) -> None:
         self.db_path = db_path
+        self._config = config
         self._conn: aiosqlite.Connection | None = None
         self._lock = asyncio.Lock()
 
@@ -252,6 +266,7 @@ class SessionStore:
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self._conn = await aiosqlite.connect(self.db_path)
         self._conn.row_factory = aiosqlite.Row
+        await self._conn.create_function("context_key", 1, self._context_key)
         await self._conn.executescript(_SCHEMA_SQL)
         # Migrate pre-Phase-4 sessions DBs cleanly if column missing
         async with self._conn.execute("PRAGMA table_info(sessions)") as cur:
@@ -459,13 +474,32 @@ class SessionStore:
                     int(info.data_analysis_enabled),
                 ),
             )
+        if provider == ProviderType.OPENAI_COMPAT:
+            return await self.get_session(sid) or info
         return info
+
+    def _context_key(self, model_id: str) -> str:
+        # Named services include the service in their ID. Custom servers use bare IDs.
+        if model_id.startswith("cloud/"):
+            return model_id
+        url = self._config.custom_url.strip().rstrip("/") if self._config else ""
+        return f"custom/{hashlib.sha256(url.encode()).hexdigest()}/{model_id}"
+
+    async def remember_online_contexts(self, lengths: dict[str, int]) -> None:
+        """Keep the last reported capacity even if a service is unavailable at startup."""
+        if lengths:
+            async with self._tx() as conn:
+                await conn.executemany(
+                    "INSERT INTO online_contexts VALUES (?, ?) ON CONFLICT(model_id) DO UPDATE"
+                    " SET context_length = excluded.context_length",
+                    [(self._context_key(model_id), size) for model_id, size in lengths.items()],
+                )
 
     async def get_session(self, session_id: str) -> SessionInfo | None:
         """Fetch a session by ID."""
         conn = self._require_conn()
         async with conn.execute(
-            "SELECT * FROM sessions WHERE id = ?", (session_id,)
+            _SESSIONS + " WHERE id = ?", (session_id,)
         ) as cur:
             row = await cur.fetchone()
         return self._row_to_session(row) if row is not None else None
@@ -475,12 +509,12 @@ class SessionStore:
         conn = self._require_conn()
         if workspace_root is not None:
             query = (
-                "SELECT * FROM sessions WHERE workspace_root = ? "
+                _SESSIONS + " WHERE workspace_root = ? "
                 "ORDER BY updated_at DESC"
             )
             params: tuple[object, ...] = (str(workspace_root.resolve()),)
         else:
-            query = "SELECT * FROM sessions ORDER BY updated_at DESC"
+            query = _SESSIONS + " ORDER BY updated_at DESC"
             params = ()
         async with conn.execute(query, params) as cur:
             rows = await cur.fetchall()
@@ -934,7 +968,7 @@ class SessionStore:
                     "INSERT INTO doc_fts (session_id, doc_id, turn_index, passage, place, content) VALUES (?, ?, ?, ?, ?, ?)",
                     [(new_id, r["doc_id"], r["turn_index"], r["passage"], r["place"], r["content"]) for r in doc_rows],
                 )
-            async with conn.execute("SELECT * FROM sessions WHERE id = ?", (new_id,)) as cur:
+            async with conn.execute(_SESSIONS + " WHERE id = ?", (new_id,)) as cur:
                 created_row = await cur.fetchone()
         return self._row_to_session(created_row), copied_rows, attachment_ids
 
@@ -1262,6 +1296,7 @@ class SessionStore:
             title=row["title"],
             provider=_known(ProviderType, row["provider"], ProviderType.LLAMA_CPP),
             active_model_id=row["active_model_id"],
+            online_context_length=row["online_context_length"] if "online_context_length" in row.keys() else None,
             web_enabled=bool(row["web_enabled"]),
             shell_enabled=bool(
                 row["shell_enabled"]

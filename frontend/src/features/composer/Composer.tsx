@@ -54,7 +54,7 @@ interface SlashCommand {
 export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/plan", desc: "Make a plan first, then wait for your OK", modes: ["code"], takesText: true },
   { cmd: "/job", desc: "Let the app split a big job into tasks", modes: ["code"] },
-  { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
+  { cmd: "/checkpoint", desc: "Start the next task fresh without a summary", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
   { cmd: "/commands", desc: "Turn terminal commands on or off", modes: ["chat"] },
@@ -62,7 +62,7 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/forget", desc: "Delete matching saved memories", modes: ["chat", "research", "code"], takesText: true },
   { cmd: "/archive", desc: "Save older messages to disk (0 LLM, instant)", modes: ["chat", "research", "code"] },
   { cmd: "/fast-compress", desc: "Key-details summary + archive (0 LLM, instant)", modes: ["chat", "research", "code"] },
-  { cmd: "/compress", desc: "Smart low-budget summary + archive (uses model)", modes: ["chat", "research", "code"] },
+  { cmd: "/compress", desc: "Ask the model to summarize older messages, or use /compress all for the whole chat", modes: ["chat", "research", "code"] },
   { cmd: "/export", desc: "Save this conversation as a Markdown file", modes: ["chat", "research", "code"] },
   { cmd: "/clear", desc: "Start a new conversation", modes: ["chat", "research", "code"] },
   { cmd: "/skills", desc: "See, change and add skills", modes: ["chat", "research", "code"] },

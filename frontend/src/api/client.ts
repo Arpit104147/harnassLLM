@@ -950,16 +950,16 @@ export class HarnassClient {
     return text;
   }
 
-  checkpoint(sessionId: string, note = "") {
+  checkpoint(sessionId: string, note = "", context_length?: number) {
     return this.req<RolloverOutcome>(`/sessions/${sessionId}/checkpoint`, {
       method: "POST",
-      body: JSON.stringify({ note }),
+      body: JSON.stringify({ note, context_length }),
     });
   }
 
   archive(
     sessionId: string,
-    opts?: { all_turns?: boolean; keep_recent_turns?: number },
+    opts?: Schema["ArchiveRequest"],
   ) {
     return this.req<RolloverOutcome>(`/sessions/${sessionId}/archive`, {
       method: "POST",
@@ -969,14 +969,7 @@ export class HarnassClient {
 
   compress(
     sessionId: string,
-    opts?:
-      | number
-      | {
-          mode?: "llm" | "fast" | "archive";
-          focus?: string;
-          all_turns?: boolean;
-          keep_recent_turns?: number;
-        },
+    opts?: number | Schema["CompressRequest"],
     signal?: AbortSignal,
   ) {
     const body =

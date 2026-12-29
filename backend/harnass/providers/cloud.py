@@ -53,15 +53,22 @@ class _Learned:
 
 
 _learned: dict[tuple[str, str], _Learned] = {}
-_lists: dict[str, tuple[float, list[LoadedModelInfo]]] = {}
+_lists: dict[tuple[str, str], tuple[float, list[LoadedModelInfo]]] = {}
 # What a service wants back with a tool call, by the id of the call. Only for the running answers, so not on disk
 _kept: OrderedDict[str, dict[str, Any]] = OrderedDict()
 
 
-def known(model_id: str) -> LoadedModelInfo | None:
+def known(model_id: str, *, own_url: str | None = None) -> LoadedModelInfo | None:
     """What the services have said about a model so far. One at an address of the user's own has no prefix in its name."""
-    ids = (model_id, f"{PREFIX}own/{model_id}")
-    return next((m for _, models in _lists.values() for m in models if m.model_id in ids), None)
+    named = model_id.startswith(PREFIX)
+    wanted = model_id if named else f"{PREFIX}own/{model_id}"
+    for (url, _), (_, models) in reversed(_lists.items()):
+        if not named and own_url is not None and url != own_url:
+            continue
+        for model in models:
+            if model.model_id == wanted:
+                return model
+    return None
 
 
 def _keep(call_id: str, **facts: Any) -> None:
@@ -90,7 +97,7 @@ class CloudConnection:
 
     def __init__(self, service: Service, key: str, client: httpx.AsyncClient) -> None:
         self.service, self._key, self._client = service, key, client
-        self._list_id = hashlib.sha256(f"{service.id} {service.url} {key}".encode()).hexdigest()
+        self._list_id = service.url, hashlib.sha256(f"{service.id} {service.url} {key}".encode()).hexdigest()
 
     def _headers(self, way: int = 0) -> dict[str, str]:
         if self.service.style == "anthropic":
@@ -122,6 +129,7 @@ class CloudConnection:
             await self._try_key(found)
         for model in found:
             self._keep_below(model)
+        _lists.pop(self._list_id, None)  # consult the most recently refreshed list first
         _lists[self._list_id] = (time.monotonic(), found)
         return found
 

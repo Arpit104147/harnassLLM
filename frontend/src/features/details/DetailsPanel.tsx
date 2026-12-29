@@ -95,10 +95,17 @@ interface LimitActions {
   onModelContext?: () => void;
 }
 
+const SHORTEN_ACTIONS = [
+  ["archive", "Archive older", "Save older messages to disk without a summary."],
+  ["fast-compress", "Fast compress", "The app summarizes older messages without calling the model."],
+  ["compress", "Smart compress", "The model summarizes older messages and keeps the latest exchange."],
+  ["checkpoint", "Start the next task fresh", "Archive the entire chat and start without a summary."],
+] as const;
+
 function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitActions) {
   const { telemetry: t, activeSession: session, modelContext, longFrom } = h;
   const use = contextUse(t, longFrom);
-  const own = h.settings ? ownLimit(h.settings, h.model) : longFrom;
+  const own = h.settings ? ownLimit(h.settings, h.model, session) : longFrom;
   const busy = h.live !== null;
   const away = Boolean(h.model?.service); // how fast a service reads, and what it remembers, is not known here
   const timing = t?.timing;
@@ -127,7 +134,9 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
       </div>
       <dl className="facts">
         <Fact label="Your limit for a chat">
-          {own.toLocaleString()} tokens
+          {longFrom < own
+            ? `${longFrom.toLocaleString("en-US")}, because the model holds ${modelContext.toLocaleString("en-US")} tokens`
+            : `${own.toLocaleString("en-US")} tokens`}
           {onChatLimit && (
             <button type="button" className="text-link" aria-label="Change your limit for a chat" onClick={onChatLimit}>
               Change
@@ -176,47 +185,27 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
           <option value="off">Do nothing</option>
         </select>
       </Field>
-      <div className="field-row wrap">
-        <button
-          type="button"
-          className="btn"
-          disabled={!session || busy}
-          title="Save older messages to disk without calling the model (/archive)"
-          onClick={() => void h.archive("archive")}
-        >
-          Archive older
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={!session || busy}
-          title="Build an instant 0-LLM key-details summary card + archive (/fast-compress)"
-          onClick={() => void h.archive("fast-compress")}
-        >
-          Fast compress
-        </button>
-        <button
-          type="button"
-          className="btn"
-          disabled={!session || busy}
-          title="Build a low-budget reconciled summary with the active model + archive (/compress)"
-          onClick={() => void h.archive("compress")}
-        >
-          Smart compress
-        </button>
-        {h.mode === "code" && (
-          <button
-            type="button"
-            className="btn"
-            disabled={!session || busy}
-            title="Archives everything so far, so the next task starts light"
-            onClick={() => void h.archive("checkpoint")}
-          >
-            Finish this task
-          </button>
-        )}
-      </div>
-      <p className="hint">Archived messages stay on your disk. The app brings back the parts that fit a new message.</p>
+      {SHORTEN_ACTIONS.map(([kind, title, description]) =>
+        kind === "checkpoint" && h.mode !== "code" ? null : (
+          <div key={kind}>
+            <button
+              type="button"
+              className="btn"
+              disabled={!session || busy}
+              aria-describedby={`about-${kind}`}
+              title={`/${kind}`}
+              onClick={() => void h.archive(kind)}
+            >
+              {title}
+            </button>
+            <p className="hint" id={`about-${kind}`}>{description}</p>
+          </div>
+        ),
+      )}
+      <p className="hint">
+        Use <code>/compress all</code> to archive the entire chat with a model summary.
+        Archived messages stay searchable on your disk.
+      </p>
     </>
   );
 }

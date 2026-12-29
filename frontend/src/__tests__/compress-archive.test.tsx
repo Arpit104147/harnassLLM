@@ -1,10 +1,10 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer, justText, SLASH_COMMANDS } from "../features/composer/Composer";
 import { DetailsPanel } from "../features/details/DetailsPanel";
 import { editable } from "../features/settings/draft";
 import { LengthPage } from "../features/settings/LengthPage";
-import type { Harness } from "../state/useHarness";
+import { useHarness, type Harness } from "../state/useHarness";
 
 describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
   it("exposes /archive, /fast-compress, and /compress across chat, research, and code modes", () => {
@@ -211,4 +211,105 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
     expect(screen.getByText("Automatic shortening style")).toBeInTheDocument();
     expect(screen.getByText("Archive only (0 LLM)")).toBeInTheDocument();
   });
+});
+
+it("explains the effective online limit, each shortening action and the fresh start", () => {
+  const model = { service: "Sarvam", model_id: "cloud/sarvam/105b", context_length: 128_000 };
+  const h = {
+    mode: "code", activeSession: { id: "s1" }, settings: { soft_token_cap: 10_000, online_token_cap: 1_000_000 },
+    model, models: [model], activeModelId: model.model_id, modelContext: 128_000, longFrom: 96_000,
+    live: null, refreshInspector: vi.fn(), archive: vi.fn(),
+  } as unknown as Harness;
+  render(<DetailsPanel h={h} tab="context" onSelectTab={vi.fn()} onClose={vi.fn()} />);
+  expect(screen.getByText("Your limit for a chat").parentElement).toHaveTextContent("96,000, because the model holds 128,000");
+  for (const [name, description] of [
+    ["Archive older", "Save older messages to disk without a summary."],
+    ["Fast compress", "The app summarizes older messages without calling the model."],
+    ["Smart compress", "The model summarizes older messages and keeps the latest exchange."],
+    ["Start the next task fresh", "Archive the entire chat and start without a summary."],
+  ]) {
+    expect(screen.getByRole("button", { name })).toHaveAccessibleDescription(description);
+    expect(screen.getByText(description)).toBeVisible();
+  }
+  expect(screen.getByText(/\/compress all/)).toBeVisible();
+  const draft = editable({ ...h.settings, rollover_floor_tokens: 2800, rollover_mode: "auto" } as never);
+  render(<LengthPage draft={draft} saved={draft} h={h} set={vi.fn()} onEnginePage={vi.fn()} />);
+  expect(screen.getByRole("alert")).toHaveTextContent(/1,000,000.*128,000.*96,000/);
+});
+
+it("sends the current model capacity, explains an overshoot and waits for checkpoint confirmation", async () => {
+  const model = { model_id: "cloud/sarvam/105b", service: "Sarvam", context_length: 128_000 };
+  const session = {
+    id: "s1", provider: "openai_compat", workspace_root: ".", active_model_id: model.model_id,
+    online_context_length: 128_000,
+  };
+  const calls: [string, Record<string, unknown>][] = [];
+  const reason = "Above the 6,000-token goal because the last 2 messages use 7,200 tokens.";
+  const replies: Record<string, unknown> = {
+    "/sessions": [session], "/models": [model], "/workspaces": { workspace_root: ".", workspaces: [] },
+    "/settings": { soft_token_cap: 10_000, online_token_cap: 1_000_000 },
+    "/sessions/s1/transcript": { messages: [] },
+  };
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (init.method === "POST") {
+      calls.push([path, JSON.parse(String(init.body))]);
+      return Response.json({ triggered: true, before_tokens: 98_000, after_tokens: 7_800, kept_reason: reason });
+    }
+    return Response.json(path.endsWith("/job") ? null : replies[path] ?? []);
+  });
+  window.sessionStorage.setItem("harnass_open", session.id);
+  const { result, unmount } = renderHook(useHarness);
+  try {
+    await waitFor(() => expect(result.current.longFrom).toBe(96_000));
+    await act(() => result.current.archive("archive"));
+    expect(result.current.timeline.at(-1)).toMatchObject({ kind: "divider", text: expect.stringContaining(reason) });
+    await act(() => result.current.archive("fast-compress"));
+    await act(() => result.current.archive("compress"));
+    await act(() => result.current.archive("checkpoint"));
+    expect(result.current.checkpointPending).toBe(true);
+    act(() => result.current.finishCheckpoint(false));
+    expect(calls).toHaveLength(3);
+    await act(() => result.current.archive("checkpoint", "Done"));
+    act(() => result.current.finishCheckpoint(true));
+    await waitFor(() => expect(calls).toHaveLength(4));
+    expect(calls.map(([path, body]) => [path, body.context_length])).toEqual([
+      ["/sessions/s1/archive", 128_000], ["/sessions/s1/compress", 128_000],
+      ["/sessions/s1/compress", 128_000], ["/sessions/s1/checkpoint", 128_000],
+    ]);
+    expect(calls[3][1].note).toBe("Done");
+
+    replies["/models"] = [{ ...model, model_id: "cloud/groq/105b", service: "Groq", context_length: 32_000 }];
+    await act(() => result.current.refreshModels());
+    expect(result.current.activeModelId).toBe(session.active_model_id);
+    expect(result.current.model).toBeNull();
+    expect(result.current.longFrom).toBe(96_000);
+    replies["/models"] = [{ ...model, context_length: 64_000 }];
+    await act(() => result.current.refreshModels());
+    expect(result.current.longFrom).toBe(48_000);
+  } finally {
+    unmount();
+    vi.unstubAllGlobals();
+    window.sessionStorage.removeItem("harnass_open");
+  }
+});
+
+it("opens the original request and tool output from the Archive tab after compression", async () => {
+  const readArchiveSlice = vi.fn().mockResolvedValue({
+    content: "## Turn 1\n\n### User\nBuild this exactly.\nKeep port 8443.\n\n### Tool (`read`)\nresult1x0",
+    end_line: 8, total_lines: 8,
+  });
+  const h = {
+    mode: "code", activeSession: { id: "s1" }, live: null, refreshInspector: vi.fn(),
+    client: { readArchiveSlice },
+    archives: {
+      compressed_summary: "Work in progress.", compressed_summary_mode: "fast",
+      chunks: [{ turn_start: 1, turn_end: 1, summary: "Build this exactly.", chunk_name: "chunk_001.md" }],
+    },
+  } as unknown as Harness;
+  render(<DetailsPanel h={h} tab="archive" onSelectTab={vi.fn()} onClose={vi.fn()} />);
+  fireEvent.click(screen.getByRole("button", { name: /Build this exactly/ }));
+  expect(readArchiveSlice).toHaveBeenCalledWith("s1", "chunk_001.md");
+  expect(await screen.findByText(/Build this exactly. Keep port 8443./)).toBeVisible();
+  expect(screen.getByText(/result1x0/)).toBeVisible();
 });

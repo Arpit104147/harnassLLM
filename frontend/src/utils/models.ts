@@ -1,4 +1,4 @@
-import type { LoadedModelInfo, ReasoningMode, TelemetryEventData } from "../api/client";
+import type { LoadedModelInfo, ReasoningMode, SessionInfo, TelemetryEventData } from "../api/client";
 
 function withoutInstance(id: string): string {
   return id.trim().replace(/(?::[^/]+|@[^/]+)$/, "");
@@ -27,9 +27,12 @@ export function findMatchingModel(
   id: string | undefined,
 ): LoadedModelInfo | null {
   if (!id) return null;
+  // A cloud ID includes the service. Two services may use the same name for different capacities.
+  if (id.startsWith("cloud/")) return models.find((m) => m.model_id === id) ?? null;
+  const local = models.filter((m) => !m.model_id.startsWith("cloud/"));
   for (const same of [(x: string) => x.trim(), (x: string) => x.trim().toLowerCase(), (x: string) => withoutInstance(x.toLowerCase()), bareName]) {
     const wanted = same(id);
-    const found = models.filter((m) => wanted && same(m.model_id) === wanted);
+    const found = local.filter((m) => wanted && same(m.model_id) === wanted);
     if (found.length > 0) return pickPreferredModel(found);
   }
   return null;
@@ -72,9 +75,12 @@ export function contextOf(model: Partial<LoadedModelInfo> | null | undefined): n
 export function ownLimit(
   settings: { soft_token_cap: number; online_token_cap?: number } | null | undefined,
   model: Partial<LoadedModelInfo> | null | undefined,
+  session?: SessionInfo | null,
 ): number {
   const usual = settings?.soft_token_cap ?? 10_000;
-  return model?.service ? settings?.online_token_cap || Math.max(usual, model.long_chat ?? 0) : usual;
+  const online = model?.service || model?.model_id?.startsWith("cloud/") ||
+    (!model && (session?.online_context_length || session?.active_model_id?.startsWith("cloud/")));
+  return online ? settings?.online_token_cap || Math.max(usual, model?.long_chat ?? 0) : usual;
 }
 
 /**

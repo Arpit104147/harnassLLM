@@ -68,7 +68,7 @@ def create_app(
     cfg = config or HarnessConfig()
     token = auth_token if auth_token is not None else cfg.auth_token or os.environ.get("HARNASS_AUTH_TOKEN") or None
     layout = WorkspaceLayout(cfg.resolve_workspace(), cfg.global_config_dir)
-    store = SessionStore(layout.sessions_db_path)
+    store = SessionStore(layout.sessions_db_path, config=cfg)
     turns = LiveTurns(sse_keepalive_s)
     bundle = build_phase2_bundle(cfg, layout, store=store, approval_callback=turns.ask_user)
     engine_manager = EngineManager(cfg)
@@ -120,7 +120,7 @@ def create_app(
     for router in (
         build_settings_router(cfg, engine_manager, adapters.forget, auth_required=bool(token)),
         build_workspaces_router(cfg, store, bundle, turns, engine_manager),
-        build_models_router(cfg, engine_manager, adapters.get),
+        build_models_router(cfg, store, engine_manager, adapters.get),
         build_sessions_router(cfg, store, bundle, turns, engine_manager),
         build_session_history_router(cfg, store, turns, adapters.get),
         build_running_router(turns, bundle),

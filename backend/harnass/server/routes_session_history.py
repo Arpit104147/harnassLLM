@@ -28,6 +28,7 @@ class CheckpointRequest(BaseModel):
     """Optional note for archiving the active subtask via `/checkpoint`."""
 
     note: str = ""
+    context_length: int | None = None
 
 
 class ArchiveRequest(BaseModel):
@@ -35,6 +36,7 @@ class ArchiveRequest(BaseModel):
 
     all_turns: bool = False
     keep_recent_turns: int | None = None
+    context_length: int | None = None
 
 
 class CompressRequest(BaseModel):
@@ -44,6 +46,7 @@ class CompressRequest(BaseModel):
     focus: str = ""
     all_turns: bool = False
     keep_recent_turns: int | None = None
+    context_length: int | None = None
 
 
 class WorklogResponse(BaseModel):
@@ -278,6 +281,7 @@ def build_session_history_router(
                 force=True,
                 all_turns=bool(body and body.all_turns),
                 keep_recent_turns=body.keep_recent_turns if body else None,
+                context_length=body.context_length if body else None,
             )
         return outcome
 
@@ -294,6 +298,7 @@ def build_session_history_router(
             focus = body.focus if body else ""
             all_turns = bool(body and body.all_turns)
             keep_recent = body.keep_recent_turns if body else None
+            context = body.context_length if body else None
             if mode == "archive":
                 outcome, _ = await archiver.archive_turns(
                     session=session,
@@ -301,6 +306,7 @@ def build_session_history_router(
                     force=True,
                     all_turns=all_turns,
                     keep_recent_turns=keep_recent,
+                    context_length=context,
                 )
                 return outcome
             if mode == "fast":
@@ -310,6 +316,7 @@ def build_session_history_router(
                     focus=focus,
                     all_turns=all_turns,
                     keep_recent_turns=keep_recent,
+                    context_length=context,
                 )
             return await archiver.llm_compress(
                 session=session,
@@ -318,6 +325,7 @@ def build_session_history_router(
                 focus=focus,
                 all_turns=all_turns,
                 keep_recent_turns=keep_recent,
+                context_length=context,
                 cancel_event=stop,
             )
 
@@ -331,6 +339,7 @@ def build_session_history_router(
                 session=session,
                 layout=WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir),
                 note=body.note if body else "",
+                context_length=body.context_length if body else None,
             )
 
     return router

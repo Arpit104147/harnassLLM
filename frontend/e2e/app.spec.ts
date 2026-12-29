@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { type APIRequestContext, type Page, expect, test as base } from "@playwright/test";
+import { type APIRequestContext, type Locator, type Page, expect, test as base } from "@playwright/test";
 
 const PIXEL = Buffer.from(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -127,6 +127,58 @@ test("chat takes files, and the menu offers what each model can do", async ({ pa
   await expect(page.getByText("This model cannot see pictures.")).toBeVisible();
 });
 
+test("chat shortening fits a narrow window in light and dark", async ({ page }) => {
+  // Change only this page's limit. The other tests share the server.
+  await page.route("**/settings", async (route) => {
+    if (route.request().method() !== "GET") return route.continue();
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), soft_token_cap: 1_000_000 } });
+  });
+  const { box, chat, details } = parts(page);
+  await start(page, "Code");
+  await box.fill("hello from a small window");
+  await box.press("Enter");
+  await expect(chat.getByRole("heading", { name: "Summary" })).toBeVisible();
+  await page.getByRole("button", { name: "Hide the sidebar" }).click();
+  await details.getByRole("tab", { name: "Context" }).click();
+  await page.setViewportSize({ width: 480, height: 720 });
+
+  async function fits(text: Locator) {
+    await expect(text).toBeVisible();
+    await text.scrollIntoViewIfNeeded();
+    await expect(text).toBeInViewport();
+    expect(await text.evaluate((el) => {
+      const rect = el.getBoundingClientRect();
+      return rect.left >= 0 && rect.right <= innerWidth &&
+        el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
+    }), await text.innerText()).toBe(true);
+  }
+
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", colorScheme);
+    const limit = details.locator(".fact", { hasText: "Your limit for a chat" });
+    await expect(limit).toContainText("12,288, because the model holds 16,384");
+    await fits(limit);
+    for (const action of ["archive", "fast-compress", "compress", "checkpoint"]) {
+      await fits(details.locator(`button[aria-describedby="about-${action}"]`));
+      await fits(details.locator(`#about-${action}`));
+    }
+    await fits(details.locator("p", { hasText: "/compress all" }));
+    await details.getByRole("button", { name: "Start the next task fresh" }).click();
+    const fresh = page.getByRole("dialog", { name: "Start the next task fresh?" });
+    await fits(fresh.locator(".confirm-message"));
+    await fresh.getByRole("button", { name: "Cancel" }).click();
+    await details.getByRole("button", { name: "Change your limit for a chat" }).click();
+    const settings = page.getByRole("dialog", { name: "Settings" });
+    const warning = settings.getByRole("alert").filter({ hasText: "1,000,000" });
+    await expect(warning).toContainText(/16,384.*12,288/);
+    await fits(warning);
+    await page.keyboard.press("Escape");
+    await expect(settings).toBeHidden();
+  }
+});
+
 test("code asks before an edit, can undo it, and every panel opens", async ({ page }) => {
   const { box, chat, details } = parts(page);
   await start(page, "Code");
@@ -152,6 +204,13 @@ test("code asks before an edit, can undo it, and every panel opens", async ({ pa
 
   await box.fill("/checkpoint done with the edit");
   await box.press("Enter");
+  const fresh = page.getByRole("dialog", { name: "Start the next task fresh?" });
+  await expect(fresh.getByText("The model will no longer see this chat. It stays on your disk.")).toBeVisible();
+  await fresh.getByRole("button", { name: "Cancel" }).click();
+  await expect(chat.getByText(/^Task archived/)).toHaveCount(0);
+  await details.getByRole("tab", { name: "Context" }).click();
+  await details.getByRole("button", { name: "Start the next task fresh" }).click();
+  await fresh.getByRole("button", { name: "Start fresh" }).click();
   await expect(chat.getByText(/^Task archived/)).toBeVisible();
   await details.getByRole("tab", { name: "Archive" }).click();
   await details.getByRole("button", { name: /edit app.* \d+ messages?$/ }).click();

@@ -68,7 +68,7 @@ async def _make_env(tmp_path: Path, **cfg_kwargs) -> tuple[HarnessConfig, Worksp
 
 
 async def test_gap1_oversized_single_turn_paste_offloads_losslessly(tmp_path: Path) -> None:
-    cfg, layout, store = await _make_env(tmp_path)
+    cfg, layout, store = await _make_env(tmp_path, soft_token_cap=5_000)
     try:
         sess = await store.create_session(
             workspace_root=cfg.workspace_root,
@@ -85,7 +85,13 @@ async def test_gap1_oversized_single_turn_paste_offloads_losslessly(tmp_path: Pa
         await store.append_message(sess.id, ChatMessage(role="assistant", content="I see the logs."), 1)
 
         archiver = ChunkArchiver(config=cfg, store=store)
-        outcome, _ = await archiver.archive_turns(session=sess, layout=layout, force=True)
+        # A manual command keeps the initial request verbatim and explains why it cannot fit.
+        manual, _ = await archiver.archive_turns(session=sess, layout=layout, force=True)
+        assert not manual.triggered and "last 2 messages" in manual.kept_reason
+        assert (await store.get_active_messages(sess.id))[0].content == giant_paste
+
+        # Automatic rollover still offloads oversized pastes on a local model.
+        outcome, _ = await archiver.archive_turns(session=sess, layout=layout)
 
         assert outcome.triggered is True
         assert outcome.offloaded_messages == 1

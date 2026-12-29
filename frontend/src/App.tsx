@@ -540,7 +540,7 @@ export function App() {
                 .catch((err) => h.setBanner(String(err?.message ?? err)));
             },
           },
-          { id: "checkpoint", label: "Finish this task and start light", hint: "/checkpoint", run: () => runCommand("/checkpoint", "") },
+          { id: "checkpoint", label: "Start the next task fresh", hint: "/checkpoint", run: () => runCommand("/checkpoint", "") },
           { id: "tasks", label: "Show the tasks of the long job", run: () => setPanel("tasks") },
           { id: "changes", label: "Show changed files", run: () => setPanel("changes") },
           { id: "git", label: "Open Git panel", run: () => setPanel("git") },
@@ -1176,6 +1176,15 @@ export function App() {
       )}
       {dialog?.kind === "project" && (
         <OpenProjectDialog onOpen={h.openProject} onClose={closeDialog} />
+      )}
+      {h.checkpointPending && (
+        <ConfirmDialog
+          title="Start the next task fresh?"
+          message="The model will no longer see this chat. It stays on your disk."
+          confirmLabel="Start fresh"
+          onConfirm={() => h.finishCheckpoint(true)}
+          onCancel={() => h.finishCheckpoint(false)}
+        />
       )}
       {confirmWorktreeDiscard && activeSession && (
         <ConfirmDialog

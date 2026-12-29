@@ -2659,6 +2659,8 @@ export interface components {
             all_turns: boolean;
             /** Keep Recent Turns */
             keep_recent_turns?: number | null;
+            /** Context Length */
+            context_length?: number | null;
         };
         /**
          * ArchivesResponse
@@ -2966,6 +2968,8 @@ export interface components {
              * @default
              */
             note: string;
+            /** Context Length */
+            context_length?: number | null;
         };
         /**
          * CloudKey
@@ -3078,6 +3082,8 @@ export interface components {
             all_turns: boolean;
             /** Keep Recent Turns */
             keep_recent_turns?: number | null;
+            /** Context Length */
+            context_length?: number | null;
         };
         /**
          * ConstitutionResponse
@@ -5534,6 +5540,11 @@ export interface components {
              */
             reason: string;
             /**
+             * Kept Reason
+             * @default
+             */
+            kept_reason: string;
+            /**
              * Archived Messages
              * @default 0
              */
@@ -5972,6 +5983,8 @@ export interface components {
             provider: components["schemas"]["ProviderType"];
             /** Active Model Id */
             active_model_id: string;
+            /** Online Context Length */
+            online_context_length?: number | null;
             /**
              * Web Enabled
              * @default false

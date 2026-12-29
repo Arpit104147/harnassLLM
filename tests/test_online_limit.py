@@ -10,13 +10,17 @@ import httpx
 import pytest
 
 from harnass.config import BENCHMARK_SOFT_TOKEN_CAP, HarnessConfig, ProviderType
-from harnass.engine.archive import chat_limits
+from harnass.engine.archive import ChunkArchiver, chat_limits
 from harnass.engine.loop import AgentLoop
-from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
+from harnass.engine.prompt import PromptAssembler
+from harnass.engine.recall import find_earlier
+from harnass.providers import cloud
+from harnass.models import ChatMessage, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.providers.cloud_services import BY_ID, SERVICES, describe
-from harnass.providers.openai_compat import OpenAICompatAdapter
+from harnass.providers.openai_compat import OpenAICompatAdapter, service_at
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
+from tests.test_shorter_chats import Model, assert_pairs
 from tests.test_cloud_services import KEY, StandIn, ask, nothing_known, refuse, says, sse  # noqa: F401
 
 CHEAP = {"currency": "INR", "input": 10, "cached_input": 0.25, "output": 25}
@@ -74,7 +78,8 @@ async def test_what_the_user_chose_counts_for_every_service() -> None:
     await StandIn(models=MODELS).connect(BY_ID["sarvam"]).list_models()
     for model in ("cloud/sarvam/cheap", "cloud/sarvam/dear", "cloud/groq/never-seen"):
         assert limits(model, online_token_cap=5_000) == (5_000, 2_800)
-        assert limits(model, online_token_cap=200_000) == (200_000, 56_000)
+        expected = (96_000, 26_880) if model == "cloud/sarvam/cheap" else (200_000, 56_000)
+        assert limits(model, online_token_cap=200_000) == expected
     assert limits("a-model-here.gguf", online_token_cap=200_000) == (10_000, 2_800)
     # Half of a chat stays here, so half of it stays there as well
     assert limits("cloud/sarvam/cheap", rollover_floor_tokens=5_000) == (40_000, 20_000)
@@ -106,7 +111,7 @@ async def test_a_new_account_may_send_less_in_a_minute(header: str, said: str, e
     assert limits("cloud/sarvam/cheap")[0] == expected
     await link.list_models(fresh=True)  # a new list does not make the app forget it
     assert limits("cloud/sarvam/cheap")[0] == expected
-    assert limits("cloud/sarvam/cheap", online_token_cap=100_000)[0] == 100_000
+    assert limits("cloud/sarvam/cheap", online_token_cap=100_000)[0] == 96_000
 
 
 async def test_a_refusal_says_the_limit_as_well() -> None:
@@ -189,3 +194,186 @@ async def test_a_message_with_many_files_stays_whole(tmp_path: Path, model: str,
     assert last == (10_000 if shortened else 40_000)
     first_file = any("VALUE_0_60 =" in str(m.get("content")) for m in stand.bodies[-1]["messages"])
     assert first_file is not shortened
+
+
+async def test_known_context_caps_a_million_without_the_window() -> None:
+    await StandIn(models=MODELS).connect(BY_ID["sarvam"]).list_models()
+    assert limits("cloud/sarvam/cheap", online_token_cap=1_000_000) == limits(
+        "cloud/sarvam/cheap", 128_000, online_token_cap=1_000_000
+    ) == (96_000, 26_880)
+
+
+async def _long_chat(store: SessionStore, root: Path, counts: list[int]) -> SessionInfo:
+    session = await store.create_session(
+        workspace_root=root, provider=ProviderType.OPENAI_COMPAT, active_model_id="cloud/sarvam/cheap"
+    )
+    for turn, count in enumerate(counts, 1):
+        question = "Build this exactly.\nKeep port 8443." if turn == 1 else f"Check part {turn}."
+        await store.append_message(session.id, ChatMessage(role="user", content=question), turn)
+        for step in range(count):
+            call = ToolCall(id=f"step_{turn}_{step}", name="read", arguments={"path": "main.py"})
+            await store.append_message(session.id, ChatMessage(role="assistant", tool_calls=[call]), turn)
+            result = ChatMessage(role="tool", name="read", tool_call_id=call.id, content=f"result{turn}x{step} " + "data " * 857)
+            await store.append_message(session.id, result, turn)
+        await store.append_message(session.id, ChatMessage(role="assistant", content=f"Part {turn} passed."), turn)
+    return session
+
+
+@pytest.mark.parametrize(("route", "mode", "counts"), [
+    ("compress", "llm", [4, 38, 38]),
+    ("compress", "fast", [4, 38, 38]),
+    ("archive", "", [4, 38, 38]),
+    ("compress", "llm", [80]),
+])
+async def test_manual_route_budgets_recent_steps(tmp_path: Path, route: str, mode: str, counts: list[int]) -> None:
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", online_token_cap=1_000_000)
+    model = Model("Goal:\n- Ship the app.\n\nOpen / Next:\n- " + "test it " * 500, away=True)
+    app = create_app(config, adapter_overrides={ProviderType.OPENAI_COMPAT: model})
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        store = app.state.store
+        session = await _long_chat(store, tmp_path, counts)
+        body = {"context_length": 128_000, **({"mode": mode} if mode else {})}
+        result = (await client.post(f"/sessions/{session.id}/{route}", json=body)).json()
+        assert 95_000 <= result["before_tokens"] <= 98_000
+        assert result["triggered"] and result["after_tokens"] <= 6_000
+        assert result["context_breakdown"]["free_tokens"] == 96_000 - result["after_tokens"]
+        saved = await store.get_session(session.id)
+        assert saved.compressed_summary_mode == mode and bool(saved.compressed_summary) == bool(mode)
+        assert len(model.asked) == int(mode == "llm")
+        active = await store.get_active_messages(session.id)
+        prompt = PromptAssembler.assemble(
+            **PromptAssembler.basis(config, WorkspaceLayout(tmp_path, config.global_config_dir), saved),
+            active_messages=active, archive_manifest=result["manifest"],
+        )
+        assert prompt.estimated_tokens == result["after_tokens"] == saved.last_prompt_tokens
+        assert_pairs(prompt.messages)
+        text = "\n".join(m["content"] or "" for m in prompt.messages)
+        assert "Build this exactly.\nKeep port 8443." in text and saved.compressed_summary in text
+        assert active[-1].content == f"Part {len(counts)} passed."
+        assert active[0].content.startswith("Check part 3." if len(counts) == 3 else "Build this exactly.")
+        assert f"result{len(counts)}x{counts[-1] - 1} " in text
+        assert await store.search_archive_fts(session.id, "result1x0")
+        archive = f"/sessions/{session.id}/archives"
+        [chunk] = (await client.get(archive)).json()["chunks"]
+        page = (await client.get(archive + "/read", params={"chunk_name": chunk["chunk_name"]})).json()
+        assert "result1x0" in page["content"]
+        assert "result1x0" in await find_earlier(store, session.id, "result1x0", include_tool_results=True)
+        if len(counts) == 3:
+            assert "Build this exactly.\nKeep port 8443." in page["content"]
+            assert "Keep port 8443." in await find_earlier(store, session.id, "port 8443")
+        rows = await store.get_all_messages(session.id, include_archived=True)
+        assert len(rows) == 160 + len(counts) * 2
+        assert [r.message.content for r in rows if r.message.role == "user"] == [
+            "Build this exactly.\nKeep port 8443.", *(f"Check part {n}." for n in range(2, len(counts) + 1)),
+        ]
+
+
+async def test_missing_context_shortens_on_next_question_even_after_restart(tmp_path: Path) -> None:
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", online_token_cap=1_000_000)
+    layout = WorkspaceLayout(tmp_path, config.global_config_dir)
+    layout.ensure_initialized()
+    await StandIn(models=MODELS).connect(BY_ID["sarvam"]).list_models()
+    for _ in range(2):
+        store = SessionStore(layout.sessions_db_path)
+        await store.initialize()
+        try:
+            session = await _long_chat(store, tmp_path, [5, 40, 40])
+            model = Model("Done.", away=True)
+            loop = AgentLoop(config=config, layout=layout, store=store, adapter=model)
+            events = [event async for event in loop.run_turn(session=session, user_text="Check the newest result.")]
+            assert any(e.type == "rollover" and e.data["triggered"] for e in events)
+            telemetry = next(e.data for e in events if e.type == "telemetry")
+            assert telemetry["soft_token_cap"] == 96_000 and telemetry["engine_context_length"] == 128_000
+            assert "Check the newest result." in model.asked[-1].messages[-1]["content"]
+        finally:
+            await store.close()
+        cloud._lists.clear()
+
+
+async def test_long_first_request_survives_and_checkpoint_clears_summary(tmp_path: Path) -> None:
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", online_token_cap=1_000_000)
+    app = create_app(cfg, adapter_overrides={ProviderType.OPENAI_COMPAT: Model()})
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        store = app.state.store
+        session = await store.create_session(
+            workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="cloud/sarvam/cheap",
+        )
+        url = f"/sessions/{session.id}"
+        request = "Follow every rule.\n" + "Keep this line exactly as written.\n" * 950 + "End of the original request."
+        await store.append_message(session.id, ChatMessage(role="user", content=request), 1)
+        await store.append_message(session.id, ChatMessage(role="assistant", content="First part finished."), 1)
+        await store.append_message(session.id, ChatMessage(role="user", content="What's next?"), 2)
+        await store.append_message(session.id, ChatMessage(role="assistant", content="Review."), 2)
+        done = (await client.post(url + "/compress", json={"mode": "fast", "context_length": 128_000})).json()
+        assert request in done["manifest"] and done["after_tokens"] > 6_000
+        assert "6,000" in done["kept_reason"] and "user text" in done["kept_reason"]
+        await client.post(url + "/compress", json={"mode": "fast", "all_turns": True})
+        assert not await store.get_active_messages(session.id)
+        reset = (await client.post(url + "/checkpoint", json={"context_length": 64_000})).json()
+        assert reset["triggered"] and reset["context_breakdown"]["free_tokens"] == 48_000 - reset["after_tokens"]
+        assert "End of the original request." not in reset["manifest"]
+        saved = await store.get_session(session.id)
+        assert not saved.compressed_summary and not saved.compressed_summary_mode
+        assert await store.search_archive_fts(session.id, "written")
+        switched = await store.update_session_settings(session.id, active_model_id="cloud/sarvam/different")
+        assert chat_limits(cfg, None, switched)[0] == 1_000_000
+
+
+async def test_service_contexts_are_separate_and_refresh_on_relisting(tmp_path: Path) -> None:
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", online_token_cap=1_000_000)
+    sarvam = StandIn()
+    groq = StandIn(models=[{"id": "shared", "context_length": 32_000}])
+
+    class Services(Model):
+        async def list_models(self) -> list[Any]:
+            first = await sarvam.connect(BY_ID["sarvam"]).list_models(fresh=True)
+            return first + await groq.connect(BY_ID["groq"]).list_models(fresh=True)
+
+    app = create_app(cfg, adapter_overrides={ProviderType.OPENAI_COMPAT: Services()})
+    async with app.router.lifespan_context(app), httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        store = app.state.store
+        sessions = [await store.create_session(
+            workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id=f"cloud/{service}/shared",
+        ) for service in ("sarvam", "groq")]
+        for size in (128_000, 64_000):
+            sarvam.models = [{"id": "shared", "context_length": size}]
+            assert (await client.get("/models?provider=openai_compat")).status_code == 200
+            # A still-open window may send the size from before the refresh.
+            current = await store.get_session(sessions[0].id)
+            assert current.online_context_length == size
+            assert await ChunkArchiver(config=cfg, store=store).resolve_context(current, 128_000) == size
+            assert await ChunkArchiver(config=cfg, store=store).resolve_context(current, 16_000) == 16_000
+            cloud._lists.clear()
+            saved = [await store.get_session(s.id) for s in sessions]
+            assert [s.online_context_length for s in saved] == [size, 32_000]
+            assert [chat_limits(cfg, None, s)[0] for s in saved] == [size * 3 // 4, 24_000]
+
+
+async def test_custom_services_with_the_same_model_keep_their_own_size(tmp_path: Path) -> None:
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".g", online_token_cap=1_000_000)
+    app = create_app(cfg, adapter_overrides={ProviderType.OPENAI_COMPAT: Model()})
+    async with app.router.lifespan_context(app):
+        store = app.state.store
+        archiver = ChunkArchiver(config=cfg, store=store)
+        sizes = {"https://one.example/v1": 128_000, "https://two.example/v1": 32_000}
+        session = await store.create_session(workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="shared")
+        for url, size in sizes.items():
+            cfg.custom_url = url
+            current = await store.get_session(session.id)
+            assert current.online_context_length is None
+            await StandIn(models=[{"id": "shared", "context_length": size}]).connect(service_at(url)).list_models()
+            assert await archiver.resolve_context(current, None) == size
+        for live in (True, False):
+            if not live:
+                cloud._lists.clear()
+            for url, size in sizes.items():
+                cfg.custom_url = url
+                current = await store.get_session(session.id)
+                assert current.online_context_length == size
+                assert chat_limits(cfg, None, current)[0] == size * 3 // 4

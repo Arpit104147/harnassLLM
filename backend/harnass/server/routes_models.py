@@ -13,6 +13,7 @@ from harnass.engine.worklog import EnginePreflightCheck
 from harnass.models import LoadedModelInfo, PreflightReport
 from harnass.providers import BaseProviderAdapter, ProviderError
 from harnass.runtime.manager import EngineManager
+from harnass.storage import SessionStore
 
 
 class PreflightRequest(BaseModel):
@@ -31,7 +32,7 @@ class LoadModelRequest(BaseModel):
 
 
 def build_models_router(
-    cfg: HarnessConfig, engine_manager: EngineManager, get_adapter: Callable[[ProviderType], BaseProviderAdapter]
+    cfg: HarnessConfig, store: SessionStore, engine_manager: EngineManager, get_adapter: Callable[[ProviderType], BaseProviderAdapter]
 ) -> APIRouter:
     router = APIRouter()
 
@@ -57,6 +58,11 @@ def build_models_router(
         adapter = get_adapter(provider)
         try:
             raw_models = [_with_exact_levels(m) for m in await adapter.list_models()]
+            if provider == ProviderType.OPENAI_COMPAT:
+                await store.remember_online_contexts({
+                    m.model_id: m.context_length for m in raw_models
+                    if m.service and m.context_length and m.context_length > 512
+                })
             enriched = [ModelDialectRegistry.enrich_loaded_model(m) for m in raw_models]
             enriched.sort(key=lambda m: (not m.is_loaded, m.context_length is None, m.model_id.lower()))
             return enriched

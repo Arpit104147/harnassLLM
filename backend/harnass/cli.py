@@ -342,7 +342,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     adapter = create_provider_adapter(provider, cfg)
     layout = WorkspaceLayout(cfg.resolve_workspace(), cfg.global_config_dir)
     layout.ensure_initialized()
-    store = SessionStore(layout.sessions_db_path)
+    store = SessionStore(layout.sessions_db_path, config=cfg)
     await store.initialize()
     adapter.on_use = store.add_cloud_use
 
@@ -577,7 +577,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             if line == "/checkpoint" or line.startswith("/checkpoint "):
                 note = line[11:].strip() if len(line) > 11 else ""
                 out = await ChunkArchiver(config=cfg, store=store).checkpoint(
-                    session=session, layout=layout, note=note
+                    session=session, layout=layout, note=note, context_length=loaded_ctx
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[CHECKPOINT] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
@@ -589,6 +589,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     layout=layout,
                     force=True,
                     all_turns=(arg.lower() == "all"),
+                    context_length=loaded_ctx,
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[ARCHIVE] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
@@ -598,7 +599,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 all_turns = arg.lower() == "all" or arg.lower().startswith("all ")
                 focus = arg[4:].strip() if arg.lower().startswith("all ") else ("" if arg.lower() == "all" else arg)
                 out = await ChunkArchiver(config=cfg, store=store).fast_compress(
-                    session=session, layout=layout, focus=focus, all_turns=all_turns
+                    session=session, layout=layout, focus=focus, all_turns=all_turns, context_length=loaded_ctx
                 )
                 session = await store.get_session(session.id) or session
                 print(f"[FAST-COMPRESS] {out.reason} ({out.before_tokens} -> {out.after_tokens} tok)")
@@ -612,10 +613,10 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 focus = arg[4:].strip() if arg.lower().startswith("all ") else ("" if arg.lower() == "all" else arg)
                 archiver = ChunkArchiver(config=cfg, store=store)
                 out = (
-                    await archiver.fast_compress(session=session, layout=layout, focus=focus, all_turns=all_turns)
+                    await archiver.fast_compress(session=session, layout=layout, focus=focus, all_turns=all_turns, context_length=loaded_ctx)
                     if use_fast
                     else await archiver.llm_compress(
-                        session=session, layout=layout, adapter=adapter, focus=focus, all_turns=all_turns
+                        session=session, layout=layout, adapter=adapter, focus=focus, all_turns=all_turns, context_length=loaded_ctx
                     )
                 )
                 session = await store.get_session(session.id) or session
@@ -716,6 +717,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 session = await store.update_session_settings(
                     session.id, active_model_id=new_model
                 )
+                loaded_ctx = None  # the previous model may have a different capacity
                 print(f"Switched active model to {new_model} (handoff active).")
                 continue
             if line.startswith("/mode "):
@@ -948,7 +950,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     layout.ensure_initialized()
     if clean_up_notes:
         (layout.harness_dir / ".gitignore").write_text("*\n", encoding="utf-8")
-    store = SessionStore(layout.sessions_db_path)
+    store = SessionStore(layout.sessions_db_path, config=eff_cfg)
     await store.initialize()
 
     async def _deny_prompt(req: PermissionPromptRequest) -> PermissionDecision:

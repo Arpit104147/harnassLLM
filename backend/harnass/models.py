@@ -421,6 +421,7 @@ class SessionInfo(BaseModel):
     title: str
     provider: ProviderType
     active_model_id: str
+    online_context_length: int | None = None
     web_enabled: bool = False
     shell_enabled: bool = False
     chat_only: bool = False
@@ -455,6 +456,7 @@ class RolloverOutcome(BaseModel):
     triggered: bool
     kind: Literal["rollover", "checkpoint", "fast_compress", "compress", "suggested", "none"] = "none"
     reason: str = ""
+    kept_reason: str = ""
     archived_messages: int = 0
     offloaded_messages: int = 0
     turn_start: int | None = None

@@ -64,7 +64,7 @@ function resolveModel(models: LoadedModelInfo[], wanted: string, insisted: boole
     wanted && wanted !== PLACEHOLDER_MODEL ? findMatchingModel(models, wanted) : null;
   const loaded = pickPreferredModel(models.filter((m) => m.is_loaded));
   if (match && (match.is_loaded || insisted || !loaded)) return match.model_id;
-  if (insisted && wanted && models.length === 0) return wanted;
+  if (insisted && wanted && (models.length === 0 || wanted.startsWith("cloud/"))) return wanted;
   return loaded?.model_id ?? match?.model_id ?? models[0]?.model_id ?? wanted;
 }
 
@@ -838,11 +838,17 @@ export function useHarness() {
   );
 
   /** Archive or compress older messages: lossless `/archive`, 0-LLM `/fast-compress`, smart `/compress`, or `/checkpoint`. */
+  const [checkpoint, setCheckpoint] = useState<{ id: string; note: string } | null>(null);
   const archive = useCallback(
-    async (kind: "checkpoint" | "archive" | "fast-compress" | "compress", arg = "") => {
+    async (kind: "checkpoint" | "archive" | "fast-compress" | "compress", arg = "", confirmed = false) => {
       const { client: api, activeSession: session } = now.current;
       if (!api || !session || liveTurns.current.has(session.id)) return;
 
+      if (kind === "checkpoint" && !confirmed) {
+        setCheckpoint({ id: session.id, note: arg });
+        return;
+      }
+      const context_length = findMatchingModel(now.current.models, session.active_model_id)?.context_length ?? undefined;
       let effectiveKind = kind;
       let rest = arg.trim();
       if (effectiveKind === "compress" && /^fast(?:\s+|$)/i.test(rest)) {
@@ -867,12 +873,12 @@ export function useHarness() {
       try {
         const done =
           effectiveKind === "checkpoint"
-            ? await api.checkpoint(session.id, arg)
+            ? await api.checkpoint(session.id, arg, context_length)
             : effectiveKind === "archive"
-              ? await api.archive(session.id, { all_turns: allTurns })
+              ? await api.archive(session.id, { all_turns: allTurns, context_length })
               : await api.compress(
                   session.id,
-                  { mode: effectiveKind === "fast-compress" ? "fast" : "llm", focus: rest, all_turns: allTurns },
+                  { mode: effectiveKind === "fast-compress" ? "fast" : "llm", focus: rest, all_turns: allTurns, context_length },
                   controller.signal,
                 );
         if (effectiveKind === "compress") dropTurn(session.id);
@@ -891,6 +897,9 @@ export function useHarness() {
           else if (done.fallback_note) text += ". The model wrote no summary, so the app made one itself";
         } else {
           text = `Older messages archived: ${sizes} tokens`;
+        }
+        if (done.kept_reason) {
+          text = done.triggered ? text + ". " + done.kept_reason : done.kept_reason;
         }
         addDivider(text);
         // What the chat is made of has changed as well, not only how long it is
@@ -1152,8 +1161,11 @@ export function useHarness() {
   }, [client, provider, openId, telemetry, answering]);
 
   /** What the model can hold, and from how many tokens on the app shortens a chat with it */
-  const modelContext = contextOf(model) || telemetry?.engine_context_length || 0;
-  const longFrom = chatLimit(settings ? ownLimit(settings, model) : (telemetry?.soft_token_cap ?? 10_000), modelContext);
+  const currentSession = activeSession?.active_model_id === activeModelId ? activeSession : null;
+  const modelContext = contextOf(model) ||
+    (telemetry?.active_model_id === activeModelId && telemetry.engine_context_length) ||
+    currentSession?.online_context_length || 0;
+  const longFrom = chatLimit(settings ? ownLimit(settings, model, currentSession) : (telemetry?.soft_token_cap ?? 10_000), modelContext);
 
   return {
     bootError, connected: client !== null, client, mode, banner, setBanner,
@@ -1167,6 +1179,13 @@ export function useHarness() {
     telemetry, spending, modelContext, longFrom, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
     send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
+    checkpointPending: Boolean(checkpoint && checkpoint.id === activeSession?.id),
+    finishCheckpoint: (confirmed: boolean) => {
+      setCheckpoint(null);
+      if (confirmed && checkpoint && checkpoint.id === now.current.activeSession?.id) {
+        void archive("checkpoint", checkpoint.note, true);
+      }
+    },
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,
     refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,

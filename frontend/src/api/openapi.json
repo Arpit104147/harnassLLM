@@ -7046,6 +7046,17 @@
               }
             ],
             "title": "Keep Recent Turns"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
           }
         },
         "type": "object",
@@ -7604,6 +7615,17 @@
             "type": "string",
             "title": "Note",
             "default": ""
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
           }
         },
         "type": "object",
@@ -7775,6 +7797,17 @@
               }
             ],
             "title": "Keep Recent Turns"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
           }
         },
         "type": "object",
@@ -12313,6 +12346,11 @@
             "title": "Reason",
             "default": ""
           },
+          "kept_reason": {
+            "type": "string",
+            "title": "Kept Reason",
+            "default": ""
+          },
           "archived_messages": {
             "type": "integer",
             "title": "Archived Messages",
@@ -13069,6 +13107,17 @@
           "active_model_id": {
             "type": "string",
             "title": "Active Model Id"
+          },
+          "online_context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online Context Length"
           },
           "web_enabled": {
             "type": "boolean",

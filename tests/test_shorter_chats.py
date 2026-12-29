@@ -135,8 +135,10 @@ async def test_the_rules_of_the_user_survive_every_way(tmp_path: Path, way: Way,
     assert parts["free_tokens"] == limit - outcome.after_tokens
 
 
-async def test_one_huge_message_can_be_made_shorter_and_a_small_chat_stays(tmp_path: Path) -> None:
+@pytest.mark.parametrize(("floor", "retained"), [(933, []), (2_800, ["c2_16", "c2_17", "c2_18", "c2_19"])])
+async def test_one_huge_message_can_be_made_shorter_and_a_small_chat_stays(tmp_path: Path, floor: int, retained: list[str]) -> None:
     chat = await Chat(tmp_path, 10_000).start()
+    chat.cfg.rollover_floor_tokens = floor
     await chat.turn(1, TASK, answer="Fine, I begin.")
     for way in (archive, fast, smart):
         model = Model()
@@ -146,8 +148,10 @@ async def test_one_huge_message_can_be_made_shorter_and_a_small_chat_stays(tmp_p
     outcome = await smart(chat, Model())
     text, messages = await chat.prompt()
     await chat.store.close()
-    assert outcome.triggered and outcome.after_tokens < 3_000 and len(messages) == 1
-    assert "[YOUR LAST ANSWER]\nIt drives. The sound is missing." in text and "node --test" in text
+    assert outcome.triggered and outcome.after_tokens <= floor and len(messages) == 3 + 2 * len(retained)
+    assert [m["tool_call_id"] for m in messages if m["role"] == "tool"] == retained
+    assert [messages[1]["content"], messages[-1]["content"]] == ["Now build it.", "It drives. The sound is missing."]
+    assert TASK in text
 
 
 async def test_the_model_gets_no_room_to_think_about_a_summary(tmp_path: Path) -> None:
@@ -349,3 +353,77 @@ async def test_the_new_size_is_still_known_when_the_chat_is_opened_again(tmp_pat
         assert now and now.last_prompt_tokens == done.after_tokens
     finally:
         await chat.store.close()  # or the test program would never end
+
+
+@pytest.mark.parametrize("way", [archive, fast, smart])
+async def test_manual_shortening_uses_the_full_local_floor(tmp_path: Path, way: Way) -> None:
+    chat = await Chat(tmp_path, 10_000).start()
+    try:
+        chat.session = await chat.store.update_session_settings(chat.session.id, provider=ProviderType.LM_STUDIO)
+        await chat.turn(1, TASK, steps=3, answer="Part one is ready.")
+        # A single small exchange under 2,800 needs no work, even when it exceeds 933.
+        model = Model()
+        first = await way(chat, model)
+        assert 933 < first.before_tokens < 2_800
+        assert not first.triggered and not model.asked
+        await chat.turn(2, "Check the rest.", steps=20, answer="All checks passed.")
+        done = await way(chat, model)
+        assert done.triggered and 2_200 < done.after_tokens <= 2_800
+        assert not done.kept_reason
+        text, messages = await chat.prompt()
+        assert TASK in text and messages[-1]["content"] == "All checks passed."
+        assert messages[-2]["tool_call_id"] == "c2_19"
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("way", [archive, fast, smart])
+async def test_two_calls_and_both_results_stay_together(tmp_path: Path, way: Way) -> None:
+    chat = await Chat(tmp_path, 100_000).start()
+    try:
+        await chat.turn(1, TASK)
+        for step in range(12):
+            calls = [ToolCall(id=f"c{step}_{n}", name="read", arguments={"path": f"{n}.js"}) for n in range(2)]
+            await chat.store.append_message(chat.session.id, ChatMessage(role="assistant", tool_calls=calls), 1)
+            for call in calls:
+                result = ChatMessage(role="tool", name="read", tool_call_id=call.id, content=f"{call.id} " + "line " * 400)
+                await chat.store.append_message(chat.session.id, result, 1)
+        await chat.store.append_message(chat.session.id, ChatMessage(role="assistant", content="Read both files."), 1)
+        result = await way(chat, Model())
+        assert result.triggered and result.after_tokens <= 6_000
+        # Inspect the stored rows first. Prompt assembly can synthesize missing tool results.
+        rows = await chat.store.get_all_messages(chat.session.id, include_archived=True)
+        assert len(rows) == 38 and not rows[0].is_archived and not rows[-1].is_archived
+        boundary, remainder = divmod(result.archived_messages, 3)
+        assert not remainder and 0 < boundary < 12
+        for step in range(12):
+            assistant, left, right = rows[1 + 3 * step:4 + 3 * step]
+            assert {r.is_archived for r in (assistant, left, right)} == {step < boundary}
+            assert [c.id for c in assistant.message.tool_calls] == [left.message.tool_call_id, right.message.tool_call_id]
+        _, prompt = await chat.prompt()
+        assert [m["tool_call_id"] for m in prompt if m["role"] == "tool"] == [
+            f"c{step}_{n}" for step in range(boundary, 12) for n in range(2)
+        ]
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("strategy", ["archive", "fast_compress"])
+async def test_local_automatic_shortening_keeps_its_own_threshold_and_floor(tmp_path: Path, strategy: str) -> None:
+    chat = await Chat(tmp_path, 40_000).start()
+    try:
+        chat.cfg.auto_rollover_strategy = strategy
+        chat.session = await chat.store.update_session_settings(chat.session.id, provider=ProviderType.LM_STUDIO)
+        assert chat_limits(chat.cfg, None, chat.session) == (40_000, 11_200)
+        for number in range(1, 24):
+            await chat.turn(number, f"Check order {number}.", answer="An answer about the orders of the shop. " * 230)
+            if number == 12:
+                before = await chat.archiver.compress_turns(session=chat.session, layout=chat.layout)
+                assert 11_200 < before.before_tokens < 40_000 and not before.triggered
+        await chat.turn(24, "What about my last order?")
+        done = await chat.archiver.compress_turns(session=chat.session, layout=chat.layout, protect_turn_index=24)
+        assert done.triggered and done.before_tokens > 40_000
+        assert 6_000 < done.after_tokens <= 11_200
+        assert (await chat.store.get_active_messages(chat.session.id))[-1].content == "What about my last order?"
+    finally:
+        await chat.store.close()

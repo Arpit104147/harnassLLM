@@ -124,3 +124,11 @@ describe("context", () => {
     ]);
   });
 });
+
+it("never borrows a same-named model from another service", () => {
+  const other = model("cloud/groq/shared", { service: "Groq", context_length: 32_000 });
+  const own = model("cloud/sarvam/shared", { service: "Sarvam", context_length: 128_000 });
+  expect(findMatchingModel([other], own.model_id)).toBeNull();
+  expect(findMatchingModel([other], "shared")).toBeNull();
+  expect(findMatchingModel([other, own], own.model_id)).toBe(own);
+});

@@ -838,3 +838,15 @@ async def test_an_error_in_the_app_leaves_a_job_that_can_go_on(
     assert (await server.job())["status"] == "done"
 
 
+
+
+async def test_long_job_checkpoints_without_confirmation(server: JobServer) -> None:
+    await server.plan("Write two notes.", ("First", "Write a.txt."), ("Second", "Write b.txt."))
+    server.model.script += [edit("a.txt", "one"), "Wrote a.", edit("b.txt", "two"), "Wrote b."]
+    stream = events(await server.post("/run", engine_context_length=16_384))
+    assert (await server.job())["status"] == "done"
+    assert not only("permission_request", stream) and not await _questions(server)
+    archived = (await server.http.get(f"/sessions/{server.id}/archives")).json()
+    tasks = [chunk for chunk in archived["chunks"] if chunk["kind"] == "checkpoint"]
+    assert len(tasks) == 3  # the plan, then each of the two tasks
+    assert not archived["compressed_summary"]

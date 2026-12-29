@@ -51,8 +51,8 @@ export function LengthPage({
 }) {
   const half = Math.floor(draft.soft_token_cap / 2);
   const model = findMatchingModel(h.models, h.activeModelId);
-  const context = contextOf(model);
-  const own = ownLimit(draft, model);
+  const context = contextOf(model) || h.modelContext || 0;
+  const own = ownLimit(draft, model, h.activeSession);
   const longFrom = chatLimit(own, context);
   const floor = shortenTo(draft.soft_token_cap, draft.rollover_floor_tokens);
   return (
@@ -130,6 +130,12 @@ export function LengthPage({
           onChange={(size) => set({ online_token_cap: size ?? 0 })}
         />
       </div>
+      {context > 512 && own > context && (
+        <p className="hint warn-text" role="alert">
+          Your limit of {own.toLocaleString("en-US")} tokens exceeds the {context.toLocaleString("en-US")} tokens
+          this model holds. The chat limit is {longFrom.toLocaleString("en-US")} to leave room for the answer.
+        </p>
+      )}
       <div className="load-rows narrow">
         <SliderSetting
           label="Shorten it to about, in tokens"
