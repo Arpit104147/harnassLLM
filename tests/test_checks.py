@@ -9,7 +9,7 @@ import pytest
 
 from harnass.config import TerminalMode
 from harnass.engine import answer_tests
-from harnass.engine.checks import CheckResult, Outcome, judge, run_check
+from harnass.engine.checks import CheckResult, Outcome, judge, patience, run_check
 from tests.fakes.project import Project
 
 
@@ -152,17 +152,25 @@ async def test_a_test_that_hangs_is_stopped(shop: Project) -> None:
     assert judge(result, result).good
 
 
+def test_a_new_endless_loop_does_not_cost_ten_minutes() -> None:
+    ran = CheckResult(command=PYTEST, ran=True, ok=True, seconds=2.0)
+    assert patience(ran, 600) == 120 and patience(ran.model_copy(update={"seconds": 50.0}), 600) == 250
+    assert patience(ran.model_copy(update={"seconds": 200.0}), 600) == 600 and patience(ran, 60) == 60
+    assert patience(None, 600) == patience(ran.model_copy(update={"ran": False}), 600) == 600
+
+
 async def test_an_answer_that_makes_the_tests_hang_has_to_be_repaired(calc: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(answer_tests, "find_test_command", lambda *_, **__: PYTEST)
     calc.session = calc.session.model_copy(update={"terminal_mode": TerminalMode.BYPASS})
     runner = calc.bundle.for_workspace(calc.root).pty_runner
-    tests = answer_tests.AnswerTests(runner, calc.session, asyncio.Event(), timeout_s=6)
+    tests = answer_tests.AnswerTests(runner, calc.session, asyncio.Event(), timeout_s=60)
     await tests.before()
     assert tests.ready
+    tests.timeout_s = 3
     calc.write("calc.py", "while True:\n    pass\n")
     verdict = await tests.after()
     assert (verdict.good, verdict.outcome) == (False, Outcome.NOT_CHECKED)
-    assert verdict.for_user == "The tests did not end within 6 seconds and were stopped."
+    assert verdict.for_user == "The tests did not end within 3 seconds and were stopped."
     assert "They ran before" in verdict.for_model and "Do not weaken the tests." in verdict.for_model
 
 

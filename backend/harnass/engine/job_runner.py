@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine import second_look
 from harnass.engine.archive import ChunkArchiver
-from harnass.engine.checks import CheckResult, Verdict, judge, run_check
+from harnass.engine.checks import CheckResult, Verdict, judge, patience, run_check
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.job import MAX_TASKS, MAX_TRIES, JobTask, SavedJob
 from harnass.engine.job_texts import (
@@ -467,16 +467,13 @@ class JobRunner:
 
     async def _run_tests(self) -> CheckResult:
         before = self.saved.before
-        timeout = _CHECK_TIMEOUT_S
-        if before is not None and before.ran:  # a new endless loop should not cost ten minutes
-            timeout = min(timeout, max(120, int(before.seconds * 5)))
-        elif before is not None and before.seconds > 60:
+        if before is not None and not before.ran and before.seconds > 60:
             return before  # they did not end before the job either, so do not wait again
         return await run_check(
             self.terminal,
             await self._session(),
             self.job.check_command,
-            timeout_s=timeout,
+            timeout_s=patience(before, _CHECK_TIMEOUT_S),
             cancel_event=self.cancel,
         )
 

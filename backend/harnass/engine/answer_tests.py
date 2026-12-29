@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from harnass.engine.checks import CheckResult, Verdict, judge, run_check
+from harnass.engine.checks import CheckResult, Verdict, judge, patience, run_check
 from harnass.engine.project_facts import find_test_command
 from harnass.models import SessionInfo
 from harnass.permissions.policy import TerminalPolicyEngine
@@ -61,5 +61,6 @@ class AnswerTests:
 
     async def _run(self) -> CheckResult:
         return await run_check(
-            self.terminal, self.session, self.command or "", timeout_s=self.timeout_s, cancel_event=self.cancel
-        )
+            self.terminal, self.session, self.command or "", timeout_s=patience(self._before, self.timeout_s),
+            cancel_event=self.cancel,
+        )  # fmt: skip

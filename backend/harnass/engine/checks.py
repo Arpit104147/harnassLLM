@@ -100,6 +100,11 @@ async def run_check(
     )
 
 
+def patience(before: CheckResult | None, most: int) -> int:
+    """How many seconds to wait for the next run. A new endless loop should not cost ten minutes."""
+    return min(most, max(120, int(before.seconds * 5))) if before is not None and before.ran else most
+
+
 def _broke_off(before: CheckResult | None, after: CheckResult) -> bool:
     """Whether the tests ran before the work and do not any more, so that it must be the work that stops them."""
     if before is None or not before.ran or before.note:
