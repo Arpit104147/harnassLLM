@@ -2,12 +2,15 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
-**0.9.1 is honest about what was tested, and takes the animations out again.**
+**0.9.1 helps a model that goes in circles, and is honest about what was tested.**
 
+- **A model that goes in circles gets help by itself.** Before, the app stopped it, and you had to press **Continue**. Now, after the third same step, the app tells the model what it did, what came back each time, what it was thinking, and what is wrong with that. If this does not help, the model begins once more: its wrong attempts leave its context, and only the report stays. Your files keep their changes. Only if it goes in circles again does the message end. You see all of it in the chat, and you can switch it off under **Settings**, **General**.
+- **You choose how many steps a message may take:** 30, 60, 150 or **No limit** for models on your computer. Online models have a limit of their own, because every step costs money there. 60 stays the standard for both.
 - **Tests that hang are no longer called good.** The app can run your project's tests after an answer (**Settings**, **General**), and a long job always does. If they ran before the change, and afterwards they never end, cannot start or are gone, the model now has to repair that. Before, it counted as fine. The line in the chat is only green when the tests have really passed.
 - **The animations are gone:** the button **Animation** and the command `/animate`. They did not work well enough, and the app is for coding and research first. In old chats you still read what each step said. **Show it**, which draws a picture into an answer, stays.
 - **Command line, for scripts:** `harnassllm run` now ends with 3 when the work is not finished, because the app stopped the run or because tests fail that passed before. That was 0, the same as for finished work. With `--benchmark-mode` it stays 0, because a benchmark judges the work itself.
 - **Command line, tokens:** `prompt_tokens` in the file of `--trajectory-out` is now the sum of all calls, as in the file for Harbor. How full the context became stands in `largest_prompt_tokens`. Both files also name the tokens from the cache, and count what the search helper `explore` used.
+- **A new chat** no longer stands twice in the list for a moment.
 - **For benchmarks:** the agent for Harbor installs the current release. It still took 0.6.6. The help names the real limit, 1,000 steps.
 
 Earlier highlights:
