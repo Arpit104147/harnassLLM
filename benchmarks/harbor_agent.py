@@ -18,7 +18,7 @@ from typing import Any
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
 
-VERSION = "0.9.0"  # written by leaderboard/pin_release.py after each release
+VERSION = "0.9.1"  # written by leaderboard/pin_release.py after each release
 FOLDER = "/opt/harnassllm"
 PROGRAM = f"{FOLDER}/harnassllm/harnassllm"
 LOGS = "/logs/agent"
