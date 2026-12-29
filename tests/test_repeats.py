@@ -153,9 +153,13 @@ async def test_in_the_middle_of_work_it_may_go_on_once(tmp_path: Path) -> None:
     events, messages = await _send(tmp_path, model)
     assert messages[-1].content == "It is fixed." and '"stopped_by"' not in events
     assert "You wrote the same lines again and again" in str(model.requests[1].messages[-1]["content"])
-    # But not for ever
-    events, _ = await _send(tmp_path, _Loops(talk, talk, talk))
-    assert '"stopped_by": "repeats"' in events
+    # The second time, it begins again without these lines in front of it. But not for ever
+    model = _Loops(talk, talk, ("text", "It is fixed."))
+    events, messages = await _send(tmp_path, model)
+    assert messages[-1].content == "It is fixed." and '"stopped_by"' not in events
+    assert "I will fix the mode" not in str(model.requests[2].messages)
+    events, _ = await _send(tmp_path, _Loops(talk, talk, talk, talk))
+    assert '"stopped_by": "repeats"' in events and "It had a fresh start before that." in events
 
 
 async def test_an_edit_that_changes_nothing_is_no_success(tmp_path: Path) -> None:
