@@ -293,6 +293,17 @@ async def test_asking_twice_downloads_once(manager: EngineManager, hub: FakeHub)
     assert len(ways.items()) == 1
 
 
+async def test_a_file_that_is_just_being_written_is_not_unsafe(
+    manager: EngineManager, hub: FakeHub, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Windows gives the place of such a file as `//?/C:/...`, which lies in no folder. GitHub's computers showed it."""
+    real = Path.resolve
+    monkeypatch.setattr(Path, "resolve", lambda self, strict=False: Path("/?/C") / self.name if self.suffix == ".gguf" else real(self, strict))
+    item = await manager.model_downloads.start(REPO, FILE)
+    monkeypatch.undo()
+    await _until(item)
+
+
 async def test_another_file_with_the_same_name_is_never_replaced(manager: EngineManager, hub: FakeHub) -> None:
     mine = _folder(manager) / FILE
     mine.parent.mkdir(parents=True)

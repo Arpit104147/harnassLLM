@@ -268,10 +268,12 @@ class DownloadManager:
             raise DownloadError("This version is no longer on Hugging Face. Choose another one.")
         root = self._folder()
         folder = root / model.publisher / model.repo.partition("/")[2]
+        # Only of the folder. While another download writes the file, Windows gives the place of the file in another spelling
+        inside = folder.resolve().is_relative_to(root.resolve())
         files = []
         for file in [*option.files, *([option.vision] if option.vision else [])]:
             name = safe_file_name(file.path)
-            if name is None or not (folder / name).resolve().is_relative_to(root.resolve()):
+            if name is None or not inside or (folder / name).is_symlink():
                 raise DownloadError("This model has a file name that is not safe, so it is not downloaded.")
             files.append(DownloadFile(path=file.path, name=name, size=file.size, sha256=file.sha256))
         item = Download(
