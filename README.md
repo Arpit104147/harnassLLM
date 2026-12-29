@@ -349,7 +349,7 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - Of 20 small coding tasks, each run once, it solved 14. The version before solved 16, and an older one with longer tool descriptions 10. With one run each, a difference of one or two can be chance.
 - It answered 10 of 10 questions about messages that the app had put away, five in each mode.
 - A smaller model, Qwen3-VL-4B (Q4), solved 2 of 8 small editing tasks at first. After the app began to catch the mistakes of small models, it solved all 8, each run once and two of them with a slightly newer version. It wrote 6 to 8 tokens per second.
-- Before your first message, Code mode makes the model read about 550 tokens with a Qwen model and about 290 with Gemma 4 26B.
+- Before your first message, Code mode makes Qwen3-VL-4B read about 600 tokens.
 - In Code mode, the app chose exactly the right skills, all that were needed and nothing else, for 308 of 365 messages that were new to it (84%). Version 0.8.6 did so for 238 of them (65%).
 - For an animation that a model fills in, Sarvam 105B took 1 to 8 seconds. On the laptop above, Qwen3-VL-4B took about a minute, and Inkling 2 Mini (17.6 GB, about 4 tokens per second) 1.5 to 3 minutes. Those the app knows are there at once.
 - The app found a fitting picture for 147 of 159 topics from all subjects that were new to it (92%).

@@ -18,7 +18,7 @@ from typing import Any
 from harbor.agents.capabilities import AgentCapabilities
 from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_template
 
-VERSION = "0.6.6"
+VERSION = "0.9.0"  # written by leaderboard/pin_release.py after each release
 FOLDER = "/opt/harnassllm"
 PROGRAM = f"{FOLDER}/harnassllm/harnassllm"
 LOGS = "/logs/agent"
@@ -79,4 +79,5 @@ class HarnassLLMAgent(BaseInstalledAgent):
         if steps.is_file():
             total = json.loads(steps.read_text(encoding="utf-8"))["final_metrics"]
             context.n_input_tokens = total["total_prompt_tokens"]
+            context.n_cache_tokens = total.get("total_cached_tokens")
             context.n_output_tokens = total["total_completion_tokens"]

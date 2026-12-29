@@ -60,6 +60,15 @@ def test_the_command_of_the_description_fits_this_app() -> None:
     assert (args.model, args.atif) == (PLACES["model"], "/logs/agent/trajectory.json")
 
 
+def test_the_agent_for_harbor_takes_the_same_release() -> None:
+    """It stood at 0.6.6 until 0.9.0, so a benchmark would have tested a very old version."""
+    text = (FOLDER.parents[1] / "harbor_agent.py").read_text(encoding="utf-8")
+    assert f'\nVERSION = "{MANIFEST["version"]}"' in text
+    pin = importlib.import_module("benchmarks.leaderboard.pin_release")
+    assert '\nVERSION = "9.9.9"  # written by' in pin.with_version(text, "9.9.9")
+    assert pin.with_version(text, "9.9.9").count("9.9.9") == 1
+
+
 @pytest.fixture
 def agent(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
     """The agent on a stand-in for Harbor 0.31, which has the same abstract method and helpers."""
@@ -101,12 +110,12 @@ async def test_the_agent_installs_one_version_and_runs_the_task(
     monkeypatch.setenv("OPENAI_BASE_URL", "http://x/v1")
     monkeypatch.setenv("OPENAI_API_KEY", "k")
     monkeypatch.setenv("HARNASS_ARGS", "--effort high --max-output 64000")
-    total = {"total_prompt_tokens": 4200, "total_completion_tokens": 160, "total_steps": 5}
+    total = {"total_prompt_tokens": 4200, "total_cached_tokens": 3000, "total_completion_tokens": 160, "total_steps": 5}
     (tmp_path / "trajectory.json").write_text(json.dumps({"final_metrics": total}), encoding="utf-8")
     context = SimpleNamespace()
     await agent.install(None)
     await agent.run("Fix it; don't break `ls`", None, context)
-    assert (context.n_input_tokens, context.n_output_tokens) == (4200, 160)
+    assert (context.n_input_tokens, context.n_cache_tokens, context.n_output_tokens) == (4200, 3000, 160)
     (_, install, _), (_, run, env) = agent.ran[1:]
     assert "harnassllm-cli-" in install and "sha256sum -c" in install
     args = _build_parser().parse_args(shlex.split(run.split(" > ")[0])[1:])
