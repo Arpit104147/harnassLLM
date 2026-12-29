@@ -2,6 +2,14 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.9.3 fixes chat shortening with online models, especially long answers in Code mode.**
+
+- **See the real limit.** If your setting is 1,000,000 tokens and the model holds 128,000, the app starts shortening above 96,000 to leave room for the answer. It remembers the last reported capacity for each model and service across restarts.
+- **Keep the latest exchange.** Archive older, Fast compress and Smart compress aim for 6,000 tokens or your usual shortening target, whichever is smaller. The app keeps your first request, the latest question and answer, and as many recent steps as fit. Tool calls stay with their results. If the chat is still over the target, the app explains why.
+- **Choose what carries over.** The Context panel explains each option. Use `/compress all` for a model summary of the entire chat. In Code mode, **Start the next task fresh** asks before clearing the active chat and its summary. You can still find the original messages in **Archive**.
+
+Earlier highlights:
+
 **0.9.2 makes Voice work: the app reads answers aloud and listens to you, all on your computer.**
 
 - **Voice did nothing before.** The app downloaded voices, but never used them. That is repaired from the ground up, with two new engines instead of the old one.
