@@ -6,6 +6,7 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable
+from enum import StrEnum
 from pathlib import Path
 
 from pydantic import BaseModel, Field
@@ -18,7 +19,9 @@ _MAX_FOR_MODEL = 1_600
 _MAX_NAMES = 8
 # Errors kept per run: enough to show the one of a new failure, even after some old ones
 _MAX_ERRORS = 40
-_UNCHECKED = "The tests failed before the job too, so this task could not be checked."
+_FAILED_BEFORE = "The tests failed before too, so this could not be checked."
+_NONE_FOUND = "No tests were found."
+_LONG_S = 30.0  # tests that take so long can also reach the time limit because the computer is busy
 
 
 class CheckResult(BaseModel):
@@ -35,13 +38,24 @@ class CheckResult(BaseModel):
     # The error of each failing test
     errors: dict[str, str] = Field(default_factory=dict)
     seconds: float = 0.0
-    note: str = ""  # in plain words, for the user
+    too_slow: bool = False  # stopped at the time limit
+    note: str = ""  # in plain words, for the user. Without one, everything ran
+
+
+class Outcome(StrEnum):
+    """What the tests say about the work."""
+
+    PASSED = "passed"
+    FAILED = "failed"
+    FAILED_BEFORE = "failed_before"  # only what failed before the work, too
+    NOT_CHECKED = "not_checked"  # they did not run or did not end, there are none, or nobody can tell what fails
 
 
 class Verdict(BaseModel):
     """What a run means for the task that was just done."""
 
-    good: bool
+    good: bool  # the model has nothing to repair. Whether a test has really passed only `outcome` says
+    outcome: Outcome = Outcome.NOT_CHECKED
     new_failures: list[str] = Field(default_factory=list)
     already_failing: list[str] = Field(default_factory=list)
     for_model: str = ""
@@ -81,19 +95,33 @@ async def run_check(
         first_error=next((r.first_error for r in ran if r.first_error), ""),
         errors={name: text for r in ran for name, text in r.errors.items()},
         seconds=time.monotonic() - start,
+        too_slow=any(r.too_slow for r in results),
         note=" ".join(dict.fromkeys(r.note for r in results if r.note)),
     )
 
 
+def _broke_off(before: CheckResult | None, after: CheckResult) -> bool:
+    """Whether the tests ran before the work and do not any more, so that it must be the work that stops them."""
+    if before is None or not before.ran or before.note:
+        return False
+    return not (after.too_slow and before.seconds > _LONG_S and before.seconds * 2 > after.seconds)
+
+
 def judge(before: CheckResult | None, after: CheckResult) -> Verdict:
-    """Compare a run with the one from before the job. Only new failures count against a task."""
+    """Compare a run with the one from before the work. Only what it broke counts against it."""
+    if after.ran and after.ok and not after.note:
+        return Verdict(good=True, outcome=Outcome.PASSED, for_user="All tests pass.")
     if not after.ran or after.ok:
-        passed = "All tests pass." if after.ok else ""
-        return Verdict(good=True, for_user=after.note or passed)
+        if not _broke_off(before, after):
+            return Verdict(good=True, for_user=after.note)
+        why = "They ran before, so something in your changes stops them now."
+        if _NONE_FOUND in after.note:
+            why = "There were tests before. Bring them back, unless the user wants them gone."
+        return Verdict(good=False, for_user=after.note, for_model=why)
     old = set(before.failing) if before is not None else set()
     old_unnamed = set(before.unnamed) if before is not None else set()
     if old_unnamed and not old:
-        return Verdict(good=True, for_user=_UNCHECKED)
+        return Verdict(good=True, for_user=_FAILED_BEFORE)
     # A file that could not even be loaded before had no test that passed
     unloaded = tuple(n.split("_FailedTest.")[1] + "." for n in old if "_FailedTest." in n)  # unittest
     new = [
@@ -105,10 +133,11 @@ def judge(before: CheckResult | None, after: CheckResult) -> Verdict:
         if already:
             return Verdict(
                 good=True,
+                outcome=Outcome.FAILED_BEFORE,
                 already_failing=already,
-                for_user=f"{_count(already)}, the same as before the job.",
+                for_user=f"{_count(already)}, the same as before.",
             )
-        return Verdict(good=True, for_user=_UNCHECKED)
+        return Verdict(good=True, for_user=_FAILED_BEFORE)
 
     if new:
         head = f"{_count(new)} now:\n" + "".join(f"- {_cut(n, 120)}\n" for n in new[:_MAX_NAMES])
@@ -126,6 +155,7 @@ def judge(before: CheckResult | None, after: CheckResult) -> Verdict:
         head += "\nFirst error:\n"
     return Verdict(
         good=False,
+        outcome=Outcome.FAILED,
         new_failures=new,
         already_failing=already,
         for_model=(head + _fit(error, _MAX_FOR_MODEL - len(head))).rstrip(),
@@ -180,8 +210,8 @@ async def _run_one(
     cancel_event: asyncio.Event | None,
     on_output: Callable[[str], Awaitable[None]] | None,
 ) -> CheckResult:
-    def not_run(note: str) -> CheckResult:
-        return CheckResult(command=command, ran=False, ok=False, note=note)
+    def not_run(note: str, *, too_slow: bool = False) -> CheckResult:
+        return CheckResult(command=command, ran=False, ok=False, too_slow=too_slow, note=note)
 
     if not command:
         return not_run("No test command is set.")
@@ -199,7 +229,7 @@ async def _run_one(
         if "user cancellation" in error:
             return not_run("You stopped the tests.")
         if "timed out after" in error:
-            return not_run(f"The tests did not end within {timeout_s} seconds and were stopped.")
+            return not_run(f"The tests did not end within {timeout_s} seconds and were stopped.", too_slow=True)
         if "printed more than" in error:
             return not_run("The tests printed far too much and were stopped.")
         if done.exit_code is None:
@@ -209,7 +239,7 @@ async def _run_one(
     if done.scratch_path:
         output = Path(done.scratch_path).read_text(encoding="utf-8", errors="replace")
     if done.ok:
-        note = "No tests were found." if _NO_TESTS_RE.search(output) else ""
+        note = _NONE_FOUND if _NO_TESTS_RE.search(output) else ""
         return CheckResult(command=command, ran=True, ok=True, note=note)
     if done.exit_code in (126, 127) or _NOT_KNOWN_RE.search(output):
         found = re.search(r"([\w./+-]+): (?:command )?(?:not found|Permission denied)", output) or _NOT_KNOWN_RE.search(output)
@@ -219,7 +249,7 @@ async def _run_one(
         return not_run(f"The tests could not run: {found[1]} is not installed.")
     # pytest and unittest end with 5 when there is nothing to test
     if done.exit_code == 5 or _NO_TESTS_RE.search(output):
-        return CheckResult(command=command, ran=True, ok=True, note="No tests were found.")
+        return CheckResult(command=command, ran=True, ok=True, note=_NONE_FOUND)
 
     lines = output.splitlines()
     failing, errors = _read_failures(lines)

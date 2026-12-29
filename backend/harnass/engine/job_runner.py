@@ -431,17 +431,9 @@ class JobRunner:
             )
         if after is None:
             verdict = Verdict(good=True, for_user="Not checked, because there is no test command.")
-        elif not after.ran and (before is None or before.ran):  # new tests, or ones that ran before
-            verdict = Verdict(
-                good=False,
-                for_user=after.note,
-                for_model="They ran before this task." if before else "These tests are new.",
-            )
-            verdict.for_model += " Find what stops them now and fix it."
-        elif before is not None and before.ran and not before.note and after.ok and after.note:
-            verdict = Verdict(
-                good=False, for_user=after.note, for_model="There were tests before this task. Bring them back."
-            )
+        elif before is None and not after.ran:
+            stops = "These tests are new. Find what stops them and fix it."
+            verdict = Verdict(good=False, for_user=after.note, for_model=stops)
         else:
             verdict = judge(before, after)
             if not verdict.good:

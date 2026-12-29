@@ -261,7 +261,16 @@ export type SseEvent =
   | { type: "research"; data: Research }
   | { type: "job_task"; data: { index: number; count: number; title: string; attempt: number } }
   | { type: "job_check"; data: { good: boolean; for_user: string; attempt: number } }
-  | { type: "test_check"; data: { good: boolean; for_user: string; detail?: string } }
+  | {
+      type: "test_check";
+      data: {
+        good: boolean;
+        /** Only for the project's own tests */
+        outcome?: "passed" | "failed" | "failed_before" | "not_checked";
+        for_user: string;
+        detail?: string;
+      };
+    }
   | { type: "verify_nudge"; data: { files: string[] } }
   | {
       type: "explore_step";

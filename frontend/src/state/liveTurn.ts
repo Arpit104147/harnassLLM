@@ -268,7 +268,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         ? nextAnswer(turn, {
             text: ev.data.for_user,
             failedCheck: !ev.data.good,
-            tone: ev.data.good ? "pass" : "fail",
+            tone: !ev.data.good ? "fail" : (ev.data.outcome ?? "passed") === "passed" ? "pass" : "open",
             detail: ev.data.detail,
           })
         : turn;

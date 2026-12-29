@@ -391,4 +391,26 @@ describe("tests after an answer", () => {
       { kind: "divider", id: "m_1", text: "1 test fails: a.", failedCheck: true, tone: "fail", detail: "Fix it." },
     ]);
   });
+
+  it.each([
+    ["passed", "All tests pass.", true, "pass"],
+    ["failed_before", "1 test fails, the same as before.", true, "open"],
+    ["not_checked", "The tests could not run: pytest is not installed.", true, "open"],
+    ["not_checked", "The tests did not end within 300 seconds and were stopped.", false, "fail"],
+  ] as const)("%s: %s", (outcome, for_user, good, tone) => {
+    const start = newTurn(new AbortController(), [], 0);
+    const turn = applyTurnEvent(start, { type: "test_check", data: { good, outcome, for_user } }, 1);
+    expect(turn.timeline.at(-1)).toMatchObject({ text: for_user, tone, failedCheck: !good });
+  });
+
+  it.each([
+    "The tests did not end within 300 seconds and were stopped.",
+    "The tests could not run: a program is missing or cannot be started (vitest).",
+    "The tests were not started: no shell",
+    "The tests printed far too much and were stopped.",
+    "No tests were found.",
+  ])("still says after a reload that something is wrong: %s", (line) => {
+    const [saved] = buildTimeline([row(1, { role: "user", name: "test_check", content: `${line}\n\nThey ran before.` })]);
+    expect(saved).toMatchObject({ text: line, tone: "fail", failedCheck: true });
+  });
 });

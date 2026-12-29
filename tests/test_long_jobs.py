@@ -336,7 +336,7 @@ async def test_a_failed_task_is_skipped(calc: JobServer) -> None:
     await calc.run(edit("README.md", "add, mul"), "Wrote the README.")
     job = await calc.job()
     assert (job["status"], _states(job)) == ("done", ["skipped", "done"])
-    assert job["tasks"][1]["check"] == "1 test fails, the same as before the job."
+    assert job["tasks"][1]["check"] == "1 test fails, the same as before."
     assert job["note"] == "1 of 2 tasks are done, 1 skipped."
     again = await calc.post(f"/tasks/{job['tasks'][1]['id']}/skip")
     assert again.status_code == 409
@@ -353,7 +353,7 @@ async def test_what_failed_before_the_job_is_not_blamed_but_stays_fixed(calc: Jo
         edit("calc.py", old + "\n# more\n"), "Brought it back.",
     )  # fmt: skip
     assert [(c["good"], c["for_user"]) for c in only("job_check", stream)] == [
-        (True, "1 test fails, the same as before the job."),
+        (True, "1 test fails, the same as before."),
         (True, "All tests pass."),
         (False, "1 test fails: test_old."),
         (True, "All tests pass."),
@@ -367,7 +367,7 @@ async def test_what_broke_since_the_last_run_is_not_blamed(calc: JobServer) -> N
     await calc.put([*job["tasks"], {"title": "Write b.txt"}], QUICK)
     await calc.run(edit("b.txt", "b"), "Wrote it down.")
     job = await calc.job()
-    assert (job["status"], job["tasks"][1]["check"]) == ("done", "1 test fails, the same as before the job.")
+    assert (job["status"], job["tasks"][1]["check"]) == ("done", "1 test fails, the same as before.")
 
 
 async def test_a_task_that_makes_the_tests_hang(calc: JobServer, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -387,7 +387,7 @@ async def test_a_task_that_makes_the_tests_hang(calc: JobServer, monkeypatch: py
     checks = only("job_check", stream)
     assert [c["good"] for c in checks] == [False, True]
     assert "did not end within" in checks[0]["for_user"]
-    assert "They ran before this task." in calc.model.read(-2)
+    assert "They ran before, so something in your changes stops them now." in calc.model.read(-2)
     assert asked_for == [600, 120, 120]
 
 
@@ -400,7 +400,7 @@ async def test_a_task_that_removes_the_tests(calc: JobServer) -> None:
     assert [(c["good"], c["for_user"]) for c in only("job_check", stream)] == [
         (False, "No tests were found."), (True, "All tests pass."),
     ]  # fmt: skip
-    assert "There were tests before this task. Bring them back." in calc.model.read(-3)
+    assert "There were tests before. Bring them back" in calc.model.read(-3)
 
 
 async def test_tests_that_never_ran_are_not_blamed_but_named(server: JobServer) -> None:

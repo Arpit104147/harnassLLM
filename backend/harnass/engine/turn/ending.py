@@ -109,7 +109,8 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
         if turn.stop_wanted:
             yield turn.end_stopped()
             return
-        yield StreamEvent(type="test_check", data={"good": verdict.good, "for_user": verdict.for_user})
+        seen = {"good": verdict.good, "outcome": verdict.outcome.value, "for_user": verdict.for_user}
+        yield StreamEvent(type="test_check", data=seen)
         if not verdict.good and not turn.repair_asked and turn.step < turn.very_last_step:
             turn.repair_asked = True
             await turn.tell_model(TEST_CHECK, f"{verdict.for_user}\n\n{verdict.for_model}")

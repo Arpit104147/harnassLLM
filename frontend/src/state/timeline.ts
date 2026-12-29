@@ -76,8 +76,8 @@ export interface DividerEntry {
   text: string;
   /** The tests of a long job failed here, and the model tries again below */
   failedCheck?: boolean;
-  /** Visual variant for runtime verification banners */
-  tone?: "pass" | "fail" | "verify" | "craft";
+  /** Visual variant for runtime verification banners. "open": nothing could be checked, or it failed before too */
+  tone?: "pass" | "fail" | "open" | "verify" | "craft";
   /** What the app told the model about it */
   detail?: string;
 }
@@ -215,7 +215,8 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       sources = msg.sources ?? [];
       if (msg.name === "test_check") {
         const line = firstLine(msg.content ?? "");
-        const failed = /\bfail|\bmissing\b|\bin doubt\b|\bdo(?:es)? nothing$|\d mistakes?$/i.test(line);
+        const failed =
+          /\bfail|\bmissing\b|\bin doubt\b|\bdo(?:es)? nothing$|\d mistakes?$|^The tests (?:did not|could not|were not|printed)\b|^No tests\b/i.test(line);
         const detail = (msg.content ?? "").slice(line.length).trim();
         entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass", detail });
         continue;

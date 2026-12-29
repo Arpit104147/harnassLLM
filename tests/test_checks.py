@@ -8,7 +8,8 @@ import time
 import pytest
 
 from harnass.config import TerminalMode
-from harnass.engine.checks import CheckResult, judge, run_check
+from harnass.engine import answer_tests
+from harnass.engine.checks import CheckResult, Outcome, judge, run_check
 from tests.fakes.project import Project
 
 
@@ -51,6 +52,7 @@ async def test_passing_tests(calc: Project) -> None:
     assert (result.ran, result.ok, result.failing, result.note) == (True, True, [], "")
     verdict = judge(None, result)
     assert (verdict.good, verdict.for_model, verdict.for_user) == (True, "", "All tests pass.")
+    assert verdict.outcome is Outcome.PASSED
     assert not calc.asked  # the user confirmed the command before the job
 
 
@@ -61,6 +63,7 @@ async def test_a_failing_test_is_named_with_its_error(calc: Project) -> None:
     assert (after.ran, after.ok, after.failing) == (True, False, ["test_calc.py::test_total"])
     verdict = judge(before, after)
     assert not verdict.good and verdict.new_failures == after.failing
+    assert verdict.outcome is Outcome.FAILED
     assert verdict.for_user == "1 test fails: test_total."
     text = verdict.for_model
     assert "test_calc.py::test_total" in text and "E       assert -1 == 5" in text
@@ -74,7 +77,8 @@ async def test_what_failed_before_the_job_is_not_blamed(calc: Project) -> None:
     before = await check(calc)
     verdict = judge(before, await check(calc))
     assert verdict.good and verdict.for_model == ""
-    assert verdict.for_user == "1 test fails, the same as before the job."
+    assert verdict.for_user == "1 test fails, the same as before."
+    assert verdict.outcome is Outcome.FAILED_BEFORE
     # One more breaks: only that one is named, with its own error
     calc.write("calc.py", BROKEN.replace("a * b", "a ** b"))
     verdict = judge(before, await check(calc))
@@ -121,7 +125,12 @@ async def test_no_tests_is_not_a_failure(shop: Project, command: str) -> None:
     shop.write("calc.py", CALC)
     result = await check(shop, command)
     assert (result.ran, result.ok, result.note) == (True, True, "No tests were found.")
-    assert judge(None, result).for_user == "No tests were found."
+    verdict = judge(None, result)
+    assert (verdict.good, verdict.outcome) == (True, Outcome.NOT_CHECKED) and verdict.for_user == "No tests were found."
+    # There were some, and now they are gone
+    verdict = judge(CheckResult(command=command, ran=True, ok=True), result)
+    assert not verdict.good and "Bring them back" in verdict.for_model
+    assert judge(result, result).good
 
 
 async def test_a_test_that_hangs_is_stopped(shop: Project) -> None:
@@ -130,6 +139,31 @@ async def test_a_test_that_hangs_is_stopped(shop: Project) -> None:
     assert (result.ran, result.ok) == (False, False) and "within 2 seconds" in result.note
     verdict = judge(None, result)
     assert verdict.good and verdict.for_model == "" and verdict.for_user == result.note
+    assert verdict.outcome is Outcome.NOT_CHECKED
+    # They ran before the change, so the change is what makes them hang
+    ran = CheckResult(command=PYTEST, ran=True, ok=True, seconds=0.4)
+    verdict = judge(ran, result)
+    assert (verdict.good, verdict.outcome) == (False, Outcome.NOT_CHECKED)
+    assert verdict.for_user == result.note and "They ran before" in verdict.for_model
+    # Unless they were close to the limit anyway, or did not end before either
+    long = result.model_copy(update={"seconds": 180.0})
+    assert not judge(ran.model_copy(update={"seconds": 80.0}), long).good
+    assert judge(ran.model_copy(update={"seconds": 100.0}), long).good
+    assert judge(result, result).good
+
+
+async def test_an_answer_that_makes_the_tests_hang_has_to_be_repaired(calc: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(answer_tests, "find_test_command", lambda *_, **__: PYTEST)
+    calc.session = calc.session.model_copy(update={"terminal_mode": TerminalMode.BYPASS})
+    runner = calc.bundle.for_workspace(calc.root).pty_runner
+    tests = answer_tests.AnswerTests(runner, calc.session, asyncio.Event(), timeout_s=6)
+    await tests.before()
+    assert tests.ready
+    calc.write("calc.py", "while True:\n    pass\n")
+    verdict = await tests.after()
+    assert (verdict.good, verdict.outcome) == (False, Outcome.NOT_CHECKED)
+    assert verdict.for_user == "The tests did not end within 6 seconds and were stopped."
+    assert "They ran before" in verdict.for_model and "Do not weaken the tests." in verdict.for_model
 
 
 async def test_the_user_stops_the_tests(shop: Project) -> None:
@@ -155,7 +189,9 @@ async def test_the_user_stops_the_tests(shop: Project) -> None:
 async def test_what_cannot_run_is_not_blamed_on_the_model(calc: Project, command: str, note: str) -> None:
     result = await check(calc, command)
     assert not result.ran and note in result.note, result.note
-    assert judge(None, result).good
+    assert judge(None, result).good and judge(None, result).outcome is Outcome.NOT_CHECKED
+    # A program that was there before is missing because of the change
+    assert not judge(CheckResult(command=command, ran=True, ok=True), result).good
 
 
 async def test_very_long_output(shop: Project) -> None:
