@@ -34,7 +34,7 @@ More for Chat, each of it only when you use it:
 - **Memory** keeps what you tell the app to keep, across chats: "remember that ...", "from now on ...", "I always use ...", or the command `/remember`. Passwords and keys are left out. See, change and switch it off under **Settings**, **Memory**.
 - **Checks.** Links and quotes that do not come from your files or the web pages it read get a warning, and plain sums are worked out by the app.
 - **Commands** lets the model run commands in your home folder. Looking at the system runs at once, everything else asks first.
-- **Voice**: talk and listen, without a cloud. The first use downloads 150 to 240 MB, under **Settings**, **Voice**.
+- **Voice**: the app reads answers aloud, also while they are still being written, and it listens to you. All of it runs on your computer, with [audio.cpp](https://github.com/0xShug0/audio.cpp) on the graphics chip or the processor and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) for 99 languages. One button under **Settings**, **Voice** sets it up (285 MB). More voices, listening models and updates are under **Models**, **Voice**.
 
 ![A small web page, open beside the chat that made it](docs/pictures/preview.png)
 
@@ -363,13 +363,13 @@ The interface is written in React and TypeScript and shown in a window by [Tauri
 - **Web search** in Chat and Code is off until you switch it on. Then searches go to public search engines, and the app opens the pages the model picks.
 - **Research** searches the web by itself when it is needed. Short search words go to public search engines, and for questions about science to OpenAlex, arXiv and Europe PMC. Your files and chats are never sent. The app opens the pages it finds. Questions of Stack Overflow and its sister sites are read over their official interface, api.stackexchange.com. With **Web: Never** nothing is sent.
 - At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
-- When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start.
+- When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start. The same goes for audio.cpp and whisper.cpp when you open **Voice** there or in the settings.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
 - **Extra tools** you add can send data wherever their makers built them to.
 
 **What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs. With **Keep read chats on the disk**, `~/.config/local-harness/runtime/read_chats` holds what the model has read, with the text of your chats as it is. Only your user can open the folder. Deleting a chat or a project with its sessions empties it, and so does **Delete all** under **Settings**, **Long chats**.
 
-Your memories are in the same folder as your chats. Voices, once downloaded, work without the internet.
+Your memories are in the same folder as your chats. Voices and listening models, once downloaded, work without the internet, and the sound of your voice never leaves your computer.
 
 **Python for your tables.** When you attach a CSV, Excel or JSON file, the model can write Python for it. On Linux 6.2 or newer with an Intel or AMD processor, the system itself locks that code in: it sees a copy of your table and nothing else, has no internet, and cannot start programs or change files. On every other system the app cannot do that, so it shows you the code and asks before each run.
 

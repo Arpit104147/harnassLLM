@@ -91,7 +91,6 @@ def _put_together(turn: Turn, messages: list[ChatMessage], archive_manifest: str
         **turn.basis,
         space_instructions=turn.space_instructions,
         pinned_memory_block=turn.pinned_memory_block,
-        voice_mode=turn.voice_mode,
         data_enabled=turn.data_enabled,
         servers_enabled=turn.servers_enabled,
         active_messages=messages,

@@ -11,7 +11,7 @@ import pytest
 
 from harnass import __main__ as program
 from harnass.config import HarnessConfig
-from harnass.runtime import app_installer, app_updates, hardware, official, system, voice_assets, voice_worker
+from harnass.runtime import app_installer, app_updates, hardware, official, system
 from harnass.runtime.engines import BUILD_RE, EngineRegistry, build_kind
 from harnass.tools import documents
 
@@ -121,24 +121,6 @@ def test_app_installer_kind_on_frozen_macos(tmp_path: Path, monkeypatch: pytest.
     inst = app_installer.AppInstaller(cfg, updates)
     assert inst.possible is False
     assert inst.kind == "macOS app"
-
-
-def test_voice_assets_and_worker_select_macos_dylib(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    assert voice_assets.runtime_lib_name("darwin") == "libsherpa-onnx-c-api.dylib"
-    assert voice_assets.runtime_lib_name("linux") == "libsherpa-onnx-c-api.so"
-    mac_rt = voice_assets.runtime_asset_for("darwin")
-    assert "osx-universal2-shared.tar.bz2" in mac_rt.url
-
-    rt_dir = tmp_path / "runtime"
-    rt_dir.mkdir()
-    dylib = rt_dir / "libsherpa-onnx-c-api.dylib"
-    dylib.write_bytes(b"")
-    monkeypatch.setattr(voice_assets.sys, "platform", "darwin")
-    assert voice_assets._has_runtime(tmp_path) is True
-    monkeypatch.setattr(voice_worker.sys, "platform", "darwin")
-    worker_rt = voice_worker._SherpaRuntime.__new__(voice_worker._SherpaRuntime)
-    worker_rt.voice_dir = tmp_path
-    assert worker_rt._find_library() == dylib
 
 
 def test_give_back_library_path_restores_dyld(monkeypatch: pytest.MonkeyPatch) -> None:

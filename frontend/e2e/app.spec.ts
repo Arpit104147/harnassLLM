@@ -374,7 +374,7 @@ test("the message box holds its buttons in every window size and design", async 
         const at = `${look}, ${mode}, ${width} wide`;
         expect(send.x + send.width, at).toBeLessThanOrEqual(box.x + box.width - 4);
         const model = (await modelButton.boundingBox())!;
-        const voice = (await page.getByRole("button", { name: "Start voice mode" }).boundingBox())!;
+        const voice = (await page.getByRole("button", { name: "Voice mode" }).boundingBox())!;
         expect(model.x + model.width, `${at}: the model beside the microphone`).toBeLessThanOrEqual(voice.x + 1);
         expect(await modelButton.evaluate((el) => el.scrollWidth - el.clientWidth), `${at}: words over the edge`).toBeLessThanOrEqual(1);
         if (look === "rooms") {

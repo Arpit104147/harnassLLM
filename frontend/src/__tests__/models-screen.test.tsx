@@ -128,6 +128,7 @@ function setup(page: ModelsPage = "all", overview: EngineOverview = idle, empty 
       official={{ official: null, checking: false, load: vi.fn(async () => {}) }}
       onEngineChanged={vi.fn()}
       onUse={onUse}
+      onVoiceSettings={vi.fn()}
     />,
   );
   return { client, h, onUse };

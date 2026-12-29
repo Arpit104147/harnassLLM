@@ -33,6 +33,7 @@ import { type Screen, Sidebar } from "./features/sidebar/Sidebar";
 import { SkillsScreen } from "./features/skills/SkillsScreen";
 import { SpaceDialog } from "./features/spaces/SpaceDialog";
 import { VoiceBar } from "./features/voice/VoiceBar";
+import { type Reader, ReaderContext } from "./features/voice/ReadAloud";
 import { useVoice } from "./features/voice/useVoice";
 import { CloseQuestion } from "./features/editor/CloseQuestion";
 import type { EditorScreenApi } from "./features/editor/EditorScreen";
@@ -187,51 +188,41 @@ export function App() {
   }, [refreshSpaces]);
 
   const voice = useVoice({
-    wsUrl: h.client?.voiceWsUrl() ?? null,
-    speed: h.settings?.voice_speed ?? 1.0,
-    cuesEnabled: h.settings?.voice_cues ?? true,
-    silenceMs: h.settings?.voice_silence_ms ?? 400,
-    onTranscriptFinal: (text) => {
-      void h.send(text);
-    },
-    onBargeIn: () => {
-      if (h.live) void h.stop();
-    },
+    client: h.client,
+    onSaid: (text) => void h.send(text),
+    onMissing: () => setPage("voice"),
   });
-
-  // Stream assistant text deltas to Voice Mode for simultaneous typing + speaking
-  const lastSpokenRef = useRef<{ turnId: string; len: number; cuesSent: number }>({
-    turnId: "",
-    len: 0,
-    cuesSent: 0,
-  });
+  // In voice mode, the app reads the answer out while it is being written
+  const said = useRef({ answer: "", length: 0, asked: false });
   useEffect(() => {
     if (!voice.active) return;
     if (!live) {
-      if (lastSpokenRef.current.turnId) {
-        voice.finishTurn();
-        lastSpokenRef.current = { turnId: "", len: 0, cuesSent: 0 };
-      }
+      if (said.current.answer) voice.endAnswer();
+      said.current = { answer: "", length: 0, asked: false };
       return;
     }
-    const turnId = String(live.answer.id);
-    if (lastSpokenRef.current.turnId !== turnId) {
-      lastSpokenRef.current = { turnId, len: 0, cuesSent: 0 };
-    }
-    const fullText = live.answer.parts
+    const answer = String(live.answer.id);
+    const text = live.answer.parts
       .filter((p) => p.kind === "text")
       .map((p) => p.text)
-      .join("\n");
-    if (fullText.length > lastSpokenRef.current.len) {
-      const delta = fullText.slice(lastSpokenRef.current.len);
-      lastSpokenRef.current.len = fullText.length;
-      voice.feedDelta(delta);
+      .join("\n\n");
+    const first = said.current.answer !== answer;
+    if (first) {
+      said.current = { answer, length: 0, asked: false };
+      voice.quiet(); // who asks something new does not want to hear the rest of the old answer
     }
-    if (live.permissionPrompt && lastSpokenRef.current.cuesSent < 999) {
-      lastSpokenRef.current.cuesSent = 999;
-      voice.announceCue("permission", `Permission needed for ${live.permissionPrompt.target}.`);
+    if (text.length > said.current.length) {
+      voice.answer(text.slice(said.current.length), said.current.length === 0);
+      said.current.length = text.length;
     }
-  }, [voice.active, live, voice.feedDelta, voice.finishTurn, voice.announceCue]);
+    const waits = Boolean(live.permissionPrompt);
+    if (waits && !said.current.asked) voice.notice("I need your permission on the screen.");
+    said.current.asked = waits;
+  }, [voice.active, live, voice.answer, voice.endAnswer, voice.notice, voice.quiet]);
+  const reader = useMemo<Reader>(
+    () => ({ reading: voice.reading, read: voice.read, quiet: voice.quiet }),
+    [voice.reading, voice.read, voice.quiet],
+  );
 
   const editor = useEditor(h.client, h.project, inEditor);
   const updates = useAppUpdate(h.client, h.settings?.check_app_updates ?? false, {
@@ -560,7 +551,7 @@ export function App() {
         ]
       : []),
     { id: "memory", label: "Manage cross-chat memory", hint: "/remember", run: () => openSettings("memory") },
-    { id: "voice", label: "Toggle real-time voice mode", run: () => voice.toggle() },
+    { id: "voice", label: "Voice mode on or off", run: () => voice.toggle() },
     { id: "voice-settings", label: "Voice settings", run: () => openSettings("voice") },
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
     { id: "models", label: "Models on this computer", run: () => setPage("all") },
@@ -750,6 +741,7 @@ export function App() {
                 wanted={wanted}
                 official={official}
                 onEngineChanged={askEngine}
+                onVoiceSettings={() => openSettings("voice")}
                 onUse={(id) => {
                   setPage(null);
                   void h.useBuiltIn(id);
@@ -943,66 +935,68 @@ export function App() {
             {banner}
 
             <ErrorBoundary key={activeSession?.id ?? "new"} title="This conversation" onReport={report}>
-              <Conversation
-                timeline={chat}
-                parentSession={
-                  activeSession?.parent_session_id
-                    ? {
-                        id: activeSession.parent_session_id,
-                        title:
-                          h.sessions.find((s) => s.id === activeSession.parent_session_id)?.title ??
-                          "parent chat",
-                      }
-                    : null
-                }
-                // A research shows its own progress. Loading a model keeps its bar
-                live={live?.research && live.stage !== "loading" ? null : live}
-                follows={!research || chat.length > 0}
-                lead={
-                  research && (
-                    <ResearchView
-                      research={research}
-                      running={Boolean(live?.research) || isWorking(research)}
-                      step={live?.research ? live.label : undefined}
-                      onContinue={() => void h.research.goOn("continue")}
-                      onFinish={() => void h.research.goOn("finish")}
-                      onCite={h.research.cite}
-                      onNext={(question) => {
-                        setAskNext(question);
-                        h.newConversation();
-                      }}
-                    />
-                  )
-                }
-                project={h.project}
-                canRewrite={mode !== "code" && !(research && live)}
-                actions={conversationActions}
-                skills={h.skills}
-                empty={
-                  <Welcome
-                    mode={mode}
-                    project={h.project}
-                    name={user?.greeting}
-                    notes={h.notes}
-                    missing={missing}
-                    model={modelSentence(h, overview)}
-                    firstSetup={
-                      <FirstSetup
-                        setup={setup}
-                        onChoose={() => setPage("search")}
-                        onKey={() => setDialog({ kind: "settings", section: "servers", withKey: true })}
+              <ReaderContext.Provider value={reader}>
+                <Conversation
+                  timeline={chat}
+                  parentSession={
+                    activeSession?.parent_session_id
+                      ? {
+                          id: activeSession.parent_session_id,
+                          title:
+                            h.sessions.find((s) => s.id === activeSession.parent_session_id)?.title ??
+                            "parent chat",
+                        }
+                      : null
+                  }
+                  // A research shows its own progress. Loading a model keeps its bar
+                  live={live?.research && live.stage !== "loading" ? null : live}
+                  follows={!research || chat.length > 0}
+                  lead={
+                    research && (
+                      <ResearchView
+                        research={research}
+                        running={Boolean(live?.research) || isWorking(research)}
+                        step={live?.research ? live.label : undefined}
+                        onContinue={() => void h.research.goOn("continue")}
+                        onFinish={() => void h.research.goOn("finish")}
+                        onCite={h.research.cite}
+                        onNext={(question) => {
+                          setAskNext(question);
+                          h.newConversation();
+                        }}
                       />
-                    }
-                    onOpenProject={() => void openProject()}
-                    onSetUp={() => openSettings("servers")}
-                    onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
-                    onShowNotes={() => openSettings("project")}
-                  />
-                }
-              />
+                    )
+                  }
+                  project={h.project}
+                  canRewrite={mode !== "code" && !(research && live)}
+                  actions={conversationActions}
+                  skills={h.skills}
+                  empty={
+                    <Welcome
+                      mode={mode}
+                      project={h.project}
+                      name={user?.greeting}
+                      notes={h.notes}
+                      missing={missing}
+                      model={modelSentence(h, overview)}
+                      firstSetup={
+                        <FirstSetup
+                          setup={setup}
+                          onChoose={() => setPage("search")}
+                          onKey={() => setDialog({ kind: "settings", section: "servers", withKey: true })}
+                        />
+                      }
+                      onOpenProject={() => void openProject()}
+                      onSetUp={() => openSettings("servers")}
+                      onUseOwnEngine={canStepIn ? () => void h.useOwnEngine().catch((e) => h.setBanner(String(e?.message ?? e))) : undefined}
+                      onShowNotes={() => openSettings("project")}
+                    />
+                  }
+                />
+              </ReaderContext.Provider>
             </ErrorBoundary>
 
-            <VoiceBar voice={voice} />
+            <VoiceBar voice={voice} busy={live !== null} />
             <Composer
               mode={mode}
               busy={live !== null}
@@ -1142,6 +1136,10 @@ export function App() {
           onEnginePage={() => {
             closeDialog();
             setPage("engine");
+          }}
+          onVoiceModels={() => {
+            closeDialog();
+            setPage("voice");
           }}
         />
       )}

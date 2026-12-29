@@ -2327,15 +2327,18 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/voice/status": {
+    "/voice": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /** Voice Status */
-        get: operations["voice_status_voice_status_get"];
+        /**
+         * Overview
+         * @description Engines, models and what works. With `refresh`, GitHub is asked for newer versions.
+         */
+        get: operations["overview_voice_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -2344,7 +2347,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/voice/install": {
+    "/voice/engine": {
         parameters: {
             query?: never;
             header?: never;
@@ -2353,15 +2356,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Voice Install */
-        post: operations["voice_install_voice_install_post"];
+        /** Change Engine */
+        post: operations["change_engine_voice_engine_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/voice/uninstall": {
+    "/voice/model": {
         parameters: {
             query?: never;
             header?: never;
@@ -2370,15 +2373,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        post?: never;
-        /** Voice Uninstall */
-        delete: operations["voice_uninstall_voice_uninstall_delete"];
+        /** Change Model */
+        post: operations["change_model_voice_model_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/voice/test": {
+    "/voice/try": {
         parameters: {
             query?: never;
             header?: never;
@@ -2387,8 +2390,71 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Voice Test */
-        post: operations["voice_test_voice_test_post"];
+        /**
+         * Try Voice
+         * @description Read a sentence out, and answer when it was heard.
+         */
+        post: operations["try_voice_voice_try_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/line": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open Line
+         * @description Open the line to one window. Its events come one per line, as long as the window reads them.
+         */
+        post: operations["open_line_voice_line_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/line/{line_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Tell
+         * @description What the window wants, in the order in which it happened.
+         */
+        post: operations["tell_voice_line__line_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/voice/line/{line_id}/sound": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Take Sound
+         * @description Sound from the microphone of the window: 16 bit, one channel, 16,000 samples a second.
+         */
+        post: operations["take_sound_voice_line__line_id__sound_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2889,11 +2955,6 @@ export interface components {
             preserve_thinking?: boolean | null;
             /** Chat Only */
             chat_only?: boolean | null;
-            /**
-             * Voice Mode
-             * @default false
-             */
-            voice_mode: boolean;
         };
         /**
          * CheckpointRequest
@@ -3444,6 +3505,28 @@ export interface components {
             reserve_bytes: number;
         };
         /**
+         * EngineChange
+         * @description What to do with one build of an engine.
+         */
+        EngineChange: {
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "audio.cpp" | "whisper.cpp";
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /**
+             * Do
+             * @default get
+             * @enum {string}
+             */
+            do: "get" | "back" | "remove";
+        };
+        /**
          * EngineDownloadStatus
          * @description Progress of downloading an official engine.
          */
@@ -3782,6 +3865,37 @@ export interface components {
             /** About Bytes */
             about_bytes?: number | null;
         };
+        /**
+         * Getting
+         * @description An engine that is being downloaded, or was.
+         */
+        Getting: {
+            /**
+             * Kind
+             * @default
+             */
+            kind: string;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
+        };
         /** GitActionResponse */
         GitActionResponse: {
             /**
@@ -4094,15 +4208,6 @@ export interface components {
              */
             error: string;
         };
-        /** InstallVoiceRequest */
-        InstallVoiceRequest: {
-            /**
-             * Preset
-             * @default fast
-             * @enum {string}
-             */
-            preset: "fast" | "studio" | "multilingual";
-        };
         /**
          * Job
          * @description A big task that the app works through in small steps.
@@ -4279,6 +4384,40 @@ export interface components {
             download_folder: string;
             /** Models */
             models: components["schemas"]["LibraryItem"][];
+        };
+        /**
+         * LineAnswer
+         * @description How much was taken in.
+         */
+        LineAnswer: {
+            /** Taken */
+            taken: number;
+        };
+        /**
+         * LineCommand
+         * @description One thing that the window wants.
+         */
+        LineCommand: {
+            /**
+             * Type
+             * @enum {string}
+             */
+            type: "listen" | "say" | "answer" | "answer_end" | "notice" | "stop";
+            /**
+             * Text
+             * @default
+             */
+            text: string;
+            /**
+             * First
+             * @default false
+             */
+            first: boolean;
+            /**
+             * On
+             * @default false
+             */
+            on: boolean;
         };
         /**
          * LoadModelRequest
@@ -4678,6 +4817,20 @@ export interface components {
             had_pictures: boolean;
         };
         /**
+         * ModelChange
+         * @description What to do with one model.
+         */
+        ModelChange: {
+            /** Id */
+            id: string;
+            /**
+             * Do
+             * @default get
+             * @enum {string}
+             */
+            do: "get" | "pause" | "delete";
+        };
+        /**
          * ModelDetails
          * @description Everything about one model, with the files it can be downloaded as.
          */
@@ -4779,6 +4932,41 @@ export interface components {
             write: number;
             /** Cached */
             cached?: number | null;
+        };
+        /**
+         * ModelRow
+         * @description One model as the page shows it.
+         */
+        ModelRow: {
+            /** Id */
+            id: string;
+            /**
+             * Engine
+             * @enum {string}
+             */
+            engine: "audio.cpp" | "whisper.cpp";
+            /**
+             * Does
+             * @enum {string}
+             */
+            does: "speak" | "listen";
+            /** Name */
+            name: string;
+            /** About */
+            about: string;
+            /** Languages */
+            languages: string;
+            /** Size */
+            size: number;
+            /** People */
+            people: components["schemas"]["Person"][];
+            /** Installed */
+            installed: boolean;
+            /** Chosen */
+            chosen: boolean;
+            /** Engine Ready */
+            engine_ready: boolean;
+            download?: components["schemas"]["Download"] | null;
         };
         /**
          * ModelSettings
@@ -5057,6 +5245,23 @@ export interface components {
             scope: components["schemas"]["ApprovalScope"];
             /** Note */
             note?: string | null;
+        };
+        /**
+         * Person
+         * @description One of the voices inside a model.
+         */
+        Person: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Language */
+            language: string;
+            /**
+             * Code
+             * @default
+             */
+            code: string;
         };
         /**
          * PlannedArgument
@@ -5553,11 +5758,25 @@ export interface components {
              */
             data_analysis_enabled: boolean;
             /**
-             * Voice Preset
-             * @default fast
-             * @enum {string}
+             * Voice Speaker
+             * @default kokoro
              */
-            voice_preset: "fast" | "studio" | "multilingual";
+            voice_speaker: string;
+            /**
+             * Voice Person
+             * @default
+             */
+            voice_person: string;
+            /**
+             * Voice Listener
+             * @default moonshine-tiny
+             */
+            voice_listener: string;
+            /**
+             * Voice Language
+             * @default
+             */
+            voice_language: string;
             /**
              * Voice Speed
              * @default 1
@@ -5569,10 +5788,14 @@ export interface components {
              */
             voice_cues: boolean;
             /**
-             * Voice Silence Ms
-             * @default 400
+             * Voice Pause Ms
+             * @default 1200
              */
-            voice_silence_ms: number;
+            voice_pause_ms: number;
+            /** Voice Programs */
+            voice_programs?: {
+                [key: string]: string;
+            };
             /**
              * Profile Tokens
              * @default 0
@@ -6356,6 +6579,14 @@ export interface components {
             jsonl_count: number;
         };
         /**
+         * Tried
+         * @description The sentence was heard.
+         */
+        Tried: {
+            /** Text */
+            text: string;
+        };
+        /**
          * TrySkillsRequest
          * @description A message to find the skill for. Nothing is sent to a model.
          */
@@ -6384,6 +6615,32 @@ export interface components {
             chosen: components["schemas"]["SkillMatch"][];
             /** Others */
             others: components["schemas"]["SkillMatch"][];
+        };
+        /**
+         * TryVoice
+         * @description Read a sentence out, to hear a voice before it is saved.
+         */
+        TryVoice: {
+            /**
+             * Speaker
+             * @default
+             */
+            speaker: string;
+            /**
+             * Person
+             * @default
+             */
+            person: string;
+            /**
+             * Speed
+             * @default 0
+             */
+            speed: number;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /**
          * TuningStatus
@@ -6551,14 +6808,24 @@ export interface components {
             memory_enabled?: boolean | null;
             /** Data Analysis Enabled */
             data_analysis_enabled?: boolean | null;
-            /** Voice Preset */
-            voice_preset?: ("fast" | "studio" | "multilingual") | null;
+            /** Voice Speaker */
+            voice_speaker?: string | null;
+            /** Voice Person */
+            voice_person?: string | null;
+            /** Voice Listener */
+            voice_listener?: string | null;
+            /** Voice Language */
+            voice_language?: string | null;
             /** Voice Speed */
             voice_speed?: number | null;
             /** Voice Cues */
             voice_cues?: boolean | null;
-            /** Voice Silence Ms */
-            voice_silence_ms?: number | null;
+            /** Voice Pause Ms */
+            voice_pause_ms?: number | null;
+            /** Voice Programs */
+            voice_programs?: {
+                [key: string]: string;
+            } | null;
             /** Disabled Skills */
             disabled_skills?: string[] | null;
             /** Ignored Notes */
@@ -6622,89 +6889,82 @@ export interface components {
                 [key: string]: string | null;
             };
         };
-        /** VoicePresetInfo */
-        VoicePresetInfo: {
+        /**
+         * VoiceEngine
+         * @description One engine as the page shows it.
+         */
+        VoiceEngine: {
             /**
-             * Id
+             * Name
              * @enum {string}
              */
-            id: "fast" | "studio" | "multilingual";
-            /** Name */
-            name: string;
-            /** Description */
-            description: string;
-            /** Approx Mb */
-            approx_mb: number;
-            /** Ram Mb */
-            ram_mb: number;
-            /** Stt Key */
-            stt_key: string;
-            /** Tts Key */
-            tts_key: string;
+            name: "audio.cpp" | "whisper.cpp";
+            /** Does */
+            does: string;
+            /** Page */
+            page: string;
             /**
-             * Installed
-             * @default false
+             * Version
+             * @default
              */
-            installed: boolean;
-        };
-        /** VoiceStatus */
-        VoiceStatus: {
-            /** Installed */
-            installed: boolean;
-            /** Runtime Ready */
-            runtime_ready: boolean;
-            /** Vad Ready */
-            vad_ready: boolean;
+            version: string;
             /**
-             * Active Preset
-             * @enum {string}
+             * Problem
+             * @default
              */
-            active_preset: "fast" | "studio" | "multilingual";
-            /** Voice Dir */
-            voice_dir: string;
-            /** Presets */
-            presets?: components["schemas"]["VoicePresetInfo"][];
+            problem: string;
             /**
-             * Downloading
-             * @default false
-             */
-            downloading: boolean;
-            /**
-             * Progress
+             * Checked
              * @default 0
              */
-            progress: number;
+            checked: number;
             /**
-             * Progress Label
+             * Own
              * @default
              */
-            progress_label: string;
+            own: string;
             /**
-             * Error
+             * Own Problem
              * @default
              */
-            error: string;
-        };
-        /** VoiceTestRequest */
-        VoiceTestRequest: {
+            own_problem: string;
             /**
-             * Text
-             * @default Voice mode is ready on your computer.
+             * Ready
+             * @default false
              */
-            text: string;
+            ready: boolean;
+            /**
+             * Update
+             * @default false
+             */
+            update: boolean;
+            /** Builds */
+            builds: components["schemas"]["OfficialRow"][];
         };
-        /** VoiceTestResponse */
-        VoiceTestResponse: {
-            /** Ok */
-            ok: boolean;
-            /** Installed */
-            installed: boolean;
-            /** Threads */
-            threads: number;
-            /** Linux Recorder */
-            linux_recorder: boolean;
-            /** Message */
-            message: string;
+        /**
+         * VoiceOverview
+         * @description Everything about speaking and listening on this computer.
+         */
+        VoiceOverview: {
+            /** Engines */
+            engines: components["schemas"]["VoiceEngine"][];
+            /** Getting */
+            getting: {
+                [key: string]: components["schemas"]["Getting"];
+            };
+            /** Models */
+            models: components["schemas"]["ModelRow"][];
+            /** Speaks */
+            speaks: boolean;
+            /** Listens */
+            listens: boolean;
+            /** Speaking */
+            speaking: boolean;
+            /**
+             * Records
+             * @enum {string}
+             */
+            records: "computer" | "window";
         };
         /**
          * WentBackResponse
@@ -11503,9 +11763,11 @@ export interface operations {
             };
         };
     };
-    voice_status_voice_status_get: {
+    overview_voice_get: {
         parameters: {
-            query?: never;
+            query?: {
+                refresh?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -11518,31 +11780,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VoiceStatus"];
-                };
-            };
-        };
-    };
-    voice_install_voice_install_post: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["InstallVoiceRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["VoiceStatus"];
+                    "application/json": components["schemas"]["VoiceOverview"];
                 };
             };
             /** @description Validation Error */
@@ -11556,7 +11794,106 @@ export interface operations {
             };
         };
     };
-    voice_uninstall_voice_uninstall_delete: {
+    change_engine_voice_engine_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EngineChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    change_model_voice_model_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ModelChange"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["VoiceOverview"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_voice_voice_try_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TryVoice"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Tried"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_line_voice_line_post: {
         parameters: {
             query?: never;
             header?: never;
@@ -11571,21 +11908,23 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VoiceStatus"];
+                    "application/json": unknown;
                 };
             };
         };
     };
-    voice_test_voice_test_post: {
+    tell_voice_line__line_id__post: {
         parameters: {
             query?: never;
             header?: never;
-            path?: never;
+            path: {
+                line_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["VoiceTestRequest"];
+                "application/json": components["schemas"]["LineCommand"][];
             };
         };
         responses: {
@@ -11595,7 +11934,38 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["VoiceTestResponse"];
+                    "application/json": components["schemas"]["LineAnswer"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_sound_voice_line__line_id__sound_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                line_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LineAnswer"];
                 };
             };
             /** @description Validation Error */

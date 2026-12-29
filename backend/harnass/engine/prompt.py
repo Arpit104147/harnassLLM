@@ -158,10 +158,6 @@ CHAT_SHELL_NOTE = (
     "or requested package installs (installs ask user approval)."
 )
 
-VOICE_MODE_NOTE = (
-    "Voice mode is active: start with a direct 1-2 sentence spoken answer before long lists or code."
-)
-
 
 def estimate_tokens(text: str) -> int:
     """Fast local subword token approximation (~3.7 chars/token) with zero HTTP latency."""
@@ -394,7 +390,6 @@ class PromptAssembler:
         profile: str = "",
         space_instructions: str = "",
         pinned_memory_block: str = "",
-        voice_mode: bool = False,
         data_enabled: bool = False,
         servers_enabled: bool = False,
         injected_skill_note: str = "",
@@ -421,8 +416,6 @@ class PromptAssembler:
             sys_base_parts.append(CHAT_SHELL_NOTE)
         if space_instructions.strip():
             sys_base_parts.append(f"[SPACE INSTRUCTIONS]\n{space_instructions.strip()}")
-        if voice_mode:
-            sys_base_parts.append(VOICE_MODE_NOTE)
         if not chat_only:
             sys_base_parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
         if extra_tools:
@@ -445,8 +438,6 @@ class PromptAssembler:
             parts.append(CHAT_SHELL_NOTE)
         if space_instructions.strip():
             parts.append(f"[SPACE INSTRUCTIONS]\n{space_instructions.strip()}")
-        if voice_mode:
-            parts.append(VOICE_MODE_NOTE)
         if not chat_only:
             parts.append(f"CWD: {workspace_root.resolve()} (use relative paths)")
             parts.append(project_notes)

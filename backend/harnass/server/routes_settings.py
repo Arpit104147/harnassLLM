@@ -81,10 +81,14 @@ class RuntimeSettingsResponse(BaseModel):
     rule_check: bool = True
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
-    voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
+    voice_speaker: str = "kokoro"
+    voice_person: str = ""
+    voice_listener: str = "moonshine-tiny"
+    voice_language: str = ""
     voice_speed: float = 1.0
     voice_cues: bool = True
-    voice_silence_ms: int = 400
+    voice_pause_ms: int = 1200
+    voice_programs: dict[str, str] = Field(default_factory=dict)
     profile_tokens: int = 0  # what the profile adds to every new chat
     ignored_notes: list[str] = Field(default_factory=list)
     settings_path: str
@@ -133,10 +137,14 @@ class UpdateSettingsRequest(BaseModel):
     rule_check: bool | None = None
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
-    voice_preset: Literal["fast", "studio", "multilingual"] | None = None
+    voice_speaker: str | None = Field(default=None, max_length=60)
+    voice_person: str | None = Field(default=None, max_length=60)
+    voice_listener: str | None = Field(default=None, max_length=60)
+    voice_language: str | None = Field(default=None, pattern=r"^([a-z]{2,3})?$")
     voice_speed: float | None = Field(default=None, ge=0.7, le=1.5)
     voice_cues: bool | None = None
-    voice_silence_ms: int | None = Field(default=None, ge=250, le=1500)
+    voice_pause_ms: int | None = Field(default=None, ge=500, le=3000)
+    voice_programs: dict[str, str] | None = None
     disabled_skills: list[str] | None = None
     ignored_notes: list[str] | None = None
     custom_url: str | None = None

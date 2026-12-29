@@ -11,8 +11,9 @@ import { formatBytes } from "./parts";
 import { SearchPage } from "./SearchPage";
 import type { Downloads, ModelSearch } from "./useModelSearch";
 import { type Official, useLibrary, useModelDraft } from "./useModels";
+import { VoiceModelsPage } from "./VoiceModelsPage";
 
-export type ModelsPage = "search" | "all" | LibraryItem["kind"] | "engine" | "folders";
+export type ModelsPage = "search" | "all" | LibraryItem["kind"] | "voice" | "engine" | "folders";
 
 const TITLES: Partial<Record<ModelsPage, string>> = {
   all: "Library",
@@ -34,6 +35,7 @@ export function ModelsScreen({
   wanted = null,
   onEngineChanged,
   onUse,
+  onVoiceSettings,
 }: {
   h: Harness;
   page: ModelsPage;
@@ -49,6 +51,7 @@ export function ModelsScreen({
   /** Ask for the state of the engine right away */
   onEngineChanged: () => void;
   onUse: (modelId: string) => void;
+  onVoiceSettings: () => void;
 }) {
   const { library, engines, error, refresh } = useLibrary(h.client);
   const [selectedId, setSelectedId] = useState(wanted);
@@ -144,6 +147,16 @@ export function ModelsScreen({
   if (page === "search") {
     if (!h.client) return null;
     return <SearchPage client={h.client} search={search} downloads={downloads} downloadsButton={downloadsButton} />;
+  }
+  if (page === "voice") {
+    return (
+      <VoiceModelsPage
+        client={h.client}
+        programs={h.settings?.voice_programs ?? {}}
+        onSave={h.saveSettings}
+        onSettings={onVoiceSettings}
+      />
+    );
   }
   if (page === "engine") {
     return (

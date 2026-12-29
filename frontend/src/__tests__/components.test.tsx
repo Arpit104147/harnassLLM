@@ -1100,7 +1100,7 @@ describe("settings", () => {
       read: vi.fn(async () => {}), check: vi.fn(), start: vi.fn(), cancel: vi.fn(), finish: vi.fn(),
     };
     const dialog = (now: Harness) => (
-      <SettingsDialog h={now} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} {...props} />
+      <SettingsDialog h={now} updates={updates} section="profile" onClose={vi.fn()} onEnginePage={vi.fn()} onVoiceModels={vi.fn()} {...props} />
     );
     const { rerender } = render(dialog(h));
     again = (news) => rerender(dialog({ ...h, ...news } as Harness));

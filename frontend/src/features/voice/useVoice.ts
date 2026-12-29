@@ -1,312 +1,160 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-
-export type VoiceStage = "idle" | "listening" | "thinking" | "speaking" | "working";
-export type VoiceCaptureMode = "hands_free" | "push_to_talk";
+import type { HarnassClient } from "../../api/client";
+import type { VoiceCommand } from "../../api/v049";
+import { VoiceLine, type VoiceEvent } from "./line";
+import { listen } from "./microphone";
 
 export interface VoiceState {
+  /** Voice mode: answers are read out while they are written, and the app listens when it can. */
   active: boolean;
-  muted: boolean;
-  captureMode: VoiceCaptureMode;
-  stage: VoiceStage;
-  partialText: string;
+  /** Which answer from earlier is being read out. */
+  reading: string | null;
+  speaking: boolean;
+  listens: boolean;
+  talking: boolean;
+  /** What is being said, by the user or by the app. */
+  words: string;
   level: number;
-  error: string;
-  start: () => void;
-  stop: () => void;
+  problem: string;
   toggle: () => void;
-  toggleMute: () => void;
-  setCaptureMode: (mode: VoiceCaptureMode) => void;
-  interrupt: () => void;
-  feedDelta: (delta: string) => void;
-  finishTurn: () => void;
-  announceCue: (key: string, fallbackText?: string) => void;
+  stop: () => void;
+  /** Stop speaking, but stay in voice mode. */
+  quiet: () => void;
+  read: (id: string, text: string) => void;
+  /** The next piece of the answer that is being written. */
+  answer: (text: string, first: boolean) => void;
+  endAnswer: () => void;
+  notice: (text: string) => void;
 }
 
-function playPcmChime(base64: string, ctxRef: React.MutableRefObject<AudioContext | null>) {
-  try {
-    const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-    if (!AudioCtx) return;
-    const ctx = ctxRef.current ?? new AudioCtx();
-    ctxRef.current = ctx;
-    const bin = atob(base64);
-    const len = Math.floor(bin.length / 2);
-    const buf = ctx.createBuffer(1, len, 16000);
-    const ch = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) {
-      const lo = bin.charCodeAt(i * 2);
-      const hi = bin.charCodeAt(i * 2 + 1);
-      const s = (hi << 8) | lo;
-      ch[i] = (s >= 0x8000 ? s - 0x10000 : s) / 32768;
-    }
-    const src = ctx.createBufferSource();
-    src.buffer = buf;
-    src.connect(ctx.destination);
-    src.start();
-  } catch {
-    // Ignore audio decode restrictions in headless browsers
-  }
-}
-
+/** The line to the app, which speaks and listens. The window only shows it. */
 export function useVoice({
-  wsUrl,
-  speed = 1.0,
-  cuesEnabled = true,
-  silenceMs = 400,
-  onTranscriptFinal,
-  onBargeIn,
+  client,
+  onSaid,
+  onMissing,
 }: {
-  wsUrl: string | null;
-  speed?: number;
-  cuesEnabled?: boolean;
-  silenceMs?: number;
-  onTranscriptFinal: (text: string) => void;
-  onBargeIn?: () => void;
+  client: HarnassClient | null;
+  onSaid: (text: string) => void;
+  /** There is no voice on this computer yet. */
+  onMissing: () => void;
 }): VoiceState {
   const [active, setActive] = useState(false);
-  const [muted, setMuted] = useState(false);
-  const [captureMode, setCaptureMode] = useState<VoiceCaptureMode>("hands_free");
-  const [stage, setStage] = useState<VoiceStage>("idle");
-  const [partialText, setPartialText] = useState("");
+  const [reading, setReading] = useState<string | null>(null);
+  const [speaking, setSpeaking] = useState(false);
+  const [listens, setListens] = useState(false);
+  const [talking, setTalking] = useState(false);
+  const [words, setWords] = useState("");
   const [level, setLevel] = useState(0);
-  const [error, setError] = useState("");
+  const [problem, setProblem] = useState("");
 
-  const wsRef = useRef<WebSocket | null>(null);
-  const audioCtxRef = useRef<AudioContext | null>(null);
-  const speechGenRef = useRef(0);
-  const speakQueueRef = useRef<string[]>([]);
-  const speakingRef = useRef(false);
-  const chimeRef = useRef<string>("");
-  const recRef = useRef<{ stop: () => void } | null>(null);
-  const silenceTimerRef = useRef<number | null>(null);
-  const latestFinalRef = useRef("");
-  const onFinalRef = useRef(onTranscriptFinal);
-  const onBargeRef = useRef(onBargeIn);
-  onFinalRef.current = onTranscriptFinal;
-  onBargeRef.current = onBargeIn;
+  const line = useRef<VoiceLine | null>(null);
+  const microphone = useRef<(() => void) | null>(null);
+  const now = useRef({ active: false, onSaid, onMissing });
+  now.current.onSaid = onSaid;
+  now.current.onMissing = onMissing;
 
-  const stopSpeaking = useCallback(() => {
-    speechGenRef.current += 1;
-    speakQueueRef.current = [];
-    speakingRef.current = false;
-    try {
-      window.speechSynthesis?.cancel();
-    } catch {
-      // ignore
-    }
-  }, []);
-
-  const pumpSpeech = useCallback(() => {
-    if (speakingRef.current || muted || speakQueueRef.current.length === 0) return;
-    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
-      speakQueueRef.current = [];
-      return;
-    }
-    const text = speakQueueRef.current.shift();
-    if (!text) return;
-    const gen = speechGenRef.current;
-    speakingRef.current = true;
-    setStage("speaking");
-    const utt = new SpeechSynthesisUtterance(text);
-    utt.rate = Math.max(0.7, Math.min(1.5, speed));
-    utt.onend = () => {
-      if (speechGenRef.current !== gen) return;
-      speakingRef.current = false;
-      if (speakQueueRef.current.length > 0) {
-        pumpSpeech();
-      } else {
-        setStage(active ? "listening" : "idle");
-      }
-    };
-    utt.onerror = () => {
-      if (speechGenRef.current !== gen) return;
-      speakingRef.current = false;
-      pumpSpeech();
-    };
-    window.speechSynthesis.speak(utt);
-  }, [active, muted, speed]);
-
-  const enqueueClause = useCallback(
-    (text: string) => {
-      const cleaned = text.trim();
-      if (!cleaned || muted) return;
-      speakQueueRef.current.push(cleaned);
-      pumpSpeech();
-    },
-    [muted, pumpSpeech],
-  );
-
-  const interrupt = useCallback(() => {
-    stopSpeaking();
-    wsRef.current?.readyState === WebSocket.OPEN &&
-      wsRef.current.send(JSON.stringify({ type: "barge_in" }));
-    onBargeRef.current?.();
-    if (active) setStage("listening");
-  }, [active, stopSpeaking]);
-
-  const dispatchFinal = useCallback((text: string) => {
-    const trimmed = text.trim();
-    if (!trimmed) return;
-    latestFinalRef.current = "";
-    setPartialText("");
-    if (chimeRef.current) playPcmChime(chimeRef.current, audioCtxRef);
-    setStage("thinking");
-    onFinalRef.current(trimmed);
-  }, []);
-
-  const stop = useCallback(() => {
+  const hangUp = useCallback(() => {
+    microphone.current?.();
+    microphone.current = null;
+    const open = line.current;
+    line.current = null;
+    open?.close();
+    now.current.active = false;
     setActive(false);
-    setStage("idle");
-    setPartialText("");
+    setReading(null);
+    setSpeaking(false);
+    setTalking(false);
     setLevel(0);
-    if (silenceTimerRef.current) {
-      window.clearTimeout(silenceTimerRef.current);
-      silenceTimerRef.current = null;
-    }
-    recRef.current?.stop();
-    recRef.current = null;
-    stopSpeaking();
-    wsRef.current?.close();
-    wsRef.current = null;
-  }, [stopSpeaking]);
+    setWords("");
+  }, []);
 
-  const start = useCallback(() => {
-    setError("");
-    setActive(true);
-    setStage("listening");
+  const send = useCallback((what: VoiceCommand) => line.current?.send(what), []);
 
-    if (wsUrl) {
-      try {
-        const ws = new WebSocket(wsUrl);
-        ws.onmessage = (ev) => {
-          try {
-            const msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
-            if (msg.type === "ready" && typeof msg.chime_pcm_b64 === "string") {
-              chimeRef.current = msg.chime_pcm_b64;
-            } else if (msg.type === "speak_clause" && typeof msg.text === "string") {
-              enqueueClause(msg.text);
-            } else if (msg.type === "cue" && typeof msg.text === "string" && cuesEnabled) {
-              if (typeof msg.pcm_b64 === "string") playPcmChime(msg.pcm_b64, audioCtxRef);
-              enqueueClause(msg.text);
-            } else if (msg.type === "speech_start") {
-              if (speakingRef.current) interrupt();
-            }
-          } catch {
-            // ignore malformed frame
-          }
-        };
-        ws.onerror = () => setError("Voice WebSocket unavailable; using local browser voice.");
-        wsRef.current = ws;
-      } catch {
-        setError("Could not connect to voice service.");
-      }
+  const fromWindow = useCallback(async (open: VoiceLine) => {
+    try {
+      const stop = await listen((pcm) => open.sound(pcm));
+      if (line.current === open && now.current.active) microphone.current = stop;
+      else stop();
+    } catch {
+      setProblem("The microphone cannot be used. Allow it for this app in the settings of your system.");
     }
+  }, []);
 
-    // Live partial recognition via Web Speech API where available (instant feedback while speaking)
-    const SpeechRec =
-      (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
-    if (SpeechRec) {
-      try {
-        const rec = new SpeechRec();
-        rec.continuous = true;
-        rec.interimResults = true;
-        rec.onresult = (event: any) => {
-          if (speakingRef.current) interrupt();
-          let interim = "";
-          let finalized = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            const res = event.results[i];
-            const piece = res[0]?.transcript ?? "";
-            if (res.isFinal) finalized += piece;
-            else interim += piece;
-          }
-          if (finalized) {
-            latestFinalRef.current = `${latestFinalRef.current} ${finalized}`.trim();
-          }
-          setPartialText(`${latestFinalRef.current} ${interim}`.trim());
-          setLevel(0.75);
-          if (silenceTimerRef.current) window.clearTimeout(silenceTimerRef.current);
-          if (captureMode === "hands_free") {
-            silenceTimerRef.current = window.setTimeout(() => {
-              const combined = `${latestFinalRef.current} ${interim}`.trim();
-              if (combined) dispatchFinal(combined);
-              setLevel(0.1);
-            }, silenceMs);
-          }
-        };
-        rec.onerror = () => {
-          // Keep voice bar active for simultaneous TTS replies even without browser mic
-        };
-        rec.start();
-        recRef.current = rec;
-      } catch {
-        // Ignore unsupported browser speech recognition
-      }
-    }
-  }, [captureMode, cuesEnabled, dispatchFinal, enqueueClause, interrupt, silenceMs, wsUrl]);
+  /** Open the line if it is closed, and go on when the app has said what it can do. */
+  const withLine = useCallback(
+    (go: (ready: Extract<VoiceEvent, { type: "ready" }>, open: VoiceLine) => void) => {
+      if (!client) return;
+      setProblem("");
+      line.current?.close();
+      const take = (event: VoiceEvent) => {
+        if (line.current !== open) return;
+        if (event.type === "ready") go(event, open);
+        else if (event.type === "speaking") {
+          setSpeaking(true);
+          setWords(event.text);
+        } else if (event.type === "quiet") {
+          setSpeaking(false);
+          setReading(null);
+          setWords("");
+          if (!now.current.active) hangUp();
+        } else if (event.type === "level") {
+          setLevel(event.level);
+          setTalking(event.talking);
+        } else if (event.type === "failed") setProblem(event.message);
+        else if (event.type === "heard") {
+          setProblem("");
+          setWords(event.final ? "" : event.text);
+          if (event.final) now.current.onSaid(event.text);
+        }
+      };
+      const open = new VoiceLine(client, take, () => line.current === open && hangUp());
+      line.current = open;
+    },
+    [client, hangUp],
+  );
 
   const toggle = useCallback(() => {
-    if (active) stop();
-    else start();
-  }, [active, start, stop]);
-
-  const toggleMute = useCallback(() => {
-    setMuted((prev) => {
-      if (!prev) stopSpeaking();
-      return !prev;
+    if (now.current.active) return hangUp();
+    withLine((ready, open) => {
+      if (!ready.speaks && !ready.listens) {
+        hangUp();
+        now.current.onMissing();
+        return;
+      }
+      now.current.active = true;
+      setActive(true);
+      setListens(ready.listens);
+      if (!ready.listens) return;
+      open.send({ type: "listen", on: true });
+      if (ready.records === "window") void fromWindow(open);
     });
-  }, [stopSpeaking]);
+  }, [fromWindow, hangUp, withLine]);
 
-  const feedDelta = useCallback(
-    (delta: string) => {
-      if (!active || !delta) return;
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: "llm_delta", text: delta, gen: speechGenRef.current }));
-      }
+  const read = useCallback(
+    (id: string, text: string) => {
+      const say = () => {
+        setReading(id);
+        send({ type: "say", text });
+      };
+      if (now.current.active) return say();
+      withLine((ready) => {
+        if (ready.speaks) return say();
+        hangUp();
+        now.current.onMissing();
+      });
     },
-    [active],
+    [hangUp, send, withLine],
   );
 
-  const finishTurn = useCallback(() => {
-    if (!active) return;
-    if (wsRef.current?.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "llm_end", gen: speechGenRef.current }));
-    } else if (!speakingRef.current) {
-      setStage("listening");
-    }
-  }, [active]);
+  const quiet = useCallback(() => send({ type: "stop" }), [send]);
+  const answer = useCallback((text: string, first: boolean) => send({ type: "answer", text, first }), [send]);
+  const endAnswer = useCallback(() => send({ type: "answer_end" }), [send]);
+  const notice = useCallback((text: string) => send({ type: "notice", text }), [send]);
 
-  const announceCue = useCallback(
-    (key: string, fallbackText?: string) => {
-      if (!active || !cuesEnabled || muted) return;
-      if (wsRef.current?.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ type: "cue", key }));
-      } else if (fallbackText) {
-        enqueueClause(fallbackText);
-      }
-    },
-    [active, cuesEnabled, enqueueClause, muted],
-  );
-
-  useEffect(() => () => stop(), [stop]);
+  useEffect(() => hangUp, [hangUp]);
 
   return {
-    active,
-    muted,
-    captureMode,
-    stage,
-    partialText,
-    level,
-    error,
-    start,
-    stop,
-    toggle,
-    toggleMute,
-    setCaptureMode,
-    interrupt,
-    feedDelta,
-    finishTurn,
-    announceCue,
+    active, reading, speaking, listens, talking, words, level, problem,
+    toggle, stop: hangUp, quiet, read, answer, endAnswer, notice,
   };
 }

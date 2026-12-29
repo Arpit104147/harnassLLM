@@ -699,7 +699,6 @@ export function useHarness() {
             plan_mode: opts.planMode ?? false,
             skill: opts.skill,
             engine_context_length: contextLength,
-            voice_mode: false,
           },
           onEvent,
           signal,

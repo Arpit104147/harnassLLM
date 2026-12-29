@@ -3,9 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { ArtifactPane, buildArtifactSrcDoc, transpileJsxForPreview } from "../features/artifacts/ArtifactPane";
 import { GroundingStrip } from "../features/conversation/Conversation";
 import { SpaceDialog } from "../features/spaces/SpaceDialog";
-import { VoiceBar } from "../features/voice/VoiceBar";
 import type { Harness } from "../state/useHarness";
-import type { VoiceState } from "../features/voice/useVoice";
 
 describe("v0.4.9 ArtifactPane security and controls", () => {
   it("renders sandboxed iframe without allow-same-origin and defaults to offline CSP", () => {
@@ -67,41 +65,6 @@ export default function Counter({ label = "Count" }: Props) {
     expect(doc).toContain("default-src 'none'");
     expect(doc).toContain("function useState");
     expect(doc).not.toContain("JSX/TSX compile error");
-  });
-});
-
-describe("v0.4.9 VoiceBar", () => {
-  it("shows live stage, transcript, capture toggle, and interrupt button while speaking", () => {
-    const interrupt = vi.fn();
-    const setCaptureMode = vi.fn();
-    const stop = vi.fn();
-    const voice: VoiceState = {
-      active: true,
-      muted: false,
-      captureMode: "hands_free",
-      stage: "speaking",
-      partialText: "Checking your RAM now",
-      level: 0.6,
-      error: "",
-      start: vi.fn(),
-      stop,
-      toggle: vi.fn(),
-      toggleMute: vi.fn(),
-      setCaptureMode,
-      interrupt,
-      feedDelta: vi.fn(),
-      finishTurn: vi.fn(),
-      announceCue: vi.fn(),
-    };
-    render(<VoiceBar voice={voice} />);
-    expect(screen.getByText("Speaking")).toBeInTheDocument();
-    expect(screen.getByText("Checking your RAM now")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Interrupt speech" }));
-    expect(interrupt).toHaveBeenCalledTimes(1);
-    fireEvent.click(screen.getByRole("button", { name: "Hands-free" }));
-    expect(setCaptureMode).toHaveBeenCalledWith("push_to_talk");
-    fireEvent.click(screen.getByRole("button", { name: "Turn off voice mode" }));
-    expect(stop).toHaveBeenCalledTimes(1);
   });
 });
 

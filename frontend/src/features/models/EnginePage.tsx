@@ -15,7 +15,7 @@ const CHANNELS: [Channel, string, string][] = [
 ];
 
 /** When GitHub was asked last, in words. */
-function checkedAt(seconds: number): string {
+export function checkedAt(seconds: number): string {
   const ago = Date.now() / 1000 - seconds;
   if (ago < 90) return "just now";
   return ago < 3600 ? `${Math.round(ago / 60)} minutes ago` : formatAge(new Date(seconds * 1000).toISOString());
@@ -128,7 +128,7 @@ function RowMenu({
 }
 
 /** One official build with what can be done with it. */
-function BuildRow({
+export function BuildRow({
   row,
   latest,
   download,

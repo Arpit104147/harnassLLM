@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, FileText, Globe, ListTodo, LoaderCircle, AudioLines, Plus, Square, SquareTerminal, X } from "lucide-react";
 import type { FileFacts, SkillDocument, TerminalMode } from "../../api/client";
 import { SkillName } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
@@ -636,12 +636,12 @@ export function Composer({
           <button
             type="button"
             className={`chip icon-only ${voice.active ? "on" : ""}`}
-            aria-label={voice.active ? "Stop voice mode" : "Start voice mode"}
+            aria-label="Voice mode"
             aria-pressed={voice.active}
-            title={voice.active ? "Voice mode is on (click to stop)" : "Start real-time voice mode"}
+            title={voice.active ? "Turn off voice mode" : "Voice mode: reads answers aloud and listens to you"}
             onClick={voice.onToggle}
           >
-            {voice.active ? <MicOff size={15} /> : <Mic size={15} />}
+            <AudioLines size={15} />
           </button>
         )}
         {busy ? (

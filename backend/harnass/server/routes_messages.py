@@ -37,7 +37,6 @@ class ChatTurnRequest(BaseModel):
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
     chat_only: bool | None = None
-    voice_mode: bool = False
 
 
 class Beginnings:
@@ -139,7 +138,6 @@ class Beginnings:
             cancel_event=turn.cancel,
             forced_skill=body.skill,
             plan_mode=body.plan_mode,
-            voice_mode=body.voice_mode,
             # The app does not know it yet if this message is what loads the model
             engine_context_length=body.engine_context_length
             or (

@@ -49,6 +49,7 @@ from harnass.server.routes_voice import build_voice_router
 from harnass.server.routes_workspaces import all_known_workspaces, build_workspaces_router
 from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
 from harnass.tools import build_phase2_bundle
+from harnass.voice.host import Voice
 
 
 def create_app(
@@ -71,6 +72,7 @@ def create_app(
     turns = LiveTurns(sse_keepalive_s)
     bundle = build_phase2_bundle(cfg, layout, store=store, approval_callback=turns.ask_user)
     engine_manager = EngineManager(cfg)
+    voice = Voice(cfg, engine_manager.hub, engine_manager.official.hardware)
     first_setup = FirstSetup(engine_manager)
     app_updates = AppUpdates(cfg)
     app_installer = AppInstaller(cfg, app_updates, appimage=own_appimage(), helper=own_helper())
@@ -86,12 +88,14 @@ def create_app(
         await store.initialize()
         await bundle.initialize()
         engine_manager.watch_for_updates()
+        voice.watch()
         try:
             yield
         finally:
             await turns.stop_all("Server shutting down.")
             await app_installer.close()
             await first_setup.close()
+            await voice.close()
             await engine_manager.close()
             await bundle.close()
             await store.close()
@@ -139,7 +143,7 @@ def create_app(
         build_spaces_router(cfg, store),
         build_git_router(cfg, store),
         build_servers_router(cfg, store, bundle.dev_servers),
-        build_voice_router(cfg, auth_token=token),
+        build_voice_router(cfg, voice),
     ):
         app.include_router(router)
     return app

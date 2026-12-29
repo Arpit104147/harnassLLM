@@ -120,10 +120,14 @@ USER_SETTINGS = (
     "saved_workspaces",
     "memory_enabled",
     "data_analysis_enabled",
-    "voice_preset",
+    "voice_speaker",
+    "voice_person",
+    "voice_listener",
+    "voice_language",
     "voice_speed",
     "voice_cues",
-    "voice_silence_ms",
+    "voice_pause_ms",
+    "voice_programs",
 )
 
 
@@ -354,10 +358,15 @@ class HarnessConfig(BaseModel):
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
-    voice_preset: Literal["fast", "studio", "multilingual"] = "fast"
+    voice_speaker: str = "kokoro"  # which model reads out, see voice/catalog.py
+    voice_person: str = ""  # which of its voices, empty for its first one
+    voice_listener: str = "moonshine-tiny"  # which model writes down what is said
+    voice_language: str = ""  # what is spoken into the microphone, empty when the model should find out
     voice_speed: float = Field(default=1.0, ge=0.7, le=1.5)
-    voice_cues: bool = True
-    voice_silence_ms: int = Field(default=400, ge=250, le=1500)
+    voice_cues: bool = True  # say aloud when the app waits for the user
+    voice_pause_ms: int = Field(default=1200, ge=500, le=3000)  # so long a pause ends what was said
+    voice_programs: dict[str, str] = Field(default_factory=dict)  # engines the user built, by the name of the engine
+    voice_releases_url: str = "https://api.github.com/repos"  # tests use a stand-in
     auth_token: str | None = Field(default=None, repr=False, exclude=True)
 
     @property
@@ -367,7 +376,7 @@ class HarnessConfig(BaseModel):
 
     @property
     def voice_dir(self) -> Path:
-        """Folder holding on-demand sherpa-onnx voice runtime and models."""
+        """Folder of the engines and models for speaking and listening."""
         return self.global_config_dir.expanduser().resolve() / "voice"
 
     def resolve_workspace(self) -> Path:

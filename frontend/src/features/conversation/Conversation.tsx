@@ -19,6 +19,7 @@ import { placeName, sourceLine } from "../composer/fileFacts";
 import type { ArtifactInput } from "../artifacts/ArtifactPane";
 import { AnswerStats } from "./AnswerStats";
 import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
+import { ReadAloud } from "../voice/ReadAloud";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TaskList } from "./TaskList";
@@ -404,6 +405,7 @@ const Answer = memo(function Answer({
       {!live && (text || onRetry || entry.timing) && (
         <div className="message-actions">
           {text && <CopyButton text={asText(text)} label="Copy answer" />}
+          {text && <ReadAloud id={entry.id} text={text} />}
           {canFork && entry.messageId !== undefined && actions.fork && (
             <button
               type="button"

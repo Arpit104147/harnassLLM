@@ -5610,132 +5610,6 @@ button.row-button:hover {
   border: 1px solid var(--border-hairline);
   font-size: 11px;
 }
-.v049-voice-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin: 0 auto 6px;
-  padding: 8px 12px;
-  width: min(var(--reading-width, 760px), calc(100% - 24px));
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-card);
-  background: var(--bg-surface);
-  z-index: 8;
-}
-.v049-voice-orb {
-  width: 22px;
-  height: 22px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-.v049-voice-orb span {
-  width: 12px;
-  height: 12px;
-  border-radius: 999px;
-  background: var(--accent);
-  transition: transform 0.12s ease;
-}
-.v049-voice-bar.stage-listening .v049-voice-orb span {
-  background: var(--ok);
-}
-.v049-voice-bar.stage-speaking .v049-voice-orb span {
-  background: var(--code-name);
-}
-.v049-voice-meta {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.v049-voice-stage {
-  font-size: 12px;
-}
-.v049-voice-transcript {
-  font-size: 12px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.v049-pill-btn {
-  font-size: 11px;
-  padding: 1px 6px;
-}
-.v049-voice-actions {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.v049-voice-presets {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.v049-preset-card {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 11px 13px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-hairline);
-  border-radius: var(--r-card);
-  transition: border-color 0.15s ease, background 0.15s ease;
-}
-.v049-preset-card.selected {
-  border-color: var(--accent);
-  background: var(--accent-subtle);
-}
-.v049-preset-card .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 30px;
-  padding: 0 12px;
-  border-radius: var(--r-control);
-  flex-shrink: 0;
-}
-.voice-ready-tag,
-.voice-ready-btn {
-  color: var(--ok);
-}
-.voice-radio {
-  margin-top: 3px;
-  accent-color: var(--accent);
-}
-.voice-meta {
-  font-size: 11.5px;
-}
-.voice-test-row {
-  align-items: center;
-  gap: 10px;
-  padding-top: 4px;
-}
-.voice-test-row .btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 13px;
-  border-radius: var(--r-control);
-}
-.v049-preset-label {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  flex: 1;
-  cursor: pointer;
-}
-.v049-preset-label p {
-  margin: 2px 0;
-}
-.v049-voice-progress {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
 .v049-grounding-row {
   display: flex;
   flex-wrap: wrap;
@@ -6022,4 +5896,72 @@ button.row-button:hover {
   color: var(--text-primary);
   font-size: 14.5px;
   font-weight: 640;
+}
+
+/* ---------------------------------------------------------------- Voice: speaking and listening */
+.voice-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: calc(100% - 40px);
+  max-width: var(--reading-max-width, 740px);
+  margin: 0 auto 4px;
+  padding: 8px 12px;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-card);
+  background: var(--bg-surface);
+}
+.voice-page .setting-row.wide .input-line {
+  flex: 1;
+  width: auto;
+  min-width: 150px;
+}
+.voice-dot {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+}
+.voice-dot span {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  background: var(--ok);
+  transition: transform 0.12s ease;
+}
+.voice-bar.speaking .voice-dot span {
+  background: var(--accent);
+}
+.voice-words {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  font-size: 12.5px;
+}
+.voice-words small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.voice-words .error-text {
+  white-space: normal;
+}
+.voice-own {
+  margin-top: 8px;
+  font-size: 12.5px;
+}
+.voice-own summary {
+  cursor: pointer;
+  color: var(--text-muted);
+}
+.voice-own form {
+  margin-top: 8px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-dot span {
+    transition: none;
+  }
 }

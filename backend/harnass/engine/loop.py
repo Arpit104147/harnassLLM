@@ -64,7 +64,6 @@ class AgentLoop:
         name: str | None = None,
         about: str = "",
         closing: str = "",
-        voice_mode: bool = False,
     ) -> AsyncIterator[StreamEvent]:
         """Run one user turn (potentially multi-step tool loop) and yield SSE events.
 
@@ -85,7 +84,6 @@ class AgentLoop:
                 name=name,
                 about=about,
                 closing=closing,
-                voice_mode=voice_mode,
             )
         )
 

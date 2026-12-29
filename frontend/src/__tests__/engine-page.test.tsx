@@ -95,6 +95,7 @@ function setup({
       official={{ official, checking: false, load }}
       onEngineChanged={vi.fn()}
       onUse={vi.fn()}
+      onVoiceSettings={vi.fn()}
     />,
   );
   return { client, h, load };

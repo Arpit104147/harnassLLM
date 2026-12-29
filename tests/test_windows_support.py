@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from harnass.config import HarnessConfig
-from harnass.runtime import app_installer, app_updates, hardware, official, voice_assets, voice_worker
+from harnass.runtime import app_installer, app_updates, hardware, official
 from harnass.runtime.engines import BUILD_RE, EngineRegistry, build_kind, build_runs, kind_of_libraries
 from harnass.tools import pty_runner
 
@@ -83,14 +83,14 @@ def test_zip_unpack_extracts_safe_and_rejects_traversal(tmp_path: Path) -> None:
     good = tmp_path / "good.zip"
     good.write_bytes(_make_zip({"bin/llama-server.exe": b"mz", "bin/ggml-vulkan.dll": b"dll"}))
     out = tmp_path / "out"
-    official._unpack(good, out)
+    official.unpack(good, out)
     assert (out / "bin" / "llama-server.exe").read_bytes() == b"mz"
     assert kind_of_libraries(out / "bin") == "vulkan"
 
     evil = tmp_path / "evil.zip"
     evil.write_bytes(_make_zip({"../escape.txt": b"nope"}))
     with pytest.raises(official.EngineError, match="cannot be unpacked"):
-        official._unpack(evil, tmp_path / "evil-out")
+        official.unpack(evil, tmp_path / "evil-out")
 
 
 def test_windows_app_installer_and_hint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -105,22 +105,6 @@ def test_windows_app_installer_and_hint(tmp_path: Path, monkeypatch: pytest.Monk
     hw = hardware.Hardware(machine="x64", chips=[hardware.Chip(vendor="intel", name="Intel UHD")], vulkan=False)
     monkeypatch.setattr(official.sys, "platform", "win32")
     assert "update your graphics driver" in official.hint_for(hw).lower()
-
-
-def test_windows_voice_runtime_and_worker(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    assert voice_assets.runtime_lib_name("win32") == "sherpa-onnx-c-api.dll"
-    assert "win-x64-shared.tar.bz2" in voice_assets.runtime_asset_for("win32").url
-
-    rt_dir = tmp_path / "runtime"
-    rt_dir.mkdir()
-    dll = rt_dir / "sherpa-onnx-c-api.dll"
-    dll.write_bytes(b"")
-    monkeypatch.setattr(voice_assets.sys, "platform", "win32")
-    assert voice_assets._has_runtime(tmp_path) is True
-    monkeypatch.setattr(voice_worker.sys, "platform", "win32")
-    worker = voice_worker._SherpaRuntime.__new__(voice_worker._SherpaRuntime)
-    worker.voice_dir = tmp_path
-    assert worker._find_library() == dll
 
 
 def test_windows_venv_and_lmstudio_detection(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

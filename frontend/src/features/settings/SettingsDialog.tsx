@@ -54,6 +54,7 @@ export function SettingsDialog({
   withKey,
   onClose,
   onEnginePage,
+  onVoiceModels,
   onModelContext,
 }: {
   h: Harness;
@@ -63,6 +64,7 @@ export function SettingsDialog({
   withKey?: boolean;
   onClose: () => void;
   onEnginePage: () => void;
+  onVoiceModels: () => void;
   /** Opens the window that sets how much the model can hold */
   onModelContext?: () => void;
 }) {
@@ -154,7 +156,7 @@ export function SettingsDialog({
     profile: <ProfilePage {...page} tokens={h.settings?.profile_tokens ?? 0} />,
     general: <GeneralPage {...page} updates={updates} />,
     memory: <MemoryPage {...page} h={h} />,
-    voice: <VoicePage {...page} h={h} />,
+    voice: <VoicePage {...page} h={h} onModels={onVoiceModels} />,
     servers: (
       <ServersPage {...page} h={h} source={picked ?? h.provider} looking={looking} choose={choose} onError={fail} onEnginePage={onEnginePage} withKey={withKey} />
     ),

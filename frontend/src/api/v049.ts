@@ -1,3 +1,4 @@
+import type { components } from "./schema";
 /** Typed API types and helper methods for v0.4.9 features. */
 
 export type MemoryCategory = "preference" | "fact" | "setup" | "decision";
@@ -97,31 +98,12 @@ export interface InspectResult {
   error: string;
 }
 
-export type VoicePreset = "fast" | "studio" | "multilingual";
-
-export interface VoicePresetInfo {
-  id: VoicePreset;
-  name: string;
-  description: string;
-  approx_mb: number;
-  ram_mb: number;
-  stt_key: string;
-  tts_key: string;
-  installed: boolean;
-}
-
-export interface VoiceStatus {
-  installed: boolean;
-  runtime_ready: boolean;
-  vad_ready: boolean;
-  active_preset: VoicePreset;
-  voice_dir: string;
-  presets: VoicePresetInfo[];
-  downloading: boolean;
-  progress: number;
-  progress_label: string;
-  error: string;
-}
+export type VoiceOverview = components["schemas"]["VoiceOverview"];
+export type VoiceEngine = components["schemas"]["VoiceEngine"];
+export type VoiceModelRow = components["schemas"]["ModelRow"];
+export type VoiceEngineChange = components["schemas"]["EngineChange"];
+export type VoiceCommand = Partial<components["schemas"]["LineCommand"]> & Pick<components["schemas"]["LineCommand"], "type">;
+export type VoiceTry = Partial<components["schemas"]["TryVoice"]>;
 
 export interface V049Methods {
   // Memory
@@ -159,18 +141,16 @@ export interface V049Methods {
   restartServer: (serverId: string) => Promise<{ server: DevServerInfo; logs: string }>;
   inspectLocalPage: (sessionId: string, url: string, screenshot?: boolean) => Promise<InspectResult>;
   // Voice
-  voiceStatus: () => Promise<VoiceStatus>;
-  voiceInstall: (preset: VoicePreset) => Promise<VoiceStatus>;
-  voiceUninstall: () => Promise<VoiceStatus>;
-  voiceTest: (text?: string) => Promise<{ ok: boolean; installed: boolean; threads: number; linux_recorder: boolean; message: string }>;
-  voiceWsUrl: () => string;
+  voice: (refresh?: boolean) => Promise<VoiceOverview>;
+  changeVoiceEngine: (body: VoiceEngineChange) => Promise<VoiceOverview>;
+  changeVoiceModel: (id: string, what: "get" | "pause" | "delete") => Promise<VoiceOverview>;
+  tryVoice: (body: VoiceTry) => Promise<{ text: string }>;
+  tellVoice: (line: string, commands: VoiceCommand[]) => Promise<{ taken: number }>;
 }
 
 export function buildV049Methods(
   req: <T>(path: string, init?: RequestInit) => Promise<T>,
   uploadRaw: <T>(path: string, file: File) => Promise<T>,
-  baseUrl: string,
-  token: string,
 ): V049Methods {
   const qWs = (ws?: string) => (ws ? `?workspace_root=${encodeURIComponent(ws)}` : "");
   return {
@@ -223,13 +203,10 @@ export function buildV049Methods(
     inspectLocalPage: (sid, url, screenshot = false) =>
       req(`/sessions/${encodeURIComponent(sid)}/servers/inspect`, { method: "POST", body: JSON.stringify({ url, screenshot }) }),
 
-    voiceStatus: () => req("/voice/status"),
-    voiceInstall: (preset) => req("/voice/install", { method: "POST", body: JSON.stringify({ preset }) }),
-    voiceUninstall: () => req("/voice/uninstall", { method: "DELETE" }),
-    voiceTest: (text) => req("/voice/test", { method: "POST", body: JSON.stringify(text ? { text } : {}) }),
-    voiceWsUrl: () => {
-      const wsBase = baseUrl.replace(/^http/, "ws");
-      return token ? `${wsBase}/ws/voice?token=${encodeURIComponent(token)}` : `${wsBase}/ws/voice`;
-    },
+    voice: (refresh = false) => req(`/voice${refresh ? "?refresh=true" : ""}`),
+    changeVoiceEngine: (body) => req("/voice/engine", { method: "POST", body: JSON.stringify(body) }),
+    changeVoiceModel: (id, what) => req("/voice/model", { method: "POST", body: JSON.stringify({ id, do: what }) }),
+    tryVoice: (body) => req("/voice/try", { method: "POST", body: JSON.stringify(body) }),
+    tellVoice: (line, commands) => req(`/voice/line/${line}`, { method: "POST", body: JSON.stringify(commands) }),
   };
 }

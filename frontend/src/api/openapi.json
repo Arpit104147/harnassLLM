@@ -6422,45 +6422,30 @@
         }
       }
     },
-    "/voice/status": {
+    "/voice": {
       "get": {
-        "summary": "Voice Status",
-        "operationId": "voice_status_voice_status_get",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceStatus"
-                }
-              }
+        "summary": "Overview",
+        "description": "Engines, models and what works. With `refresh`, GitHub is asked for newer versions.",
+        "operationId": "overview_voice_get",
+        "parameters": [
+          {
+            "name": "refresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Refresh"
             }
           }
-        }
-      }
-    },
-    "/voice/install": {
-      "post": {
-        "summary": "Voice Install",
-        "operationId": "voice_install_voice_install_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InstallVoiceRequest"
-              }
-            }
-          },
-          "required": true
-        },
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VoiceStatus"
+                  "$ref": "#/components/schemas/VoiceOverview"
                 }
               }
             }
@@ -6478,33 +6463,15 @@
         }
       }
     },
-    "/voice/uninstall": {
-      "delete": {
-        "summary": "Voice Uninstall",
-        "operationId": "voice_uninstall_voice_uninstall_delete",
-        "responses": {
-          "200": {
-            "description": "Successful Response",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/VoiceStatus"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/voice/test": {
+    "/voice/engine": {
       "post": {
-        "summary": "Voice Test",
-        "operationId": "voice_test_voice_test_post",
+        "summary": "Change Engine",
+        "operationId": "change_engine_voice_engine_post",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/VoiceTestRequest"
+                "$ref": "#/components/schemas/EngineChange"
               }
             }
           },
@@ -6516,7 +6483,195 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/VoiceTestResponse"
+                  "$ref": "#/components/schemas/VoiceOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/model": {
+      "post": {
+        "summary": "Change Model",
+        "operationId": "change_model_voice_model_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ModelChange"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VoiceOverview"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/try": {
+      "post": {
+        "summary": "Try Voice",
+        "description": "Read a sentence out, and answer when it was heard.",
+        "operationId": "try_voice_voice_try_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TryVoice"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Tried"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/line": {
+      "post": {
+        "summary": "Open Line",
+        "description": "Open the line to one window. Its events come one per line, as long as the window reads them.",
+        "operationId": "open_line_voice_line_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/line/{line_id}": {
+      "post": {
+        "summary": "Tell",
+        "description": "What the window wants, in the order in which it happened.",
+        "operationId": "tell_voice_line__line_id__post",
+        "parameters": [
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/LineCommand"
+                },
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/voice/line/{line_id}/sound": {
+      "post": {
+        "summary": "Take Sound",
+        "description": "Sound from the microphone of the window: 16 bit, one channel, 16,000 samples a second.",
+        "operationId": "take_sound_voice_line__line_id__sound_post",
+        "parameters": [
+          {
+            "name": "line_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Line Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LineAnswer"
                 }
               }
             }
@@ -7434,11 +7589,6 @@
               }
             ],
             "title": "Chat Only"
-          },
-          "voice_mode": {
-            "type": "boolean",
-            "title": "Voice Mode",
-            "default": false
           }
         },
         "type": "object",
@@ -8331,6 +8481,39 @@
         "title": "DownloadsResponse",
         "description": "All downloads, and the disk they go to."
       },
+      "EngineChange": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "enum": [
+              "audio.cpp",
+              "whisper.cpp"
+            ],
+            "title": "Engine"
+          },
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": ""
+          },
+          "do": {
+            "type": "string",
+            "enum": [
+              "get",
+              "back",
+              "remove"
+            ],
+            "title": "Do",
+            "default": "get"
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine"
+        ],
+        "title": "EngineChange",
+        "description": "What to do with one build of an engine."
+      },
       "EngineDownloadStatus": {
         "properties": {
           "running": {
@@ -8880,6 +9063,38 @@
         ],
         "title": "FoundModel",
         "description": "One model on Hugging Face, as far as it is known without its files."
+      },
+      "Getting": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": ""
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "Getting",
+        "description": "An engine that is being downloaded, or was."
       },
       "GitActionResponse": {
         "properties": {
@@ -9473,22 +9688,6 @@
         ],
         "title": "InspectResult"
       },
-      "InstallVoiceRequest": {
-        "properties": {
-          "preset": {
-            "type": "string",
-            "enum": [
-              "fast",
-              "studio",
-              "multilingual"
-            ],
-            "title": "Preset",
-            "default": "fast"
-          }
-        },
-        "type": "object",
-        "title": "InstallVoiceRequest"
-      },
       "Job": {
         "properties": {
           "id": {
@@ -9802,6 +10001,58 @@
         ],
         "title": "LibraryResponse",
         "description": "All models in the chosen folders."
+      },
+      "LineAnswer": {
+        "properties": {
+          "taken": {
+            "type": "integer",
+            "title": "Taken"
+          }
+        },
+        "type": "object",
+        "required": [
+          "taken"
+        ],
+        "title": "LineAnswer",
+        "description": "How much was taken in."
+      },
+      "LineCommand": {
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "listen",
+              "say",
+              "answer",
+              "answer_end",
+              "notice",
+              "stop"
+            ],
+            "title": "Type"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 400000,
+            "title": "Text",
+            "default": ""
+          },
+          "first": {
+            "type": "boolean",
+            "title": "First",
+            "default": false
+          },
+          "on": {
+            "type": "boolean",
+            "title": "On",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "type"
+        ],
+        "title": "LineCommand",
+        "description": "One thing that the window wants."
       },
       "LoadModelRequest": {
         "properties": {
@@ -10734,6 +10985,30 @@
         "title": "ModelCard",
         "description": "The description of a model."
       },
+      "ModelChange": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "do": {
+            "type": "string",
+            "enum": [
+              "get",
+              "pause",
+              "delete"
+            ],
+            "title": "Do",
+            "default": "get"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "ModelChange",
+        "description": "What to do with one model."
+      },
       "ModelDetails": {
         "properties": {
           "repo": {
@@ -10922,6 +11197,91 @@
         ],
         "title": "ModelPrice",
         "description": "What a service asks for a million tokens, without taxes."
+      },
+      "ModelRow": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "audio.cpp",
+              "whisper.cpp"
+            ],
+            "title": "Engine"
+          },
+          "does": {
+            "type": "string",
+            "enum": [
+              "speak",
+              "listen"
+            ],
+            "title": "Does"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "about": {
+            "type": "string",
+            "title": "About"
+          },
+          "languages": {
+            "type": "string",
+            "title": "Languages"
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size"
+          },
+          "people": {
+            "items": {
+              "$ref": "#/components/schemas/Person"
+            },
+            "type": "array",
+            "title": "People"
+          },
+          "installed": {
+            "type": "boolean",
+            "title": "Installed"
+          },
+          "chosen": {
+            "type": "boolean",
+            "title": "Chosen"
+          },
+          "engine_ready": {
+            "type": "boolean",
+            "title": "Engine Ready"
+          },
+          "download": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Download"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "engine",
+          "does",
+          "name",
+          "about",
+          "languages",
+          "size",
+          "people",
+          "installed",
+          "chosen",
+          "engine_ready"
+        ],
+        "title": "ModelRow",
+        "description": "One model as the page shows it."
       },
       "ModelSettings": {
         "properties": {
@@ -11430,6 +11790,35 @@
         ],
         "title": "PermissionResolveRequest",
         "description": "User resolution for a pending permission request."
+      },
+      "Person": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "name": {
+            "type": "string",
+            "title": "Name"
+          },
+          "language": {
+            "type": "string",
+            "title": "Language"
+          },
+          "code": {
+            "type": "string",
+            "title": "Code",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "language"
+        ],
+        "title": "Person",
+        "description": "One of the voices inside a model."
       },
       "PlannedArgument": {
         "properties": {
@@ -12283,15 +12672,25 @@
             "title": "Data Analysis Enabled",
             "default": false
           },
-          "voice_preset": {
+          "voice_speaker": {
             "type": "string",
-            "enum": [
-              "fast",
-              "studio",
-              "multilingual"
-            ],
-            "title": "Voice Preset",
-            "default": "fast"
+            "title": "Voice Speaker",
+            "default": "kokoro"
+          },
+          "voice_person": {
+            "type": "string",
+            "title": "Voice Person",
+            "default": ""
+          },
+          "voice_listener": {
+            "type": "string",
+            "title": "Voice Listener",
+            "default": "moonshine-tiny"
+          },
+          "voice_language": {
+            "type": "string",
+            "title": "Voice Language",
+            "default": ""
           },
           "voice_speed": {
             "type": "number",
@@ -12303,10 +12702,17 @@
             "title": "Voice Cues",
             "default": true
           },
-          "voice_silence_ms": {
+          "voice_pause_ms": {
             "type": "integer",
-            "title": "Voice Silence Ms",
-            "default": 400
+            "title": "Voice Pause Ms",
+            "default": 1200
+          },
+          "voice_programs": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "Voice Programs"
           },
           "profile_tokens": {
             "type": "integer",
@@ -13718,6 +14124,20 @@
         "title": "TranscriptResponse",
         "description": "Full lossless session transcript metadata and messages."
       },
+      "Tried": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text"
+        ],
+        "title": "Tried",
+        "description": "The sentence was heard."
+      },
       "TrySkillsRequest": {
         "properties": {
           "text": {
@@ -13778,6 +14198,34 @@
         ],
         "title": "TrySkillsResponse",
         "description": "The skills a message would get, and the runners-up."
+      },
+      "TryVoice": {
+        "properties": {
+          "speaker": {
+            "type": "string",
+            "title": "Speaker",
+            "default": ""
+          },
+          "person": {
+            "type": "string",
+            "title": "Person",
+            "default": ""
+          },
+          "speed": {
+            "type": "number",
+            "title": "Speed",
+            "default": 0
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 400,
+            "title": "Text",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "TryVoice",
+        "description": "Read a sentence out, to hear a voice before it is saved."
       },
       "TuningStatus": {
         "properties": {
@@ -14556,21 +15004,53 @@
             ],
             "title": "Data Analysis Enabled"
           },
-          "voice_preset": {
+          "voice_speaker": {
             "anyOf": [
               {
                 "type": "string",
-                "enum": [
-                  "fast",
-                  "studio",
-                  "multilingual"
-                ]
+                "maxLength": 60
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Voice Preset"
+            "title": "Voice Speaker"
+          },
+          "voice_person": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Person"
+          },
+          "voice_listener": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 60
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Listener"
+          },
+          "voice_language": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^([a-z]{2,3})?$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Language"
           },
           "voice_speed": {
             "anyOf": [
@@ -14596,18 +15076,32 @@
             ],
             "title": "Voice Cues"
           },
-          "voice_silence_ms": {
+          "voice_pause_ms": {
             "anyOf": [
               {
                 "type": "integer",
-                "maximum": 1500.0,
-                "minimum": 250.0
+                "maximum": 3000.0,
+                "minimum": 500.0
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Voice Silence Ms"
+            "title": "Voice Pause Ms"
+          },
+          "voice_programs": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Voice Programs"
           },
           "disabled_skills": {
             "anyOf": [
@@ -14902,169 +15396,133 @@
         ],
         "title": "VersionsResponse"
       },
-      "VoicePresetInfo": {
+      "VoiceEngine": {
         "properties": {
-          "id": {
-            "type": "string",
-            "enum": [
-              "fast",
-              "studio",
-              "multilingual"
-            ],
-            "title": "Id"
-          },
           "name": {
             "type": "string",
+            "enum": [
+              "audio.cpp",
+              "whisper.cpp"
+            ],
             "title": "Name"
           },
-          "description": {
+          "does": {
             "type": "string",
-            "title": "Description"
+            "title": "Does"
           },
-          "approx_mb": {
-            "type": "integer",
-            "title": "Approx Mb"
-          },
-          "ram_mb": {
-            "type": "integer",
-            "title": "Ram Mb"
-          },
-          "stt_key": {
+          "page": {
             "type": "string",
-            "title": "Stt Key"
+            "title": "Page"
           },
-          "tts_key": {
+          "version": {
             "type": "string",
-            "title": "Tts Key"
+            "title": "Version",
+            "default": ""
           },
-          "installed": {
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "checked": {
+            "type": "number",
+            "title": "Checked",
+            "default": 0
+          },
+          "own": {
+            "type": "string",
+            "title": "Own",
+            "default": ""
+          },
+          "own_problem": {
+            "type": "string",
+            "title": "Own Problem",
+            "default": ""
+          },
+          "ready": {
             "type": "boolean",
-            "title": "Installed",
+            "title": "Ready",
             "default": false
-          }
-        },
-        "type": "object",
-        "required": [
-          "id",
-          "name",
-          "description",
-          "approx_mb",
-          "ram_mb",
-          "stt_key",
-          "tts_key"
-        ],
-        "title": "VoicePresetInfo"
-      },
-      "VoiceStatus": {
-        "properties": {
-          "installed": {
+          },
+          "update": {
             "type": "boolean",
-            "title": "Installed"
+            "title": "Update",
+            "default": false
           },
-          "runtime_ready": {
-            "type": "boolean",
-            "title": "Runtime Ready"
-          },
-          "vad_ready": {
-            "type": "boolean",
-            "title": "Vad Ready"
-          },
-          "active_preset": {
-            "type": "string",
-            "enum": [
-              "fast",
-              "studio",
-              "multilingual"
-            ],
-            "title": "Active Preset"
-          },
-          "voice_dir": {
-            "type": "string",
-            "title": "Voice Dir"
-          },
-          "presets": {
+          "builds": {
             "items": {
-              "$ref": "#/components/schemas/VoicePresetInfo"
+              "$ref": "#/components/schemas/OfficialRow"
             },
             "type": "array",
-            "title": "Presets"
-          },
-          "downloading": {
-            "type": "boolean",
-            "title": "Downloading",
-            "default": false
-          },
-          "progress": {
-            "type": "number",
-            "title": "Progress",
-            "default": 0.0
-          },
-          "progress_label": {
-            "type": "string",
-            "title": "Progress Label",
-            "default": ""
-          },
-          "error": {
-            "type": "string",
-            "title": "Error",
-            "default": ""
+            "title": "Builds"
           }
         },
         "type": "object",
         "required": [
-          "installed",
-          "runtime_ready",
-          "vad_ready",
-          "active_preset",
-          "voice_dir"
+          "name",
+          "does",
+          "page",
+          "builds"
         ],
-        "title": "VoiceStatus"
+        "title": "VoiceEngine",
+        "description": "One engine as the page shows it."
       },
-      "VoiceTestRequest": {
+      "VoiceOverview": {
         "properties": {
-          "text": {
+          "engines": {
+            "items": {
+              "$ref": "#/components/schemas/VoiceEngine"
+            },
+            "type": "array",
+            "title": "Engines"
+          },
+          "getting": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Getting"
+            },
+            "type": "object",
+            "title": "Getting"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/ModelRow"
+            },
+            "type": "array",
+            "title": "Models"
+          },
+          "speaks": {
+            "type": "boolean",
+            "title": "Speaks"
+          },
+          "listens": {
+            "type": "boolean",
+            "title": "Listens"
+          },
+          "speaking": {
+            "type": "boolean",
+            "title": "Speaking"
+          },
+          "records": {
             "type": "string",
-            "maxLength": 240,
-            "minLength": 1,
-            "title": "Text",
-            "default": "Voice mode is ready on your computer."
-          }
-        },
-        "type": "object",
-        "title": "VoiceTestRequest"
-      },
-      "VoiceTestResponse": {
-        "properties": {
-          "ok": {
-            "type": "boolean",
-            "title": "Ok"
-          },
-          "installed": {
-            "type": "boolean",
-            "title": "Installed"
-          },
-          "threads": {
-            "type": "integer",
-            "title": "Threads"
-          },
-          "linux_recorder": {
-            "type": "boolean",
-            "title": "Linux Recorder"
-          },
-          "message": {
-            "type": "string",
-            "title": "Message"
+            "enum": [
+              "computer",
+              "window"
+            ],
+            "title": "Records"
           }
         },
         "type": "object",
         "required": [
-          "ok",
-          "installed",
-          "threads",
-          "linux_recorder",
-          "message"
+          "engines",
+          "getting",
+          "models",
+          "speaks",
+          "listens",
+          "speaking",
+          "records"
         ],
-        "title": "VoiceTestResponse"
+        "title": "VoiceOverview",
+        "description": "Everything about speaking and listening on this computer."
       },
       "WentBackResponse": {
         "properties": {

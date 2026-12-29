@@ -7,6 +7,11 @@ export function formatBytes(bytes: number): string {
   return gb >= 0.1 ? `${gb.toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
 }
 
+/** For small models, where "0.2 GB" would say too little. */
+export function formatMegabytes(bytes: number): string {
+  return bytes >= 1e9 ? formatBytes(bytes) : `${Math.round(bytes / 1e6)} MB`;
+}
+
 /** Seconds in words that are easy to read: "about 9 min" does not need to be exact. */
 export function formatDuration(seconds: number): string {
   if (seconds < 60) return `${Math.max(1, Math.round(seconds))} s`;

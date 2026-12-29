@@ -400,8 +400,6 @@ export class HarnassClient {
       buildV049Methods(
         (path, init) => this.req(path, init),
         uploadRaw,
-        this.baseUrl,
-        this.conn.token,
       ),
     );
   }
@@ -466,6 +464,22 @@ export class HarnassClient {
 
   async readAttachment(sessionId: string, id: string): Promise<Blob> {
     return (await this.fetchRaw(`/sessions/${sessionId}/attachments/${id}`)).blob();
+  }
+
+  /** The line for speaking and listening: one event per line, as long as it is open. */
+  async openVoiceLine(signal: AbortSignal): Promise<ReadableStream<Uint8Array>> {
+    const { body } = await this.fetchRaw("/voice/line", { method: "POST", signal });
+    if (!body) throw new Error("This window cannot read the line for voice.");
+    return body;
+  }
+
+  /** Sound from the microphone of the window. */
+  async soundForVoice(line: string, pcm: ArrayBuffer): Promise<void> {
+    await this.fetchRaw(`/voice/line/${line}/sound`, {
+      method: "POST",
+      headers: { "Content-Type": "application/octet-stream" },
+      body: pcm,
+    });
   }
 
   /** Remove a user message and everything after it. */

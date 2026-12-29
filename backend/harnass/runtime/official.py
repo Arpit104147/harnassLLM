@@ -10,7 +10,7 @@ import tarfile
 import tempfile
 import time
 import zipfile
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any, Literal
 
@@ -192,9 +192,16 @@ class Answer(BaseModel):
 class Answers:
     """GitHub allows 60 questions an hour, so its answers are kept for a day."""
 
-    def __init__(self, path: Path, url: str) -> None:
+    def __init__(
+        self,
+        path: Path,
+        url: str,
+        *,
+        find: Callable[[httpx.AsyncClient, str, Channel], Awaitable[Release]] | None = None,
+    ) -> None:
         self._path = path
         self._url = url
+        self._find = find or find_release
 
     def read(self, channel: Channel) -> Answer:
         try:
@@ -209,7 +216,7 @@ class Answers:
             return answer
         answer.tried = time.time()
         try:
-            answer.release = await find_release(client, self._url, channel)
+            answer.release = await self._find(client, self._url, channel)
             answer.checked, answer.problem = answer.tried, ""
         except EngineError as exc:
             answer.problem = str(exc)
@@ -293,7 +300,7 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
                 yield received + size
             received += archive.stat().st_size
             unpacked.append(Path(temporary) / f"unpacked-{index}")
-            await asyncio.to_thread(_unpack, archive, unpacked[-1])
+            await asyncio.to_thread(unpack, archive, unpacked[-1])
             archive.unlink()
         program = next(unpacked[0].rglob(PROGRAM), None)
         if program is None:
@@ -306,7 +313,8 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
         put_in_place(program.parent, target)
 
 
-def _unpack(archive: Path, target: Path) -> None:
+def unpack(archive: Path, target: Path) -> None:
+    """Unpack a downloaded .zip or .tar.gz, and refuse files that would land outside the folder."""
     try:
         if archive.suffix == ".zip":
             target.mkdir(parents=True, exist_ok=True)

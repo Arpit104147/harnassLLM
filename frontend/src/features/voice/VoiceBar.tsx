@@ -1,57 +1,36 @@
-import { MicOff, Square, Volume2, VolumeX, X } from "lucide-react";
+import { Square, X } from "lucide-react";
 import type { VoiceState } from "./useVoice";
 
-const STAGE_LABELS = {
-  idle: "Ready",
-  listening: "Listening",
-  thinking: "Thinking",
-  speaking: "Speaking",
-  working: "Working",
-} as const;
-
-export function VoiceBar({ voice }: { voice: VoiceState }) {
+/** What voice mode does right now, above the message box. */
+export function VoiceBar({ voice, busy }: { voice: VoiceState; busy: boolean }) {
   if (!voice.active) return null;
-
+  const stage = voice.speaking ? "Speaking" : busy ? "Thinking" : voice.listens ? "Listening" : "Reads answers aloud";
+  const hint = voice.listens
+    ? "Say something. A pause sends it."
+    : "To talk to the app as well, get a listening model under Models, Voice.";
   return (
-    <div className={`v049-voice-bar stage-${voice.stage}`} role="region" aria-label="Voice mode">
-      <div className="v049-voice-orb" aria-hidden="true">
-        <span style={{ transform: `scale(${1 + voice.level * 0.45})` }} />
-      </div>
-      <div className="v049-voice-meta">
-        <div className="field-row">
-          <strong className="v049-voice-stage">{STAGE_LABELS[voice.stage]}</strong>
-          <button
-            type="button"
-            className="ghost-btn v049-pill-btn"
-            onClick={() =>
-              voice.setCaptureMode(voice.captureMode === "hands_free" ? "push_to_talk" : "hands_free")
-            }
-          >
-            {voice.captureMode === "hands_free" ? "Hands-free" : "Push-to-talk"}
-          </button>
-        </div>
-        <span className="v049-voice-transcript muted">
-          {voice.error || voice.partialText || "Speak anytime — answers type and speak simultaneously."}
-        </span>
-      </div>
-      <div className="v049-voice-actions">
-        {voice.stage === "speaking" && (
-          <button type="button" className="btn small" onClick={voice.interrupt} aria-label="Interrupt speech">
-            <Square size={12} /> Interrupt
-          </button>
+    <div className={`voice-bar ${voice.speaking ? "speaking" : ""}`} role="region" aria-label="Voice mode">
+      <span className="voice-dot" aria-hidden="true">
+        <span style={{ transform: `scale(${1 + (voice.speaking ? 0.3 : voice.level * 0.8)})` }} />
+      </span>
+      <div className="voice-words">
+        <strong role="status">{stage}</strong>
+        {voice.problem ? (
+          <small className="error-text" role="alert">
+            {voice.problem}
+          </small>
+        ) : (
+          <small className="muted">{voice.words || (busy ? "" : hint)}</small>
         )}
-        <button
-          type="button"
-          className="ghost-btn"
-          aria-label={voice.muted ? "Unmute voice output" : "Mute voice output"}
-          onClick={voice.toggleMute}
-        >
-          {voice.muted ? <VolumeX size={15} /> : <Volume2 size={15} />}
-        </button>
-        <button type="button" className="ghost-btn" aria-label="Turn off voice mode" onClick={voice.stop}>
-          {voice.stage === "listening" ? <X size={15} /> : <MicOff size={15} />}
-        </button>
       </div>
+      {voice.speaking && (
+        <button type="button" className="btn small" onClick={voice.quiet}>
+          <Square size={12} /> Stop speaking
+        </button>
+      )}
+      <button type="button" className="ghost-btn" aria-label="Turn off voice mode" title="Turn off voice mode" onClick={voice.stop}>
+        <X size={15} />
+      </button>
     </div>
   );
 }

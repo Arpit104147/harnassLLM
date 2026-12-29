@@ -1,0 +1,29 @@
+name: Voice
+
+# The real engines and models for speaking and listening, on systems that nobody here has.
+# Only by hand, for a new version of an engine: it downloads about 350 MB on each of them.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  voice:
+    strategy:
+      fail-fast: false
+      matrix:
+        system: [ubuntu-24.04, windows-latest, macos-26]
+    runs-on: ${{ matrix.system }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run --no-sync python evals/try_voice.py voice-test
+        env:
+          HARNASS_KEY_STORE: "off"
+          PYTHONUTF8: "1"

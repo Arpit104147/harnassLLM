@@ -1,4 +1,4 @@
-import { Boxes, Cpu, FolderCog, Library, MessageSquareText, Scale, Search, Waypoints, Zap } from "lucide-react";
+import { AudioLines, Boxes, Cpu, FolderCog, Library, MessageSquareText, Scale, Search, Waypoints, Zap } from "lucide-react";
 import type { SearchSort } from "../../api/client";
 import type { ModelsPage } from "./ModelsScreen";
 import { formatBytes } from "./parts";
@@ -14,6 +14,7 @@ const PAGES: [ModelsPage, string, typeof Library][][] = [
     ["drafter", "Helpers", Zap],
   ],
   [
+    ["voice", "Voice", AudioLines],
     ["engine", "Engine", Cpu],
     ["folders", "Model folders", FolderCog],
   ],

@@ -1,191 +1,229 @@
-import { useCallback, useEffect, useState } from "react";
-import { Check, Download, Trash2, Volume2 } from "lucide-react";
-import type { VoicePreset, VoiceStatus } from "../../api/v049";
-import { ConfirmDialog } from "../../components/ConfirmDialog";
+import { useState } from "react";
+import { Download, Volume2 } from "lucide-react";
+import type { VoiceModelRow } from "../../api/v049";
 import type { Harness } from "../../state/useHarness";
 import { Switch } from "../models/load/controls";
+import { formatMegabytes } from "../models/parts";
+import { isGetting, useVoiceOverview } from "../models/useVoiceOverview";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
 
-export function VoicePage({ h, draft, set }: PageProps & { h: Harness }) {
-  const [status, setStatus] = useState<VoiceStatus | null>(null);
-  const [testMsg, setTestMsg] = useState("");
-  const [confirmUninstall, setConfirmUninstall] = useState(false);
-  const [error, setError] = useState("");
+/** The languages that Whisper is told most often. It knows many more, and finds them out by itself. */
+const LANGUAGES: [string, string][] = [
+  ["", "Find out by itself"],
+  ["en", "English"],
+  ["hi", "Hindi"],
+  ["bn", "Bengali"],
+  ["ta", "Tamil"],
+  ["te", "Telugu"],
+  ["mr", "Marathi"],
+  ["ur", "Urdu"],
+  ["de", "German"],
+  ["es", "Spanish"],
+  ["fr", "French"],
+  ["it", "Italian"],
+  ["pt", "Portuguese"],
+  ["ru", "Russian"],
+  ["zh", "Chinese"],
+  ["ja", "Japanese"],
+  ["ko", "Korean"],
+  ["ar", "Arabic"],
+];
 
-  const load = useCallback(async () => {
-    if (!h.client) return;
+/** The voices of one model, under their languages. */
+function People({ model }: { model: VoiceModelRow }) {
+  const languages = [...new Set(model.people.map((p) => p.language))];
+  return languages.map((language) => (
+    <optgroup key={language} label={language}>
+      {model.people
+        .filter((p) => p.language === language)
+        .map((p) => (
+          <option key={p.id} value={p.id}>
+            {p.name}
+          </option>
+        ))}
+    </optgroup>
+  ));
+}
+
+/** Who reads answers aloud, how fast, and what the app listens with. */
+export function VoicePage({ h, draft, set, onModels }: PageProps & { h: Harness; onModels: () => void }) {
+  const { voice, error, act } = useVoiceOverview(h.client);
+  const [trying, setTrying] = useState(false);
+  const [problem, setProblem] = useState("");
+  if (!voice) return error ? <p className="error-text">{error}</p> : null;
+
+  const here = (does: VoiceModelRow["does"]) => voice.models.filter((m) => m.does === does && m.installed && m.engine_ready);
+  const speakers = here("speak");
+  const listeners = here("listen");
+  const speaker = speakers.find((m) => m.id === draft.voice_speaker) ?? speakers[0];
+  const listener = listeners.find((m) => m.id === draft.voice_listener) ?? listeners[0];
+  const first = voice.models.find((m) => m.id === "kokoro");
+  const engine = voice.engines.find((e) => e.name === "audio.cpp");
+  const size = (first?.size ?? 0) + (engine?.ready ? 0 : (engine?.builds.find((b) => b.recommended)?.size_bytes ?? 0));
+  const getting = isGetting(voice);
+  const got = voice.getting["audio.cpp"];
+  const received = (first?.download?.received ?? 0) + (got?.received ?? 0);
+  const all = (first?.download?.size ?? 0) + (got?.size ?? 0);
+
+  const tryIt = async () => {
+    setTrying(true);
+    setProblem("");
     try {
-      setStatus(await h.client.voiceStatus());
-      setError("");
+      await h.client?.tryVoice({ speaker: speaker?.id, person: draft.voice_person, speed: draft.voice_speed });
     } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  }, [h.client]);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    if (!status?.downloading) return;
-    const timer = window.setInterval(() => void load(), 800);
-    return () => window.clearInterval(timer);
-  }, [status?.downloading, load]);
-
-  const install = async (preset: VoicePreset) => {
-    if (!h.client) return;
-    set({ voice_preset: preset });
-    try {
-      setStatus(await h.client.voiceInstall(preset));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const uninstall = async () => {
-    if (!h.client) return;
-    setConfirmUninstall(false);
-    try {
-      setStatus(await h.client.voiceUninstall());
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const runTest = async () => {
-    if (!h.client) return;
-    try {
-      const res = await h.client.voiceTest();
-      setTestMsg(res.message);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : String(err));
+      setProblem(err instanceof Error ? err.message : String(err));
+    } finally {
+      setTrying(false);
     }
   };
 
   return (
     <div className="voice-page">
-      <SettingRow
-        name="Voice engine (sherpa-onnx)"
-        hint="Single offline CPU engine shared across Chat and Code modes (capped to ≤3 CPU threads, nice +5)."
-      >
-        <div className="field-row">
-          <span className={`tag ${status?.installed ? "voice-ready-tag" : ""}`}>
-            {status?.installed ? "Installed" : "On-demand"}
-          </span>
-          {status?.installed && (
-            <button type="button" className="btn small plain" onClick={() => setConfirmUninstall(true)}>
-              <Trash2 size={13} />
-              <span>Uninstall</span>
-            </button>
-          )}
-        </div>
-      </SettingRow>
-
-      {status?.downloading && (
-        <div className="v049-voice-progress" role="status">
-          <div className="progress-track">
-            <div className="progress-fill" style={{ width: `${Math.round(status.progress * 100)}%` }} />
-          </div>
-          <span className="muted">{status.progress_label}</span>
-        </div>
+      {!speaker && first && (
+        <SettingRow
+          name="Read answers aloud"
+          hint={
+            getting
+              ? `${formatMegabytes(received)} of ${formatMegabytes(all)}. You can go on working meanwhile.`
+              : "Gets the engine audio.cpp and the voice Kokoro. After that, everything works without the internet."
+          }
+        >
+          <button
+            type="button"
+            className="btn primary"
+            disabled={getting}
+            onClick={() => void act(h.client?.changeVoiceModel(first.id, "get"))}
+          >
+            <Download size={14} /> {getting ? "Downloading…" : `Set it up, ${formatMegabytes(size)}`}
+          </button>
+        </SettingRow>
       )}
-
-      {status?.presets && (
-        <div className="v049-voice-presets" role="radiogroup" aria-label="Voice presets">
-          {status.presets.map((preset) => {
-            const selected = draft.voice_preset === preset.id;
-            return (
-              <div key={preset.id} className={`v049-preset-card ${selected ? "selected" : ""}`}>
-                <label className="v049-preset-label">
-                  <input
-                    type="radio"
-                    name="voice_preset"
-                    className="ui-radio voice-radio"
-                    checked={selected}
-                    onChange={() => set({ voice_preset: preset.id })}
-                  />
-                  <div>
-                    <strong>{preset.name}</strong>
-                    <p className="hint">{preset.description}</p>
-                    <span className="muted voice-meta">
-                      ~{preset.approx_mb} MB download · ~{preset.ram_mb} MB RAM
-                    </span>
-                  </div>
-                </label>
-                <button
-                  type="button"
-                  className={`btn small ${preset.installed ? "plain voice-ready-btn" : "primary"}`}
-                  disabled={status.downloading}
-                  onClick={() => void install(preset.id)}
+      {speaker && (
+        <>
+          <SettingRow wide name="Voice" hint="Reads the answers aloud. Hindi text gets a Hindi voice by itself.">
+            {(id) => (
+              <div className="field-row wrap">
+                {speakers.length > 1 && (
+                  <select
+                    className="input-line"
+                    aria-label="Voice model"
+                    value={speaker.id}
+                    onChange={(e) => set({ voice_speaker: e.target.value, voice_person: "" })}
+                  >
+                    {speakers.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+                <select
+                  id={id}
+                  className="input-line"
+                  value={speaker.people.some((p) => p.id === draft.voice_person) ? draft.voice_person : speaker.people[0]?.id}
+                  onChange={(e) => set({ voice_person: e.target.value })}
                 >
-                  {preset.installed ? <Check size={13} /> : <Download size={13} />}
-                  <span>{preset.installed ? "Ready" : "Download"}</span>
+                  <People model={speaker} />
+                </select>
+                <button type="button" className="btn" disabled={trying} onClick={() => void tryIt()}>
+                  <Volume2 size={14} /> {trying ? "Speaking…" : "Listen to it"}
                 </button>
               </div>
-            );
-          })}
-        </div>
+            )}
+          </SettingRow>
+          {problem && (
+            <p className="error-text" role="alert">
+              {problem}
+            </p>
+          )}
+          <SettingRow name="Speed" hint={`${draft.voice_speed.toFixed(2)}×`}>
+            {(id) => (
+              <input
+                id={id}
+                type="range"
+                className="ui-range"
+                min={0.7}
+                max={1.5}
+                step={0.05}
+                value={draft.voice_speed}
+                onChange={(e) => set({ voice_speed: Number(e.target.value) })}
+              />
+            )}
+          </SettingRow>
+          <SettingRow name="Say when the app needs you" hint="In voice mode, it says aloud when a permission or an answer is needed.">
+            <Switch label="Say when the app needs you" on={draft.voice_cues} onChange={(on) => set({ voice_cues: on })} />
+          </SettingRow>
+        </>
       )}
-
-      <SettingRow name="Speech speed" hint={`Current: ${draft.voice_speed.toFixed(2)}×`}>
-        <input
-          type="range"
-          className="ui-range"
-          min={0.7}
-          max={1.5}
-          step={0.05}
-          aria-label="Speech speed"
-          value={draft.voice_speed}
-          onChange={(e) => set({ voice_speed: Number(e.target.value) })}
-        />
-      </SettingRow>
-
       <SettingRow
-        name="Silence pause before sending"
-        hint={`${draft.voice_silence_ms} ms trailing pause ends your turn in Hands-free mode.`}
+        name="Listening"
+        hint={
+          listener
+            ? listener.about
+            : "To talk to the app, get a listening model. Moonshine Tiny (60 MB) is quick in English, Whisper knows 99 languages."
+        }
       >
-        <input
-          type="range"
-          className="ui-range"
-          min={250}
-          max={1500}
-          step={50}
-          aria-label="Silence pause"
-          value={draft.voice_silence_ms}
-          onChange={(e) => set({ voice_silence_ms: Number(e.target.value) })}
-        />
+        {listeners.length > 0 && listener ? (
+          <select
+            className="input-line"
+            aria-label="Listening model"
+            value={listener.id}
+            onChange={(e) => set({ voice_listener: e.target.value })}
+          >
+            {listeners.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <button type="button" className="btn" onClick={onModels}>
+            Get a model
+          </button>
+        )}
       </SettingRow>
-
-      <SettingRow
-        name="Instant status cues"
-        hint="Plays soft 0ms cues during slow prefill or tool calls so Voice Mode never feels stuck."
-      >
-        <Switch
-          label="Enable status cues"
-          on={draft.voice_cues}
-          onChange={(next) => set({ voice_cues: next })}
-        />
-      </SettingRow>
-
-      <div className="field-row voice-test-row">
-        <button type="button" className="btn small" onClick={() => void runTest()}>
-          <Volume2 size={14} />
-          <span>Test voice engine</span>
+      {listener && (
+        <>
+          {listener.engine === "whisper.cpp" && (
+            <SettingRow name="You speak" hint="It is quicker and more exact when it knows the language.">
+              {(id) => (
+                <select
+                  id={id}
+                  className="input-line"
+                  value={draft.voice_language}
+                  onChange={(e) => set({ voice_language: e.target.value })}
+                >
+                  {LANGUAGES.map(([code, name]) => (
+                    <option key={code} value={code}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </SettingRow>
+          )}
+          <SettingRow name="Pause before sending" hint={`After ${(draft.voice_pause_ms / 1000).toFixed(1)} seconds of silence, your words are sent.`}>
+            {(id) => (
+              <input
+                id={id}
+                type="range"
+                className="ui-range"
+                min={500}
+                max={3000}
+                step={100}
+                value={draft.voice_pause_ms}
+                onChange={(e) => set({ voice_pause_ms: Number(e.target.value) })}
+              />
+            )}
+          </SettingRow>
+        </>
+      )}
+      <SettingRow name="Voices, listening models and engines" hint="Download more, delete, and update them under Models, Voice.">
+        <button type="button" className="btn" onClick={onModels}>
+          Open Models, Voice
         </button>
-        {testMsg && <span className="muted">{testMsg}</span>}
-      </div>
-      {(error || status?.error) && <p className="error-text">{error || status?.error}</p>}
-      {confirmUninstall && (
-        <ConfirmDialog
-          title="Uninstall voice engine"
-          message="Remove the downloaded sherpa-onnx voice runtime and models? You can download them again anytime."
-          confirmLabel="Uninstall"
-          danger
-          onConfirm={() => void uninstall()}
-          onCancel={() => setConfirmUninstall(false)}
-        />
-      )}
+      </SettingRow>
     </div>
   );
 }

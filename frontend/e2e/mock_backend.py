@@ -656,6 +656,7 @@ def main() -> None:
         hub_url=_HUB.url,
         releases_url=github.url,
         app_releases_url=f"{github.address}/app/latest",  # no newer version of the app
+        voice_releases_url=f"{github.address}/voice",  # there is nothing, like without the internet
     )
     routes_cloud._client = cloud.client  # nobody on the internet is asked
     app = create_app(

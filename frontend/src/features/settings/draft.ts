@@ -37,10 +37,13 @@ export function editable(s: RuntimeSettingsResponse) {
     keep_read_chats_gb: s.keep_read_chats_gb ?? 4,
     memory_enabled: s.memory_enabled ?? true,
     data_analysis_enabled: s.data_analysis_enabled ?? false,
-    voice_preset: s.voice_preset ?? "fast",
+    voice_speaker: s.voice_speaker ?? "kokoro",
+    voice_person: s.voice_person ?? "",
+    voice_listener: s.voice_listener ?? "moonshine-tiny",
+    voice_language: s.voice_language ?? "",
     voice_speed: s.voice_speed ?? 1.0,
     voice_cues: s.voice_cues ?? true,
-    voice_silence_ms: s.voice_silence_ms ?? 400,
+    voice_pause_ms: s.voice_pause_ms ?? 1200,
   };
 }
 

@@ -127,7 +127,6 @@ class Turn:
     plan_mode: bool = False
     context_length: int | None = None  # of the model, if it is known
     attachments: list[Attachment] | None = None
-    voice_mode: bool = False
     # For the messages of a long job: the kind of message, the part that picks the skill and what comes
     # back from earlier, and what the model reads last, behind the skill
     name: str | None = None
