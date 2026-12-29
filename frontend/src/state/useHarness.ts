@@ -488,7 +488,8 @@ export function useHarness() {
       data_analysis_enabled: false,
       isolate_worktree: false,
     });
-    setSessions((prev) => [created, ...prev]);
+    // A list that was asked for at the same moment can hold it already
+    setSessions((prev) => [created, ...prev.filter((s) => s.id !== created.id)]);
     window.sessionStorage.setItem(OPEN_KEY, created.id);
     return created;
   }, []);

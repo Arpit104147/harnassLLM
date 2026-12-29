@@ -253,3 +253,35 @@ test("a list of models that comes right after a click does not undo it", async (
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(page.getByRole("button", { name: /^Model:/ })).toHaveAccessibleName(/Tiny Talker 3B/, { timeout: 6_000 });
 });
+
+test("a new chat stands in the list once, also when the list comes before it", async ({ page, request }) => {
+  const twice: string[] = []; // only for a moment, until the next list comes, but React says so
+  page.on("console", (m) => m.text().includes("two children with the same key") && twice.push(m.text()));
+  const { names } = await two(page, request, "juliett");
+  await page.getByRole("button", { name: "New chat", exact: true }).click();
+  let release = () => {};
+  const free = new Promise<void>((go) => (release = go));
+  let made = () => {};
+  const isThere = new Promise<void>((go) => (made = go));
+  await page.route(/\/sessions$/, async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const response = await route.fetch(); // the server has it now, and the app does not know it yet
+    made();
+    await free;
+    await route.fulfill({ response });
+  });
+  await box(page).fill("juliett third");
+  await box(page).press("Enter");
+  await isThere;
+  const list = page.waitForResponse((r) => /\/sessions$/.test(r.url()) && r.request().method() === "GET");
+  await row(page, names[1]).hover();
+  await page.getByRole("button", { name: `Delete ${names[1]}` }).click();
+  await page.getByRole("button", { name: `Confirm delete ${names[1]}` }).click();
+  await list;
+  await expect(row(page, names[1])).toHaveCount(0);
+  release();
+  await expect(row(page, "juliett third")).toBeVisible();
+  await expect(chat(page).getByRole("heading", { name: "Summary" }).or(chat(page).getByRole("table")).first()).toBeVisible();
+  await expect(page.locator(".session-open", { hasText: "juliett third" })).toHaveCount(1);
+  expect(twice).toEqual([]);
+});
