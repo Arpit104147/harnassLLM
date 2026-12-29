@@ -7,7 +7,7 @@ test("voice mode leads to the voices when there is none yet, and offers what the
   // The window asks the app over a line of its own. Tests without a real window did not notice that it was refused
   await page.getByRole("button", { name: "Voice mode" }).click();
   await expect(page.getByRole("heading", { name: "Voices" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Download 190 MB, Kokoro 82M" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download 193 MB, Supertonic 3" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Download 60 MB, Moonshine Tiny" })).toBeVisible();
   await expect(page.getByRole("region", { name: "whisper.cpp" })).toBeVisible();
   await page.getByRole("button", { name: "Settings" }).click();

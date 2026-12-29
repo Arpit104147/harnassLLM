@@ -13,7 +13,7 @@ import type { Harness } from "../state/useHarness";
 
 const row = (over: Partial<VoiceModelRow>): VoiceModelRow => ({
   id: "kokoro", engine: "audio.cpp", does: "speak", name: "Kokoro 82M", about: "Sounds natural.", languages: "English, Hindi and 7 more",
-  size: 189_550_976, installed: false, chosen: false, engine_ready: false, download: null,
+  size: 189_550_976, installed: false, chosen: false, engine_ready: false, missing: "", download: null,
   people: [
     { id: "af_heart", name: "Heart, woman", language: "English (US)", code: "en-us" },
     { id: "hf_alpha", name: "Alpha, woman", language: "Hindi", code: "hi" },
@@ -199,6 +199,11 @@ describe("the voices under Models", () => {
     fireEvent.click(screen.getByRole("button", { name: "Check for updates" }));
     await waitFor(() => expect(client.voice).toHaveBeenCalledWith(true));
   });
+  it("says what a voice still needs instead of offering it", async () => {
+    show(overview({ models: [row({ missing: "Needs eSpeak NG, which is not on this computer." })] }));
+    expect(await screen.findByText(/Needs eSpeak NG/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Kokoro/ })).toBeNull();
+  });
   it("shows a download that runs, and asks before it deletes a model", async () => {
     const download = { id: "d", option: "whisper-base", state: "running", received: 30_000_000, size: 60_000_000, note: "", error: "" };
     const voice = overview({
@@ -249,6 +254,13 @@ describe("the voice page in the settings", () => {
     expect(client.changeVoiceModel).toHaveBeenCalledWith("kokoro", "get");
     fireEvent.click(screen.getByRole("button", { name: "Get a model" }));
     expect(onModels).toHaveBeenCalled();
+  });
+  it("takes the next voice where the first one lacks something", async () => {
+    const models = [row({ missing: "Needs eSpeak NG." }), row({ id: "supertonic", name: "Supertonic 3" })];
+    const { client } = show(overview({ models }));
+    expect(await screen.findByText(/the voice Supertonic 3/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Set it up/ }));
+    expect(client.changeVoiceModel).toHaveBeenCalledWith("supertonic", "get");
   });
   it("lets the user hear a voice before it is saved, and says what went wrong", async () => {
     const { client, set } = show(overview({ speaks: true, models: [row({ installed: true, engine_ready: true })] }));

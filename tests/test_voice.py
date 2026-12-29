@@ -99,6 +99,7 @@ def heard(monkeypatch: pytest.MonkeyPatch) -> list[float]:
     monkeypatch.setattr(sound, "play", play)
     monkeypatch.setattr(sound, "player", lambda: ["player"])
     monkeypatch.setattr(sound, "recorder", lambda: None)
+    monkeypatch.setattr(host, "has_espeak", lambda: True)
     return played
 
 
@@ -305,6 +306,30 @@ async def test_another_voice_stands_in_when_the_chosen_one_is_gone(voice: Voice,
     assert config.voice_speaker == "kokoro"
     chosen = [m.id for m in (await voice.overview()).models if m.chosen]
     assert chosen == ["supertonic"]
+
+
+async def test_a_voice_that_lacks_espeak_is_not_used(voice: Voice, monkeypatch: pytest.MonkeyPatch) -> None:
+    """On Windows, macOS and many Linux systems it is missing, and Kokoro cannot say a word."""
+    await get_engine(voice)
+    have(voice, "kokoro")
+    monkeypatch.setattr(host, "has_espeak", lambda: False)
+    kokoro, supertonic = (await voice.overview()).models[:2]
+    assert "Needs eSpeak NG" in kokoro.missing and not kokoro.chosen and not supertonic.missing
+    assert not voice.works()["speaks"]
+    with pytest.raises(VoiceError, match="Needs eSpeak NG, which is not on this computer"):
+        await voice.get_model("kokoro")
+    have(voice, "supertonic")
+    assert voice.works()["speaks"] and await voice.wav("Hello")
+
+
+@pytest.mark.parametrize(("platform", "file"), [("linux", "libespeak-ng.so.1"), ("darwin", "libespeak-ng.dylib"), ("win32", "espeak-ng.dll")])
+def test_espeak_is_found_where_audio_cpp_looks(platform: str, file: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(host.sys, "platform", platform)
+    monkeypatch.setattr(host, "_ESPEAK", {"linux": [tmp_path], "darwin": [tmp_path]})
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert not host.has_espeak()
+    (tmp_path / file).write_bytes(b"")
+    assert host.has_espeak()
 
 
 # ---------------------------------------------------------------- speaking

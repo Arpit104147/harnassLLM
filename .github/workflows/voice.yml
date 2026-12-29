@@ -1,7 +1,7 @@
 name: Voice
 
 # The real engines and models for speaking and listening, on systems that nobody here has.
-# Only by hand, for a new version of an engine: it downloads about 350 MB on each of them.
+# Only by hand, for a new version of an engine: it downloads about 550 MB on each of them.
 on:
   workflow_dispatch:
 

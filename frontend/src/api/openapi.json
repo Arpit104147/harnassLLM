@@ -11255,6 +11255,10 @@
             "type": "boolean",
             "title": "Engine Ready"
           },
+          "missing": {
+            "type": "string",
+            "title": "Missing"
+          },
           "download": {
             "anyOf": [
               {
@@ -11278,7 +11282,8 @@
           "people",
           "installed",
           "chosen",
-          "engine_ready"
+          "engine_ready",
+          "missing"
         ],
         "title": "ModelRow",
         "description": "One model as the page shows it."

@@ -127,3 +127,4 @@ test_voice.py::test_updates_by_itself_only_when_the_user_wants_that
 test_voice.py::test_what_models_write_for_silence_is_not_sent
 test_voice.py::test_writes_down_what_was_said_after_the_pause
 test_voice.py::test_a_voice_can_be_heard_before_it_is_saved
+test_voice.py::test_a_voice_that_lacks_espeak_is_not_used

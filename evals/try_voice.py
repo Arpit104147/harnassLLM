@@ -1,6 +1,6 @@
 """Try voice with the real engines and models: one of them says a sentence, the others write it down.
 
-Nothing is heard. It downloads about 350 MB into the folder it is given, and leaves them there.
+Nothing is heard. It downloads about 550 MB into the folder it is given, and leaves them there.
 The tests of the app use pretended engines, so this is for a new version of an engine, and for
 systems that nobody here has: `gh workflow run voice.yml` does it on Windows, macOS and Linux.
 
@@ -19,11 +19,11 @@ from harnass.config import HarnessConfig
 from harnass.runtime.hardware import Hardware, detect
 from harnass.runtime.hub import HubClient
 from harnass.voice import catalog, sound
-from harnass.voice.host import Voice, VoiceError
+from harnass.voice.host import Voice, VoiceError, missing
 
 
 SENTENCE = "The test fails because the list is empty."
-MODELS = ("kokoro", "moonshine-tiny", "whisper-base")
+MODELS = ("kokoro", "supertonic", "moonshine-tiny", "whisper-base")
 _AT_MOST_S = 900
 
 
@@ -59,6 +59,9 @@ async def main(folder: Path) -> int:
         print(f"This computer: {(await hardware()).summary()}")
         wav = b""
         for model in filter(None, map(catalog.find, MODELS)):
+            if problem := missing(model):
+                print(f"Left out: {model.name}: {problem}")
+                continue
             if problem := await ready(voice, model):
                 known = sys.platform == "darwin" and model.engine == "whisper.cpp"
                 print(f"{'Left out' if known else 'WRONG'}: {model.name}: {problem}")

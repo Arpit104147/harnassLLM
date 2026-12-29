@@ -34,7 +34,7 @@ More for Chat, each of it only when you use it:
 - **Memory** keeps what you tell the app to keep, across chats: "remember that ...", "from now on ...", "I always use ...", or the command `/remember`. Passwords and keys are left out. See, change and switch it off under **Settings**, **Memory**.
 - **Checks.** Links and quotes that do not come from your files or the web pages it read get a warning, and plain sums are worked out by the app.
 - **Commands** lets the model run commands in your home folder. Looking at the system runs at once, everything else asks first.
-- **Voice**: the app reads answers aloud, also while they are still being written, and it listens to you. All of it runs on your computer, with [audio.cpp](https://github.com/0xShug0/audio.cpp) on the graphics chip or the processor and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) for 99 languages. One button under **Settings**, **Voice** sets it up (285 MB). More voices, listening models and updates are under **Models**, **Voice**.
+- **Voice**: the app reads answers aloud, also while they are still being written, and it listens to you. All of it runs on your computer, with [audio.cpp](https://github.com/0xShug0/audio.cpp) on the graphics chip or the processor and [whisper.cpp](https://github.com/ggml-org/whisper.cpp) for 99 languages. One button under **Settings**, **Voice** sets it up (about 290 MB). More voices, listening models and updates are under **Models**, **Voice**.
 
 ![A small web page, open beside the chat that made it](docs/pictures/preview.png)
 

@@ -100,7 +100,8 @@ def test_hindi_gets_a_voice_that_knows_hindi() -> None:
     assert catalog.person_for(kokoro, "bm_george", "Hello there") == ("bm_george", "en-gb")
     assert catalog.person_for(kokoro, "af_bella", "नमस्ते, test ठीक है") == ("hf_alpha", "hi")
     assert catalog.person_for(kokoro, "am_michael", "नमस्ते") == ("hm_omega", "hi")  # a man stays a man
-    assert catalog.person_for(kokoro, "af_heart", "日本語です") == ("jf_alpha", "ja")
+    assert catalog.person_for(kokoro, "af_heart", "你好吗") == ("zf_xiaobei", "zh")
+    assert catalog.person_for(supertonic, "F1", "日本語です") == ("F1", "ja")
     assert catalog.person_for(kokoro, "af_heart", "Привет") == ("af_heart", "en-us")  # nobody here knows Russian
     assert catalog.person_for(supertonic, "M2", "नमस्ते") == ("M2", "hi")
     assert catalog.person_for(supertonic, "gone", "Hello") == ("F1", "en")
@@ -113,7 +114,7 @@ def test_every_model_in_the_catalog_is_complete() -> None:
         assert len(model.sha256) == 64 and len(model.revision) == 40 and model.size > 1_000_000
         assert bool(model.people) == (model.does == "speak")
         assert bool(model.family) == (model.engine == "audio.cpp")
-    assert catalog.find(catalog.FIRST_SPEAKER) and catalog.find(catalog.FIRST_LISTENER)
+    assert any(m.does == "speak" and not m.needs_espeak for m in catalog.MODELS)  # one that speaks everywhere
 
 
 def tone(seconds: float, volume: float) -> bytes:

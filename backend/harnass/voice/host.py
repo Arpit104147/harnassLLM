@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import sys
 import time
 import uuid
 from collections.abc import Awaitable, Callable
@@ -52,6 +53,33 @@ class VoiceError(RuntimeError):
     """Speaking or listening does not work. The text is written for the user."""
 
 
+# Where audio.cpp looks for it
+_ESPEAK = {
+    "linux": [Path("/usr/lib/x86_64-linux-gnu"), Path("/usr/lib/aarch64-linux-gnu"), Path("/usr/lib"), Path("/usr/lib64")],
+    "darwin": [Path("/opt/homebrew/lib"), Path("/usr/local/lib")],
+}
+_HOW_TO_GET_ESPEAK = {
+    "linux": "On Ubuntu and Debian, install the package libespeak-ng1.",
+    "darwin": "With Homebrew, install espeak-ng.",
+    "win32": "Install it, and put its folder into PATH.",
+}
+
+
+def has_espeak() -> bool:
+    """Whether eSpeak NG is on this computer, in a place where audio.cpp finds it."""
+    if sys.platform == "win32":
+        folders = [Path(p) for p in os.environ.get("PATH", "").split(os.pathsep) if p]
+        return any((f / name).is_file() for f in folders for name in ("espeak-ng.dll", "libespeak-ng.dll"))
+    return any(any(f.glob("libespeak-ng.*")) for f in _ESPEAK.get(sys.platform, []))
+
+
+def missing(model: VoiceModel) -> str:
+    """What a model needs that is not on this computer, in words for the user. Empty when it can run."""
+    if not model.needs_espeak or has_espeak():
+        return ""
+    return f"Needs eSpeak NG, which is not on this computer. {_HOW_TO_GET_ESPEAK.get(sys.platform, '')}".strip()
+
+
 class Getting(BaseModel):
     """An engine that is being downloaded, or was."""
 
@@ -76,6 +104,7 @@ class ModelRow(BaseModel):
     installed: bool
     chosen: bool
     engine_ready: bool
+    missing: str  # what it needs from the system first
     download: Download | None = None
 
 
@@ -283,7 +312,7 @@ class Voice:
     def _chosen(self, does: Does, wanted: str = "") -> VoiceModel | None:
         """The model the user chose, else any other one that is here and can work."""
         wanted = wanted or (self._config.voice_speaker if does == "speak" else self._config.voice_listener)
-        here = [m for m in catalog.MODELS if m.does == does and self.has(m) and self.engines.program(m.engine)]
+        here = [m for m in catalog.MODELS if m.does == does and self.has(m) and self.engines.program(m.engine) and not missing(m)]
         return next((m for m in here if m.id == wanted), here[0] if here else None)
 
     async def overview(self, *, refresh: bool = False) -> VoiceOverview:
@@ -295,7 +324,7 @@ class Voice:
             ModelRow(
                 **m.model_dump(include={"id", "engine", "does", "name", "about", "languages", "size", "people"}),
                 installed=self.has(m), chosen=m in (speaker, listener), engine_ready=m.engine in ready,
-                download=downloads.get(m.id),
+                download=downloads.get(m.id), missing=missing(m),
             )
             for m in catalog.MODELS
         ]  # fmt: skip
@@ -345,6 +374,8 @@ class Voice:
         model = catalog.find(model_id)
         if model is None:
             raise VoiceError("This model is not in the list.")
+        if problem := missing(model):
+            raise VoiceError(problem)
         if self.engines.program(model.engine) is None:
             self.get_engine(model.engine)
         if not self.has(model):

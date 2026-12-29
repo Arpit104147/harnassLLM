@@ -40,12 +40,14 @@ class VoiceModel(BaseModel):
     sha256: str
     family: str = ""  # how audio.cpp calls this kind of model
     people: list[Person] = []
+    needs_espeak: bool = False  # it turns letters into sounds with eSpeak NG, which has to be on the computer
 
     @property
     def file(self) -> str:
         return self.path.rpartition("/")[2]
 
 
+# Its Japanese voices need a dictionary that is not in the file
 _KOKORO: tuple[tuple[str, str, str, str], ...] = (
     ("a", "English (US)", "en-us", "f:heart bella nicole sarah nova sky alloy aoede jessica kore river "
      "m:michael fenrir puck adam echo eric liam onyx santa"),
@@ -55,7 +57,6 @@ _KOKORO: tuple[tuple[str, str, str, str], ...] = (
     ("f", "French", "fr", "f:siwis"),
     ("i", "Italian", "it", "f:sara m:nicola"),
     ("p", "Portuguese (Brazil)", "pt-br", "f:dora m:alex santa"),
-    ("j", "Japanese", "ja", "f:alpha gongitsune nezumi tebukuro m:kumo"),
     ("z", "Chinese", "zh", "f:xiaobei xiaoni xiaoxiao xiaoyi m:yunjian yunxi yunxia yunyang"),
 )  # fmt: skip
 
@@ -83,8 +84,8 @@ _SUPERTONIC_PEOPLE = [
 MODELS: tuple[VoiceModel, ...] = (
     VoiceModel(
         id="kokoro", engine="audio.cpp", does="speak", family="kokoro_tts", name="Kokoro 82M",
-        about="Sounds natural. The best choice for English and Hindi.",
-        languages="English, Hindi and 7 more", repo=_AUDIO[0], revision=_AUDIO[1],
+        about="Sounds natural. The best choice for English and Hindi.", needs_espeak=True,
+        languages="English, Hindi and 5 more", repo=_AUDIO[0], revision=_AUDIO[1],
         path="Kokoro-82M-GGUF/kokoro-82m-q8_0.gguf", size=189550976,
         sha256="9a4ca6176460cdc8c7845b804c0bbe85a4791ee3ffff568a3fdadbb708c63f47", people=_kokoro_people(),
     ),
@@ -131,9 +132,6 @@ MODELS: tuple[VoiceModel, ...] = (
         sha256="394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2",
     ),
 )  # fmt: skip
-
-# What "set it up for me" gets
-FIRST_SPEAKER, FIRST_LISTENER = "kokoro", "moonshine-tiny"
 
 # A script that belongs to one language, more or less
 _SCRIPTS = {

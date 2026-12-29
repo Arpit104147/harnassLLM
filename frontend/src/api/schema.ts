@@ -4966,6 +4966,8 @@ export interface components {
             chosen: boolean;
             /** Engine Ready */
             engine_ready: boolean;
+            /** Missing */
+            missing: string;
             download?: components["schemas"]["Download"] | null;
         };
         /**

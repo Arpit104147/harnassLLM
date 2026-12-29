@@ -35,7 +35,7 @@ function ModelLine({
 }) {
   const { download } = model;
   const running = download?.state === "running";
-  let action: ReactNode;
+  let action: ReactNode = null;
   if (download) {
     action = (
       <span className="field-row">
@@ -65,7 +65,7 @@ function ModelLine({
         </button>
       </span>
     );
-  } else {
+  } else if (!model.missing) {
     action = (
       <button
         type="button"
@@ -91,6 +91,7 @@ function ModelLine({
           {model.people.length > 1 && ` · ${model.people.length} voices`}
           {model.installed && ` · ${formatMegabytes(model.size)}`}
         </small>
+        {model.missing && <small>{model.missing}</small>}
         {download && (
           <>
             <Progress name={model.name} received={download.received} size={download.size} />

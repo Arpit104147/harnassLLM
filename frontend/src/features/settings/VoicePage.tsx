@@ -53,12 +53,13 @@ export function VoicePage({ h, draft, set, onModels }: PageProps & { h: Harness;
   const [problem, setProblem] = useState("");
   if (!voice) return error ? <p className="error-text">{error}</p> : null;
 
-  const here = (does: VoiceModelRow["does"]) => voice.models.filter((m) => m.does === does && m.installed && m.engine_ready);
+  const here = (does: VoiceModelRow["does"]) => voice.models.filter((m) => m.does === does && m.installed && m.engine_ready && !m.missing);
   const speakers = here("speak");
   const listeners = here("listen");
   const speaker = speakers.find((m) => m.id === draft.voice_speaker) ?? speakers[0];
   const listener = listeners.find((m) => m.id === draft.voice_listener) ?? listeners[0];
-  const first = voice.models.find((m) => m.id === "kokoro");
+  // Not every computer has what Kokoro needs, and there the next one speaks
+  const first = voice.models.find((m) => m.does === "speak" && !m.missing);
   const engine = voice.engines.find((e) => e.name === "audio.cpp");
   const size = (first?.size ?? 0) + (engine?.ready ? 0 : (engine?.builds.find((b) => b.recommended)?.size_bytes ?? 0));
   const getting = isGetting(voice);
@@ -86,7 +87,7 @@ export function VoicePage({ h, draft, set, onModels }: PageProps & { h: Harness;
           hint={
             getting
               ? `${formatMegabytes(received)} of ${formatMegabytes(all)}. You can go on working meanwhile.`
-              : "Gets the engine audio.cpp and the voice Kokoro. After that, everything works without the internet."
+              : `Gets the engine audio.cpp and the voice ${first.name}. After that, everything works without the internet.`
           }
         >
           <button
