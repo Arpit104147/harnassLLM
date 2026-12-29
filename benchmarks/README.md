@@ -9,7 +9,7 @@ harnassllm run --full-access --benchmark-mode --no-graph \
   --prompt-file task.md --atif trajectory.json
 ```
 
-It ends with 0 when it is done, 1 after an error and 2 when it was stopped. The key of the server comes from `OPENAI_API_KEY`. Every release has the command line as a file of its own, `harnassllm-cli-VERSION-linux-x86_64.tar.gz`. It brings its own Python and is tried in empty systems before the release: it works on Debian 12, Ubuntu 22.04 and newer, but not on Debian 11, whose C library is too old.
+It ends with 0 when the work is finished, 1 after an error and 2 when you stopped it. Without `--benchmark-mode`, it ends with 3 when the work is not finished, because the app ended the run or because tests fail that passed before. With it, that is 0 as well: a benchmark judges the work itself and takes any other number for a crash. The key of the server comes from `OPENAI_API_KEY`. Every release has the command line as a file of its own, `harnassllm-cli-VERSION-linux-x86_64.tar.gz`. It brings its own Python and is tried in empty systems before the release: it works on Debian 12, Ubuntu 22.04 and newer, but not on Debian 11, whose C library is too old.
 
 | Option | What it does |
 |---|---|
@@ -18,6 +18,9 @@ It ends with 0 when it is done, 1 after an error and 2 when it was stopped. The 
 | `--effort` | Sent as `reasoning_effort` |
 | `--temperature` | Without it, the server uses its own |
 | `--atif` | The steps of the run in [Harbor's format](https://docs.harborframework.com/agents/atif), also when the run is stopped |
+| `--trajectory-out` | The same run as a file of the app's own, with how it ended (`status`), what the project's tests said (`tests`) and the tokens |
+
+Both files count tokens in the same way. The total holds every call of the model, with those of the search helper `explore`: `prompt_tokens` is all it was sent, `cached_tokens` the part that the server still knew, and `completion_tokens` all it wrote. How full the context became is a number of its own, `largest_prompt_tokens`.
 
 A server that is busy or has a hiccup is asked again, up to five times.
 
@@ -25,10 +28,10 @@ A server that is busy or has a hiccup is asked again, up to five times.
 
 ## Harness Leaderboard
 
-[`leaderboard/harnassllm/`](leaderboard/harnassllm/manifest.json) describes harnassLLM for the [Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard), which runs harnesses from such a description and not from an adapter. After a release, this writes its version and checksum into it:
+[`leaderboard/harnassllm/`](leaderboard/harnassllm/manifest.json) describes harnassLLM for the [Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard), which runs harnesses from such a description and not from an adapter. After a release, this writes its version and checksum into it, and the version into the agent for Harbor below:
 
 ```bash
-python3 benchmarks/leaderboard/pin_release.py 0.6.6
+python3 benchmarks/leaderboard/pin_release.py <version>
 ```
 
 ## Harbor

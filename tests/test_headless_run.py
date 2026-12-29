@@ -126,7 +126,8 @@ def test_the_steps_of_a_run(tmp_path: Path) -> None:
     reply = run["steps"][2]
     assert (reply["message"], reply["reasoning_content"], reply["reasoning_effort"]) == ("", "Let me look.", "high")
     assert [r["content"] for r in reply["observation"]["results"]] == ["x.py", "No such file"]
-    assert run["final_metrics"] == {"total_prompt_tokens": 250, "total_completion_tokens": 10, "total_steps": 5}
+    total = {"total_prompt_tokens": 250, "total_completion_tokens": 10, "total_steps": 5}
+    assert run["final_metrics"] == {**total, "extra": {"largest_prompt_tokens": 150}}
     assert [p.name for p in (tmp_path / "logs").iterdir()] == ["trajectory.json"]
 
 

@@ -100,6 +100,7 @@ class ExploreResult:
     maps: int = 0
     steps: int = 0
     prompt_tokens: int = 0
+    cached_tokens: int = 0  # part of the prompts, as far as the server tells
     completion_tokens: int = 0
     thinking_tokens: int = 0
 
@@ -132,23 +133,27 @@ async def _call_model_once(
     adapter: BaseProviderAdapter,
     request: ProviderRequest,
     cancel_event: asyncio.Event | None,
-) -> tuple[str, str, list[dict[str, Any]], int, int, int]:
-    """Run one non-streaming accumulation pass over `adapter.stream_chat`, honoring cancel."""
+    count: ExploreResult,
+) -> tuple[str, str, list[dict[str, Any]]]:
+    """Run one non-streaming accumulation pass over `adapter.stream_chat`, honoring cancel. `count` gets its tokens."""
     raw_parts: list[str] = []
     api_thinking: list[str] = []
     tool_deltas: list[dict[str, Any]] = []
     usage_prompt: int | None = None
+    usage_cached: int | None = None
     usage_completion: int | None = None
     usage_thinking: int | None = None
     segmenter = StreamSegmenter(dialect=request.dialect)
 
     async def _collect() -> None:
-        nonlocal usage_prompt, usage_completion, usage_thinking
+        nonlocal usage_prompt, usage_cached, usage_completion, usage_thinking
         async for chunk in adapter.stream_chat(request, cancel_event):
             if cancel_event is not None and cancel_event.is_set():
                 break
             if chunk.prompt_tokens is not None:
                 usage_prompt = chunk.prompt_tokens
+            if chunk.cached_tokens is not None:
+                usage_cached = chunk.cached_tokens
             if chunk.completion_tokens is not None:
                 usage_completion = chunk.completion_tokens
             if chunk.thinking_tokens is not None:
@@ -185,18 +190,17 @@ async def _call_model_once(
     segmenter.flush()
     raw_content = "".join(raw_parts)
     think_text = "".join(api_thinking)
-    prompt_toks = usage_prompt if usage_prompt is not None else sum(
+    count.prompt_tokens += usage_prompt if usage_prompt is not None else sum(
         estimate_tokens(str(m.get("content", ""))) for m in request.messages
     )
-    completion_toks = (
-        usage_completion if usage_completion is not None else estimate_tokens(raw_content)
-    )
-    thinking_toks = (
+    count.cached_tokens += usage_cached or 0
+    count.completion_tokens += usage_completion if usage_completion is not None else estimate_tokens(raw_content)
+    count.thinking_tokens += (
         usage_thinking
         if usage_thinking is not None
         else (estimate_tokens(think_text) if think_text.strip() else 0)
     )
-    return raw_content, think_text, tool_deltas, prompt_toks, completion_toks, thinking_toks
+    return raw_content, think_text, tool_deltas
 
 
 async def _exec_readonly_call(
@@ -300,13 +304,7 @@ async def run_explore(
                 extra_body=quick_body,
                 chat_id=f"{session.id}:explore:{call_id or step_idx}",
             )
-            raw_content, think_text, tool_deltas, p_tok, c_tok, t_tok = await _call_model_once(
-                adapter, req, cancel_event
-            )
-            result.prompt_tokens += p_tok
-            result.completion_tokens += c_tok
-            result.thinking_tokens += t_tok
-
+            raw_content, think_text, tool_deltas = await _call_model_once(adapter, req, cancel_event, result)
             parsed = parse_model_output(
                 raw_content=raw_content,
                 api_thinking=think_text,
@@ -425,12 +423,7 @@ async def run_explore(
                 extra_body=quick_body,
                 chat_id=f"{session.id}:explore:{call_id or 'synth'}",
             )
-            raw_content, think_text, _, p_tok, c_tok, t_tok = await _call_model_once(
-                adapter, synth_req, cancel_event
-            )
-            result.prompt_tokens += p_tok
-            result.completion_tokens += c_tok
-            result.thinking_tokens += t_tok
+            raw_content, think_text, _ = await _call_model_once(adapter, synth_req, cancel_event, result)
             parsed = parse_model_output(
                 raw_content=raw_content,
                 api_thinking=think_text,
@@ -440,32 +433,33 @@ async def run_explore(
             final_text = parsed.content or ""
 
         result.output = result.format_output(final_text)
-        await _emit(
-            on_step,
-            {
-                "tool_call_id": call_id,
-                "question": cleaned_q[:120],
-                "step": result.steps,
-                "reads": result.reads,
-                "searches": result.searches,
-                "maps": result.maps,
-                "current_action": "Done",
-                "done": True,
-                "prompt_tokens": result.prompt_tokens,
-                "completion_tokens": result.completion_tokens,
-                "thinking_tokens": result.thinking_tokens,
-            },
-        )
         return result
 
     seconds = EXPLORE_TIMEOUT_S if session.provider == ProviderType.OPENAI_COMPAT else EXPLORE_TIMEOUT_LOCAL_S
     try:
-        return await asyncio.wait_for(_run_loop(), timeout=seconds)
+        await asyncio.wait_for(_run_loop(), timeout=seconds)
     except asyncio.TimeoutError:
         result.ok = False
         result.error = f"Explore timed out after {int(seconds)}s ({result.header()})."
-        return result
     except ProviderError as exc:
         result.ok = False
         result.error = f"Explore failed: {exc}"
-        return result
+    # Also after an error: it is over, and what it read and wrote has to be counted
+    await _emit(
+        on_step,
+        {
+            "tool_call_id": call_id,
+            "question": cleaned_q[:120],
+            "step": result.steps,
+            "reads": result.reads,
+            "searches": result.searches,
+            "maps": result.maps,
+            "current_action": "Done",
+            "done": True,
+            "prompt_tokens": result.prompt_tokens,
+            "cached_tokens": result.cached_tokens,
+            "completion_tokens": result.completion_tokens,
+            "thinking_tokens": result.thinking_tokens,
+        },
+    )
+    return result

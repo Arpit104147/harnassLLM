@@ -17,7 +17,7 @@ from harnass.engine.loop import AgentLoop
 from harnass.engine.project_facts import find_test_command
 from harnass.models import LoadedModelInfo, ToolCall, ToolExecutionResult, VERIFY_EDIT
 from harnass.permissions.broker import ApprovalScope, PermissionDecision, PermissionManager
-from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.fs import FileSystemTools
 from harnass.tools.graph import GraphBuildResult, GraphManager
@@ -250,6 +250,23 @@ async def test_explore_is_isolated_readonly_and_synthesizes_at_cap(tmp_path: Pat
         assert res.completion_tokens == 75
         assert res.thinking_tokens == 5
         assert steps_seen[-1]["done"] is True
+
+        # When the server breaks off, it is over as well, and what was read until then counts
+        class Breaks(_ScriptedAdapter):
+            async def stream_chat(self, request, cancel_event=None):
+                if not self.script:
+                    raise ProviderError("The server is gone.")
+                async for chunk in super().stream_chat(request, cancel_event):
+                    yield chunk
+
+        steps_seen.clear()
+        broken = await run_explore(
+            Breaks([{"tool_calls": [{"name": "read", "arguments": {"path": "calc.py"}}], "prompt_tokens": 50}]),
+            session, question="Where?", fs_tools=fs, graph_manager=graph, has_map=False, config=cfg, call_id="exp2",
+            on_step=steps_seen.append,
+        )  # fmt: skip
+        assert not broken.ok and "The server is gone." in str(broken.error)
+        assert (steps_seen[-1]["done"], steps_seen[-1]["prompt_tokens"]) == (True, 50)
         # Final synthesis call had tools=[]
         assert adapter.requests[-1].tools == []
         # Disallowed `edit` error fed back clearly

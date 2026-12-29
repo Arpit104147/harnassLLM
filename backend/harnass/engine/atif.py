@@ -29,6 +29,7 @@ class AtifLog:
         self.effort = effort
         self.session_id = uuid.uuid4().hex
         self.extra: dict[str, Any] = {}
+        self._helper = {"prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}  # what `explore` used
         self._text: list[str] = []
         self._thinking: list[str] = []
         self._steps: list[dict[str, Any]] = [{"source": "user", "message": task, "timestamp": utc_now_iso()}]
@@ -43,12 +44,10 @@ class AtifLog:
         elif kind == "content_recalled":  # what it wrote was half a tool call
             self._text.clear()
         elif kind == "telemetry":  # comes once after each reply
-            self._add_reply(
-                {
-                    "prompt_tokens": int(data.get("prompt_tokens") or 0),
-                    "completion_tokens": int(data.get("completion_tokens") or 0),
-                }
-            )
+            metrics = {name: int(data.get(name) or 0) for name in ("prompt_tokens", "completion_tokens")}
+            if data.get("cached_tokens") is not None:
+                metrics["cached_tokens"] = int(data["cached_tokens"])
+            self._add_reply(metrics)
         elif kind == "tool_call":
             if self._steps[-1]["source"] != "agent":  # the app looked something up by itself
                 self._steps.append(self._agent_step(message="", llm_call_count=0))
@@ -72,6 +71,11 @@ class AtifLog:
             self.extra["ended"] = kind if kind != "error" else str(data.get("message", "error"))[:500]
         if kind in ("telemetry", "tool_result") and time.monotonic() - self._saved_at > _SECONDS_BETWEEN_SAVES:
             self.save()
+
+    def count_helper(self, data: dict[str, Any]) -> None:
+        """Add what the search helper `explore` read and wrote. Its replies are no steps of their own."""
+        for name in self._helper:
+            self._helper[name] += int(data.get(name) or 0)
 
     def _agent_step(self, **fields: Any) -> dict[str, Any]:
         return {"source": "agent", "timestamp": utc_now_iso(), "model_name": self.model, **fields}
@@ -106,15 +110,19 @@ class AtifLog:
     def document(self) -> dict[str, Any]:
         """Return the whole run so far."""
         measured = [s["metrics"] for s in self._steps if "metrics" in s]
+        total = {f"total_{name}": sum(m.get(name, 0) for m in measured) + n for name, n in self._helper.items()}
+        if not any("cached_tokens" in m for m in measured):
+            del total["total_cached_tokens"]  # the server does not say it
+        helper = {f"explore_{name}": n for name, n in self._helper.items() if n}
         return {
             "schema_version": VERSION,
             "session_id": self.session_id,
             "agent": {"name": "harnassllm", "version": harnass.__version__, "model_name": self.model},
             "steps": [{"step_id": n, **step} for n, step in enumerate(self._steps, start=1)],
             "final_metrics": {
-                "total_prompt_tokens": sum(m["prompt_tokens"] for m in measured),
-                "total_completion_tokens": sum(m["completion_tokens"] for m in measured),
+                **total,
                 "total_steps": len(self._steps),
+                "extra": {"largest_prompt_tokens": max((m["prompt_tokens"] for m in measured), default=0), **helper},
             },
             "extra": self.extra,
         }

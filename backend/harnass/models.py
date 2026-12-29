@@ -345,6 +345,7 @@ class TelemetrySnapshot(BaseModel):
     dialect: ModelDialect
     timing: AnswerTiming
     prompt_tokens: int = 0
+    cached_tokens: int | None = None  # part of the prompt that was not read again, if the server says so
     completion_tokens: int = 0
     thinking_tokens: int = 0
     hot_tokens_estimate: int = 0  # the whole prompt, counted by the engine if it can

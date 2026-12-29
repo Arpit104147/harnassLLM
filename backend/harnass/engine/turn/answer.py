@@ -171,6 +171,7 @@ async def save_answer(turn: Turn) -> AsyncIterator[StreamEvent]:
         dialect=turn.dialect,
         timing=reply.timing,
         prompt_tokens=turn.prompt_toks,
+        cached_tokens=reply.usage_cached,
         completion_tokens=reply.timing.written_tokens,
         thinking_tokens=turn.think_toks,
         hot_tokens_estimate=turn.prompt_toks,

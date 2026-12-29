@@ -13,12 +13,14 @@ import socket
 import sys
 from enum import StrEnum
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import uvicorn
 
 import harnass
 from harnass.config import (
+    BENCHMARK_MAX_STEPS,
+    BENCHMARK_SOFT_TOKEN_CAP,
     HarnessConfig,
     ProviderType,
     ReasoningMode,
@@ -47,6 +49,7 @@ _E = TypeVar("_E", bound=StrEnum)
 _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _NO_MODEL = "There is no model yet. Get one in the app under Models."
 _STOP_LIMIT_S = 20  # stopping the engine takes up to 10
+NOT_FINISHED = 3  # how a headless run ends when the app stopped it, or when tests fail that passed before
 
 
 def _choice(kind: type[_E], raw: str) -> _E | None:
@@ -112,6 +115,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run = sub.add_parser(
         "run",
         help="Run a single non-interactive coding task headlessly and exit with a status code",
+        epilog="It ends with 0 when the work is finished, with 1 after an error, with 2 when you stopped it, and with "
+        f"{NOT_FINISHED} when the work is not finished: the app ended the run, or tests fail that passed before. "
+        f"With --benchmark-mode, it ends with 0 instead of {NOT_FINISHED}, because a benchmark judges the work itself.",
     )
     p_run.add_argument("--workspace", default=".", help="Project folder. Default: this folder")
     prompt_group = p_run.add_mutually_exclusive_group(required=True)
@@ -158,7 +164,9 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--benchmark-mode",
         action="store_true",
-        help="Enable evaluation overrides (150 max steps, 40k compaction, auto AnswerTests, one-time overwrite warning)",
+        help=f"For benchmarks: up to {BENCHMARK_MAX_STEPS:,} steps, older messages are put away from "
+        f"{BENCHMARK_SOFT_TOKEN_CAP:,} tokens on, the project's tests run before and after the change, "
+        "and a large overwrite is refused only once",
     )
     p_run.add_argument(
         "--test-after-answer",
@@ -962,7 +970,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     await bundle.initialize()
 
     out_stream = sys.stderr if args.quiet else sys.stdout
-    trajectory: dict[str, object] = {
+    trajectory: dict[str, Any] = {
         "model": "",
         "provider": provider.value,
         "workspace": str(ws),
@@ -977,26 +985,29 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         "stopped_by": None,
         "exit_code": 1,
         "final_response": "",
+        # All calls of the model together, with those of `explore`
         "prompt_tokens": 0,
+        "cached_tokens": 0,  # part of the prompts, as far as the server tells
         "completion_tokens": 0,
         "thinking_tokens": 0,
+        "largest_prompt_tokens": 0,  # how full the context became
         "explore_calls": 0,
         "explore_prompt_tokens": 0,
         "explore_completion_tokens": 0,
         "test_checks": 0,
+        "tests": None,  # what the project's tests said last: passed, failed, failed_before or not_checked
         "verify_nudges": 0,
         "steps": 0,
         "events": [],
     }
-    events_log: list[dict[str, object]] = trajectory["events"]  # type: ignore[assignment]
+    events_log: list[dict[str, Any]] = trajectory["events"]
     final_parts: list[str] = []
     exit_code = 1
     fatal_error = ""
     aborted = False
     stopped_by: str | None = None
     done_seen = False
-    main_prompt_peak = 0
-    explore_prompt_total = 0
+    tests_good = True
     created_graph_dir = False
     atif: AtifLog | None = None
 
@@ -1071,20 +1082,22 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             except (NotImplementedError, RuntimeError):
                 pass
 
-        def _on_explore_step(payload: dict[str, object]) -> None:
-            nonlocal explore_prompt_total
+        def _add(name: str, more: Any) -> None:
+            trajectory[name] += int(more or 0)
+
+        def _add_tokens(used: dict[str, Any]) -> None:
+            for name in ("prompt_tokens", "cached_tokens", "completion_tokens", "thinking_tokens"):
+                _add(name, used.get(name))
+
+        def _on_explore_step(payload: dict[str, Any]) -> None:
             if not payload.get("done"):
                 return
-            p_tok = int(payload.get("prompt_tokens", 0) or 0)
-            c_tok = int(payload.get("completion_tokens", 0) or 0)
-            t_tok = int(payload.get("thinking_tokens", 0) or 0)
-            explore_prompt_total += p_tok
-            trajectory["explore_calls"] = int(trajectory["explore_calls"]) + 1  # type: ignore[arg-type]
-            trajectory["explore_prompt_tokens"] = explore_prompt_total
-            trajectory["explore_completion_tokens"] = int(trajectory["explore_completion_tokens"]) + c_tok  # type: ignore[arg-type]
-            trajectory["prompt_tokens"] = main_prompt_peak + explore_prompt_total
-            trajectory["completion_tokens"] = int(trajectory["completion_tokens"]) + c_tok  # type: ignore[arg-type]
-            trajectory["thinking_tokens"] = int(trajectory["thinking_tokens"]) + t_tok  # type: ignore[arg-type]
+            _add_tokens(payload)
+            _add("explore_calls", 1)
+            _add("explore_prompt_tokens", payload.get("prompt_tokens"))
+            _add("explore_completion_tokens", payload.get("completion_tokens"))
+            if atif is not None:
+                atif.count_helper(payload)
             events_log.append({"type": "explore_step", **payload})
 
         wire_code_loop(
@@ -1113,7 +1126,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 elif ev.type == "content_recalled":
                     final_parts.clear()
                 elif ev.type == "tool_call":
-                    trajectory["steps"] = int(trajectory["steps"]) + 1  # type: ignore[arg-type]
+                    _add("steps", 1)
                     events_log.append(
                         {
                             "type": "tool_call",
@@ -1151,36 +1164,28 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 elif ev.type == "test_check":
                     good = bool(ev.data.get("good"))
                     for_user = str(ev.data.get("for_user", ""))
-                    trajectory["test_checks"] = int(trajectory["test_checks"]) + 1  # type: ignore[arg-type]
-                    events_log.append(
-                        {"type": "test_check", "good": good, "for_user": for_user}
-                    )
-                    print(
-                        f"\n[test_check:{'pass' if good else 'fail'}] {for_user}",
-                        file=out_stream,
-                        flush=True,
-                    )
+                    seen = {"type": "test_check", "good": good, "for_user": for_user}
+                    word = "pass" if good else "fail"
+                    if outcome := ev.data.get("outcome"):  # the project's own tests, and not a look of the app
+                        seen["outcome"] = trajectory["tests"] = outcome
+                        tests_good = good
+                        word = word if outcome in ("passed", "failed") else str(outcome)
+                    _add("test_checks", 1)
+                    events_log.append(seen)
+                    print(f"\n[test_check:{word}] {for_user}", file=out_stream, flush=True)
                 elif ev.type == "verify_nudge":
                     files = ev.data.get("files") or []
-                    trajectory["verify_nudges"] = int(trajectory["verify_nudges"]) + 1  # type: ignore[arg-type]
+                    _add("verify_nudges", 1)
                     events_log.append({"type": "verify_nudge", "files": files})
                     print(
                         f"\n[verify_nudge] {', '.join(str(f) for f in files)}",
                         file=out_stream,
                         flush=True,
                     )
-                elif ev.type == "telemetry":
-                    main_prompt_peak = max(
-                        main_prompt_peak,
-                        int(ev.data.get("prompt_tokens", 0) or 0),
-                    )
-                    trajectory["prompt_tokens"] = main_prompt_peak + explore_prompt_total
-                    trajectory["completion_tokens"] = int(trajectory["completion_tokens"]) + int(  # type: ignore[arg-type]
-                        ev.data.get("completion_tokens", 0) or 0
-                    )
-                    trajectory["thinking_tokens"] = int(trajectory["thinking_tokens"]) + int(  # type: ignore[arg-type]
-                        ev.data.get("thinking_tokens", 0) or 0
-                    )
+                elif ev.type == "telemetry":  # comes once after each reply
+                    _add_tokens(ev.data)
+                    largest = max(trajectory["largest_prompt_tokens"], ev.data.get("prompt_tokens") or 0)
+                    trajectory["largest_prompt_tokens"] = largest
                 elif ev.type == "done":
                     done_seen = True
                     stopped_by = ev.data.get("stopped_by")
@@ -1212,15 +1217,18 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             trajectory["status"] = "aborted"
             exit_code = 2
         elif done_seen:
-            trajectory["status"] = "completed" if not stopped_by else f"stopped:{stopped_by}"
-            exit_code = 0
+            finished = not stopped_by and tests_good
+            trajectory["status"] = f"stopped:{stopped_by}" if stopped_by else "completed" if tests_good else "tests_failed"
+            # A benchmark judges the work itself, and takes every other number for a crash
+            exit_code = 0 if finished or eff_cfg.benchmark_mode else NOT_FINISHED
         else:
             trajectory["status"] = "error"
             exit_code = 1
 
         print(
             f"[harnassllm run] status={trajectory['status']} steps={trajectory['steps']} "
-            f"prompt_tokens={trajectory['prompt_tokens']} completion_tokens={trajectory['completion_tokens']}",
+            f"prompt_tokens={trajectory['prompt_tokens']} largest_prompt_tokens={trajectory['largest_prompt_tokens']} "
+            f"cached_tokens={trajectory['cached_tokens']} completion_tokens={trajectory['completion_tokens']}",
             file=sys.stderr,
         )
         return exit_code

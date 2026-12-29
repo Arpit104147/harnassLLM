@@ -261,7 +261,7 @@ async def test_cli_run_non_interactive_success_and_trajectory(
     assert data["benchmark_mode"] is True
     assert data["max_steps_per_turn"] == 1_000
     assert data["soft_token_cap"] == 40_000
-    assert data["prompt_tokens"] == 220
+    assert (data["prompt_tokens"], data["largest_prompt_tokens"]) == (340, 220)
     assert data["completion_tokens"] == 30
 
 
