@@ -219,7 +219,7 @@ In **Settings**, then **Profile**, you can say your name, what you do and how yo
 Download the `.deb` file from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases). Then run this in the folder with the file, with the version number you downloaded:
 
 ```bash
-sudo apt install ./harnassLLM_0.9.1_amd64.deb
+sudo apt install ./harnassLLM_0.9.2_amd64.deb
 ```
 
 Open **harnassLLM** from your app menu. To remove it again, run `sudo apt remove harnass-llm`. Your chats and settings stay.
@@ -232,7 +232,7 @@ Download the `.AppImage` from the same page, allow it to run as a program in its
 
 The Mac and the Windows version are new. GitHub builds them and runs most of the tests on Windows too, but few people have tried them by hand yet, so [tell us](https://github.com/Arpit104147/harnassLLM/issues/new/choose) what works and what does not.
 
-Download `harnassLLM_0.9.1_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
+Download `harnassLLM_0.9.2_aarch64.dmg` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases), open it, and drag **harnassLLM** into **Applications**.
 
 Because the macOS build is not notarized with an Apple Developer certificate, macOS Gatekeeper may block the first launch. If that happens, run:
 
@@ -244,7 +244,7 @@ and open **harnassLLM** again. On Apple Silicon Macs, the engine picker recommen
 
 ### Windows (x64)
 
-Download `harnassLLM_0.9.1_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
+Download `harnassLLM_0.9.2_x64-setup.exe` from the [Releases page](https://github.com/Arpit104147/harnassLLM/releases) and run the installer.
 
 Because the Windows installer is unsigned, Microsoft Defender SmartScreen may warn "Windows protected your PC" on first run — click **More info** → **Run anyway**. In **Models → Engine**, harnassLLM recommends CUDA, Vulkan, or processor only automatically based on your GPU.
 

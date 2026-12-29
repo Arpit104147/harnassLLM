@@ -2,6 +2,22 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.9.2 makes Voice work: the app reads answers aloud and listens to you, all on your computer.**
+
+- **Voice did nothing before.** The app downloaded voices, but never used them. That is repaired from the ground up, with two new engines instead of the old one.
+- **audio.cpp speaks and listens.** It uses the graphics chip (Vulkan, or Metal on a Mac) or the processor. On a laptop with Intel Iris Xe, it speaks about three times faster than real time.
+- **whisper.cpp listens in 99 languages,** on the processor. Its makers offer no build with Vulkan. If you built one yourself, you can choose it.
+- **Read aloud:** each answer has a new button for it. In **voice mode** (the button beside the send button), the app reads the answer out while it is still being written. Code, tables and formulas are not read out, it only says that they are on the screen. Hindi text gets a Hindi voice by itself.
+- **Talk to the app:** in voice mode, your words appear while you speak, and a pause sends them. While the app itself speaks, it does not listen.
+- **A catalog for voices:** **Models**, **Voice** has two models that speak, with 59 voices together, and five that listen, from 32 to 574 MB. You can pause, go on, delete, and choose which one to use.
+- **Kokoro**, the most natural voice, needs eSpeak NG on the computer. Where that is missing, the app says so and offers **Supertonic 3**, which does not need it.
+- **The engines work like the one for your language models:** the app recommends the build that suits your computer, looks for updates, can go back to the version before, and updates them by itself if you want that.
+- **Set up with one button** under **Settings**, **Voice**: about 290 MB with Vulkan. There you also try the voices, and choose the speed and the pause that ends what you say.
+- **If you downloaded one of the old voices,** its files are not needed any more. The first start of this version deletes them.
+- **Not tried so far:** a real microphone (only a pretended one), and voice on a Mac. Please open an issue when something does not work there.
+
+Earlier highlights:
+
 **0.9.1 helps a model that goes in circles, and is honest about what was tested.**
 
 - **A model that goes in circles gets help by itself.** Before, the app stopped it, and you had to press **Continue**. Now, after the third same step, the app tells the model what it did, what came back each time, what it was thinking, and what is wrong with that. If this does not help, the model begins once more: its wrong attempts leave its context, and only the report stays. Your files keep their changes. Only if it goes in circles again does the message end. You see all of it in the chat, and you can switch it off under **Settings**, **General**.
