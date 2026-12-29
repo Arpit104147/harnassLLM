@@ -453,12 +453,13 @@ test("after a chat was compressed, the display shows what it is made of now", as
   await expect(chat.getByText(/^Chat compressed by the app: [\d,]+ to [\d,]+ tokens$/)).toBeVisible();
   const after = await numbers();
   expect(after.parts).toBe(after.used); // the parts of the long chat were still shown here
-  // Each time one more message goes, until only the newest is left
-  for (const says of [/^Chat compressed by the app/, "Nothing to compress yet, this chat is still short"]) {
-    await box.fill("/fast-compress");
-    await box.press("Enter");
-    await expect(chat.getByText(says).last()).toBeVisible();
-  }
+  // Each time one more message goes, until only the newest is left. The next one has to wait until the one before is done
+  await box.fill("/fast-compress");
+  await box.press("Enter");
+  await expect(chat.getByText(/^Chat compressed by the app/)).toHaveCount(2);
+  await box.fill("/fast-compress");
+  await box.press("Enter");
+  await expect(chat.getByText("Nothing to compress yet, this chat is still short")).toBeVisible();
 });
 
 test("the screen says which file a model is writing", async ({ page, request }) => {
