@@ -2880,8 +2880,6 @@ export interface components {
             plan_mode: boolean;
             /** Skill */
             skill?: string | null;
-            /** Animation */
-            animation?: boolean | null;
             /** Attachments */
             attachments?: string[];
             reasoning_mode?: components["schemas"]["ReasoningMode"] | null;
@@ -6376,11 +6374,6 @@ export interface components {
             chosen: components["schemas"]["SkillMatch"][];
             /** Others */
             others: components["schemas"]["SkillMatch"][];
-            /**
-             * Animation
-             * @default false
-             */
-            animation: boolean;
         };
         /**
          * TuningStatus

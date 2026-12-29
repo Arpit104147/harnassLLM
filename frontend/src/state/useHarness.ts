@@ -25,7 +25,6 @@ import {
   resolveBackendConnection,
 } from "../api/client";
 import { prepareFile } from "../features/composer/prepareFile";
-import { ANIMATION, answerArrived } from "../features/animation/arrival";
 import type { SendOptions } from "../features/composer/Composer";
 import { modelName } from "../utils/describe";
 import { chatLimit, contextOf, currentEffort, findMatchingModel, ownLimit, pickPreferredModel } from "../utils/models";
@@ -537,7 +536,6 @@ export function useHarness() {
       let named = false;
       const onEvent = (ev: SseEvent) => {
         arrived = true;
-        if (ev.type === "content_delta") answerArrived();
         const turn = current();
         if (!turn) return;
         const batch =
@@ -699,7 +697,6 @@ export function useHarness() {
             attachments: attachments.map((a) => a.id),
             plan_mode: opts.planMode ?? false,
             skill: opts.skill,
-            animation: opts.animation,
             engine_context_length: contextLength,
             voice_mode: false,
           },
@@ -1010,7 +1007,7 @@ export function useHarness() {
     const { client: api, project: path } = now.current;
     if (api) setSkills(await api.listSkills(isProject(path) ? path : undefined));
   }, []);
-  /** The skills a message would get if it was sent now, or that it becomes an animation */
+  /** The skills a message would get if it was sent now */
   const findSkill = useCallback(async (text: string, signal: AbortSignal) => {
     const { client: api, activeSession: session, mode: where, drafts: next, project: path } = now.current;
     const found = await api?.trySkills(
@@ -1023,7 +1020,7 @@ export function useHarness() {
       },
       signal,
     );
-    return found?.animation ? [{ name: ANIMATION, reasons: [], tokens: 0 }] : (found?.chosen ?? []);
+    return found?.chosen ?? [];
   }, []);
 
   const refreshRules = useCallback(async () => {

@@ -10,7 +10,6 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.animation_runner import asks_for_animation
 from harnass.engine.constitution import CONSTITUTION
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import estimate_tokens
@@ -97,8 +96,6 @@ class TrySkillsResponse(BaseModel):
 
     chosen: list[SkillMatch]
     others: list[SkillMatch]
-    # It is answered with an animation, and then no skill is needed
-    animation: bool = False
 
 
 def build_skill_router(
@@ -145,8 +142,6 @@ def build_skill_router(
         else:
             workspace_root = str(cfg.chats_dir) if body.chat_only else workspace_root
             now = Situation(chat_only=body.chat_only, web_enabled=body.web_enabled)
-        if now.chat_only and asks_for_animation(body.text):
-            return TrySkillsResponse(chosen=[], others=[], animation=True)
         skills = SkillRegistry.load_all(_layout(workspace_root), cfg.disabled_skills)
         chosen = choose_skills(body.text, skills, now, most=cfg.max_skills)
         names = [r.skill.name for r in chosen]

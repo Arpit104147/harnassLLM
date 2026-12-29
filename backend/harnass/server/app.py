@@ -76,7 +76,7 @@ def create_app(
     app_installer = AppInstaller(cfg, app_updates, appimage=own_appimage(), helper=own_helper())
     last_errors = LastErrors()
     adapters = Adapters(cfg, engine_manager, store, adapter_overrides)
-    beginnings = Beginnings(cfg, store, bundle, turns, engine_manager, adapters.get, research_web)
+    beginnings = Beginnings(cfg, store, bundle, turns, engine_manager, adapters.get)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:

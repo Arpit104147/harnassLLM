@@ -4,10 +4,10 @@ import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { ChatCommandResponse } from "../../api/client";
 import type { ArtifactInput } from "../artifacts/ArtifactPane";
-import { AnimationBlock } from "../animation/AnimationBlock";
 import { PictureBlock, PicturePlaceholder } from "../pictures/PictureBlock";
 import { useFormulas } from "../pictures/katex";
 import { prepareMath } from "../pictures/math";
+import { OldAnimation } from "./OldAnimation";
 import { splitMarkdown } from "./splitMarkdown";
 import { showAll } from "../../utils/describe";
 
@@ -329,7 +329,7 @@ const COMPONENTS: Components = {
       : {};
     const lang = code.className?.match(/language-(\S+)/)?.[1] ?? "";
     const text = plainText(code.children).replace(/\n$/, "");
-    if (lang === "animation") return <AnimationBlock code={text} />;
+    if (lang === "animation") return <OldAnimation code={text} />;
     if (lang.toLowerCase() === "picture") {
       return <PictureBlock code={text} otherwise={<CodeBlock lang="" code={text} />} />;
     }

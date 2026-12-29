@@ -12,7 +12,6 @@ from typing import Any, Literal
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine import token_scale
-from harnass.engine.animation import without_scenes
 from harnass.engine.compress import (
     STOPPED,
     OVERSIZED_MSG_TOKENS,
@@ -22,6 +21,7 @@ from harnass.engine.compress import (
     synthesize_summary_llm,
 )
 from harnass.engine.kept_thoughts import letters_for
+from harnass.engine.old_animations import without_animations
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, scale_context_breakdown
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
@@ -87,7 +87,7 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
 
     for row in turns:
         msg = row.message
-        cleaned = SecretScrubber.scrub(without_scenes(msg.content or "")).strip()
+        cleaned = SecretScrubber.scrub(without_animations(msg.content or "")).strip()
         if msg.role == "user" and cleaned and msg.name != ACT_NOW:
             first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
             topic = topic or first_line[:96]
@@ -195,7 +195,7 @@ def format_turns_markdown(
                 msg.role == "assistant" and items[0].message.name == JOB_GOAL
             )
             role = "step" if msg.tool_calls or of_app else msg.role
-            body = SecretScrubber.scrub(without_scenes(msg.content or "")).strip()
+            body = SecretScrubber.scrub(without_animations(msg.content or "")).strip()
             if msg.attachments:
                 body += f"\n[Attached: {', '.join(a.name for a in msg.attachments)}]"
             if body:
@@ -586,8 +586,7 @@ class ChunkArchiver:
         for row in raw_turns:
             if row.id not in only or row.id in already_compacted or row.id == protect_latest_user_id:
                 continue
-            # What a model reads of an animation is short, whatever it takes to draw it
-            body = without_scenes(row.message.content or "")
+            body = without_animations(row.message.content or "")
             share = long_from // (4 if row.message.role == "user" else 20)
             if estimate_tokens(body) < max(OVERSIZED_MSG_TOKENS, share):
                 continue
@@ -927,7 +926,7 @@ class ChunkArchiver:
             chunk_name=f"chunk_{seq:03d}_t{t_start:03d}-t{t_end:03d}.md",
         )
         if with_last_answer:
-            answer = next((without_scenes(r.message.content).strip() for r in reversed(rows) if _is_answer(r.message)), "")
+            answer = next((without_animations(r.message.content).strip() for r in reversed(rows) if _is_answer(r.message)), "")
             record.metadata["last_answer"] = SecretScrubber.scrub(answer)[:6_000]
         saved = await self.store.save_archive_chunk(record)
         await self.store.index_archive_lines(session.id, saved.chunk_name, saved.file_path, fts_rows)

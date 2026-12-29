@@ -12,6 +12,8 @@ export default defineConfig({
   use: {
     baseURL: "http://127.0.0.1:15173",
     trace: "retain-on-failure",
+    // E2E_BROWSER=/path/of/chrome takes a browser that is there already, instead of the one from `playwright install`
+    launchOptions: { executablePath: process.env.E2E_BROWSER || undefined },
   },
   webServer: [
     {

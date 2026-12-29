@@ -23,8 +23,8 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from harnass.config import ReasoningMode
-from harnass.engine.animation import without_scenes
 from harnass.engine.dialects import ModelDialectRegistry
+from harnass.engine.old_animations import without_animations
 from harnass.engine.prompt import estimate_tokens
 from harnass.engine.tool_schemas import tool_name
 from harnass.models import (
@@ -208,7 +208,7 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
         msg = row.message
         if msg.name in _INTERNAL_NAMES:
             continue
-        cleaned = SecretScrubber.scrub(without_scenes(msg.content or "")).strip()
+        cleaned = SecretScrubber.scrub(without_animations(msg.content or "")).strip()
         cleaned = _collapse_code_blocks(cleaned)
 
         for tc in msg.tool_calls:
@@ -403,7 +403,7 @@ def _rows(turns: list[StoredMessage], focus_words: set[str]) -> list[_Row]:
         msg = row.message
         if msg.name in _INTERNAL_NAMES:
             continue
-        cleaned = _collapse_code_blocks(SecretScrubber.scrub(without_scenes(msg.content or "")).strip())
+        cleaned = _collapse_code_blocks(SecretScrubber.scrub(without_animations(msg.content or "")).strip())
         at_an_end = idx < 2 or idx >= len(turns) - 4
         lines = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
         if msg.role == "tool":

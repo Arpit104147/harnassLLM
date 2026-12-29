@@ -26,14 +26,6 @@ A short file goes to the model whole. Of a long one, the app looks up the pages 
 
 ![An answer with a search tree that can be gone through step by step](docs/pictures/show-it.png)
 
-**Animations.** Press **Animation**, type `/animate`, or just write "animate how a battery works". The app then explains it in steps that move, with one or two sentences for each. You can play it, stop it, go back, and make it faster or larger.
-
-- **What has fixed rules, the app works out itself**, without asking the model: more than 230 known methods, laws and processes, such as sorting, trees, shortest ways, scheduling, binary numbers, equations, motion, circuits, DNA and network protocols. It takes your numbers ("animate quick sort 7 2 9 4"), so these steps are right with every model. Name two of them, and they are compared.
-- **For everything else, the app picks the picture that fits, and the model fills it in:** places with things that move between them, a timeline, a comparison, a calculation, bars, a curve, layers, a tree, a process, or the parts of something. Plain sums are checked. Other facts can still be wrong. With **Web** on, the app looks them up first and names the pages.
-- **"Animate this code"** goes through a small Python program line by line, with the real value of every variable.
-
-![An animation of the shortest way through a graph, with the table of distances beside it](docs/pictures/animation.png)
-
 More for Chat, each of it only when you use it:
 
 - **Web pages.** Press **Preview** on an HTML, SVG or React block, and it opens beside the chat and works. It gets no internet until you allow that for the page.
@@ -351,8 +343,6 @@ Measured on a laptop with an Intel i5-1235U, Iris Xe graphics and 30 GB of memor
 - A smaller model, Qwen3-VL-4B (Q4), solved 2 of 8 small editing tasks at first. After the app began to catch the mistakes of small models, it solved all 8, each run once and two of them with a slightly newer version. It wrote 6 to 8 tokens per second.
 - Before your first message, Code mode makes Qwen3-VL-4B read about 600 tokens.
 - In Code mode, the app chose exactly the right skills, all that were needed and nothing else, for 308 of 365 messages that were new to it (84%). Version 0.8.6 did so for 238 of them (65%).
-- For an animation that a model fills in, Sarvam 105B took 1 to 8 seconds. On the laptop above, Qwen3-VL-4B took about a minute, and Inkling 2 Mini (17.6 GB, about 4 tokens per second) 1.5 to 3 minutes. Those the app knows are there at once.
-- The app found a fitting picture for 147 of 159 topics from all subjects that were new to it (92%).
 - In Chat, it handled 69 of 75 everyday messages right that were new to it: the right skill, or none. Before 0.3.3 it was 56.
 
 Not measured yet: whether a long job gets further than one long message, models of 35B, and MTP (another way of guessing ahead, with a second small file).

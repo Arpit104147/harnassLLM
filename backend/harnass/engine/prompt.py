@@ -14,10 +14,10 @@ from pathlib import Path
 from typing import Any
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.animation import without_scenes
 from harnass.engine.constitution import with_constitution
 from harnass.engine.extra_tools import EXTRA_TOOLS_NOTE, ExtraTool
 from harnass.engine.kept_thoughts import with_thoughts
+from harnass.engine.old_animations import without_animations
 from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
 from harnass.engine.session_start import SessionStart, profile_text
@@ -471,7 +471,7 @@ class PromptAssembler:
         skills_toks = 0
         files_toks = 0
         for idx, msg in enumerate(active_messages):
-            content_text = without_scenes(msg.content) if msg.role == "assistant" else msg.content
+            content_text = without_animations(msg.content) if msg.role == "assistant" else msg.content
             note = msg.skill_note.strip()
             if not note and idx == last_user_idx and injected_skill_note.strip():
                 note = injected_skill_note.strip()

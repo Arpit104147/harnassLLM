@@ -21,12 +21,12 @@ import { AnswerStats } from "./AnswerStats";
 import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
-import { asText } from "../animation/scene";
 import { TaskList } from "./TaskList";
 import { TurnStatus } from "./TurnStatus";
 import { type TaskItem, taskList, withoutTicks } from "../../state/tasks";
 import { Charts, WorkBlock, type WorkPart } from "./WorkBlock";
 import { CheckLine } from "./CheckLine";
+import { asText } from "./OldAnimation";
 
 const PASTE_COLLAPSE_LINES = 10;
 const PASTE_COLLAPSE_CHARS = 700;
@@ -606,7 +606,6 @@ export function Conversation({
               isLast &&
               editable &&
               skills.some((s) => s.name === "show-it" && s.enabled) &&
-              !answerText(entry).includes("```animation") &&
               worthShowing(answerText(entry), asked);
             // Checks of the app part an answer into several. The list stands below the last one
             const next = timeline.slice(idx + 1).find((e) => e.kind !== "divider");

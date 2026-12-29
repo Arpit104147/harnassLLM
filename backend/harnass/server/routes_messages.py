@@ -11,17 +11,15 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode, TerminalMode
-from harnass.engine.animation_runner import AnimationRunner, asks_for_animation
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.loop import AgentLoop
-from harnass.engine.research_runner import Web
 from harnass.models import Attachment, SessionInfo, StreamEvent
 from harnass.providers import BaseProviderAdapter
 from harnass.runtime.manager import EngineManager
 from harnass.server.live_turns import LiveTurn, LiveTurns
 from harnass.server.routes_chats import load_attachments
 from harnass.server.routes_job import JobWork
-from harnass.server.routes_research import PublicWeb, ResearchWork
+from harnass.server.routes_research import ResearchWork
 from harnass.server.sessions import find_session
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import Phase2ToolBundle, wire_code_loop
@@ -34,8 +32,6 @@ class ChatTurnRequest(BaseModel):
     engine_context_length: int | None = None
     plan_mode: bool = False
     skill: str | None = None
-    # Explain it with an animation instead of a text. Only in Chat. Without a yes or no, the words decide
-    animation: bool | None = None
     attachments: list[str] = Field(default_factory=list, max_length=20)
     reasoning_mode: ReasoningMode | None = None
     reasoning_level: str | None = None
@@ -55,10 +51,9 @@ class Beginnings:
         turns: LiveTurns,
         engine_manager: EngineManager,
         get_adapter: Callable[[ProviderType], BaseProviderAdapter],
-        research_web: Web | None,
     ) -> None:
         self._cfg, self._store, self._bundle, self._turns = cfg, store, bundle, turns
-        self._engine_manager, self._get_adapter, self._research_web = engine_manager, get_adapter, research_web
+        self._engine_manager, self._get_adapter = engine_manager, get_adapter
 
     def new_loop(
         self,
@@ -134,17 +129,6 @@ class Beginnings:
                 chat_only=body.chat_only,
             )
 
-        if session.chat_only and (body.animation or (body.animation is None and asks_for_animation(body.message) and all(a.kind != "image" for a in attachments))):
-            root = Path(session.workspace_root)
-            web = self._research_web or PublicWeb(self._bundle.for_workspace(root).web_tools.fetch_page)
-            return AnimationRunner(
-                adapter=self._get_adapter(session.provider),
-                session=session,
-                store=self._store,
-                layout=WorkspaceLayout(root, self._cfg.global_config_dir),
-                cancel=turn.cancel,
-                web=web if session.web_enabled else None,
-            ).run(body.message, attachments)
         # A plan waits for the user's OK, also where edits are allowed
         mode = TerminalMode.BASIC if body.plan_mode and not session.chat_only else None
         loop = self.new_loop(turn, session, mode, attach_tests=True)

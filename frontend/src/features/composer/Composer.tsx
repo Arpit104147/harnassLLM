@@ -1,11 +1,10 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { ArrowUp, Clapperboard, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowUp, FileText, Globe, ListTodo, LoaderCircle, Mic, MicOff, Plus, Square, SquareTerminal, X } from "lucide-react";
 import type { FileFacts, SkillDocument, TerminalMode } from "../../api/client";
 import { SkillName } from "../skills/SkillName";
 import type { AppMode } from "../../state/useHarness";
 import { FileCard, type FileUse } from "./FileCard";
 import { PictureChip } from "./PictureChip";
-import { ANIMATION } from "../animation/arrival";
 import { SkillChips, type SkillMatch } from "./SkillChips";
 import { pastedFiles, pictureType, ready } from "../../utils/outsideFiles";
 import { PermissionMenu } from "./PermissionMenu";
@@ -18,8 +17,6 @@ export interface SendOptions {
   skill?: string;
   /** The text is a whole job that the app splits into tasks */
   job?: boolean;
-  /** Explain it with an animation instead of a text */
-  animation?: boolean;
   /** For each file, how the user wants the model to get it; empty where the app decides */
   uses?: (FileUse | "")[];
 }
@@ -32,7 +29,6 @@ export interface Written {
   picked: string[];
   leftOut: string[];
   longJob: boolean;
-  animation: boolean;
 }
 
 /** What was written but not sent yet, up to the moment of sending, and what was put in from outside last */
@@ -44,7 +40,7 @@ export interface Unsent extends Written {
 }
 
 export const justText = (text: string): Unsent => ({
-  text, files: [], uses: new Map(), picked: [], leftOut: [], longJob: false, animation: false, draftId: 0, returnedId: 0,
+  text, files: [], uses: new Map(), picked: [], leftOut: [], longJob: false, draftId: 0, returnedId: 0,
 });
 
 interface SlashCommand {
@@ -60,7 +56,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { cmd: "/job", desc: "Let the app split a big job into tasks", modes: ["code"] },
   { cmd: "/checkpoint", desc: "Archive the finished task and start light", modes: ["code"] },
   { cmd: "/graph", desc: "Rebuild the project map and show it", modes: ["code"] },
-  { cmd: "/animate", desc: "Explain something with an animation, step by step", modes: ["chat"], takesText: true },
   { cmd: "/web", desc: "Turn web search on or off", modes: ["chat", "research", "code"] },
   { cmd: "/commands", desc: "Turn terminal commands on or off", modes: ["chat"] },
   { cmd: "/remember", desc: "Save a preference or fact across chats", modes: ["chat", "research", "code"], takesText: true },
@@ -182,7 +177,6 @@ export function Composer({
   const [chosenBefore] = useState(() => (unsent.current.mode === mode ? unsent.current : null));
   const [picked, setPicked] = useState(chosenBefore?.picked ?? []);
   const [leftOut, setLeftOut] = useState(chosenBefore?.leftOut ?? []);
-  const [wantsAnimation, setWantsAnimation] = useState(chosenBefore?.animation ?? false);
   const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob);
   const fits = useFittingSkills(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
@@ -212,8 +206,6 @@ export function Composer({
       : menuKind === "at"
         ? `composer-at-opt-${safeIdx}`
         : undefined;
-  // The words ask for an animation themselves. A click on the button says no to that
-  const animated = wantsAnimation || (mode === "chat" && fits[0]?.name === ANIMATION && !picked.length && !leftOut.includes(ANIMATION));
   const going: SkillMatch[] = picked.length
     ? picked.map((name) => ({ name, reasons: [], tokens: skills.find((s) => s.name === name)?.tokens ?? 0 }))
     : fits.filter((s) => !leftOut.includes(s.name));
@@ -249,7 +241,6 @@ export function Composer({
     chosenIn.current = mode;
     setPicked([]);
     setLeftOut([]);
-    setWantsAnimation(false);
   }, [mode]);
 
   useEffect(() => {
@@ -272,11 +263,10 @@ export function Composer({
     setPicked((now) => [...new Set([...written.picked, ...now])]);
     setLeftOut((now) => [...new Set([...written.leftOut, ...now])]);
     if (written.longJob) setWantsJob(true);
-    if (written.animation) setWantsAnimation(true);
   }, [returned, unsent]);
   useEffect(() => {
-    Object.assign(unsent.current, { text, files, uses, picked, leftOut, longJob: wantsJob, animation: wantsAnimation, mode });
-  }, [text, files, uses, picked, leftOut, wantsJob, wantsAnimation, mode, unsent]);
+    Object.assign(unsent.current, { text, files, uses, picked, leftOut, longJob: wantsJob, mode });
+  }, [text, files, uses, picked, leftOut, wantsJob, mode, unsent]);
 
   useEffect(() => {
     const el = areaRef.current;
@@ -345,7 +335,7 @@ export function Composer({
       pickCommand(known);
       return;
     }
-    if (known && !(["/plan", "/job", "/animate"].includes(known.cmd) && rest)) {
+    if (known && !(["/plan", "/job"].includes(known.cmd) && rest)) {
       setText("");
       onSlash(known.cmd, rest);
       return;
@@ -355,20 +345,17 @@ export function Composer({
       return;
     }
     if (known?.cmd === "/plan") onSend(rest, { ...sent, planMode: true });
-    else if (known?.cmd === "/animate" || wantsAnimation) onSend(known ? rest : value, { ...sent, animation: true });
     else if (known || (longJob && !named)) onSend(known ? rest : value, { job: true });
     else if (named) onSend(rest, { ...sent, skill: [...picked.filter((n) => n !== named.name), named.name].join(",") });
     else {
-      const chosen = picked.length > 0 || leftOut.some((name) => name !== ANIMATION);
-      const still = leftOut.includes(ANIMATION) ? { animation: false } : {};
-      onSend(value, { ...sent, ...still, ...(chosen && { skill: going.map((s) => s.name).join(",") || "none" }) });
+      const chosen = picked.length > 0 || leftOut.length > 0;
+      onSend(value, { ...sent, ...(chosen && { skill: going.map((s) => s.name).join(",") || "none" }) });
     }
     findSeqRef.current += 1;
     setText("");
     setPicked([]);
     setLeftOut([]);
     setWantsJob(false);
-    setWantsAnimation(false);
     setFiles([]);
     setFacts(new Map());
     setUses(new Map());
@@ -613,21 +600,6 @@ export function Composer({
             <Globe size={14} />
             <span>Web</span>
           </button>
-          {mode === "chat" && (
-            <button
-              type="button"
-              className={`chip ${animated ? "on" : ""}`}
-              aria-pressed={animated}
-              title={animated ? "This message is answered with an animation" : "Explain something with an animation"}
-              onClick={() => {
-                setWantsAnimation(!animated);
-                setLeftOut((prev) => (animated ? [...prev, ANIMATION] : prev.filter((name) => name !== ANIMATION)));
-              }}
-            >
-              <Clapperboard size={14} />
-              <span>Animation</span>
-            </button>
-          )}
           {mode === "chat" && onToggleShell && (
             <button
               type="button"
@@ -646,7 +618,7 @@ export function Composer({
           )}
         </>
         )}
-        {!longJob && !research && !animated && (
+        {!longJob && !research && (
           <SkillChips
             shown={going}
             skills={skills}

@@ -20,7 +20,6 @@ import uvicorn
 # The code of this checkout, also when another copy is installed
 sys.path[:0] = [str(Path(__file__).resolve().parents[2] / part) for part in ("backend", "")]
 from tests.fakes import cloud, llama_server
-from tests.fakes.animation_model import answer as animation_answer
 from tests.fakes.github import FakeGitHub
 from tests.fakes.hub import FakeHub
 from tests.fakes.models import chat_model, model_bytes, write_model
@@ -394,10 +393,6 @@ class _E2EMockAdapter(BaseProviderAdapter):
             return
 
         asked, _ = _question(request.messages)
-        if (drawn := animation_answer(asked)) is not None:
-            await asyncio.sleep(float(os.environ.get("E2E_SLOW", "0.05")))
-            yield ProviderStreamChunk(content_delta=drawn, finish_reason="stop")
-            return
         if counter := _build_a_counter(asked, used_tool=role == "tool"):
             await asyncio.sleep(0.05)
             yield counter

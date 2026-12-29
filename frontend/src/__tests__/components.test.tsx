@@ -138,30 +138,6 @@ describe("message box", () => {
     return { props, box, type, enter: () => fireEvent.keyDown(box, { key: "Enter" }) };
   };
 
-  it("shows when the words ask for an animation, and a click says no to it", async () => {
-    const { props, type, enter } = setup({
-      mode: "chat",
-      onFindSkill: vi.fn(async (text: string) => (text.startsWith("animate") ? [{ name: "animation", reasons: [], tokens: 0 }] : [])),
-    });
-    const chip = () => screen.getByRole("button", { name: "Animation" });
-    type("animate bubble sort");
-    await waitFor(() => expect(chip()).toHaveAttribute("aria-pressed", "true"));
-    enter();
-    // The app knows it itself, so nothing has to be said
-    expect(props.onSend).toHaveBeenLastCalledWith("animate bubble sort", { files: [] });
-    type("animate bubble sort again");
-    await waitFor(() => expect(chip()).toHaveAttribute("aria-pressed", "true"));
-    fireEvent.click(chip());
-    expect(chip()).toHaveAttribute("aria-pressed", "false");
-    enter();
-    expect(props.onSend).toHaveBeenLastCalledWith("animate bubble sort again", { files: [], animation: false });
-    // By hand, for any question
-    type("why is the sky blue");
-    fireEvent.click(chip());
-    enter();
-    expect(props.onSend).toHaveBeenLastCalledWith("why is the sky blue", { files: [], animation: true });
-  });
-
   it("offers four permissions and says what each one means", () => {
     const { props } = setup({ terminalMode: "bypass" });
     const button = screen.getByRole("button", { name: "Permissions: Full access" });
