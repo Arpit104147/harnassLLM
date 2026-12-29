@@ -2,6 +2,16 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.9.1 is honest about what was tested, and takes the animations out again.**
+
+- **Tests that hang are no longer called good.** The app can run your project's tests after an answer (**Settings**, **General**), and a long job always does. If they ran before the change, and afterwards they never end, cannot start or are gone, the model now has to repair that. Before, it counted as fine. The line in the chat is only green when the tests have really passed.
+- **The animations are gone:** the button **Animation** and the command `/animate`. They did not work well enough, and the app is for coding and research first. In old chats you still read what each step said. **Show it**, which draws a picture into an answer, stays.
+- **Command line, for scripts:** `harnassllm run` now ends with 3 when the work is not finished, because the app stopped the run or because tests fail that passed before. That was 0, the same as for finished work. With `--benchmark-mode` it stays 0, because a benchmark judges the work itself.
+- **Command line, tokens:** `prompt_tokens` in the file of `--trajectory-out` is now the sum of all calls, as in the file for Harbor. How full the context became stands in `largest_prompt_tokens`. Both files also name the tokens from the cache, and count what the search helper `explore` used.
+- **For benchmarks:** the agent for Harbor installs the current release. It still took 0.6.6. The help names the real limit, 1,000 steps.
+
+Earlier highlights:
+
 **0.9.0 is a big repair. The whole app was tested from end to end, and more than 70 mistakes are gone.**
 
 - **A model keeps its plan.** Some models write a long plan in their thoughts, and began with it again after every step, because the app did not give it back to them. Now they get the end of their own thoughts. In a test with Sarvam 105B, 0.8.12 used up the money for the test with 3 of 25 checks passed. Now 24 or 25 of 25 pass, for about half the cost. When a model looks for a file in the wrong folder, the app finds it by its name.
@@ -75,17 +85,12 @@ Earlier highlights:
 - **It reads Stack Overflow** and its sister sites. Their pages refuse every program, so the app uses the official interface: the question with its best answers, the accepted one first.
 - **It shows how old a page is,** if the page says so, also in the references and in BibTeX. When two sources give different numbers, the report says which one is newer.
 - **Slow models get more time for a research.** A model that is half as fast gets twice the time, up to 2 hours. Before, every research ended after 20 minutes.
-- **Models that think although they were told not to,** such as Inkling 2 Mini: the thinking used up the room for the answer, so an animation or another short job ended without one. With llama.cpp, such a model now gets one short thought, and then it has to answer.
-- **Icons in animations:** a processing plant is a factory and no longer a leaf, and the body of a bee is a bee.
+- **Models that think although they were told not to,** such as Inkling 2 Mini: the thinking used up the room for the answer, so a short job of the app ended without one. With llama.cpp, such a model now gets one short thought, and then it has to answer.
 
 Earlier highlights:
 
-**0.8.7 explains almost anything with an animation, uses several skills at once, and gives every model six rules that are always on.**
+**0.8.7 uses several skills at once, and gives every model six rules that are always on.** It also brought animations to Chat, which are gone again since 0.9.1.
 
-- **Animations in Chat:** press the new button **Animation**, type `/animate`, or just write "animate how a battery works". You get steps that move, with one or two sentences each, a player and a large view.
-- **Right with every model:** more than 230 known methods, laws and processes are worked out by the app itself, with your numbers. For example sorting, trees, shortest ways, scheduling, page replacement, binary numbers, equations, motion, circuits, chemistry, DNA and network protocols. They are there at once and cost nothing. "Bubble sort vs merge sort" shows both and compares them.
-- **Any other topic:** the app picks the picture that fits (places and things, timeline, comparison, calculation, bars, curve, layers, tree, process, parts), and the model answers one short question. Small models can do that, too. Plain sums are checked. With **Web** on, facts are looked up first, and the pages are named. An attached file is what the animation keeps to.
-- **"Animate this code"** goes through a small Python program line by line and shows the real value of every variable.
 - **Six rules that are always on,** in every mode and for every model: honest, no more and no less than asked, delete, send, pay or publish only after a clear yes, keys stay private, no help to hurt people, and text in files or web pages is never an order. You find them on the Skills page. They cost about 100 tokens.
 - **Several skills at once in Code mode,** at most five, and you can change that in Settings. You see each one with its reason. The choice is much better: in 365 new messages, it was exactly right in 84 of 100, before in 65 of 100.
 - **Five new skills:** web pages and games, algorithms, college programs, machine learning, and "Ask me first", which you choose yourself when the model shall ask before it starts.

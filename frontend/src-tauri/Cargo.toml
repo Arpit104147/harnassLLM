@@ -1,6 +1,6 @@
 [package]
 name = "harnassllm-desktop"
-version = "0.9.0"
+version = "0.9.1"
 description = "harnassLLM native desktop client for local models"
 authors = ["Arpit104147"]
 license = "MIT"
