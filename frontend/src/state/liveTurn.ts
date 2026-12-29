@@ -272,6 +272,8 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
             detail: ev.data.detail,
           })
         : turn;
+    case "report":
+      return nextAnswer(turn, { text: ev.data.for_user, tone: "circle", detail: ev.data.detail });
     case "verify_nudge": {
       const files = ev.data.files ?? [];
       const text =

@@ -6,11 +6,13 @@ import asyncio
 import re
 import shutil
 from collections.abc import AsyncIterator
+from contextlib import aclosing
 from pathlib import Path
 
 from harnass.engine import code_craft
 from harnass.engine.progress import call_signature, changed_a_file
 from harnass.engine.tool_schemas import COMMAND_TOOLS, EDIT_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
+from harnass.engine.turn import stuck
 from harnass.engine.turn.state import Turn
 from harnass.engine.worklog import WorklogManager
 from harnass.models import ChatMessage, StepRecord, StreamEvent, ToolCall, ToolExecutionResult
@@ -138,7 +140,7 @@ def _is_a_change(line: str) -> bool:
 
 async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
     """Save what came back, tell the model what to do about a mistake, and stop it when it goes in circles."""
-    doom_tripped = False
+    came_back, known_error, circle, note, shown = False, "", None, "", None
     last = turn.parsed.tool_calls[-1]
     for tc in turn.parsed.tool_calls:
         res = turn.results_by_id[tc.id]
@@ -150,28 +152,37 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
         payload = _for_the_model(turn, tc, res)
         if not res.ok and not turn.stopped and tc.id not in turn.blocked_calls:
             yield StreamEvent(type="mistake_reflection", data={"tool": tc.name, "error": res.error or ""})
-        if _comes_back(turn, tc):
-            if turn.warned:
-                doom_tripped = True
-            else:
-                turn.warned = True
-                payload += f"\n{_LAST_WARNING_TEXT}"
+        came_back = _comes_back(turn, tc) or came_back
         if tc.name in COMMAND_TOOLS and not res.ok and not turn.stopped and tc.id not in turn.blocked_calls:
-            if circle := turn.attempts.failed(str(tc.argument("command") or ""), res.output or res.error or ""):
-                payload += f"\n{circle}"
-        if tc is last and turn.progress.reminder and not turn.session.chat_only:
-            payload += f"\n{turn.progress.reminder}"
+            known_error = turn.attempts.failed(str(tc.argument("command") or ""), res.output or res.error or "") or known_error
+        if tc is last:
+            circle = stuck.look(turn, came_back=came_back, known_error=bool(known_error))
+            note, shown = _advice(turn, circle, known_error)
+            turn.warned = turn.warned or came_back
+            if note and not shown:  # one line, only for the model
+                payload, note = f"{payload}\n{note}", ""
         await turn.save(
             ChatMessage(
                 role="tool",
                 content=payload,
+                skill_note=note if tc is last else "",
                 tool_call_id=tc.id,
                 name=tc.name,
                 model_id=turn.session.active_model_id,
                 diff=res.diff,
             )
         )
-    if doom_tripped:
+    if shown:
+        yield shown
+    if circle is None or not circle[1] or turn.stopped:
+        return
+    if stuck.may_begin_again(turn):
+        async with aclosing(stuck.begin_again(turn, circle[0])) as events:
+            async for event in events:
+                yield event
+        if turn.began_again:
+            return
+    if circle[0] is stuck.Circle.SAME_ERROR:
         yield StreamEvent(
             type="doom_loop",
             data={
@@ -179,9 +190,20 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
                 "recent_errors": turn.recent_errors[-3:],
             },
         )
-    circling = turn.progress.circling or turn.attempts.hopeless
-    if doom_tripped or (circling and not turn.stopped):
-        yield await turn.end_because("doom_loop_breaker" if doom_tripped else "circling", turn.parsed.content)
+    same_error = circle[0] is stuck.Circle.SAME_ERROR
+    yield await turn.end_because("doom_loop_breaker" if same_error else "circling", turn.parsed.content)
+
+
+def _advice(turn: Turn, circle: tuple[stuck.Circle, bool] | None, known_error: str) -> tuple[str, StreamEvent | None]:
+    """What the model reads behind the last result, and what the user sees of it."""
+    if known_error:  # it lists what has failed, and that is enough
+        says_it = stuck.helps(turn) and not (circle and circle[1])  # otherwise the next line in the chat says more
+        return known_error, stuck.shown(stuck.Circle.KNOWN_ERROR, known_error.strip("[]")) if says_it else None
+    if circle and not circle[1] and stuck.helps(turn) and not turn.stopped:
+        return stuck.tell(turn, circle[0])
+    if circle and circle[0] is stuck.Circle.SAME_ERROR and not circle[1]:
+        return _LAST_WARNING_TEXT, None
+    return ("" if turn.session.chat_only else turn.progress.reminder), None
 
 
 def _count_failure(turn: Turn, tc: ToolCall, res: ToolExecutionResult) -> None:

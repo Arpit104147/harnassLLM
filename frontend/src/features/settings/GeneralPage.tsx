@@ -1,3 +1,4 @@
+import { Choice } from "../../components/Choice";
 import { useLiveTokenSpeed } from "../../utils/appearance";
 import { Switch } from "../models/load/controls";
 import { UpdateSettings } from "../updates/UpdateSettings";
@@ -7,11 +8,17 @@ import { SettingRow } from "./SettingRow";
 
 const NUMBERS = [
   ["max_output_tokens", "Longest answer, in tokens", "One token is about three quarters of a word.", 256, undefined, 256],
-  ["max_steps_per_turn", "Most steps for one message", "A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", 10, 500, 10],
   ["max_skills", "Most skills for one message", "In Code. The app takes only those that fit, mostly one to three, and each one is about 80 tokens. Small models work better with few.", 1, 10, 1],
 ] as const;
 
+/** 0 stands for no limit */
+const STEPS = [
+  ["max_steps_per_turn", "Most steps for one message", "With a model on this computer. A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", [30, 60, 150, 0]],
+  ["online_max_steps", "Most steps with an online model", "Every step costs money there, so there is always a limit.", [30, 60, 150, 500]],
+] as const;
+
 const CHECKS = [
+  ["help_when_stuck", "Help a model that goes in circles", "After the third same step, the app tells the model what it did, what came back and what is wrong with that. If this is not enough, the model begins once more with the report, without its wrong attempts."],
   ["rule_check", "Compare finished work with your task", "For tasks with three or more points. The model is asked for each rule where it is done, and goes on with what is missing."],
   ["page_check", "Open a finished web page once", "In a hidden browser without internet, to find mistakes that only show there. Needs Chrome, Chromium, Edge or Brave."],
   ["second_look", "Look over finished tasks again (long jobs)", "Runs a fresh diff check after passing tests; only test-proven bugs trigger a repair."],
@@ -49,6 +56,21 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
           )}
         </SettingRow>
       ))}
+      {STEPS.map(([key, name, hint, usual]) => {
+        const now = draft[key];
+        const numbers: number[] = (usual as readonly number[]).includes(now) ? [...usual] : [now, ...usual];
+        numbers.sort((a, b) => (a || Infinity) - (b || Infinity));
+        return (
+          <SettingRow key={key} name={name} hint={hint}>
+            <Choice
+              label={name}
+              options={numbers.map((n) => [String(n), n ? String(n) : "No limit"])}
+              value={String(now)}
+              onChange={(n) => set({ [key]: Number(n) })}
+            />
+          </SettingRow>
+        );
+      })}
       <div className="settings-group-title">Code verification &amp; accuracy</div>
       {CHECKS.map(([key, name, hint]) => (
         <SettingRow key={key} name={name} hint={hint}>

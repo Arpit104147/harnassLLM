@@ -234,21 +234,27 @@ test("the app says why it ended an answer, and the model can go on", async ({ pa
   await start(page, "Code");
   await page.getByRole("button", { name: "Settings" }).click();
   await settings.getByRole("tab", { name: "General" }).click();
-  await settings.getByLabel("Most steps for one message").fill("10");
+  await settings.getByRole("radiogroup", { name: "Most steps for one message" }).getByRole("radio", { name: "30" }).click();
   await settings.getByRole("button", { name: "Save" }).click();
   await expect(settings.getByText("Saved", { exact: true })).toBeVisible();
   await page.keyboard.press("Escape");
 
   // The skill that was added to a question is only shown while this window watched
   const words = async () => (await chat.innerText()).replace(/^Skill:.*$/m, "").split(/\s+/).join(" ");
-  for (const [question, reason] of [
-    ["read line after line", "Stopped after 10 steps."],
-    ["read it again and again", "Stopped, because it was going in circles."],
-    ["read a file that is gone", "Stopped, because the same error kept coming back."],
+  const told = "The app told the model what went wrong.";
+  const begins = "The model begins again with a report, without its wrong attempts.";
+  const again = " It had a fresh start before that.";
+  const nothingNew = "The last steps brought nothing new.";
+  const sameError = "The same call failed three times with the same error.";
+  for (const [question, reason, ...lines] of [
+    ["read line after line", "Stopped after 30 steps."],
+    ["read it again and again", `Stopped, because it was going in circles.${again}`, `${nothingNew} ${told}`, `${nothingNew} ${begins}`, `${nothingNew} ${told}`],
+    ["read a file that is gone", `Stopped, because the same error kept coming back.${again}`, `${sameError} ${told}`, `${sameError} ${begins}`, `${sameError} ${told}`],
   ]) {
     await ask(page, question);
     const row = chat.locator(".cut-off-row");
     await expect(row).toHaveText(`${reason}Continue`);
+    await expect(chat.locator(".verify-pill.circle")).toHaveText(lines);
     const shown = await words();
     await page.reload();
     await expect(row).toHaveText(`${reason}Continue`);

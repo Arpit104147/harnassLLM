@@ -1,7 +1,7 @@
-import { AlertTriangle, CheckCircle2, ChevronDown, CircleDashed, ShieldCheck, Sparkles } from "lucide-react";
+import { AlertTriangle, CheckCircle2, ChevronDown, CircleDashed, RefreshCw, ShieldCheck, Sparkles } from "lucide-react";
 import type { DividerEntry } from "../../state/timeline";
 
-const ICONS = { pass: CheckCircle2, fail: AlertTriangle, open: CircleDashed, craft: Sparkles, verify: ShieldCheck };
+const ICONS = { pass: CheckCircle2, fail: AlertTriangle, open: CircleDashed, craft: Sparkles, circle: RefreshCw, verify: ShieldCheck };
 
 /** One line of the app between two answers: what its own look at the work has found. */
 export function CheckLine({ entry }: { entry: DividerEntry }) {

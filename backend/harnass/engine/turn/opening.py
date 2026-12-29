@@ -18,6 +18,7 @@ from harnass.engine.skills import SkillRegistry
 from harnass.engine.titles import derive_session_title
 from harnass.engine.turn.state import Turn
 from harnass.models import JOB_CHECK, JOB_TASK, Attachment, ChatMessage, DocumentSource, StoredMessage, StreamEvent
+from harnass.providers.cloud_services import PREFIX
 from harnass.storage import TranscriptLogger, WorkspaceLayout
 
 _MOST_COUNTS = 4  # how often the steps are counted again, because the app itself found more to do
@@ -329,6 +330,6 @@ async def save_question(turn: Turn) -> None:
     turn.prev_prefix_len = turn.session.last_prefix_len
     turn.pending_handoff = turn.handoff_block
     turn.call_ids = {tc.id for m in turn.prior_messages for tc in m.tool_calls}
-    turn.most_steps = turn.last_step = turn.config.max_steps_per_turn
+    turn.most_steps = turn.last_step = turn.config.most_steps(online=turn.session.active_model_id.startswith(PREFIX))
     turn.very_last_step = turn.most_steps * _MOST_COUNTS
     turn.long_from, turn.shorten_to = chat_limits(turn.config, turn.context_length, turn.session)

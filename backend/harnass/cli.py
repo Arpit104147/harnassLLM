@@ -190,7 +190,7 @@ def _build_parser() -> argparse.ArgumentParser:
         "--max-steps",
         type=int,
         default=None,
-        help="Explicitly override max steps per task (takes precedence over --benchmark-mode)",
+        help="The most steps for the task, also with --benchmark-mode. 0 means no limit. Without it, your setting counts",
     )
     p_run.add_argument(
         "--soft-token-cap",
@@ -997,6 +997,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         "test_checks": 0,
         "tests": None,  # what the project's tests said last: passed, failed, failed_before or not_checked
         "verify_nudges": 0,
+        "reports": 0,  # how often the app told the model that it goes in circles
         "steps": 0,
         "events": [],
     }
@@ -1173,6 +1174,10 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     _add("test_checks", 1)
                     events_log.append(seen)
                     print(f"\n[test_check:{word}] {for_user}", file=out_stream, flush=True)
+                elif ev.type == "report":  # the model went in circles, and the app told it so
+                    events_log.append({"type": "report", **ev.data})
+                    _add("reports", 1)
+                    print(f"\n[report] {ev.data.get('for_user', '')}", file=out_stream, flush=True)
                 elif ev.type == "verify_nudge":
                     files = ev.data.get("files") or []
                     _add("verify_nudges", 1)

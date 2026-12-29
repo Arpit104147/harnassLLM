@@ -380,6 +380,45 @@ describe("what the app finds in finished work", () => {
   });
 });
 
+describe("a model that goes in circles", () => {
+  const report = "The last steps brought nothing new.\nWhat you did last, and what came back:\n- read a.py (3 times) -> it worked: x = 1";
+  const line = "The last steps brought nothing new. The app told the model what went wrong.";
+  const step: Partial<StoredMessage["message"]> = {
+    role: "assistant",
+    content: "I look.",
+    tool_calls: [{ id: "c1", name: "read", arguments: { path: "a.py" }, raw_text: "", repaired: false }],
+  };
+
+  it("shows the report between the steps, live and after a reload", () => {
+    const start = newTurn(new AbortController(), [], 0);
+    const turn = applyTurnEvent(start, { type: "report", data: { for_user: line, detail: report } }, 1);
+    expect(turn.timeline.at(-1)).toMatchObject({ kind: "divider", text: line, tone: "circle", detail: report });
+
+    const saved = buildTimeline([
+      row(1, { role: "user", content: "Fix it" }),
+      row(2, step),
+      row(3, { role: "tool", tool_call_id: "c1", name: "read", content: "x = 1", skill_note: `[The app looked at your work. ${report}]` }),
+      row(4, { role: "assistant", content: "Now I change it." }),
+    ]);
+    expect(saved.map((e) => e.kind)).toEqual(["user", "assistant", "divider", "assistant"]);
+    expect(saved[2]).toMatchObject({ text: line, tone: "circle", detail: report });
+  });
+
+  it("shows the list of what has failed already, and the fresh start", () => {
+    const failed = "You are going round in circles: this error came before, and these ways have all failed:\n- `x = 1`: KeyError: 'a'";
+    const saved = buildTimeline([
+      row(1, { role: "user", content: "Fix it" }),
+      row(2, step, true),
+      row(3, { role: "tool", tool_call_id: "c1", name: "read", content: "ERROR: no", skill_note: `[${failed}]` }, true),
+      row(4, { role: "user", name: "fresh_start", content: "The last steps brought nothing new. The model begins again.\n\nThe report" }, true),
+      row(5, { role: "assistant", content: "Another way." }),
+    ]);
+    expect(saved.map((e) => e.kind)).toEqual(["user", "assistant", "divider", "divider", "assistant"]);
+    expect(saved[2]).toMatchObject({ text: "An error came back that was there before. The app told the model what went wrong.", detail: failed });
+    expect(saved[3]).toMatchObject({ text: "The last steps brought nothing new. The model begins again.", tone: "circle", detail: "The report" });
+  });
+});
+
 describe("tests after an answer", () => {
   it("shows what they said, live and after a reload", () => {
     const start = { ...newTurn(new AbortController(), [], 0) };

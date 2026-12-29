@@ -25,6 +25,8 @@ export function editable(s: RuntimeSettingsResponse) {
     rollover_floor_tokens: s.rollover_floor_tokens,
     max_output_tokens: s.max_output_tokens,
     max_steps_per_turn: s.max_steps_per_turn,
+    online_max_steps: s.online_max_steps ?? 60,
+    help_when_stuck: s.help_when_stuck ?? true,
     max_skills: s.max_skills,
     rollover_mode: s.rollover_mode,
     auto_rollover_strategy: s.auto_rollover_strategy ?? "archive",

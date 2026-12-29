@@ -27,6 +27,7 @@ from harnass.engine.session_start import SessionStart
 from harnass.models import (
     ACT_NOW,
     CRAFT_REVIEW,
+    FRESH_START,
     JOB_CHECK,
     JOB_GOAL,
     JOB_TASK,
@@ -88,7 +89,7 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
     for row in turns:
         msg = row.message
         cleaned = SecretScrubber.scrub(without_animations(msg.content or "")).strip()
-        if msg.role == "user" and cleaned and msg.name != ACT_NOW:
+        if msg.role == "user" and cleaned and msg.name not in (ACT_NOW, FRESH_START):
             first_line = next((ln.strip() for ln in cleaned.splitlines() if ln.strip()), "")
             topic = topic or first_line[:96]
             topics.append(first_line[:60])
@@ -191,7 +192,7 @@ def format_turns_markdown(
             lines.append(role_hdr)
             # Remarks between two steps, such as "Let me look", are no answers. In a long job, the app
             # writes the tasks, and the user may have changed the list since the plan
-            of_app = msg.name in (JOB_TASK, JOB_CHECK, TEST_CHECK, VERIFY_EDIT, CRAFT_REVIEW, ACT_NOW) or (
+            of_app = msg.name in (JOB_TASK, JOB_CHECK, TEST_CHECK, VERIFY_EDIT, CRAFT_REVIEW, ACT_NOW, FRESH_START) or (
                 msg.role == "assistant" and items[0].message.name == JOB_GOAL
             )
             role = "step" if msg.tool_calls or of_app else msg.role
@@ -841,12 +842,13 @@ class ChunkArchiver:
         )
 
     async def put_away_steps(
-        self, *, session: SessionInfo, layout: WorkspaceLayout, turn_index: int, context_length: int | None = None
+        self, *, session: SessionInfo, layout: WorkspaceLayout, turn_index: int, context_length: int | None = None, report: str = ""
     ) -> RolloverOutcome:
         """Take the oldest steps out of a message that is still being answered.
 
         One message can have sixty steps, and each of them can write a whole file. What the user wrote stays,
-        with a few lines about what was done, because the model cannot see it any more.
+        with a few lines about what was done, because the model cannot see it any more. With a `report`, all
+        steps go, and it stands in their place.
         """
         long_from, floor = chat_limits(self.config, context_length, session)
         rows = await self.store.get_active_turns(session.id, use_compact=True)
@@ -868,8 +870,8 @@ class ChunkArchiver:
             )
 
         before = size(set())
-        older = steps[:-_LAST_STEPS]
-        away = _how_many_go(older, [], lambda kept: size({r.id for step in older[: len(older) - len(kept)] for r in step}), floor, fewest=1)
+        older = steps if report else steps[:-_LAST_STEPS]
+        away = len(older) if report else _how_many_go(older, [], lambda kept: size({r.id for step in older[: len(older) - len(kept)] for r in step}), floor, fewest=1)
         gone = {r.id for step in older[:away] for r in step}
         if asked is None or not gone:
             return RolloverOutcome(triggered=False, before_tokens=before, after_tokens=before)
@@ -879,7 +881,8 @@ class ChunkArchiver:
         everything = await self.store.get_all_messages(session.id, include_archived=True)
         still_here = {r.id for r in rows} - gone
         done = steps_done([r for r in everything if r.turn_index == turn_index and r.id not in still_here])
-        note = "\n".join([_STEPS_HEAD, *done, f"- The list of these steps is in `{_shown(Path(saved.file_path))}`"])
+        listed = f"- The list of these steps is in `{_shown(Path(saved.file_path))}`"
+        note = f"{report}\n{listed}" if report else "\n".join([_STEPS_HEAD, *done, listed])
         before_it = asked.message.skill_note.split(_STEPS_HEAD, 1)[0].rstrip()
         await self.store.set_note(asked.id, f"{before_it}\n\n{note}".strip(), asked.message.sources)
         await self.store.update_session_settings(session.id, last_prefix_hash="", last_prefix_len=0)

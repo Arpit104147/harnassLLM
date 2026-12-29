@@ -63,6 +63,8 @@ class AtifLog:
         elif kind == "verify_nudge":
             files = ", ".join(str(f) for f in data.get("files") or [])
             self._say(f"The app asked the model to check its changes: {files}")
+        elif kind == "report":
+            self._say(f"The app told the model that it goes in circles: {data.get('detail', '')}")
         elif kind == "test_check":
             self._say(f"The app ran the project's tests: {data.get('for_user', '')}")
         elif kind in ("done", "aborted", "error"):

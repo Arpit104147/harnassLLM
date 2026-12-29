@@ -47,6 +47,7 @@ class ReasoningMode(StrEnum):
     THINK = "think"
 
 
+NO_LIMIT = 1_000_000  # steps
 BENCHMARK_MAX_STEPS = 1_000  # the task's own time limit ends a run, not the number of its steps
 BENCHMARK_SOFT_TOKEN_CAP = 40_000
 _TRUTHY_ENV = frozenset({"1", "true", "yes", "on"})
@@ -93,7 +94,9 @@ USER_SETTINGS = (
     "rollover_keep_recent_turns",
     "max_output_tokens",
     "max_steps_per_turn",
+    "online_max_steps",
     "max_skills",
+    "help_when_stuck",
     "chat_instructions",
     "profile_name",
     "profile_call",
@@ -324,10 +327,13 @@ class HarnessConfig(BaseModel):
     # Safety & loop defaults
     web_enabled: bool = False
     terminal_mode: TerminalMode = TerminalMode.ADVANCED
-    max_steps_per_turn: int = 60  # only a safety limit: a message that goes in circles ends sooner
+    max_steps_per_turn: int = 60  # only a safety limit: a message that goes in circles ends sooner. 0: no limit
+    online_max_steps: int = 60  # the same for models at a service. Every step costs money there, so there is always a limit
     # The app takes only skills that fit, mostly one to three. More of them make a small model worse
     max_skills: int = 5
     doom_loop_threshold: int = 2
+    # After the third same step, the app tells the model what went wrong. If that is not enough, it gets one fresh start
+    help_when_stuck: bool = True
     benchmark_mode: bool = False  # headless eval override (never persisted to settings.json)
     saved_workspaces: list[str] = Field(default_factory=list)
     # The user's profile. The longer text keeps its old name, so that saved instructions stay
@@ -414,6 +420,8 @@ class HarnessConfig(BaseModel):
             # Up to 0.8.11, one number was for all models. Who chose it keeps it for the ones at a service, too
             chosen = data["soft_token_cap"] != cls.model_fields["soft_token_cap"].default
             data["online_token_cap"] = data["soft_token_cap"] if chosen else 0
+        if "online_max_steps" not in data and isinstance(data.get("max_steps_per_turn"), int):
+            data["online_max_steps"] = data["max_steps_per_turn"]  # up to 0.9.0, there was one number, too
         try:
             cfg = cls(**data)
         except ValidationError as problem:
@@ -423,7 +431,7 @@ class HarnessConfig(BaseModel):
             cfg._problem = f"The file with your settings is damaged, so the app started with the standard ones. A copy of it is in {damaged}."
         if cfg.benchmark_mode:
             if overrides.get("max_steps_per_turn") is None:
-                cfg.max_steps_per_turn = BENCHMARK_MAX_STEPS
+                cfg.max_steps_per_turn = cfg.online_max_steps = BENCHMARK_MAX_STEPS
             if overrides.get("soft_token_cap") is None:
                 cfg.soft_token_cap = cfg.online_token_cap = BENCHMARK_SOFT_TOKEN_CAP
             if overrides.get("test_after_answer") is None:
@@ -436,6 +444,11 @@ class HarnessConfig(BaseModel):
             cfg.page_check = cfg.rule_check = False
         cfg._saved = cfg._settings_now()
         return cfg
+
+    def most_steps(self, *, online: bool) -> int:
+        """How many steps one message may take, with a model at a service or on this computer."""
+        most = self.online_max_steps if online else self.max_steps_per_turn
+        return most if most > 0 else NO_LIMIT
 
     def with_benchmark_overrides(
         self,
@@ -451,9 +464,9 @@ class HarnessConfig(BaseModel):
         active = self.benchmark_mode if benchmark_mode is None else benchmark_mode
         updates: dict[str, Any] = {"benchmark_mode": active}
         if max_steps is not None:
-            updates["max_steps_per_turn"] = max_steps
+            updates["max_steps_per_turn"] = updates["online_max_steps"] = max_steps
         elif active:
-            updates["max_steps_per_turn"] = BENCHMARK_MAX_STEPS
+            updates["max_steps_per_turn"] = updates["online_max_steps"] = BENCHMARK_MAX_STEPS
         if soft_token_cap is not None:
             updates["soft_token_cap"] = updates["online_token_cap"] = soft_token_cap
         elif active:

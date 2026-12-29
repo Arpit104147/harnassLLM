@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Plus, X } from "lucide-react";
 import type { ChangeMcpServer, McpServer } from "../../api/client";
+import { Choice } from "../../components/Choice";
 import { Field } from "../../components/Field";
 
 const EXAMPLE = `{
@@ -17,28 +18,6 @@ interface Row {
   name: string;
   value: string;
   saved: boolean;
-}
-
-function Choice<T extends string>({
-  label,
-  options,
-  value,
-  onChange,
-}: {
-  label: string;
-  options: [T, string][];
-  value: T;
-  onChange: (value: T) => void;
-}) {
-  return (
-    <div className="mode-switch" role="radiogroup" aria-label={label}>
-      {options.map(([id, text]) => (
-        <button key={id} type="button" role="radio" aria-checked={value === id} onClick={() => onChange(id)}>
-          {text}
-        </button>
-      ))}
-    </div>
-  );
 }
 
 /** Adds a server from the text of a guide or from a form. With `server`, it changes that one. */

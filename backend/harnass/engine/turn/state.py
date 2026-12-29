@@ -52,6 +52,8 @@ _STOP_REASONS = {
     "only_thought": "Stopped, because the model only thought and gave no answer.",
     "repeats": "Stopped, because the model wrote the same lines again and again.",
 }
+# Added to it when the app has done what it can
+_ALSO_AFTER_A_FRESH_START = " It had a fresh start before that."
 
 
 class Then(Enum):
@@ -187,6 +189,8 @@ class Turn:
     failures: dict[str, int] = field(default_factory=dict)  # how often each call failed
     recent_errors: list[str] = field(default_factory=list)
     warned: bool = False  # that the same call failed again and again
+    began_again: bool = False  # it had its fresh start, see `stuck.py`
+    last_check: str = ""  # what the app found in the work last
 
     # ---------------------------------------------------------------- what the app checks before the end
     checking: AnswerTests | None = None
@@ -277,6 +281,8 @@ class Turn:
 
     async def tell_model(self, kind: str, content: str) -> None:
         """Say something to the model in the place of the user, who sees it as a line of the app."""
+        if kind == TEST_CHECK:
+            self.last_check = content
         await self.save(ChatMessage(role="user", name=kind, content=content, model_id=self.session.active_model_id))
 
     async def give_back(self, found: Any) -> StreamEvent:
@@ -290,6 +296,8 @@ class Turn:
         """Save why the app ends this message, and return the event that says so."""
         self.then = Then.END
         reason = reason or _STOP_REASONS[stopped_by].format(steps=self.step)
+        if self.began_again and stopped_by in ("circling", "doom_loop_breaker", "repeats"):
+            reason += _ALSO_AFTER_A_FRESH_START
         await self.save(
             ChatMessage(role="assistant", name="stream_stopped", content=f"[{reason}]", model_id=self.session.active_model_id)
         )

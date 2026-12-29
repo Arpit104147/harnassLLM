@@ -56,7 +56,9 @@ class RuntimeSettingsResponse(BaseModel):
     auto_rollover_strategy: Literal["archive", "fast_compress"] = "archive"
     rollover_keep_recent_turns: int
     max_output_tokens: int
-    max_steps_per_turn: int
+    max_steps_per_turn: int  # 0: no limit
+    online_max_steps: int = 60
+    help_when_stuck: bool = True
     max_skills: int
     fs_read_line_cap: int
     scratch_line_cap: int
@@ -106,7 +108,9 @@ class UpdateSettingsRequest(BaseModel):
     auto_rollover_strategy: Literal["archive", "fast_compress"] | None = None
     rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
-    max_steps_per_turn: int | None = Field(default=None, ge=10, le=500)
+    max_steps_per_turn: Literal[0] | Annotated[int, Field(ge=10, le=500)] | None = None  # 0: no limit
+    online_max_steps: int | None = Field(default=None, ge=10, le=500)
+    help_when_stuck: bool | None = None
     max_skills: int | None = Field(default=None, ge=1, le=10)
     fs_read_line_cap: int | None = Field(default=None, ge=20, le=5_000)
     scratch_line_cap: int | None = Field(default=None, ge=20, le=5_000)

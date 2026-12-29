@@ -5457,6 +5457,16 @@ export interface components {
             max_output_tokens: number;
             /** Max Steps Per Turn */
             max_steps_per_turn: number;
+            /**
+             * Online Max Steps
+             * @default 60
+             */
+            online_max_steps: number;
+            /**
+             * Help When Stuck
+             * @default true
+             */
+            help_when_stuck: boolean;
             /** Max Skills */
             max_skills: number;
             /** Fs Read Line Cap */
@@ -6493,7 +6503,11 @@ export interface components {
             /** Max Output Tokens */
             max_output_tokens?: number | null;
             /** Max Steps Per Turn */
-            max_steps_per_turn?: number | null;
+            max_steps_per_turn?: 0 | number | null;
+            /** Online Max Steps */
+            online_max_steps?: number | null;
+            /** Help When Stuck */
+            help_when_stuck?: boolean | null;
             /** Max Skills */
             max_skills?: number | null;
             /** Fs Read Line Cap */

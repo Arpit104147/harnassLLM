@@ -184,6 +184,7 @@ async def test_doom_loop_breaker_trips_after_two_identical_failures(tmp_path: Pa
     )
     adapter = ScriptedProviderAdapter([[failing_chunk], [failing_chunk], [failing_chunk], [failing_chunk]])
     cfg, layout, store, session, loop = await _setup_loop(tmp_path, adapter)
+    cfg.help_when_stuck = False  # how it goes on otherwise, see test_stuck.py
     try:
         calls = 0
 
@@ -202,7 +203,7 @@ async def test_doom_loop_breaker_trips_after_two_identical_failures(tmp_path: Pa
         loop.register_tool("exec_cmd", fail_exec)
         events = [ev async for ev in loop.run_turn(session=session, user_text="Run tests")]
         assert calls == 2  # the third is not carried out any more and brings a warning, the fourth ends the message
-        said = [m.content for m in await store.get_active_messages(session.id) if m.role == "tool"]
+        said = [f"{m.content}\n{m.skill_note}" for m in await store.get_active_messages(session.id) if m.role == "tool"]
         assert ["If it comes once more, the app stops here" in text for text in said] == [False, False, True, False]
         assert said[2].startswith("ERROR: Not run again: you sent exactly this `exec_cmd` 2 times before")
         assert any(e.type == "doom_loop" for e in events)

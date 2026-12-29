@@ -30,6 +30,7 @@ from harnass.engine.tool_schemas import tool_name
 from harnass.models import (
     ACT_NOW,
     CRAFT_REVIEW,
+    FRESH_START,
     JOB_CHECK,
     JOB_GOAL,
     JOB_TASK,
@@ -76,7 +77,7 @@ _STOPWORDS = frozenset(
     which while who whom why will with would you your yours yourself yourselves
     """.split()
 )
-_INTERNAL_NAMES = frozenset({ACT_NOW, JOB_TASK, JOB_CHECK, JOB_GOAL, TEST_CHECK, CRAFT_REVIEW})
+_INTERNAL_NAMES = frozenset({ACT_NOW, JOB_TASK, JOB_CHECK, JOB_GOAL, TEST_CHECK, CRAFT_REVIEW, FRESH_START})
 
 _SUMMARY_SECTIONS = (
     "Goal",

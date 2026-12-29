@@ -478,6 +478,8 @@ class PromptAssembler:
             if note and msg.role == "user":
                 skills_toks += estimate_tokens(note)
                 content_text = with_note(msg.content, note)
+            elif note and msg.role == "tool":  # what the app says about this step
+                content_text = f"{content_text}\n{note}"
 
             if msg.role == "user" and msg.attachments:
                 with_att = _content_with_attachments(content_text, msg.attachments)

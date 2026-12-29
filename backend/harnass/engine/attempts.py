@@ -61,6 +61,14 @@ class Attempts:
     def hopeless(self) -> bool:
         return self.rounds > MOST_ROUNDS
 
+    def begin_again(self) -> None:
+        """Give the model a new chance. What has failed stays known."""
+        self.rounds = 0
+
+    def ways(self) -> list[str]:
+        """Everything that has failed, one line for each."""
+        return _lines([one for tries in self._tries.values() for one in tries])
+
     def changed(self, name: str, diff: str) -> None:
         lines = [line[1:].strip() for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++")]
         self._changes.append((name, [line for line in lines if line]))
@@ -99,10 +107,13 @@ class Attempts:
         return count
 
 
+def _lines(tries: Sequence[_Try]) -> list[str]:
+    return list(dict.fromkeys(f"- {f'`{one.way}`' if one.small else one.way}: {one.error[:_LONGEST]}" for one in tries))[-_MOST_WAYS:]
+
+
 def _tell(what: str, tries: Sequence[_Try]) -> str:
-    ways = list(dict.fromkeys(f"- {f'`{one.way}`' if one.small else one.way}: {one.error[:_LONGEST]}" for one in tries))[-_MOST_WAYS:]
     return (
-        f"[{what}\n" + "\n".join(ways) + "\nDo not try any of them again. Say in one sentence why they all fail. "
+        f"[{what}\n" + "\n".join(_lines(tries)) + "\nDo not try any of them again. Say in one sentence why they all fail. "
         "Then read the code that this line uses, and change something else: what is needed here may have to come "
         "from another place, for example as an argument.]"
     )

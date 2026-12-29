@@ -7,7 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from harnass.config import HarnessConfig, TerminalMode
+from harnass.config import NO_LIMIT, HarnessConfig, TerminalMode
 from harnass.engine.progress import TurnProgress
 from harnass.models import CRAFT_REVIEW, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import ProviderStreamChunk
@@ -127,6 +127,7 @@ async def test_twenty_different_steps_get_to_the_answer(project: Project) -> Non
 
 
 async def test_a_model_that_repeats_itself_is_stopped(project: Project) -> None:
+    project.cfg.help_when_stuck = False  # how it goes on otherwise, see test_stuck.py
     engine, events = await _say(project, *[_read(n % 2) for n in range(40)])
     assert (await _ended(project, events))[:2] == ("circling", CIRCLE)
     assert len(engine.requests) < 12
@@ -230,6 +231,7 @@ async def test_the_limit_can_be_set(project: Project) -> None:
 
 
 async def test_an_error_that_keeps_coming_back_is_saved_as_the_reason(project: Project) -> None:
+    project.cfg.help_when_stuck = False  # how it goes on otherwise, see test_stuck.py
     _, events = await _say(project, *[("read", {"path": "missing.txt"})] * 5)
     assert await _ended(project, events) == ("doom_loop_breaker", SAME_ERROR, 4)
 
@@ -276,6 +278,7 @@ async def test_a_failing_test_may_run_again_after_every_edit(project: Project) -
 
 
 async def test_an_edit_that_changes_nothing_does_not_excuse_the_same_error(project: Project) -> None:
+    project.cfg.help_when_stuck = False  # how it goes on otherwise, see test_stuck.py
     nothing = _edit("text 0", "text 0")
     _, events = await _say(project, _read(0), CHECK, nothing, CHECK, nothing, CHECK, nothing, CHECK)
     assert (await _ended(project, events))[:2] == ("doom_loop_breaker", SAME_ERROR)
@@ -298,16 +301,40 @@ async def test_the_most_steps_are_a_setting(tmp_path: Path) -> None:
     def load() -> HarnessConfig:
         return HarnessConfig.load_with_user_settings(workspace_root=tmp_path, global_config_dir=tmp_path / ".g")
 
-    assert load().max_steps_per_turn == 60
+    assert (load().max_steps_per_turn, load().online_max_steps) == (60, 60)
     app = create_app(load())
     async with (
         app.router.lifespan_context(app),
         httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client,
     ):
         assert (await client.get("/settings")).json()["max_steps_per_turn"] == 60
-        for steps, status in ((9, 422), (10, 200), (501, 422), (500, 200)):
+        for steps, status in ((9, 422), (-1, 422), (501, 422), (10, 200), (500, 200), (0, 200)):
             assert (await client.patch("/settings", json={"max_steps_per_turn": steps})).status_code == status
-    assert load().max_steps_per_turn == 500
+        for steps, status in ((0, 422), (501, 422), (150, 200)):  # with a service, there is always a limit
+            assert (await client.patch("/settings", json={"online_max_steps": steps})).status_code == status
+    cfg = load()
+    assert (cfg.max_steps_per_turn, cfg.online_max_steps) == (0, 150)
+    assert (cfg.most_steps(online=False), cfg.most_steps(online=True)) == (NO_LIMIT, 150)
+    # Up to 0.9.0, one number was for all models. Who chose it keeps it for the ones at a service, too
+    (tmp_path / ".g" / "settings.json").write_text('{"max_steps_per_turn": 200}', encoding="utf-8")
+    assert (load().max_steps_per_turn, load().online_max_steps) == (200, 200)
+    for_a_run = load().with_benchmark_overrides(max_steps=0)
+    assert for_a_run.most_steps(online=True) == for_a_run.most_steps(online=False) == NO_LIMIT
+
+
+async def test_without_a_limit_a_model_works_as_long_as_it_gets_somewhere(project: Project) -> None:
+    project.cfg.max_steps_per_turn = 0
+    for n in range(300):
+        project.write(f"src/m{n}.txt", f"module {n}\n")
+    engine, events = await _say(project, *[("read", {"path": f"src/m{n}.txt"}) for n in range(300)])
+    assert events[-1].data["content"] == "ok" and len(engine.requests) == 301
+
+
+async def test_a_model_at_a_service_has_its_own_limit(project: Project) -> None:
+    project.cfg.max_steps_per_turn, project.cfg.online_max_steps = 0, 12
+    project.session = await project.store.update_session_settings(project.session.id, active_model_id="cloud/deepseek/v4") or project.session
+    _, events = await _say(project, *map(_read, range(30)))
+    assert await _ended(project, events) == ("max_steps_per_turn", LIMIT.format(12), 12)
 
 
 async def test_the_review_of_larger_edits_is_asked_for_once(project: Project) -> None:

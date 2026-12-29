@@ -271,6 +271,8 @@ export type SseEvent =
         detail?: string;
       };
     }
+  /** The model went in circles, and the app helped it: with a report, or with a fresh start */
+  | { type: "report"; data: { for_user: string; detail: string } }
   | { type: "verify_nudge"; data: { files: string[] } }
   | {
       type: "explore_step";

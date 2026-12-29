@@ -77,7 +77,7 @@ export interface DividerEntry {
   /** The tests of a long job failed here, and the model tries again below */
   failedCheck?: boolean;
   /** Visual variant for runtime verification banners. "open": nothing could be checked, or it failed before too */
-  tone?: "pass" | "fail" | "open" | "verify" | "craft";
+  tone?: "pass" | "fail" | "open" | "verify" | "craft" | "circle";
   /** What the app told the model about it */
   detail?: string;
 }
@@ -221,6 +221,12 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass", detail });
         continue;
       }
+      if (msg.name === "fresh_start") {
+        sawArchived = false; // the steps before it were put away, and the line says so
+        const line = firstLine(msg.content ?? "");
+        entries.push({ kind: "divider", id: `m_${row.id}`, text: line, tone: "circle", detail: (msg.content ?? "").slice(line.length).trim() });
+        continue;
+      }
       if (msg.name === "verify_edit") {
         entries.push({ kind: "divider", id: `m_${row.id}`, text: "Checking edited code with a command", tone: "verify" });
         continue;
@@ -261,6 +267,14 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         error: failed ? raw.slice(6).trim() : null,
         diff: msg.diff ?? "",
       });
+      if (msg.skill_note) {
+        // The model went in circles here, and the app told it so
+        const why = /^\[The app looked at your work\. (.+)/.exec(msg.skill_note)?.[1] ?? "An error came back that was there before.";
+        const text = `${why} The app told the model what went wrong.`;
+        const detail = msg.skill_note.replace(/^\[(?:The app looked at your work\. )?|\]$/g, "");
+        entries.push({ kind: "divider", id: `r_${row.id}`, text, tone: "circle", detail });
+        answer = null;
+      }
       continue;
     }
     if (msg.role !== "assistant") continue;

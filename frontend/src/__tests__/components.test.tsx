@@ -1162,11 +1162,36 @@ describe("settings", () => {
   it("changes how many steps one message may take", async () => {
     const h = setup();
     fireEvent.click(screen.getByRole("tab", { name: "General" }));
-    const steps = screen.getByLabelText("Most steps for one message");
-    expect(steps).toHaveValue(60);
-    fireEvent.change(steps, { target: { value: "200" } });
+    const steps = within(screen.getByRole("radiogroup", { name: "Most steps for one message" }));
+    expect(steps.getAllByRole("radio").map((b) => b.textContent)).toEqual(["30", "60", "150", "No limit"]);
+    expect(steps.getByRole("radio", { checked: true })).toHaveTextContent("60");
+    fireEvent.click(steps.getByRole("radio", { name: "No limit" }));
+    // Every step costs money there, so there is no such choice
+    const online = within(screen.getByRole("radiogroup", { name: "Most steps with an online model" }));
+    expect(online.queryByRole("radio", { name: "No limit" })).toBeNull();
+    fireEvent.click(online.getByRole("radio", { name: "150" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 200 }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ max_steps_per_turn: 0, online_max_steps: 150 }));
+  });
+
+  it("keeps a number of steps that was typed in an older version", () => {
+    const { settings } = setup();
+    cleanup();
+    setup({ settings: { ...settings!, max_steps_per_turn: 200 } });
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    const steps = within(screen.getByRole("radiogroup", { name: "Most steps for one message" }));
+    expect(steps.getAllByRole("radio").map((b) => b.textContent)).toEqual(["30", "60", "150", "200", "No limit"]);
+    expect(steps.getByRole("radio", { checked: true })).toHaveTextContent("200");
+  });
+
+  it("helps a model that goes in circles, until that is switched off", async () => {
+    const h = setup();
+    fireEvent.click(screen.getByRole("tab", { name: "General" }));
+    const help = screen.getByRole("switch", { name: "Help a model that goes in circles" });
+    expect(help).toBeChecked();
+    fireEvent.click(help);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ help_when_stuck: false }));
   });
 
   it("changes how many skills go along with a message", async () => {

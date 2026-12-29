@@ -152,8 +152,9 @@ async def test_a_whole_message_ends_before_it_burns_all_steps(project: Project) 
         return ToolExecutionResult(tool_call_id=call.id, tool_name="run", ok=False, output=trace(next(errors)), error="Command exited with code 1")
 
     project.loop.tool_handlers["run"] = run
+    project.cfg.help_when_stuck = False  # how it goes on otherwise, see test_stuck.py
     _, events = await _say(project, *steps)
-    results = [str(m.content) for m in await project.store.get_active_messages(project.session.id) if m.name == "run"]
+    results = [f"{m.content}\n{m.skill_note}" for m in await project.store.get_active_messages(project.session.id) if m.name == "run"]
     told = [n for n, text in enumerate(results, 1) if "Do not try any of them again" in text]
     assert told == [GUESSES, 5, 6, 7, 8] and all(f"- `{line}`: {error}" in results[-1] for line, error in WAYS.items())
     assert (await _ended(project, events))[:2] == ("circling", CIRCLE)

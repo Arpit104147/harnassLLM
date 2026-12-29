@@ -12169,6 +12169,16 @@
             "type": "integer",
             "title": "Max Steps Per Turn"
           },
+          "online_max_steps": {
+            "type": "integer",
+            "title": "Online Max Steps",
+            "default": 60
+          },
+          "help_when_stuck": {
+            "type": "boolean",
+            "title": "Help When Stuck",
+            "default": true
+          },
           "max_skills": {
             "type": "integer",
             "title": "Max Skills"
@@ -14251,6 +14261,10 @@
             "anyOf": [
               {
                 "type": "integer",
+                "const": 0
+              },
+              {
+                "type": "integer",
                 "maximum": 500.0,
                 "minimum": 10.0
               },
@@ -14259,6 +14273,30 @@
               }
             ],
             "title": "Max Steps Per Turn"
+          },
+          "online_max_steps": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Online Max Steps"
+          },
+          "help_when_stuck": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Help When Stuck"
           },
           "max_skills": {
             "anyOf": [

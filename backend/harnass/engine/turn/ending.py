@@ -10,6 +10,7 @@ from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, doc_text
 from harnass.engine.kept_thoughts import MOST, end_of_thought
 from harnass.engine.skill_choice import orders_change
+from harnass.engine.turn import stuck
 from harnass.engine.turn.state import Then, Turn
 from harnass.models import ACT_NOW, CRAFT_REVIEW, TEST_CHECK, VERIFY_EDIT, StreamEvent
 
@@ -79,6 +80,12 @@ async def wake_up(turn: Turn) -> AsyncIterator[StreamEvent]:
         yield await _say_and_go_on(turn, ACT_NOW, _WROTE_THE_SAME_TEXT)
         return
     if looped and (said or turn.only_thought or not steps_left):
+        if steps_left and stuck.may_begin_again(turn):
+            async with aclosing(stuck.begin_again(turn, stuck.Circle.SAME_LINES)) as events:
+                async for event in events:
+                    yield event
+            if turn.began_again:
+                return
         yield await turn.end_because("repeats", turn.parsed.content)
         return
     if turn.parsed.thinking.strip() and not said:
@@ -111,7 +118,9 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
             return
         seen = {"good": verdict.good, "outcome": verdict.outcome.value, "for_user": verdict.for_user}
         yield StreamEvent(type="test_check", data=seen)
-        if not verdict.good and not turn.repair_asked and turn.step < turn.very_last_step:
+        if verdict.good:
+            turn.last_check = ""
+        elif not turn.repair_asked and turn.step < turn.very_last_step:
             turn.repair_asked = True
             await turn.tell_model(TEST_CHECK, f"{verdict.for_user}\n\n{verdict.for_model}")
             turn.work_again()
@@ -135,6 +144,7 @@ async def _look(turn: Turn, looks: AsyncIterator[Any]) -> AsyncIterator[StreamEv
         yield turn.end_stopped()
         return
     turn.unverified_code_files -= turn.finishing.good_files
+    turn.last_check = ""
     if found:
         yield await turn.give_back(found)
         turn.work_again()

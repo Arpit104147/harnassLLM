@@ -5944,7 +5944,8 @@ button.row-button:hover {
   border-color: var(--accent);
   background: var(--accent-subtle);
 }
-.verify-pill.craft {
+.verify-pill.craft,
+.verify-pill.circle {
   color: var(--warn);
   border-color: var(--warn);
 }
