@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import time
 from collections.abc import AsyncIterator, Callable
 from contextlib import aclosing, suppress
@@ -54,6 +55,8 @@ _NO_CLEAN_START_ENV = "HARNASS_NO_CLEAN_START"  # set by the evals to compare
 _UNKNOWN = 1_000_000  # failing tests of a try whose tests did not run or name none
 # After an error of the model server, before the next try. An engine that crashed needs a moment
 _ERROR_WAITS_S = (5, 30)
+# What `TaskChanges.back_to_best` says, which is no longer true once a failed task's changes are taken back
+_BEST_TRY_RE = re.compile(r"\s*The files are as after try \d+, which had fewer failing tests\.")
 
 
 @dataclass
@@ -236,9 +239,10 @@ class JobRunner:
         """Go on with the tasks that do not wait for a failed one. Its changes are taken back, so they are not blamed."""
         if self._changes is not None:
             self._changes.bring_back()
-        task.check = one_line(f"{task.check} Its changes were taken back, so that other tasks could go on.", 400)
+        said = _BEST_TRY_RE.sub("", task.check)
+        task.check = one_line(f"{said} Its changes were taken back, so that other tasks could go on.", 400)
         if not passed_over:
-            self._failure = self.job.note
+            self._failure = f"{_BEST_TRY_RE.sub('', self.job.note)} Its changes were taken back."
         passed_over.append(task)
         number = self.job.number_of(task.id)
         self.job.status = "running"
