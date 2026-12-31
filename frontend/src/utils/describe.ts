@@ -249,6 +249,7 @@ const EFFORT_NAMES: Record<string, string> = {
   high: "High",
   xhigh: "Extra",
   max: "Max",
+  auto: "Auto",
 };
 
 export function effortName(level: string): string {

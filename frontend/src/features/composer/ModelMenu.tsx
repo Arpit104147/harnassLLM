@@ -29,8 +29,14 @@ function readLately(): string[] {
 
 export interface EffortChoice {
   levels: string[];
+  /** "auto" when the app picks for each message */
   current: string;
   standard: string;
+  /** What the app suggests after the last answer, and why. Only a suggestion unless Auto is picked */
+  suggested?: string;
+  why?: string;
+  /** What the last answer used */
+  used?: string;
 }
 
 /** Loaded models first, then those used last, then the rest in the order given. The current one is always listed. */
@@ -90,7 +96,16 @@ export function ModelMenu({
   const onOff = effort?.levels.every((l) => l === "off" || l === "on") ?? false;
   const effortTitle = onOff ? "Thinking" : "Effort";
   // "Off" next to a model name says nothing, so on/off models only show when they do think
-  const effortLabel = !effort ? "" : !onOff ? effortName(effort.current) : effort.current === "on" ? "Thinking" : "";
+  const auto = effort?.current === "auto";
+  const effortLabel = !effort
+    ? ""
+    : auto
+    ? `Auto${effort.used && effort.used !== "auto" ? ` (${effortName(effort.used)})` : ""}`
+    : !onOff
+    ? effortName(effort.current)
+    : effort.current === "on"
+    ? "Thinking"
+    : "";
 
   useEffect(() => {
     if (!open) {
@@ -287,11 +302,29 @@ export function ModelMenu({
                   ? "Thinking first gives better answers to hard questions, but takes longer."
                   : "Higher effort means more thinking before the answer. It takes longer."}
               </p>
+              <Choice
+                checked={auto}
+                hint={<span className="menu-hint">Picks for each message</span>}
+                onChoose={() => {
+                  onSelectEffort("auto");
+                  close();
+                }}
+              >
+                Auto
+              </Choice>
               {effort.levels.map((level) => (
                 <Choice
                   key={level}
                   checked={level === effort.current}
-                  hint={level === effort.standard ? <span className="tag">Standard</span> : undefined}
+                  hint={
+                    level === effort.suggested && !auto ? (
+                      <span className="tag" title={effort.why ? `Suggested, because ${effort.why}` : undefined}>
+                        Suggested
+                      </span>
+                    ) : level === effort.standard ? (
+                      <span className="tag">Standard</span>
+                    ) : undefined
+                  }
                   onChoose={() => {
                     onSelectEffort(level);
                     close();
