@@ -229,6 +229,7 @@ class AgentState(BaseModel):
     _start: str = PrivateAttr(default="")  # the commit it began at
     _names: list[str] = PrivateAttr(default_factory=list)  # what it changed, named from the top of the repository
     _unsaved: bool = PrivateAttr(default=False)  # its work could not be committed, so only its folder has it
+    _words: str = PrivateAttr(default="")  # its last answer
 
     def comes_after(self, other: AgentState) -> bool:
         """Whether it started from the work of the other one, also through a third."""
@@ -439,6 +440,7 @@ class MultiAgentRun:
         if agent._stop:
             agent.end("stopped", agent._stop)
             return ""
+        agent._words = text
         agent.end("done", _first_line(text))
         return text
 

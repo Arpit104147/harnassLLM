@@ -30,6 +30,7 @@ from harnass.engine.prompt import estimate_tokens
 from harnass.engine.tool_schemas import tool_name
 from harnass.models import (
     ACT_NOW,
+    AGENTS_RESULT,
     CRAFT_REVIEW,
     FRESH_START,
     JOB_CHECK,
@@ -236,12 +237,18 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
     resolved_count = 0
     sentences: list[tuple[int, str, str]] = []  # (turn_idx, role, sentence)
     last_open_question = ""
+    agents: list[str] = []  # what came of the agents of this chat, one line for each run
 
     call_targets: dict[str, tuple[str, str]] = {}  # tool_call_id -> (tool_name, target)
 
     for row in turns:
         msg = row.message
         if msg.name in _INTERNAL_NAMES:
+            continue
+        if msg.name == AGENTS_RESULT:  # nobody decided what agents say, so it is only a fact, and says whose it is
+            from harnass.engine.agents_report import in_short  # not on import: it would import the tools too early
+
+            agents.append(in_short(SecretScrubber.scrub(msg.content)))
             continue
         cleaned = SecretScrubber.scrub(without_animations(msg.content or "")).strip()
         cleaned = _collapse_code_blocks(cleaned)
@@ -336,6 +343,7 @@ def _collect_turn_signals(turns: list[StoredMessage], *, chat_only: bool = False
         "resolved_count": resolved_count,
         "sentences": sentences,
         "last_open_question": last_open_question,
+        "agents": [line for line in agents if line],
     }
 
 
@@ -447,7 +455,7 @@ def _rows(turns: list[StoredMessage], focus_words: set[str]) -> list[_Row]:
             head = f"[t{row.turn_index} tool {tname} {target}] {'ERR' if is_err else 'OK'}:"
             rows.append(_Row(head, [lines[0][:140] if lines else "done"], set(), at_an_end or is_err, result=not is_err))
             continue
-        head = f"[t{row.turn_index} {'U' if msg.role == 'user' else 'A'}]"
+        head = f"[t{row.turn_index} {'U' if msg.role == 'user' else 'agents' if msg.name == AGENTS_RESULT else 'A'}]"
         if msg.tool_calls:
             short_calls = [
                 f"{tc.name}({str((tc.arguments or {}).get('path') or (tc.arguments or {}).get('command') or '')[:48]})"
@@ -531,6 +539,7 @@ def build_fast_summary(
         "resolved_count": 0,
         "sentences": [],
         "last_open_question": "",
+        "agents": [],
     }
 
     # 1. Goal (preserve original session goal + latest turn objective)
@@ -560,6 +569,7 @@ def build_fast_summary(
         facts.append(f"Edited files: {', '.join(sig['edited_files'][:8])}")
     elif not chat_only and sig["read_files"]:
         facts.append(f"Inspected files: {', '.join(sig['read_files'][:6])}")
+    facts += sig["agents"][-2:]
     if sig["commands"]:
         latest_cmds: dict[str, str] = {}
         for cmd, ok, _ in sig["commands"]:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Callable
 from contextlib import aclosing, suppress
 from pathlib import Path
@@ -34,6 +35,7 @@ from harnass.engine.agents import (
     overlap,
     tasks_of_job,
 )
+from harnass.engine.agents_report import messages_of
 from harnass.engine.job import SavedJob
 from harnass.engine.loop import AgentLoop
 from harnass.models import LoadedModelInfo, SessionInfo
@@ -41,9 +43,11 @@ from harnass.providers.base import BaseProviderAdapter, ProviderError
 from harnass.providers.cloud import known
 from harnass.server.live_turns import LiveTurns
 from harnass.server.sessions import AgentWork, find_session, forget_agent, work_of_agents
-from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.storage import ProjectGone, SessionStore, TranscriptLogger, WorkspaceLayout
 from harnass.tools import git_ops
 from harnass.tools.registry import Phase2ToolBundle, wire_code_loop
+
+_log = logging.getLogger(__name__)
 
 
 class MultiAgentSettings(BaseModel):
@@ -182,6 +186,10 @@ class LoopAgentRunner:
                         error = str(event.data.get("message", ""))
         finally:
             self.turns.unattended.pop(child.id, None)
+            if not agent.branch:  # it works in the project itself. In a worktree, Git says what it changed
+                with suppress(OSError, ProjectGone):
+                    steps = await asyncio.to_thread(self.bundle.for_workspace(workspace).snapshots.list_snapshots, child.id)
+                    agent.changed = list(dict.fromkeys(_inside(workspace, step.target_path) for step in steps))
         if error:
             raise RuntimeError(error)
         return text
@@ -261,6 +269,7 @@ def build_agents_router(
                 raise MultiAgentRefused("Agents work on the files of a project, so they need a chat in Code mode.")
             run.limits.mode = body.mode or cfg.multi_agent_mode
             tasks: list[AgentTask] = []
+            at_the_end = [_put_result(cfg, store, run, body.goal)]
             from_job = body.from_job and not body.tasks
             if run.limits.mode == "parallel":
                 tasks = _job_tasks(cfg, session, run.limits.max_agents) if from_job else body.tasks
@@ -268,13 +277,14 @@ def build_agents_router(
                 run.check_roles([task.role for task in tasks])
                 await run.check_project()
                 if from_job:
-                    run.on_end = _tell_job(cfg, session, run, tasks)
+                    at_the_end.insert(0, _tell_job(cfg, session, run, tasks))
             else:
                 if not body.roles:
                     raise MultiAgentRefused("A sequential run needs at least one role.")
                 run.check_roles(body.roles)
             run.model = await _facts_of(runner.get_adapter(session.provider), session.active_model_id)
             run.why_stop, run.on_gone = _why_stop(cfg, store, session_id), _branch_gone(store)
+            run.on_end = _each_of(at_the_end)
             if await _another_writes(store, turns, run) or runs.in_the_way(run.place, session):
                 raise HTTPException(status_code=409, detail="Another chat is at work in this folder. Wait for it, or stop it first.")
             work = run.run_parallel(body.goal, tasks) if tasks else run.run_sequential(body.goal, body.roles)
@@ -372,6 +382,43 @@ def _spent_of(store: SessionStore) -> Callable[[str], Any]:
         return sum((await store.cloud_spending(session_id=session_id)).costs.values())
 
     return spent
+
+
+def _inside(workspace: Path, name: str) -> str:
+    """A file as it is named in the project."""
+    path = Path(name)
+    top = workspace.resolve()
+    return path.relative_to(top).as_posix() if path.is_relative_to(top) else name
+
+
+def _put_result(cfg: HarnessConfig, store: SessionStore, run: MultiAgentRun, goal: str) -> Callable[[], Any]:
+    """Put what came of the agents into their chat, for the user and for the chat's model."""
+
+    async def put() -> None:
+        session = await store.get_session(run.session.id)
+        if session is None:
+            return  # deleted meanwhile
+        turn, said = await store.next_turn_index(session.id), messages_of(run, goal)
+        for message in said:
+            await store.append_message(session.id, message, turn)
+        layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        for message in said:
+            TranscriptLogger.append_message(layout.session_paths(session.id).transcript_path, turn, message)
+
+    return put
+
+
+def _each_of(steps: list[Callable[[], Any]]) -> Callable[[], Any]:
+    """Do one after the other. What goes wrong in one does not keep the others from being done."""
+
+    async def all_of_them() -> None:
+        for step in steps:
+            try:
+                await step()
+            except Exception:
+                _log.exception("The result of a multi-agent run could not be written back")
+
+    return all_of_them
 
 
 def _job_tasks(cfg: HarnessConfig, session: SessionInfo, most: int) -> list[AgentTask]:

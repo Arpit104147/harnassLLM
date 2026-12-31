@@ -268,6 +268,9 @@ CRAFT_REVIEW = "craft_review"  # opt-in one-pass code craft self-review, written
 # The name of a user message in which the app asks the model to do what it only described
 ACT_NOW = "act_now"
 FRESH_START = "fresh_start"  # the model went in circles and begins again. The model itself does not see this message
+# One turn that the app writes when the agents of a chat have ended (`engine/agents_report.py`)
+AGENTS_GOAL = "agents_goal"  # what the user asked them for, a user message
+AGENTS_RESULT = "agents_result"  # what came of it, an assistant message that no model wrote for this chat
 
 
 class ChatMessage(BaseModel):

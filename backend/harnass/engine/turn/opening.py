@@ -19,7 +19,7 @@ from harnass.engine.skill_router import Situation, last_step_failed
 from harnass.engine.skills import RoutedSkill, SkillRegistry
 from harnass.engine.titles import derive_session_title
 from harnass.engine.turn.state import Turn
-from harnass.models import JOB_CHECK, JOB_TASK, Attachment, ChatMessage, DocumentSource, StoredMessage, StreamEvent
+from harnass.models import AGENTS_GOAL, JOB_CHECK, JOB_TASK, Attachment, ChatMessage, DocumentSource, StoredMessage, StreamEvent
 from harnass.providers.cloud_services import PREFIX
 from harnass.storage import TranscriptLogger, WorkspaceLayout
 
@@ -252,7 +252,7 @@ def _wants_server(turn: Turn) -> bool:
             turn.loop.has_server(turn.session.id)
             or any(
                 _WANTS_SERVER_RE.search(text)
-                for text in (turn.user_text, *(r.message.content for r in turn.rows_before if r.message.role == "user"))
+                for text in (turn.user_text, *(r.message.content for r in turn.rows_before if r.message.role == "user" and r.message.name != AGENTS_GOAL))
             )
         )
     )
