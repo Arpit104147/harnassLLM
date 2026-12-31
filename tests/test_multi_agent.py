@@ -1203,20 +1203,20 @@ async def test_the_chat_and_its_folder_belong_to_the_agents_while_they_work(repo
 # ------------------------------------------------ the tasks of a long job
 
 
-async def test_agents_take_the_ready_tasks_of_a_job_and_tick_them(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_agents_take_the_ready_tasks_of_a_job_and_tick_them(repo: Path, tmp_path: Path) -> None:
     from harnass.engine.job import Job, JobTask, SavedJob
 
-    ticked: list[tuple[str, str]] = []
-    monkeypatch.setattr(Job, "finish_from_outside", lambda _job, task, summary: ticked.append((task, summary)), raising=False)
+    layout = WorkspaceLayout(repo, tmp_path / "home")
     done = JobTask(title="Model", status="done")
     ready = [JobTask(title=title, depends_on=[done.id]) for title in ("one", "two", "three")]
     later = JobTask(title="later", depends_on=[ready[0].id])
     async with App(repo, PricedModel(writes({"one": {"one.py": "ONE = 1\n"}})), tmp_path / "home") as app:
         await app.on(multi_agent_max_agents=2)
         chat = await app.chat()
-        SavedJob(job=Job(session_id=chat, goal="g", status="paused", tasks=[done, *ready, later])).save(WorkspaceLayout(repo, tmp_path / "home"))
+        SavedJob(job=Job(session_id=chat, goal="g", status="paused", tasks=[done, *ready, later])).save(layout)
         assert (await app.start(from_job=True)).status_code == 200
         run = await app.end()
         assert [a["title"] for a in run["agents"]] == ["one", "two"] and run["status"] == "done", run
-        await app.until(lambda: len(ticked) == 2)
-        assert [task for task, _ in ticked] == [ready[0].id, ready[1].id] and all(said for _, said in ticked)
+        await app.until(lambda: [t.status for t in SavedJob.load(layout, chat).job.tasks] == ["done", "done", "done", "open", "open"])
+        saved = SavedJob.load(layout, chat).job
+        assert all(t.result for t in saved.tasks[1:3]) and [t.title for t in saved.ready_tasks()] == ["three", "later"]
