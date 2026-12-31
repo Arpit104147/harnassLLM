@@ -87,6 +87,10 @@ class RuntimeSettingsResponse(BaseModel):
     repair_max_cost: float = 0.0
     constrained_tool_calls: Literal["off", "auto"] = "off"
     adaptive_reasoning: bool = False
+    # 0.9.4 phase 09: mutation testing
+    mutation_testing: Literal["off", "deep", "extreme"] = "off"
+    mutation_max_mutants: int = 20
+    mutation_max_seconds: int = 300
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
     voice_speaker: str = "kokoro"
@@ -151,6 +155,10 @@ class UpdateSettingsRequest(BaseModel):
     repair_max_cost: float | None = Field(default=None, ge=0.0, le=1_000.0)
     constrained_tool_calls: Literal["off", "auto"] | None = None
     adaptive_reasoning: bool | None = None
+    # 0.9.4 phase 09: mutation testing
+    mutation_testing: Literal["off", "deep", "extreme"] | None = None
+    mutation_max_mutants: int | None = Field(default=None, ge=1, le=500)
+    mutation_max_seconds: int | None = Field(default=None, ge=10, le=3_600)
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
     voice_speaker: str | None = Field(default=None, max_length=60)

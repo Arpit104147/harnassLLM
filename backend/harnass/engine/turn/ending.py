@@ -132,15 +132,39 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
         yield StreamEvent(type="test_check", data=seen)
         if verdict.good:
             turn.last_check = ""
+            why_not = "" if verdict.outcome.value == "passed" else "the project's tests did not all run and pass."
+            async with aclosing(_mutation(turn, why_not)) as events:
+                async for event in events:
+                    yield event
+            if turn.stop_wanted:
+                yield turn.end_stopped()
+                return
         elif not turn.repair_asked and turn.step < turn.very_last_step:
             turn.repair_asked = True
             await turn.tell_model(TEST_CHECK, f"{verdict.for_user}\n\n{verdict.for_model}")
             turn.work_again()
             return
+    elif turn.checking and not turn.checking.ready and turn.progress.changed_files:
+        async with aclosing(_mutation(turn, "the project has no tests that the app can run.")) as events:
+            async for event in events:
+                yield event
     if turn.finishing:
         async with aclosing(_look(turn, turn.finishing.look())) as events:
             async for event in events:
                 yield event
+
+
+async def _mutation(turn: Turn, why_not: str = "") -> AsyncIterator[StreamEvent]:
+    """Mutation testing, where the settings ask for it at this level: after tests that pass. Else say why not, once."""
+    from harnass.engine import mutation, verification  # they need the checks, which need the tools
+
+    checking = turn.checking
+    if turn.finishing is None or checking is None or not verification.mutation_wanted(turn.config):
+        return
+    runs = mutation.terminal_tests(checking.terminal, checking.session)
+    async with aclosing(turn.finishing.mutate(checking.command or "", runs, why_not)) as events:
+        async for event in events:
+            yield event
 
 
 async def _look(turn: Turn, looks: AsyncIterator[Any]) -> AsyncIterator[StreamEvent]:

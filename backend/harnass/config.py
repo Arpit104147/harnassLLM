@@ -148,6 +148,10 @@ USER_SETTINGS = (
     "constrained_tool_calls",
     # 0.9.4 phase 07: adaptive reasoning
     "adaptive_reasoning",
+    # 0.9.4 phase 09: mutation testing
+    "mutation_testing",
+    "mutation_max_mutants",
+    "mutation_max_seconds",
 )
 
 
@@ -394,6 +398,10 @@ class HarnessConfig(BaseModel):
     # 0.9.4 phase 07: adaptive reasoning. Where no effort is picked, the app may choose one for each message.
     # Off: an unset effort stays the model's usual one, and the app only suggests. Auto in the composer always lets it choose
     adaptive_reasoning: bool = False
+    # 0.9.4 phase 09: mutation testing. Off by default; "deep" runs it at Deep and Extreme, "extreme" only at Extreme
+    mutation_testing: Literal["off", "deep", "extreme"] = "off"
+    mutation_max_mutants: int = Field(default=20, ge=1, le=500)  # small mistakes tried in one run
+    mutation_max_seconds: int = Field(default=300, ge=10, le=3_600)  # for the whole run, the first test run included
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
