@@ -453,6 +453,11 @@ class JobRunner:
                     return
             repaired = True
             self.saved.before = _to_compare(after)
+            if self.config.memory_enabled:
+                from harnass.engine.memory import remember_fixes
+
+                fixes = [(p.mistake.file, p.mistake.what) for p in proofs]
+                await remember_fixes(self.store, self.layout.workspace_root, fixes, session_id=session.id)
         finally:
             state = changes.data.pop("look", None)
             if not repaired and state is not None:

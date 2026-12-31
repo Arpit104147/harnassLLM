@@ -210,6 +210,11 @@ async def look_again(turn: Turn) -> AsyncIterator[StreamEvent]:
             yield turn.end_stopped()
             return
         repaired = all(result.ok for result in results)
+        if repaired and turn.config.memory_enabled and turn.session.workspace_root:
+            from harnass.engine.memory import remember_fixes
+
+            fixes = [(p.mistake.file, p.mistake.what) for p in proofs]
+            await remember_fixes(turn.store, Path(turn.session.workspace_root), fixes, session_id=turn.session.id)
         said = second_look.repair_text(proofs)[0]
         end = "and it is repaired" if repaired else "which is not repaired"
         yield StreamEvent(type="test_check", data={"good": repaired, "for_user": f"{said}, {end}."})

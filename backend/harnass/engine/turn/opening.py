@@ -160,26 +160,36 @@ async def _open_space(turn: Turn) -> None:
 
 
 async def _remember(turn: Turn) -> None:
-    """Find what the user wanted remembered, and keep what this message adds to it."""
+    """Find what the user wanted remembered, and keep what this message adds to it.
+
+    Only memories that fit the message go into the prompt, and none whose project files changed since.
+    """
+    workspace_root = str(Path(turn.session.workspace_root))
     active_scopes = mem.memory_scopes_for(
-        workspace_root=str(Path(turn.session.workspace_root)),
+        workspace_root=workspace_root,
         space_id=turn.session.space_id,
         chat_only=turn.session.chat_only,
     )
+    current = await mem.refresh_staleness(turn.store, active_scopes)
     pinned_rows = await turn.store.list_memories(
-        scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES
+        scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES, include_stale=False
     )
-    turn.pinned_memory_block = mem.format_memory_block(_entries(pinned_rows, pinned=True), token_cap=160)
-    mem_query = mem.build_memory_query(turn.about or turn.user_text)
-    if mem_query:
-        matched_rows = await turn.store.search_memories_fts(
-            active_scopes, mem_query, limit=mem.MAX_MATCHED_MEMORIES
-        )
-        rem_budget = max(0, mem.MAX_MEMORY_TOKENS - estimate_tokens(turn.pinned_memory_block))
-        turn.matched_memory_block = mem.format_memory_block(
-            _entries(matched_rows, pinned=False), header="[Recalled memory]", token_cap=rem_budget
-        )
+    turn.pinned_memory_block = mem.format_memory_block(
+        [mem.entry_from_row(r) for r in pinned_rows], token_cap=160
+    )
+    rem_budget = max(0, mem.MAX_MEMORY_TOKENS - estimate_tokens(turn.pinned_memory_block))
+    matched = await mem.relevant_memories(
+        turn.store, active_scopes, turn.about or turn.user_text, mem.MAX_MATCHED_MEMORIES, include_pinned=False, checked=current
+    )
+    if matched:
+        turn.matched_memory_block = mem.format_memory_block(matched, header="[Recalled memory]", token_cap=rem_budget)
+    in_project = not turn.session.chat_only and bool(turn.session.workspace_root)
     for cat, fact in mem.extract_memories(turn.user_text):
+        if in_project and cat in mem.PROJECT_CATEGORIES:
+            await mem.remember_in_project(
+                turn.store, Path(workspace_root), category=cat, content=fact, session_id=turn.session.id
+            )
+            continue
         await turn.store.upsert_memory(
             scope="global",
             category=cat,
@@ -187,19 +197,6 @@ async def _remember(turn: Turn) -> None:
             source_session_id=turn.session.id,
             pinned=False,
         )
-
-
-def _entries(rows: list[dict[str, object]], *, pinned: bool) -> list[mem.MemoryEntry]:
-    return [
-        mem.MemoryEntry(
-            id=int(r["id"]),  # type: ignore[arg-type]
-            scope=str(r.get("scope") or "global"),
-            category=str(r.get("category") or "fact"),  # type: ignore[arg-type]
-            content=str(r.get("content") or ""),
-            pinned=pinned,
-        )
-        for r in rows
-    ]
 
 
 async def take_files(turn: Turn) -> None:
