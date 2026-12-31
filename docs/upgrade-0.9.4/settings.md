@@ -31,8 +31,7 @@ and after, and the analytics keep both (see the benchmark guide).
   stops. The app uses only servers that are already installed (pyright or pylsp, typescript-language-server,
   gopls, rust-analyzer, clangd). It never installs one. Without them, everything works as in 0.9.3.
 - **Code retrieval**: one search over the code map (Graphify), language-server symbols and a word index that is
-  updated by file hash (**added in 0.9.4 phase 3**). Search by meaning (embeddings) only if you turn it on and
-  already have such a model.
+  updated by file hash (**added in 0.9.4 phase 3**). It does not search by meaning (embeddings).
 - **Explore**: `explore_tool` (on). For a model on this computer, `explore` becomes a search without a model
   request (**phase 3**). The version where a model searches is kept for models at a service in Multi-Agent Mode
   (**phase 11**).
