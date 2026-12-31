@@ -1032,6 +1032,7 @@ export function App() {
                   keepThinking={h.model?.supports_preserve_thinking ? h.keepThinking : null}
                   onSelectModel={h.selectModel}
                   onSelectEffort={(level) => void h.setEffort(level)}
+                  onSuggest={(signal) => h.suggestEffort(unsent.current.text, signal)}
                   onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
                   onManageModels={() => (h.provider === "openai_compat" ? openSettings("servers") : setPage("all"))}
                   onLoadSettings={setToLoad}

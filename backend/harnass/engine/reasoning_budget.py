@@ -8,7 +8,10 @@ the app to choose (`adaptive_reasoning`). An effort the user picked always count
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field, replace
+
+from harnass.models import ChatMessage
 
 AUTO = "auto"
 # From least to most thinking. "none" and "off" mean the same
@@ -46,6 +49,14 @@ def speed_of(model_id: str) -> float | None:
 def goes_on(message: str) -> bool:
     """Whether a message only says that the work before it goes on."""
     return bool(message.strip()) and _GO_ON_RE.match(message.strip()) is not None
+
+
+def asked_before(messages: Sequence[ChatMessage]) -> str:
+    """The last work the user asked for, before messages such as "continue" and questions in between."""
+    from harnass.engine.verification import Size, size_of  # not on import: it would import the tools too early
+
+    asked = (m.content for m in reversed(messages) if m.role == "user" and not m.name)
+    return next((text for text in asked if not goes_on(text) and size_of(text)[0] != Size.QUESTION), "")
 
 
 def _rank(level: str) -> int:
@@ -89,9 +100,9 @@ class Advice:
 
     @property
     def note(self) -> str:
-        """For the user, when a higher effort is suggested and not used."""
+        """Why this effort is suggested, for the user. Of a higher one, also why the app does not use it by itself."""
         if not self.suggested:
-            return ""
+            return f"Suggested, because {self.why}." if self.effort else ""
         name = self.suggested.capitalize()
         return (
             f"{name} effort could help here, because {self.why}. It is not used by itself, because it costs more "

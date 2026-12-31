@@ -89,8 +89,9 @@ for calls that must follow the schema. This can slow small models, so it is off.
 ## Reasoning suggestions
 
 **Added in 0.9.4 phase 7**: the app suggests how much the model should think, from the size of the task, the
-model, the context, the speed of this computer, earlier errors and the budget. Next to the model, the suggested effort
-is only marked. It is used where you pick **Auto** there, and with `adaptive_reasoning` also in chats without a chosen
+model, the context, the speed of this computer, earlier errors and the budget. Open the menu next to the message box,
+and the effort that fits what you have written so far is marked there. A tooltip says why. A short but hard question,
+such as why something crashes, counts like a normal task. The mark changes nothing. The suggested effort is used where you pick **Auto** there, and with `adaptive_reasoning` also in chats without a chosen
 effort. An effort you chose is never changed.
 
 ## Long jobs: task order

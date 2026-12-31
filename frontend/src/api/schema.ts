@@ -4120,6 +4120,22 @@ export interface components {
             reserve_bytes: number;
         };
         /**
+         * EffortSuggestion
+         * @description An effort of this model that fits the text. All empty when there is nothing to suggest.
+         */
+        EffortSuggestion: {
+            /**
+             * Level
+             * @default
+             */
+            level: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /**
          * EngineChange
          * @description What to do with one build of an engine.
          */

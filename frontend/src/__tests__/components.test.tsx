@@ -66,16 +66,48 @@ describe("model menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
-  it("offers Auto and marks the suggested effort without picking it", () => {
+  it("offers Auto and marks the suggested effort without picking it", async () => {
     const props = setup({
-      effort: { levels: ["low", "high", "max"], current: "max", standard: "low", suggested: "high", why: "it is a large change" },
+      effort: { levels: ["low", "high", "max"], current: "max", standard: "low" },
+      onSuggest: async () => ({ level: "high", note: "Suggested, because it is a large change." }),
     });
     open();
     fireEvent.click(screen.getByRole("menuitem", { name: /Effort/ }));
+    expect(await screen.findByText("Suggested")).toHaveAttribute("title", "Suggested, because it is a large change.");
     expect(screen.getByRole("menuitemradio", { name: /^High/ })).toHaveTextContent("Suggested");
+    expect(props.onSelectEffort).not.toHaveBeenCalled();
     expect(screen.getByRole("menuitemradio", { name: "Max" })).toHaveAttribute("aria-checked", "true");
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
     expect(props.onSelectEffort).toHaveBeenCalledWith("auto");
+  });
+
+  it("asks once when it opens, about the text of that moment, and drops an answer for an older text", async () => {
+    const answers: ((found: { level: string; note: string } | null) => void)[] = [];
+    const signals: AbortSignal[] = [];
+    const onSuggest = vi.fn((signal: AbortSignal) => {
+      signals.push(signal);
+      return new Promise<{ level: string; note: string } | null>((done) => answers.push(done));
+    });
+    setup({ onSuggest });
+    expect(onSuggest).not.toHaveBeenCalled();
+    open();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Effort/ }));
+    expect(onSuggest).toHaveBeenCalledTimes(1);
+    open(); // closed again
+    expect(signals[0].aborted).toBe(true);
+    open();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Effort/ }));
+    await act(async () => answers[0]({ level: "max", note: "" })); // about the text before
+    expect(screen.queryByText("Suggested")).toBeNull();
+    await act(async () => answers[1](null)); // an empty message box
+    expect(screen.queryByText("Suggested")).toBeNull();
+  });
+
+  it("does not ask while the app picks the effort itself", () => {
+    const onSuggest = vi.fn(async () => null);
+    setup({ onSuggest, effort: { levels: ["low", "high"], current: "auto", standard: "low" } });
+    open();
+    expect(onSuggest).not.toHaveBeenCalled();
   });
 
   it("shows what Auto used next to the model", () => {

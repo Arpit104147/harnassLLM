@@ -17,9 +17,10 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.loop import AgentLoop
 from harnass.engine.reasoning_budget import Facts, advise, is_auto, on_scale
 from harnass.engine.verification import Size, size_of
-from harnass.models import JOB_CHECK, CloudUse, LoadedModelInfo
+from harnass.models import JOB_CHECK, ChatMessage, CloudUse, LoadedModelInfo
 from harnass.providers.base import BaseProviderAdapter, EngineTiming, ProviderRequest, ProviderStreamChunk
 from harnass.providers.openai_compat import OpenAICompatAdapter
+from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
 
 _SLIDER = ("off", "low", "medium", "high", "xhigh", "max")
@@ -61,6 +62,68 @@ _BIG_JOB = (
 )
 def test_the_size_of_a_request_comes_from_its_words(task: str, size: Size) -> None:
     assert size_of(task)[0] == size
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "How do I exit vim?",
+        "What is the capital of France?",
+        "Where is the config file?",
+        "Who won the race yesterday?",
+        "Is Python slower than C?",
+        "What is a proof of concept?",
+        "Do I need proof of purchase to return it?",
+        "How do I list files in a folder?",
+        "Which port does the server use?",
+        "Why is breakfast important?",
+        "Why do leaves turn red in autumn?",
+        "What is the security deposit for?",
+        "When was Rust first released?",
+        "Can I use tabs instead of spaces?",
+        "What does HTTP 404 mean?",
+        "Explain what a variable is",
+        "Is there a dark mode?",
+        "How do I break a long line in YAML?",
+        "How do I approve a pull request?",
+        "Which failures did the tests report?",
+        "Tell me a joke",
+    ],
+)
+def test_an_ordinary_short_question_stays_small(question: str) -> None:
+    assert size_of(question)[0] == Size.QUESTION
+
+
+@pytest.mark.parametrize(
+    "question",
+    [
+        "Why does this test fail only on CI?",
+        "Why does the app crash when I close the window?",
+        "Why is my worker stuck after a few minutes?",
+        "Why doesn't the cache work?",
+        "Why did the migration break?",
+        "The page hangs at 90%, why?",
+        "How come the request times out behind the proxy?",
+        "What causes the crash in line 40?",
+        "Is there a race condition in this code?",
+        "How can this deadlock happen?",
+        "Explain how two threads can deadlock here",
+        "Is this queue thread-safe?",
+        "Where is the memory leak in this loop?",
+        "Can you prove that the square root of 2 is irrational?",
+        "Is there a proof that this loop ends?",
+        "What is the time complexity of quicksort in the worst case?",
+        "What is the big O of this lookup?",
+        "Is graph coloring NP-hard?",
+        "What about the security of this endpoint?",
+        "Is this login form secure?",
+        "Is this query open to SQL injection?",
+        "Are there vulnerabilities in this function?",
+    ],
+)
+def test_a_short_question_that_is_hard_gets_at_least_a_normal_effort(question: str) -> None:
+    assert size_of(question) == (Size.NORMAL, "it is a hard question")
+    assert advise(Facts(task=question, levels=_SLIDER)).effort == "medium"
 
 
 def test_a_simple_ask_stays_low() -> None:
@@ -111,6 +174,7 @@ def test_an_online_model_is_never_raised_to_more_cost_by_itself() -> None:
     advice = advise(Facts(task=_BIG_JOB, levels=_SLIDER, online=True))
     assert (advice.effort, advice.suggested) == ("medium", "high")
     assert "Pick High under Effort" in advice.note
+    assert advise(Facts(task=_BIG_JOB, levels=_SLIDER)).note == "Suggested, because it names 4 files."
     poor = advise(Facts(task=_BIG_JOB, levels=_SLIDER, online=True, budget_left=0.1))
     assert (poor.effort, poor.max_tokens, poor.suggested) == ("low", 3_072, "")
 
@@ -350,3 +414,43 @@ async def test_the_limit_for_repairs_counts_only_repairs(tmp_path: Path) -> None
     said = await _talk(tmp_path, adapter, normal, normal, normal, repair, repair, repair, repair_max_cost=2.0)
     assert _efforts(adapter) == ["medium", "medium", "medium", "medium", "medium", "low"]
     assert "little is left" in said[-1]["reasoning_why"] and "little is left" not in said[-2]["reasoning_why"]
+
+
+# ------------------------------------------------------------------ while a message is being written
+
+
+async def test_the_suggestion_is_about_the_text_in_the_message_box(tmp_path: Path) -> None:
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global", auto_index_graph=False)
+    here, away = _Adapter(), _Adapter(away=True)
+    app = create_app(config, adapter_overrides={ProviderType.LM_STUDIO: here, ProviderType.OPENAI_COMPAT: away}, auth_token="t")
+    http = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test", headers={"Authorization": "Bearer t"})
+    async with app.router.lifespan_context(app), http:
+        store: SessionStore = app.state.store
+        chat = await store.create_session(workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="inkling-2-mini")
+
+        async def suggest(text: str, **more: object) -> dict[str, str]:
+            body = {"text": text, "provider": "lmstudio", "model_id": "inkling-2-mini", **more}
+            answer = await http.post("/effort/suggest", json=body)
+            assert answer.status_code == 200, answer.text
+            return answer.json()
+
+        nothing = {"level": "", "note": ""}
+        assert [await suggest(text) for text in ("", "  \n", "/plan", "/plan ")] == [nothing] * 4
+        assert await suggest("What does this function do?") == {"level": "low", "note": "Suggested, because it is a question."}
+        assert (await suggest("How can this deadlock happen?"))["level"] == "medium"
+        assert (await suggest(f"/plan {_BIG_JOB}"))["level"] == "high"
+        assert (await suggest(_BIG_JOB, context_length=8_192))["level"] == "medium"
+        online = await suggest(_BIG_JOB, provider="openai_compat")
+        assert online["level"] == "high" and "costs more with an online model" in online["note"]
+        # "continue" is as big as the work before it, in this chat
+        assert (await suggest("continue"))["level"] == "medium"
+        await store.append_message(chat.id, ChatMessage(role="user", content=_BIG_JOB), 1)
+        assert (await suggest("continue", session_id=chat.id))["level"] == "high"
+        # No model was asked, and the chat has no more messages than before
+        assert not here.requests and not away.requests
+        assert len(await store.get_all_messages(chat.id)) == 1 and (await store.get_session(chat.id)).reasoning_level == ""
+        reasoning_budget.note_speed("inkling-2-mini", 3.0)
+        try:
+            assert (await suggest(_BIG_JOB))["level"] == "low"  # as slow as this computer has shown itself
+        finally:
+            reasoning_budget._speeds.pop("inkling-2-mini")
