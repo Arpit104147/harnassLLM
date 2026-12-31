@@ -303,3 +303,25 @@ def find_style_tools(root: Path) -> str:
     if not tools:
         return ""
     return f"Style tools: {', '.join(tools)}."
+
+
+_MAX_STATED_BYTES = 200_000
+
+
+def stated_by_project(root: Path) -> str:
+    """What the project already says about itself: its AGENTS.md (or CLAUDE.md) and the report of its Graphify map.
+
+    A memory that only repeats this is not kept, because the model gets it from there.
+    """
+    from harnass.engine.session_start import read_project_notes
+
+    parts: list[str] = []
+    notes = read_project_notes(root)
+    if notes is not None:
+        parts.append(notes.text)
+    try:
+        with (root / "graphify-out" / "GRAPH_REPORT.md").open(encoding="utf-8", errors="replace") as file:
+            parts.append(file.read(_MAX_STATED_BYTES))
+    except OSError:
+        pass
+    return "\n".join(parts)
