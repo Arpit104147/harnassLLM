@@ -92,7 +92,7 @@ backend() { # asks the backend through the window, since no other program can re
 clean_environment() {
   local shown
   shown=$(tr '\0' '\n' <"/proc/$(pgrep -u student -x harnassllm)/environ") || return 1
-  ! grep -E '^(PYTHONHOME|PERLLIB|APPDIR)=|^HARNASS_AUTH_TOKEN=.' <<<"$shown"
+  ! grep -oE '^(PYTHONHOME|PERLLIB|APPDIR)=|^HARNASS_AUTH_TOKEN=.' <<<"$shown"
 }
 # From the file, because after an update there is a window that the driver does not know
 chats() { as_student sqlite3 -readonly /home/student/.config/local-harness/sessions.db 'SELECT COUNT(*) FROM sessions'; }
@@ -162,7 +162,8 @@ if [[ $package == *.deb ]]; then
 fi
 click "$button"
 wait_until 90 "the app starts again by itself" started_again
-clean_environment
+# The backend hides the password as soon as it runs, which is a moment after its program is there
+wait_until 20 "nothing of the new backend shows that others must not see" clean_environment
 if [[ $package == *.deb ]]; then
   [[ $(dpkg-query -W -f='${Version}' harnass-llm) == 99.0.0 && -f /usr/lib/harnassLLM/next-version ]]
 else
