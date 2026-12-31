@@ -27,6 +27,7 @@ from harnass.config import (
     RolloverMode,
     TerminalMode,
 )
+from harnass.engine.agent_policy import check_saved
 from harnass.engine.analytics import SessionAnalytics, build_analytics, comparison_csv
 from harnass.engine.analytics import compare as compare_analytics
 from harnass.engine.analytics import from_file as analytics_from_file
@@ -44,6 +45,7 @@ from harnass.permissions.broker import (
     PermissionPromptRequest,
 )
 from harnass.providers import ProviderError, create_provider_adapter
+from harnass.runtime.own_password import hide, take_password
 from harnass.runtime.ram_use import RamSampler
 from harnass.server import create_app
 from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
@@ -1399,6 +1401,7 @@ def _main() -> None:
     args = parser.parse_args()
     ws = Path(getattr(args, "workspace", ".")).resolve()
     cfg = HarnessConfig.load_with_user_settings(workspace_root=ws)
+    check_saved(cfg)
 
     try:
         _run_command(parser, args, cfg)
@@ -1413,12 +1416,14 @@ def _run_command(
     parser: argparse.ArgumentParser, args: argparse.Namespace, cfg: HarnessConfig
 ) -> None:
     if args.command == "serve":
-        token = (args.auth_token or os.environ.pop("HARNASS_AUTH_TOKEN", None) or "").strip() or None
+        handed_over = take_password()
+        token = (args.auth_token.strip() or handed_over) or None
         if args.no_auth:
             if token or args.host not in _LOCAL_HOSTS:
                 parser.error("--no-auth only works on this computer and without --auth-token")
         elif token is None:
             token = secrets.token_urlsafe(24)
+        hide(token or "")
         asyncio.run(
             _run_daemon_server(
                 cfg,

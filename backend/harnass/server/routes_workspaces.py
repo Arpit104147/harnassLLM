@@ -16,7 +16,7 @@ from harnass.engine.session_start import read_project_notes
 from harnass.letters import whole
 from harnass.runtime.manager import EngineManager
 from harnass.server.live_turns import LiveTurns
-from harnass.server.sessions import remove_session_files, stop_session
+from harnass.server.sessions import delete_agents_of, remove_session_files, stop_session
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import Phase2ToolBundle
 
@@ -186,6 +186,7 @@ def build_workspaces_router(
             deleted_sessions = await store.delete_sessions_for_workspace(target_path)
             for s in deleted_sessions:
                 await remove_session_files(cfg, s.workspace_root, s.id)
+                await delete_agents_of(cfg, store, s.id)
             if deleted_sessions:
                 engine_manager.forget_read_chats()
 

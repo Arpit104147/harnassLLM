@@ -562,17 +562,18 @@ class SessionStore:
             row = await cur.fetchone()
         return self._row_to_session(row) if row is not None else None
 
-    async def list_sessions(self, workspace_root: Path | None = None) -> list[SessionInfo]:
-        """List sessions ordered by most recently updated."""
+    async def list_sessions(self, workspace_root: Path | None = None, *, agents: bool = True) -> list[SessionInfo]:
+        """List sessions ordered by most recently updated. Without `agents`, those of Multi-Agent Mode are left out."""
         conn = self._require_conn()
+        own = "" if agents else " AND agent_role = ''"
         if workspace_root is not None:
             query = (
-                _SESSIONS + " WHERE workspace_root = ? "
+                _SESSIONS + f" WHERE workspace_root = ?{own} "
                 "ORDER BY updated_at DESC"
             )
             params: tuple[object, ...] = (str(workspace_root.resolve()),)
         else:
-            query = _SESSIONS + " ORDER BY updated_at DESC"
+            query = _SESSIONS + f" WHERE 1{own} ORDER BY updated_at DESC"
             params = ()
         async with conn.execute(query, params) as cur:
             rows = await cur.fetchall()
@@ -583,7 +584,7 @@ class SessionStore:
         conn = self._require_conn()
         async with conn.execute(
             "SELECT workspace_root, MAX(updated_at) AS last_used "
-            "FROM sessions GROUP BY workspace_root ORDER BY last_used DESC"
+            "FROM sessions WHERE agent_role = '' GROUP BY workspace_root ORDER BY last_used DESC"
         ) as cur:
             rows = await cur.fetchall()
         return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
@@ -597,6 +598,14 @@ class SessionStore:
             await conn.execute(
                 "UPDATE sessions SET parent_session_id = ?, agent_role = ? WHERE id = ?", (parent_id, agent_role, session_id)
             )
+
+    async def agent_sessions(self, parent_id: str | None = None) -> list[tuple[SessionInfo, str]]:
+        """The sessions of the agents of one chat, or of all, each with its role. The oldest first."""
+        where, values = ("", ()) if parent_id is None else (" AND parent_session_id = ?", (parent_id,))
+        async with self._require_conn().execute(
+            _SESSIONS + f" WHERE agent_role != ''{where} ORDER BY sessions.created_at, sessions.rowid", values
+        ) as cur:
+            return [(self._row_to_session(row), row["agent_role"]) for row in await cur.fetchall()]
 
     async def add_cloud_use(self, use: CloudUse) -> None:
         """Add what one question to a service on the internet took to the sums of today."""
@@ -615,8 +624,11 @@ class SessionStore:
             )  # fmt: skip
 
     async def cloud_spending(self, *, session_id: str | None = None, since: str = "") -> CloudSpending:
-        """Add up what the services took, in one chat or since a day such as 2026-12-01."""
-        where, value = ("session_id = ?", session_id) if session_id is not None else ("day >= ?", since)
+        """Add up what the services took, in one chat with its agents, or since a day such as 2026-12-01."""
+        where, value = "day >= ?1", since
+        if session_id is not None:
+            agents = "SELECT id FROM sessions WHERE parent_session_id = ?1 AND agent_role != ''"
+            where, value = f"session_id = ?1 OR session_id IN ({agents})", session_id
         total = CloudSpending()
         async with self._require_conn().execute(
             "SELECT currency, SUM(read_tokens) AS read, SUM(cached_tokens) AS cached, SUM(written_tokens) AS written,"

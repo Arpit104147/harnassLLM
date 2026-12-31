@@ -163,6 +163,7 @@ USER_SETTINGS = (
     "multi_agent_max_tokens",
     "multi_agent_max_cost",
     "multi_agent_max_minutes",
+    "multi_agent_seal",
 )
 
 
@@ -426,6 +427,8 @@ class HarnessConfig(BaseModel):
     multi_agent_max_tokens: int = Field(default=200_000, ge=1_000, le=100_000_000)
     multi_agent_max_cost: float = Field(default=1.0, ge=0.01, le=1_000.0)  # estimated, in the currency of the service
     multi_agent_max_minutes: int = Field(default=30, ge=1, le=1_440)
+    multi_agent_seal: str = ""  # the signature of these settings. Without the right one they do not count at the next start
+    _agents_confirmed: str = PrivateAttr(default="")  # the confirmation that this process knows to be the user's own
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

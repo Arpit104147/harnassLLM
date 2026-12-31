@@ -2,29 +2,47 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
-from contextlib import aclosing
+from contextlib import aclosing, suppress
 from pathlib import Path
 from typing import Any, Literal
 
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from harnass.config import HarnessConfig, ProviderType
+from harnass.config import HarnessConfig, ProviderType, TerminalMode
 from harnass.engine.agent_policy import (
     SPEND_NOTE,
     WARNING_TEXT,
     WARNING_TITLE,
     MultiAgentRefused,
+    WindowKeys,
     change_settings,
+    confirmed,
     may_use_llm_agents,
+    seal,
 )
-from harnass.engine.agents import DEFAULT_SEQUENCE, AgentRuns, AgentState, AgentTask, MultiAgentRun, Role, tasks_of_job
+from harnass.engine.agents import (
+    DEFAULT_SEQUENCE,
+    NO_PRICE,
+    AgentRuns,
+    AgentState,
+    AgentTask,
+    MultiAgentRun,
+    Role,
+    overlap,
+    tasks_of_job,
+)
 from harnass.engine.job import SavedJob
 from harnass.engine.loop import AgentLoop
-from harnass.providers.base import BaseProviderAdapter
-from harnass.server.sessions import find_session
+from harnass.models import LoadedModelInfo, SessionInfo
+from harnass.providers.base import BaseProviderAdapter, ProviderError
+from harnass.providers.cloud import known
+from harnass.server.live_turns import LiveTurns
+from harnass.server.sessions import AgentWork, find_session, forget_agent, work_of_agents
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools import git_ops
 from harnass.tools.registry import Phase2ToolBundle, wire_code_loop
 
 
@@ -42,11 +60,22 @@ class MultiAgentSettings(BaseModel):
     warning_title: str = WARNING_TITLE
     warning_text: str = WARNING_TEXT
     spend_note: str = SPEND_NOTE
+    note: str = ""  # what the user should know, such as that the mode is off again after the app was closed
+
+
+class WindowKey(BaseModel):
+    """What a window shows later, so that the app knows who asks. Empty when none is given any more."""
+
+    key: str
 
 
 class ChangeMultiAgentRequest(BaseModel):
-    """A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word."""
+    """A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word.
 
+    Everything apart from turning it off needs the key of the window.
+    """
+
+    window_key: str = Field(default="", max_length=200)
     enabled: bool | None = None
     confirmation: str = Field(default="", max_length=1_000)
     multi_agent_mode: Literal["sequential", "parallel"] | None = None
@@ -60,6 +89,7 @@ class ChangeMultiAgentRequest(BaseModel):
 class StartAgentsRequest(BaseModel):
     """What the agents of one run do. Without a mode, the one in Settings counts."""
 
+    window_key: str = Field(default="", max_length=200)
     goal: str = Field(min_length=1, max_length=20_000)
     mode: Literal["sequential", "parallel"] | None = None
     roles: list[Role] = Field(default_factory=lambda: list(DEFAULT_SEQUENCE), max_length=12)
@@ -74,10 +104,28 @@ class AgentsStatus(BaseModel):
     reason: str = ""
     running: bool = False
     run: dict[str, Any] | None = None
+    price_note: str = ""  # said before the start, when the service does not tell its prices
+    kept: list[AgentWork] = Field(default_factory=list)  # work of earlier agents that was not merged
+
+
+class DecideRequest(BaseModel):
+    """What becomes of the work of an agent that was not merged. `keep` leaves its branch in the project."""
+
+    keep: bool
+
+
+_NOT_KEPT = "This computer has no password store that the app can use, so Multi-Agent Mode is off again after the app was closed."
+_AT_WORK = "Agents are at work in this chat. Wait for them, or cancel them first."
+_FOLDER_BUSY = "Agents of another chat are at work in this folder. Wait for them, or cancel them there."
 
 
 def settings_of(cfg: HarnessConfig) -> MultiAgentSettings:
-    return MultiAgentSettings(**cfg.model_dump(include=set(MultiAgentSettings.model_fields)))
+    found = MultiAgentSettings(**cfg.model_dump(include=set(MultiAgentSettings.model_fields)))
+    if not confirmed(cfg):  # what a file says does not turn it on
+        found.multi_agent_enabled, found.multi_agent_confirmed = False, ""
+    elif not cfg.multi_agent_seal:
+        found.note = _NOT_KEPT
+    return found
 
 
 class LoopAgentRunner:
@@ -89,8 +137,9 @@ class LoopAgentRunner:
         store: SessionStore,
         bundle: Phase2ToolBundle,
         get_adapter: Callable[[ProviderType], BaseProviderAdapter],
+        turns: LiveTurns,
     ) -> None:
-        self.cfg, self.store, self.bundle, self.get_adapter = cfg, store, bundle, get_adapter
+        self.cfg, self.store, self.bundle, self.get_adapter, self.turns = cfg, store, bundle, get_adapter, turns
 
     async def __call__(self, run: MultiAgentRun, agent: AgentState, prompt: str, workspace: Path) -> str:
         parent = run.session
@@ -99,6 +148,7 @@ class LoopAgentRunner:
             provider=parent.provider,
             active_model_id=parent.active_model_id,  # the chat's own model, never another one
             title=f"Agent {agent.number} ({agent.role}): {agent.title}"[:120],
+            web_enabled=parent.web_enabled and agent.role == "researcher",  # it looks for facts, where the chat may, too
             terminal_mode=parent.terminal_mode,
             reasoning_mode=parent.reasoning_mode,
             reasoning_level=parent.reasoning_level,
@@ -116,13 +166,22 @@ class LoopAgentRunner:
         wire_code_loop(loop, lambda: child, self.bundle, self.store, cancel_event=agent.cancel, attach_tests=False)
         loop.adapter = run.adapter_for(agent, loop.adapter)  # every request within the budget, and counted
         text, error = "", ""
+
+        def refuse() -> str:
+            agent.refused += 1
+            return "Refused: this needs a question to the user, and nobody can answer one for an agent. Go on without it, and say so at the end."
+
+        self.turns.unattended[child.id] = refuse
         turn = loop.run_turn(session=child, user_text=prompt, cancel_event=agent.cancel)
-        async with aclosing(turn) as events:
-            async for event in events:
-                if event.type == "done":
-                    text = str(event.data.get("content", ""))
-                elif event.type == "error":
-                    error = str(event.data.get("message", ""))
+        try:
+            async with aclosing(turn) as events:
+                async for event in events:
+                    if event.type == "done":
+                        text = str(event.data.get("content", ""))
+                    elif event.type == "error":
+                        error = str(event.data.get("message", ""))
+        finally:
+            self.turns.unattended.pop(child.id, None)
         if error:
             raise RuntimeError(error)
         return text
@@ -132,10 +191,25 @@ def build_agents_router(
     cfg: HarnessConfig,
     store: SessionStore,
     runs: AgentRuns,
-    runner: Callable[..., Any],
-    is_busy: Callable[[str], bool],
+    runner: LoopAgentRunner,
+    turns: LiveTurns,
+    keys: WindowKeys,
 ) -> APIRouter:
     router = APIRouter()
+
+    async def folder_busy(session_id: str) -> str:
+        """Why a message may not begin in a chat: agents of another one are at work in its folder."""
+        session = await store.get_session(session_id) if runs.any_running else None
+        if session is None or not _writes(session):
+            return ""
+        return _FOLDER_BUSY if runs.in_the_way(Path(session.workspace_root), session) else ""
+
+    turns.why_not = folder_busy
+
+    # The window asks for this when it opens. A program that a model starts comes too late for it
+    @router.post("/settings/multi-agent/window", response_model=WindowKey)
+    async def window_key() -> WindowKey:
+        return WindowKey(key=keys.give())
 
     @router.get("/settings/multi-agent", response_model=MultiAgentSettings)
     async def get_multi_agent() -> MultiAgentSettings:
@@ -144,38 +218,67 @@ def build_agents_router(
     # Only the Settings page of the app calls this. No tool of a model changes these settings
     @router.put("/settings/multi-agent", response_model=MultiAgentSettings)
     async def change_multi_agent(body: ChangeMultiAgentRequest) -> MultiAgentSettings:
-        limits = body.model_dump(exclude={"enabled", "confirmation"}, exclude_none=True)
+        limits = body.model_dump(exclude={"enabled", "confirmation", "window_key"}, exclude_none=True)
         try:
+            if body.enabled is not False or limits:
+                keys.check(body.window_key)
             change_settings(cfg, source="ui", enabled=body.enabled, confirmation=body.confirmation, limits=limits)
         except MultiAgentRefused as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
+        if body.enabled is False:
+            runs.cancel_everything("Multi-Agent Mode was turned off.")
+        await asyncio.to_thread(seal, cfg)
         cfg.save_user_settings()
         return settings_of(cfg)
 
-    @router.get("/sessions/{session_id}/agents", response_model=AgentsStatus)
-    async def agents_status(session_id: str) -> AgentsStatus:
+    async def status_of(session_id: str) -> AgentsStatus:
         session = await find_session(store, session_id)
         allowed, why = may_use_llm_agents(cfg, session)
-        run = runs.get(session_id)
-        return AgentsStatus(allowed=allowed, reason=why, running=runs.running(session_id), run=run.progress() if run else None)
+        run, running = runs.get(session_id), runs.running(session_id)
+        facts = known(session.active_model_id)
+        return AgentsStatus(
+            allowed=allowed,
+            reason=why,
+            running=running,
+            run=run.progress() if run else None,
+            price_note=NO_PRICE if allowed and facts and not facts.price else "",
+            kept=await work_of_agents(store, session_id, at_work=runs.running),
+        )
+
+    @router.get("/sessions/{session_id}/agents", response_model=AgentsStatus)
+    async def agents_status(session_id: str) -> AgentsStatus:
+        return await status_of(session_id)
 
     @router.post("/sessions/{session_id}/agents", response_model=AgentsStatus)
     async def start_agents(session_id: str, body: StartAgentsRequest) -> AgentsStatus:
         session = await find_session(store, session_id)
-        if is_busy(session_id) or runs.running(session_id):
-            raise HTTPException(status_code=409, detail="This chat is busy. Wait for it, or stop it first.")
-        limits_mode = body.mode or cfg.multi_agent_mode
         try:
+            keys.check(body.window_key)
             run = MultiAgentRun(config=cfg, session=session, runner=runner, spent=_spent_of(store))
-            run.limits.mode = limits_mode
-            if limits_mode == "parallel":
-                tasks = body.tasks or (_job_tasks(cfg, session.workspace_root, session_id) if body.from_job else [])
+            if turns.is_running(session_id) or runs.running(session_id):
+                raise HTTPException(status_code=409, detail="This chat is busy. Wait for it, or stop it first.")
+            if session.chat_only:
+                raise MultiAgentRefused("Agents work on the files of a project, so they need a chat in Code mode.")
+            run.limits.mode = body.mode or cfg.multi_agent_mode
+            tasks: list[AgentTask] = []
+            from_job = body.from_job and not body.tasks
+            if run.limits.mode == "parallel":
+                tasks = _job_tasks(cfg, session, run.limits.max_agents) if from_job else body.tasks
                 run.check_tasks(tasks)
-                runs.start(run, run.run_parallel(body.goal, tasks))
+                run.check_roles([task.role for task in tasks])
+                await run.check_project()
+                if from_job:
+                    run.on_end = _tell_job(cfg, session, run, tasks)
             else:
                 if not body.roles:
                     raise MultiAgentRefused("A sequential run needs at least one role.")
-                runs.start(run, run.run_sequential(body.goal, body.roles))
+                run.check_roles(body.roles)
+            run.model = await _facts_of(runner.get_adapter(session.provider), session.active_model_id)
+            run.why_stop, run.on_gone = _why_stop(cfg, store, session_id), _branch_gone(store)
+            if await _another_writes(store, turns, run) or runs.in_the_way(run.place, session):
+                raise HTTPException(status_code=409, detail="Another chat is at work in this folder. Wait for it, or stop it first.")
+            work = run.run_parallel(body.goal, tasks) if tasks else run.run_sequential(body.goal, body.roles)
+            await runs.start(run, work, turns.hold(session_id, _AT_WORK))
         except MultiAgentRefused as exc:
             raise HTTPException(status_code=403, detail=str(exc)) from exc
         return AgentsStatus(allowed=True, running=True, run=run.progress())
@@ -186,16 +289,82 @@ def build_agents_router(
         if run is None:
             raise HTTPException(status_code=404, detail="No agents are at work in this chat.")
         run.cancel_all()
-        return AgentsStatus(allowed=True, running=runs.running(session_id), run=run.progress())
+        return await status_of(session_id)
 
     @router.post("/sessions/{session_id}/agents/{agent_id}/cancel", response_model=AgentsStatus)
     async def cancel_one(session_id: str, agent_id: str) -> AgentsStatus:
         run = runs.get(session_id)
         if run is None or not run.cancel(agent_id):
             raise HTTPException(status_code=404, detail="This agent is not at work.")
-        return AgentsStatus(allowed=True, running=runs.running(session_id), run=run.progress())
+        return await status_of(session_id)
+
+    # ---------------------------------------------------------------- work that was not merged
+
+    @router.get("/agents/kept", response_model=list[AgentWork])
+    async def kept_work() -> list[AgentWork]:
+        """What agents of all chats left on their branches, also those that a crash of the app ended."""
+        return await work_of_agents(store, at_work=runs.running)
+
+    @router.post("/agents/kept/{agent_session_id}", response_model=list[AgentWork])
+    async def decide(agent_session_id: str, body: DecideRequest) -> list[AgentWork]:
+        """Keep the branch and forget about it, or throw the work away."""
+        work = next((w for w in await kept_work() if w.session_id == agent_session_id), None)
+        if work is None:
+            raise HTTPException(status_code=404, detail="There is no work of this agent to decide about.")
+        root = Path(work.project)
+        try:
+            if body.keep:
+                await git_ops.keep_branch(root, work.branch)
+            else:
+                await git_ops.discard_branch(root, work.branch)
+        except git_ops.GitError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        await forget_agent(cfg, store, agent_session_id)
+        return await kept_work()
 
     return router
+
+
+def _writes(session: SessionInfo) -> bool:
+    return not session.chat_only and session.terminal_mode != TerminalMode.BASIC
+
+
+async def _another_writes(store: SessionStore, turns: LiveTurns, run: MultiAgentRun) -> bool:
+    """Whether another chat is just answering in the folder that the agents would change."""
+    for other in list(turns.running):
+        session = await store.get_session(other) if other != run.session.id else None
+        if session and _writes(session) and overlap(run.place, run.session, Path(session.workspace_root), session):
+            return True
+    return False
+
+
+async def _facts_of(adapter: BaseProviderAdapter, model_id: str) -> LoadedModelInfo | None:
+    """What the service says of the model. Its price decides how much one request may cost."""
+    if found := known(model_id):
+        return found
+    with suppress(ProviderError, TimeoutError):
+        async with asyncio.timeout(20):
+            return next((m for m in await adapter.list_models() if m.model_id == model_id), None)
+    return None
+
+
+def _why_stop(cfg: HarnessConfig, store: SessionStore, session_id: str) -> Callable[[], Any]:
+    async def why() -> str:
+        session = await store.get_session(session_id)
+        if session is None:
+            return "The chat was deleted."
+        allowed, reason = may_use_llm_agents(cfg, session)
+        return "" if allowed else reason
+
+    return why
+
+
+def _branch_gone(store: SessionStore) -> Callable[[str], Any]:
+    async def gone(agent_session_id: str) -> None:
+        with suppress(KeyError):  # deleted meanwhile
+            await store.update_session_settings(agent_session_id, worktree_branch="", worktree_base_root="")
+
+    return gone
 
 
 def _spent_of(store: SessionStore) -> Callable[[str], Any]:
@@ -205,6 +374,24 @@ def _spent_of(store: SessionStore) -> Callable[[str], Any]:
     return spent
 
 
-def _job_tasks(cfg: HarnessConfig, workspace_root: str, session_id: str) -> list[AgentTask]:
-    saved = SavedJob.load(WorkspaceLayout(Path(workspace_root), cfg.global_config_dir), session_id)
-    return tasks_of_job(saved.job) if saved else []
+def _job_tasks(cfg: HarnessConfig, session: SessionInfo, most: int) -> list[AgentTask]:
+    saved = SavedJob.load(WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir), session.id)
+    return tasks_of_job(saved.job, most) if saved else []
+
+
+def _tell_job(cfg: HarnessConfig, session: SessionInfo, run: MultiAgentRun, tasks: list[AgentTask]) -> Callable[[], Any]:
+    """Tick the tasks of the long job that the agents have done, so that the job does not do them again."""
+
+    async def tell() -> None:
+        layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
+        saved = SavedJob.load(layout, session.id)
+        finish = getattr(saved.job, "finish_from_outside", None) if saved else None
+        if saved is None or finish is None:
+            return
+        for task, agent in zip(tasks, run.agents, strict=False):
+            # Work that stays on a branch is not in the project, so its task is still open
+            if agent.status in ("merged", "done") and not agent.branch:
+                finish(task.id, agent.note or "Done by an agent.")
+        saved.save(layout)
+
+    return tell
