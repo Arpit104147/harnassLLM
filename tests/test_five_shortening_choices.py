@@ -25,6 +25,8 @@ from harnass.models import JOB_TASK, ChatMessage, LoadedModelInfo, RolloverOutco
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
+from tests.fakes.jobs import JobServer, edit
+from tests.fakes.jobs import events as events_of
 
 SUMMARY = "Goal:\n- keep the shop orders right\n\nDecisions & Constraints:\n- port 8443\n\nOpen / Next:\n- the refunds"
 
@@ -591,6 +593,54 @@ async def test_do_nothing_says_when_the_model_cannot_take_another_question(mode:
         assert events and "8,000 of 8,192" in ended[0] and ("Do nothing" in ended[0]) == (mode == RolloverMode.OFF)
     turn.prompt_size = 5_000
     assert [e async for e in make_sure_it_fits(turn)] == []  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("mode", [RolloverMode.ASK, RolloverMode.OFF])
+async def test_the_reminder_comes_once_when_the_limit_is_passed(tmp_path: Path, mode: RolloverMode) -> None:
+    """Also in the middle of a long message, which before went on without a word until the model could hold no more."""
+    chat = await Chat(tmp_path, 6_000, cloud=False).start(mode)
+    model = Working(steps=25)
+    try:
+        events = await chat.ask(model, "Write 25 parts of the shop, one file each.", context=8_192)
+        reminders = [n for n, e in enumerate(events) if e.type == "rollover"]
+        assert [events[n].data["kind"] for n in reminders] == (["suggested"] if mode == RolloverMode.ASK else [])
+        if reminders:
+            assert "/compress" in events[reminders[0]].data["reason"]
+            assert sum(e.type == "tool_result" for e in events[: reminders[0]]) >= 3  # not at the first step
+        assert events[-1].type == "error" and events[-1].data["context_full"] and "8,192" in events[-1].data["message"]
+        assert model.asked == [] and await chat.compression() == []
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("mode", ["ask", "off"])
+async def test_a_long_job_asks_when_the_chat_is_full(tmp_path: Path, mode: str) -> None:
+    """Three tries would all end in the same way, and nobody may be there to see the reminder."""
+
+    def write(n: int) -> Any:
+        return edit(f"p{n}.js", "\n".join(f"const part_{n}_{i} = {i};" for i in range(90)))
+
+    async with JobServer(tmp_path, soft_token_cap=6_000, verify_after_edit=False) as server:
+        server.id = await server.new_session(rollover_mode=mode)
+        await server.plan("Build a shop with all its pages.", ("Write the shop", "Write all pages of the shop, one file each."))
+        asked = len(server.model.requests)
+        server.model.script += [write(n) for n in range(25)]
+        told = events_of(await server.post("/run", engine_context_length=8_192))
+        job = await server.job()
+        assert job["status"] == "paused" and [(t["status"], t["tries"]) for t in job["tasks"]] == [("open", 0)]
+        assert "Paused at task 1" in job["note"] and "Archive or compress" in job["note"] and "8,192" in job["note"]
+        assert sum(kind == "job_task" for kind, _ in told) == 1 and len(server.model.requests) - asked < 25
+        assert [d["kind"] for kind, d in told if kind == "rollover"][-1] == "suggested"  # with the three ways as buttons
+        assert "p3.js" in server.files()  # the work so far stays
+
+        done = (await server.http.post(f"/sessions/{server.id}/compress", json={"mode": "fast", "context_length": 8_192})).json()
+        assert done["triggered"] and done["after_tokens"] < done["before_tokens"]
+        server.model.script[:] = ["All pages are written."]
+        read = len(server.model.requests)
+        await server.post("/run", engine_context_length=8_192)
+        assert (await server.job())["status"] == "done"
+        # The task goes on with the summary the user asked for
+        assert "p3.js" in str(server.model.requests[read].messages[0]["content"]) + str(server.model.requests[read].messages[1]["content"])
 
 
 async def test_settings_and_a_chat_take_the_fifth_choice(tmp_path: Path) -> None:

@@ -927,8 +927,8 @@ class ChunkArchiver:
                     triggered=False,
                     kind="suggested",
                     reason=(
-                        f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
-                        f"({long_from:,}); awaiting user confirmation to compress."
+                        f"The chat has about {before_tokens:,} tokens, more than the limit of {long_from:,}. "
+                        "Shorten it with /archive, /compress fast or /compress."
                     ),
                     before_tokens=before_tokens,
                     after_tokens=before_tokens,

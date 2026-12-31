@@ -36,7 +36,7 @@ from harnass.engine.project_facts import find_test_command
 from harnass.engine.rule_check import RuleBook
 from harnass.engine.task_changes import TaskChanges, digest
 from harnass.engine.tool_schemas import BROWSER_TOOLS, COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
-from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
+from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, RolloverOutcome, SessionInfo, StreamEvent, utc_now_iso
 from harnass.permissions.policy import TerminalPolicyEngine
 from harnass.runtime.awake import keep_awake
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -67,6 +67,7 @@ class _Answer:
     error: str = ""
     stopped: str = ""  # why the app ended it
     cut_off: bool = False
+    full: bool = False  # the chat no longer fits into the model, and the user wants to shorten it himself
 
 
 class JobRunner:
@@ -161,6 +162,8 @@ class JobRunner:
         if self._answer.error:
             job.status = "ready"
             job.note = "The model could not make a plan. Try again, or add the tasks yourself."
+            if self._answer.full:
+                job.note = self._answer.error
             return
         yield self._doing("task_list", "Writing the list of tasks")
         plan = self._answer.text
@@ -195,8 +198,11 @@ class JobRunner:
         self.book.take_goal(job.goal)
         if suggested := await self._choose_level():
             yield suggested
-        await self._put_away()  # the plan, and what was said since
         first = job.next_task
+        # The plan, and what was said since. When the user compressed the chat of a paused task, its summary stays
+        paused = first is not None and first.status == "open" and first.started_at is not None
+        if not (paused and (await self._session()).compressed_summary):
+            await self._put_away()
         # What a half done task broke stays its own fault. Everything else that fails now was there before
         if job.check_command and first and not first.save_point:
             saved.before = None
@@ -342,6 +348,11 @@ class JobRunner:
             async for event in self._ask(text, name=name, about=about, closing=closing):
                 yield event
             if self.cancel.is_set():
+                return
+            if self._answer.full:  # another try would end in the same way
+                yield StreamEvent(type="rollover", data=RolloverOutcome(triggered=False, kind="suggested").model_dump())
+                job.settle()
+                job.note = f"Paused at task {number}. {self._answer.error} Then go on with the job."
                 return
 
             after = None
@@ -638,7 +649,7 @@ class JobRunner:
                         cut_off=data.get("cut_off", False),
                     )
                 elif event.type == "error":
-                    self._answer = _Answer(error=data["message"])
+                    self._answer = _Answer(error=data["message"], full=bool(data.get("context_full")))
                 elif event.type != "aborted":  # the stream of a job ends only once
                     yield event
 

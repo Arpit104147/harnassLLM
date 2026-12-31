@@ -755,6 +755,9 @@ textarea.input-line {
   color: var(--text-secondary);
   font-size: 13px;
 }
+.shorten-row {
+  flex-wrap: wrap;
+}
 
 /* What the model writes */
 

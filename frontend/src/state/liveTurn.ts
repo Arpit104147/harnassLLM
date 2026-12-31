@@ -101,7 +101,7 @@ export function withAnswer(turn: LiveTurn, end: Partial<AssistantEntry> = {}): T
   const answer = { ...turn.answer, ...end };
   answer.notices = [...turn.answer.notices, ...(end.notices ?? [])];
   const empty =
-    !answer.parts.length && !answer.notices.length && !answer.error && !answer.cutOff && !answer.stopped;
+    !answer.parts.length && !answer.notices.length && !answer.gotLong && !answer.error && !answer.cutOff && !answer.stopped;
   return empty ? turn.timeline : [...turn.timeline, answer];
 }
 
@@ -230,7 +230,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       return { ...turn, answer: { ...answer, skill: [answer.skill, ev.data.name].filter(Boolean).join(",") } };
     case "rollover":
       if (ev.data.kind === "suggested") {
-        return note(turn, "This chat is getting long. Type /archive or /compress to shorten it.");
+        return { ...turn, answer: { ...answer, gotLong: true } };
       }
       if (!ev.data.triggered) return turn;
       if (ev.data.kind === "compress") {
@@ -240,9 +240,11 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         );
       }
       if (ev.data.fallback_note) {
+        const instead =
+          ev.data.kind === "fast_compress" ? "the app wrote a short summary itself" : "older messages were only archived";
         return note(
           turn,
-          `Smart compress did not finish, so older messages were only archived (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
+          `Smart compress did not finish, so ${instead} (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
         );
       }
       if (ev.data.kind === "fast_compress") {

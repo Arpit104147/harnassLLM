@@ -20,6 +20,7 @@ import type { ArtifactInput } from "../artifacts/ArtifactPane";
 import { AnswerStats } from "./AnswerStats";
 import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
 import { ReadAloud } from "../voice/ReadAloud";
+import { SHORTEN_NOW, type ShortenNow } from "../settings/shortening";
 import { SkillName, skillTitle } from "../skills/SkillName";
 import { PermissionCard } from "./PermissionCard";
 import { TaskList } from "./TaskList";
@@ -42,6 +43,8 @@ export interface ConversationActions {
   checkOnWeb?: (entry: UserEntry) => void;
   /** Missing while a long job waits, which goes on from its list of tasks */
   continueAnswer?: () => void;
+  /** Make the chat shorter now, in one of the three ways */
+  shorten?: (way: ShortenNow) => void;
   /** Ask for the last answer as a picture. Only in Chat */
   showPicture?: () => void;
   /** Branch the chat from a non-archived message */
@@ -300,6 +303,7 @@ const Answer = memo(function Answer({
   onCheckOnWeb,
   onDismissSkill,
   onContinue,
+  onShorten,
   onShow,
   canFork,
   actions,
@@ -315,6 +319,8 @@ const Answer = memo(function Answer({
   onCheckOnWeb?: () => void;
   onDismissSkill?: () => void;
   onContinue?: () => void;
+  /** For the latest answer, once it is done */
+  onShorten?: (way: ShortenNow) => void;
   onShow?: () => void;
   canFork?: boolean;
   actions: ConversationActions;
@@ -351,6 +357,16 @@ const Answer = memo(function Answer({
           {note}
         </div>
       ))}
+      {entry.gotLong && (live || onShorten) && (
+        <div className="cut-off-row shorten-row" role="note">
+          <span>{live ? "This chat is getting long. Once this answer is done or stopped, you can shorten it:" : "This chat is long. Shorten it:"}</span>
+          {SHORTEN_NOW.map(([way, name, about]) => (
+            <button key={way} type="button" className="btn" title={about} disabled={!onShorten} onClick={() => onShorten?.(way)}>
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
       <QuestionContext.Provider value={question}>
         <ArtifactPreviewContext.Provider value={actions.previewArtifact ?? null}>
           <CommandRunnerContext.Provider
@@ -622,6 +638,7 @@ export function Conversation({
                 onCheckOnWeb={checkWeb}
                 onDismissSkill={dismissSkill}
                 onContinue={isLast ? actions.continueAnswer : undefined}
+                onShorten={entry.gotLong && !live && !next ? actions.shorten : undefined}
                 onShow={canShow ? actions.showPicture : undefined}
                 canFork={forkable && entry.messageId !== undefined}
                 actions={actions}

@@ -55,6 +55,8 @@ export interface AssistantEntry {
   parts: TurnPart[];
   notices: string[];
   error?: string;
+  /** The chat got long here, and the user wants to choose how it gets shorter */
+  gotLong?: boolean;
   /** Belongs to a question that did not reach the server */
   unsent?: boolean;
   cutOff?: boolean;

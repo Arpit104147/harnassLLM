@@ -30,7 +30,7 @@ import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { AgentsPanel } from "../job/AgentsPanel";
 import { JobPanel } from "../job/JobPanel";
-import { SHORTENING_CHOICES, type Shortening, shorteningHint, shorteningOf, shorteningSettings } from "../settings/shortening";
+import { SHORTENING_CHOICES, type Shortening, shorteningHint, shorteningOfChat, shorteningSettings } from "../settings/shortening";
 import { Requirements } from "../job/Requirements";
 import { BrowserTab } from "./BrowserTab";
 import { GitTab } from "./GitTab";
@@ -149,10 +149,7 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
   const busy = h.live !== null;
   const away = Boolean(h.model?.service); // how fast a service reads, and what it remembers, is not known here
   // A chat without its own style shortens as the settings say
-  const shortening = shorteningOf(
-    session?.rollover_mode ?? h.settings?.rollover_mode ?? "auto",
-    session?.auto_rollover_strategy || h.settings?.auto_rollover_strategy,
-  );
+  const shortening = shorteningOfChat(session, h.settings);
   const timing = t?.timing;
   const speed = (tokens?: number, ms?: number | null) => {
     const value = formatSpeed(tokens ?? 0, ms);

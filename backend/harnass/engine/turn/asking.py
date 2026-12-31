@@ -76,7 +76,8 @@ async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
         turn.basis = PromptAssembler.basis(turn.config, turn.ws_layout, turn.session)
         turn.pending_handoff = turn.session.active_handoff_note
         yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
-    elif turn.rollover.kind == "suggested" and turn.step == 1:
+    elif turn.rollover.kind == "suggested" and not turn.reminded:  # also when it gets long in the middle of a message
+        turn.reminded = True
         yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
 
     if turn.step == 1 and turn.rollover.triggered:  # this message itself made the chat too long
@@ -317,11 +318,13 @@ async def make_sure_it_fits(turn: Turn) -> AsyncIterator[StreamEvent]:
     if budget.fits(turn.prompt_size):
         return
     choice = "Do nothing" if turn.session.rollover_mode == RolloverMode.OFF else "Remind me first"
-    yield await turn.end_with_error(
+    full = await turn.end_with_error(
         f"The chat no longer fits into what the model can hold: about {turn.prompt_size:,} of {budget.window:,} tokens,"
         f" and the answer needs room too. 'When a chat gets long' is set to {choice}, so nothing was shortened."
         " Archive or compress the chat, or start the next task fresh."
     )
+    full.data["context_full"] = True  # so that a long job asks, and does not count it as a failed try
+    yield full
 
 
 def _keeps_to_something(turn: Turn) -> bool:
