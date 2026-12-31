@@ -484,6 +484,7 @@ class MultiAgentRun:
             root = await git_ops.repo_root(self.workspace)
             if root is None or not await git_ops.has_commit(root):
                 raise MultiAgentRefused("Parallel agents need a Git repository with at least one commit.")
+            await git_ops.merged_tree(root, "HEAD", "HEAD", "HEAD")  # an old Git could not bring the work back
             if changed := await _changed_by_user(root):
                 raise MultiAgentRefused(
                     "Your project has changes that are not committed. Agents would not see them, and their work could not be "

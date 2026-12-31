@@ -961,6 +961,20 @@ async def test_uncommitted_changes_are_noticed_before_anything_is_paid(repo: Pat
         await app.end()
 
 
+async def test_a_git_that_could_not_merge_is_noticed_before_anything_is_paid(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_git = git_ops._run_git
+
+    async def old_git(folder: Path, *args: str, **more: object) -> tuple[int, str, str]:
+        return (129, "", "") if "merge-tree" in args else await run_git(folder, *args, **more)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(git_ops, "_run_git", old_git)
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        answer = await app.start(tasks=tasks("one"))
+        assert answer.status_code == 403 and "Git 2.38" in answer.json()["detail"] and app.model.requests == []
+
+
 async def test_a_start_that_cannot_work_is_refused_with_the_reason(tmp_path: Path) -> None:
     folder = tmp_path / "plain"
     folder.mkdir()

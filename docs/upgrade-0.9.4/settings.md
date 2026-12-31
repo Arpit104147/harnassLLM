@@ -86,10 +86,24 @@ researcher) or side by side, each in its own copy of the project. It works only 
 with a model on this computer. You can only turn it on yourself in **Settings**: the app shows a warning first and
 you must confirm it. A model can never turn it on.
 
+The app only believes this from the window that opened before a chat began to work, since after that a program of the
+model could be running. A window or tab that opens later says so: close harnassLLM, start it again, and turn it on
+first. What a program writes into `settings.json` does not count, because the app signs these settings with a key from
+the password store of your computer (`multi_agent_seal`). Without such a store, the mode is off again after each
+start. With `serve --no-auth` it stays off. A line in the window says whenever it was turned on. A program that runs
+with your own rights and goes after the app itself, such as by controlling your mouse, is not kept out by this.
+
+Agents cannot ask you anything, so roles that change files need **Accept edits** or **Full access**. Side by side they
+need Git 2.38 or newer and a project without uncommitted changes. Work that was not merged, for example after
+**Cancel all**, stays on its branch until you press **Keep** or **Discard**.
+
 **Warning**: every agent sends its own requests, so a task can cost many times more than with one model. You
 set limits for the number of agents, how many run at once, tokens, time and the estimated spend. **The spend
 limit is an estimate from the service's published prices, not a cap that the service enforces: the bill can end
 up a little higher**, for example for requests that were already running when the limit was reached.
+
+Before each request, the app holds back the most that it can cost. Where a service does not tell its prices, the spend
+limit cannot count, and the app says so: then only the limits for tokens and time end a run.
 
 What each agent used shows in its progress and in the analytics (`agents`), as a part of the chat's numbers and
 never added to them twice.
