@@ -2,6 +2,29 @@ Chat and code with language models that run on your own Linux, Apple Silicon Mac
 
 ## New in this version
 
+**0.9.4 knows your project better, checks its own work more closely, and tells you what it did and what it cost.**
+
+Everything that costs time or money is off until you switch it on, and nothing needs a new model. Your settings, chats and long jobs from 0.9.3 open as before.
+
+- **It finds the right code faster.** One search now goes over names, words, comments and the map of the project. In a project of 5,000 files, the first question reaches the model after half a second instead of 3.5. For models on your computer, **Explore** is a search of the app itself and no longer costs an extra answer.
+- **Language servers, if you have them.** The app uses pyright, typescript-language-server, gopls, rust-analyzer or clangd when they are installed, never installs one, and runs three at most.
+- **It remembers your project.** Decisions, conventions and repaired mistakes are linked to their files, and a fact about code is marked when that code changes. The chat says **Remembered ...** with an **Undo** button. **Settings**, **Memory** shows all of it.
+- **Five ways to shorten a long chat:** archive, Fast compress, Smart compress (it can now start by itself, and your model writes the summary), remind me first, or do nothing. They also work inside one long message and in long jobs, and each chat can have its own.
+- **You choose how carefully work is checked:** Fast, Balanced, Deep or Extreme, under **Checks** beside the message box. Each wish in your message becomes a line on a checklist with its proof. Tests written with Node itself run too, also without a package.json.
+- **Do your tests notice mistakes?** **Try small mistakes now**, under **Details**, **Changes**, changes a copy of your code on purpose and shows which mistakes your tests miss. Leave it out where tests work with real data. Only Linux keeps such a run completely inside its copy.
+- **The model can use a hidden browser** (off, **Settings**, **General**) to click through your page, read its errors and measure how smoothly it runs. The **Browser** tab shows each step.
+- **Long jobs know what waits for what.** When a task fails, only the tasks that need it wait, and the others go on. You can change that by hand and skip a task.
+- **Auto for thinking:** the model menu marks how much thinking fits what you are writing. Pick **Auto** to use it. What you choose yourself is never changed.
+- **Tool calls with small slips work,** instead of costing another step. A missing path or command is never guessed.
+- **Multi-Agent Mode, for online models only.** Several agents work on one goal, in turn, or side by side with a copy of the project for each. It is off, asks you to accept a warning about the cost, and has limits for agents, tokens, estimated cost and time. The app gives a model no way to turn it on. Work that was not merged stays on a branch for you to keep or discard. The cost is an estimate, so the bill can be a little higher.
+- **What a chat used and cost:** the new **Usage** tab under **Details** shows tokens, cache, time, memory and cost, says where each number comes from, and saves it as JSON or CSV. `harnassllm analytics` does the same in a terminal and compares two runs.
+- **Prompt Creator:** ask for a prompt, and you get a prompt, not the work it describes.
+- **Not tried so far:** Multi-Agent Mode with a real online service, and most of the new parts on a Mac. Please open an issue when something does not work there.
+
+[Every new setting](https://github.com/Arpit104147/harnassLLM/blob/main/docs/upgrade-0.9.4/settings.md), with its default and where to find it.
+
+Earlier highlights:
+
 **0.9.3 fixes chat shortening with online models, especially long answers in Code mode.**
 
 - **See the real limit.** If your setting is 1,000,000 tokens and the model holds 128,000, the app starts shortening above 96,000 to leave room for the answer. It remembers the last reported capacity for each model and service across restarts.
