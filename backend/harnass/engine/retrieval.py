@@ -66,7 +66,7 @@ _PART_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _PATH_IN_TEXT_RE = re.compile(r"[\w./-]+\.[A-Za-z]{1,6}")
 _LINE_RE = re.compile(r"\d+")
 _TEST_NAME_RE = re.compile(r"(?:test_.*|.*_test|.*\.(?:test|spec)|.*Test|.*Tests)\.\w+")
-# A language server's answer has one of these shapes; only places in files are taken from it
+# The files that a script or a web page loads from the project itself
 _JS_IMPORT_RE = re.compile(r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|^\s*import\s+)(['"])([^'"\n]+)\1""", re.MULTILINE)
 _JS_TRIES = ("", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", "/index.js", "/index.ts")
 # Parts of a tree-sitter tree that hold more definitions inside
