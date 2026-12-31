@@ -371,7 +371,7 @@ PASSED = CheckResult(command="node --test", ran=True, ok=True, passed=2)
 async def test_outputs_of_node_test(shop: Project, reporter: str) -> None:
     """TAP is what Node writes into a file, spec what it shows in a terminal."""
     for name in ("passing", "failing", "skipped", "not_started"):
-        shop.write(f"{name}.txt", (NODE / "outputs" / f"{name}.{reporter}.txt").read_text())
+        shop.write(f"{name}.txt", (NODE / "outputs" / f"{name}.{reporter}.txt").read_text("utf-8"))
 
     passing = await check(shop, "cat passing.txt")
     assert (passing.status, passing.passed, judge(None, passing).for_user) == (TestStatus.PASSED, 2, "All tests pass.")
@@ -444,7 +444,8 @@ async def test_a_status_for_every_run(shop: Project) -> None:
     stop.set()
     assert (await check(shop, cancel_event=stop)).status is TestStatus.STOPPED
     # One part that did not run is no pass of the whole command
-    both = await check(shop, f"{PYTEST} && gradlew test")
+    # Written with / as Windows also takes it: a \\ in a command keeps it from being split
+    both = await check(shop, f"{Path(sys.executable).as_posix()} -m pytest -q && gradlew test")
     assert both.ran and both.status is TestStatus.COULD_NOT_START
     assert judge(None, both).outcome is not Outcome.PASSED
     assert _test_runs(f"{PYTEST} && node --test") == [PYTEST, "node --test"]

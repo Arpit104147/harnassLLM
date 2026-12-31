@@ -115,7 +115,7 @@ class JobServer:
         """Return what the project holds, without what belongs to the app."""
         inside = (p.relative_to(self.root) for p in sorted(self.root.rglob("*")) if p.is_file())
         return {
-            str(p): (self.root / p).read_text()
+            p.as_posix(): (self.root / p).read_text()
             for p in inside
             if not {".harness", "__pycache__", ".venv"} & set(p.parts)
         }

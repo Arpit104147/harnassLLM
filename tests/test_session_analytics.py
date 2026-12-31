@@ -146,7 +146,7 @@ async def test_a_chat_with_a_repair_keeps_its_tests_files_and_tokens(server: Job
     assert record.schema_version == SCHEMA and record.model_id == "smolswarm-9b"
     assert (record.tests.final, record.tests.runs) == ("passed", {"failed": 1, "passed": 1})
     assert (record.repair_requests.value, record.files.modified, record.files.created) == (1, ["calc.py"], [])
-    assert (record.files.lines.value, record.files.bytes.value) == (2, len(CALC.encode()))
+    assert (record.files.lines.value, record.files.bytes.value) == (2, len((server.root / "calc.py").read_bytes()))
     assert (record.tool_calls.value, record.failed_tool_calls.value, record.api_requests.value) == (3, 0, 5)
     # The first two answers came with the numbers of the server, the other three without
     assert record.input_tokens.source == record.output_tokens.source == "mixed"

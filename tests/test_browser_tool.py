@@ -144,7 +144,9 @@ def test_project_files_and_nothing_else(project: Path) -> None:
     assert project_file("index.html", project) == "index.html"
     assert project_file("/game", project) == "game/index.html"
     assert project_file((project / "broken.html").as_uri(), project) == "broken.html"
-    for elsewhere in ("../secret.html", str(project.parent / "secret.html"), (project.parent / "secret.html").as_uri(), "/etc/passwd"):
+    # On Windows, "/etc/passwd" has no drive and so means a file of the project
+    unix = ("/etc/passwd",) if os.name != "nt" else ()
+    for elsewhere in ("../secret.html", str(project.parent / "secret.html"), (project.parent / "secret.html").as_uri(), *unix):
         with pytest.raises(BrowserRefused, match="Only files of this project"):
             project_file(elsewhere, project)
     for hidden in (".env", "server.pem"):

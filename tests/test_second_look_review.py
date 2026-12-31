@@ -245,7 +245,7 @@ async def test_it_finds_the_test_command_also_without_tests_after_each_answer(tm
 
 async def test_stop_while_the_proving_test_runs_removes_it(code: JobServer) -> None:
     started = code.root.parent / "started"
-    slow = f"import pathlib, time\n\ndef test_slow():\n    pathlib.Path('{started}').touch()\n    time.sleep(30)\n"
+    slow = f"import pathlib, time\n\ndef test_slow():\n    pathlib.Path({str(started)!r}).touch()\n    time.sleep(30)\n"
     code.model.script += [*WORK, said({**REAL, "test": slow})]
     running = asyncio.create_task(code.http.post(f"/sessions/{code.id}/chat", json={"message": ASK}))
     async with asyncio.timeout(30):
