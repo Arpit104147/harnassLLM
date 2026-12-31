@@ -436,6 +436,8 @@ async def test_a_stopped_or_failed_summary_of_steps_loses_nothing(tmp_path: Path
     try:
         events = await chat.ask(model, "Write 25 parts of the shop, one file each.", cancel=cancel)
         assert len(model.asked) == 1  # not again in this message
+        uses = [row["summary_use"] for row in await chat.store.shortenings(chat.session.id)]
+        assert uses[0].read_tokens > 100 and uses[0].estimated and uses[1:] == [None] * (len(uses) - 1)  # it was asked, all the same
         first = next(e.data for e in events if e.type == "rollover")
         kinds = [row["kind"] for row in await chat.compression()]
         note = next(m.skill_note for m in await chat.store.get_active_messages(chat.session.id) if m.role == "user")

@@ -30,6 +30,7 @@ from harnass.models import (
     SessionInfo,
     StepRecord,
     StoredMessage,
+    SummaryUse,
 )
 from harnass.runtime.ram_use import RamUse
 from harnass.storage import SessionStore
@@ -127,6 +128,11 @@ class Compressions(BaseModel):
     trigger_unknown: int = 0
     tokens_before: Figure = Field(default_factory=Figure)  # added up over the shortenings that kept both sizes
     tokens_after: Figure = Field(default_factory=Figure)
+    # What the model took to write the summaries. Apart from the numbers of the answers, which do not hold it
+    summary_requests: Figure = Field(default_factory=Figure)
+    summary_input_tokens: Figure = Field(default_factory=Figure)
+    summary_output_tokens: Figure = Field(default_factory=Figure)
+    summary_time_ms: Figure = Field(default_factory=Figure)
 
 
 class Verification(BaseModel):
@@ -412,7 +418,23 @@ def _compressions(chunks: list[ArchiveChunkRecord], shortenings: list[dict[str, 
     elif found.events:
         note = "Not kept for these shortenings. Chats from before 0.9.4 do not keep it."
         found.tokens_before, found.tokens_after = Figure(note=note), Figure(note=note)
+    _summaries(found, [row["summary_use"] for row in shortenings if row.get("summary_use")])
     return found
+
+
+def _summaries(found: Compressions, uses: list[SummaryUse]) -> None:
+    """Add up what the model took for the summaries of Smart Compress, also for those that did not work out."""
+    note = "For shortening the chat. Not in the numbers of the answers; at a service, the price is in the cost."
+    found.summary_requests = Figure(value=len(uses), source="counted", note=note)
+    if uses:
+        read, written = _Tally(), _Tally()
+        for use in uses:
+            read.add(use.read_tokens, told=not use.estimated)
+            written.add(use.written_tokens, told=not use.estimated)
+        found.summary_input_tokens, found.summary_output_tokens = read.figure(), written.figure()
+        for figure in (found.summary_input_tokens, found.summary_output_tokens):
+            figure.note = f"{figure.note} {note}".strip()
+        found.summary_time_ms = Figure(value=round(sum(use.ms for use in uses)), source="measured", note=note)
 
 
 def _corrections(messages: list[StoredMessage]) -> tuple[Figure, Figure]:
@@ -750,6 +772,9 @@ def _rows_094(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
     out.append(("compressions_trigger_unknown", found.trigger_unknown, "counted", "Older chats do not keep it."))
     for name, figure in (("compression_tokens_before", found.tokens_before), ("compression_tokens_after", found.tokens_after)):
         out.append((name, figure.value, figure.source, figure.note))
+    for name in ("summary_requests", "summary_input_tokens", "summary_output_tokens", "summary_time_ms"):
+        figure = getattr(found, name)
+        out.append((f"compression_{name}", figure.value, figure.source, figure.note))
     check = record.verification
     for outcome in VERIFICATION_OUTCOMES:
         out.append((f"verification_{outcome}", getattr(check, outcome), check.source, check.note if outcome == "passed" else ""))

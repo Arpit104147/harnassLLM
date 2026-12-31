@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+import time
 from collections import Counter
 from contextlib import aclosing
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ from harnass.models import (
     JOB_TASK,
     TEST_CHECK,
     StoredMessage,
+    SummaryUse,
 )
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
 from harnass.scrubber import SecretScrubber
@@ -688,12 +690,14 @@ async def synthesize_summary_llm(
     context_length: int | None = None,
     cancel_event: asyncio.Event | None = None,
     may_load: bool = False,
+    used: list[SummaryUse] | None = None,
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
     Returns `(summary_text, mode_used, fallback_note)`. Never raises on provider failure. `detailed` is for a
     model that reads fast, such as one at a service: it gets more to read and may write more. With `may_load`, the
-    built-in engine loads the model first, because a question to the same model follows anyway.
+    built-in engine loads the model first, because a question to the same model follows anyway. When a model was
+    asked, `used` gets what that took.
     """
     fast_card = build_fast_summary(
         turns,
@@ -770,6 +774,8 @@ async def synthesize_summary_llm(
     )
 
     chunks: list[str] = []
+    told: dict[str, int] = {}
+    began = time.perf_counter()
 
     async def _collect() -> None:
         assert adapter is not None
@@ -777,6 +783,8 @@ async def synthesize_summary_llm(
             async for piece in pieces:
                 if piece.content_delta:
                     chunks.append(piece.content_delta)
+                if piece.prompt_tokens is not None and piece.completion_tokens is not None:
+                    told["read_tokens"], told["written_tokens"] = piece.prompt_tokens, piece.completion_tokens
 
     writing = asyncio.create_task(_collect())
     # While the model reads, nothing comes from it, so the button is listened to as well
@@ -785,6 +793,12 @@ async def synthesize_summary_llm(
     for task in left:
         task.cancel()
     await asyncio.gather(*left, return_exceptions=True)
+    if used is not None:
+        counted = told or {
+            "read_tokens": sum(estimate_tokens(m["content"]) for m in req.messages),
+            "written_tokens": estimate_tokens("".join(chunks)),
+        }
+        used.append(SummaryUse(**counted, ms=(time.perf_counter() - began) * 1000, estimated=not told))
     if cancel_event and cancel_event.is_set():
         return fast_card, "fast", STOPPED
     try:

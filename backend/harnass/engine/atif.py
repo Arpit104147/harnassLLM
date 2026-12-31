@@ -89,6 +89,12 @@ class AtifLog:
         self.more_metrics = {
             "context_compressions": [e.model_dump() for e in found.events],
             "compressions_by_kind": found.by_kind,
+            "summaries": {
+                "requests": found.summary_requests.value,
+                "prompt_tokens": found.summary_input_tokens.value,
+                "completion_tokens": found.summary_output_tokens.value,
+                "time_ms": found.summary_time_ms.value,
+            },
             "correction_rounds": record.correction_rounds.value,
             "verification": record.verification.model_dump(exclude={"note"}),
             "process_ram_peak_mb": record.ram_peak_mb.value,

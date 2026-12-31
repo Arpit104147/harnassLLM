@@ -48,7 +48,9 @@ class _Summary(_Thinker):
     """Sums a chat up for Smart Compress."""
 
     async def stream_chat(self, request: ProviderRequest, cancel_event: Any = None) -> AsyncIterator[ProviderStreamChunk]:
-        yield ProviderStreamChunk(content_delta="Goal:\n- keep the shop orders right\n\nOpen / Next:\n- the refunds")
+        yield ProviderStreamChunk(
+            content_delta="Goal:\n- keep the shop orders right\n\nOpen / Next:\n- the refunds", prompt_tokens=700, completion_tokens=60
+        )
 
 
 def _chunk(n: int, record_kind: str = "rollover", **metadata: Any) -> ArchiveChunkRecord:
@@ -99,8 +101,16 @@ async def test_the_real_archiver_and_the_analytics_mean_the_same(tmp_path: Path,
             out = await archiver.fast_compress(session=session, layout=layout)
         else:
             out = await archiver.llm_compress(session=session, layout=layout, adapter=_Summary())
-        found = (await build_analytics(store, session)).compressions
+        record = await build_analytics(store, session)
+        found = record.compressions
         told.append(kind)
+        # Only Smart Compress asks the model. What that took stands apart from the numbers of the answers
+        smart = kind == "smart_compress"
+        assert found.summary_requests.value == int(smart) and record.api_requests.value == 8
+        assert (found.summary_input_tokens.value, found.summary_output_tokens.value) == ((700, 60) if smart else (None, None))
+        assert found.summary_input_tokens.source == ("provider" if smart else "unknown")
+        assert (found.summary_time_ms.source == "measured") == smart
+        assert f"compression_summary_requests,{int(smart)}," in to_csv(record)
         assert [(e.kind, e.automatic, e.tokens_before, e.tokens_after) for e in found.events] == [
             (kind, by_itself, out.before_tokens, out.after_tokens)
         ]

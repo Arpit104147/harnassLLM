@@ -481,6 +481,15 @@ class SessionInfo(BaseModel):
     updated_at: str = Field(default_factory=utc_now_iso)
 
 
+class SummaryUse(BaseModel):
+    """What one request for a summary took, whether it worked or not."""
+
+    read_tokens: int = 0
+    written_tokens: int = 0
+    ms: float = 0.0
+    estimated: bool = True  # the server did not say how many tokens it were
+
+
 class RolloverOutcome(BaseModel):
     """Outcome emitted when auto-rollover, /archive, /fast-compress, /compress, or /checkpoint shortens context."""
 

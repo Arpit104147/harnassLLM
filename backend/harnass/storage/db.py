@@ -29,6 +29,7 @@ from harnass.models import (
     SessionInfo,
     StepRecord,
     StoredMessage,
+    SummaryUse,
     ToolCall,
     utc_now_iso,
 )
@@ -242,6 +243,8 @@ CREATE TABLE IF NOT EXISTS shortenings (
     -- The archive record that belongs to it. Empty when only results of tools were shortened
     chunk_name TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL,
+    -- What the model took to write the summary, as JSON (`SummaryUse`). Empty when no model was asked
+    summary_use TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 
@@ -1190,24 +1193,35 @@ class SessionStore:
         return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
 
     async def add_shortening(
-        self, session_id: str, *, kind: str, tokens_before: int, tokens_after: int, automatic: bool, chunk_name: str = ""
+        self, session_id: str, *, kind: str, tokens_before: int, tokens_after: int, automatic: bool, chunk_name: str = "",
+        summary_use: SummaryUse | None = None,
     ) -> None:
-        """Keep how a chat was shortened, and how large it was before and after."""
+        """Keep how a chat was shortened, how large it was before and after, and what a model took to sum it up."""
         async with self._tx() as conn:
             await conn.execute(
-                "INSERT INTO shortenings (session_id, kind, tokens_before, tokens_after, automatic, chunk_name, created_at)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (session_id, kind, tokens_before, tokens_after, int(automatic), chunk_name, utc_now_iso()),
+                "INSERT INTO shortenings (session_id, kind, tokens_before, tokens_after, automatic, chunk_name, created_at,"
+                " summary_use) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id, kind, tokens_before, tokens_after, int(automatic), chunk_name, utc_now_iso(),
+                    summary_use.model_dump_json() if summary_use else "",
+                ),
             )
 
     async def shortenings(self, session_id: str) -> list[dict[str, Any]]:
         """Return every time a chat was shortened, the oldest first."""
         async with self._require_conn().execute(
-            "SELECT kind, tokens_before, tokens_after, automatic, chunk_name, created_at FROM shortenings"
+            "SELECT kind, tokens_before, tokens_after, automatic, chunk_name, created_at, summary_use FROM shortenings"
             " WHERE session_id = ? ORDER BY id",
             (session_id,),
         ) as cur:
-            return [{**dict(row), "automatic": bool(row["automatic"])} for row in await cur.fetchall()]
+            return [
+                {
+                    **dict(row),
+                    "automatic": bool(row["automatic"]),
+                    "summary_use": SummaryUse.model_validate_json(row["summary_use"]) if row["summary_use"] else None,
+                }
+                for row in await cur.fetchall()
+            ]
 
     async def list_archive_chunks(
         self, session_id: str

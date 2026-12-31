@@ -46,6 +46,7 @@ from harnass.models import (
     RolloverOutcome,
     SessionInfo,
     StoredMessage,
+    SummaryUse,
     utc_now_iso,
 )
 from harnass.providers.base import BaseProviderAdapter
@@ -579,6 +580,7 @@ class ChunkArchiver:
         # Make one summary before choosing the cut so its actual length counts against the goal.
         summary, fallback = "", ""
         used: Literal["", "fast", "llm"] = ""
+        took: list[SummaryUse] = []
         if mode == "fast":
             summary = build_fast_summary(
                 source, previous_summary=session.compressed_summary, focus=focus, chat_only=session.chat_only,
@@ -590,7 +592,7 @@ class ChunkArchiver:
                 focus=focus, chat_only=session.chat_only,
                 timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
                 context_length=context_length, detailed=bool(adapter and adapter.is_away(session.active_model_id)),
-                session_id=session.id, cancel_event=cancel_event,
+                session_id=session.id, cancel_event=cancel_event, used=took,
             )
 
         if used:  # the requirements of the task, word for word, survive every compression
@@ -647,7 +649,7 @@ class ChunkArchiver:
             fallback_note=fallback, stopped=fallback == STOPPED, context_breakdown=breakdown,
         )
         kind = {"llm": "smart_compress", "fast": "fast_compress", "": "archive"}[used]
-        return await self.note(session, done, kind, automatic=False), moved
+        return await self.note(session, done, kind, automatic=False, took=took), moved
 
     def _with_requirements(self, summary: str, session: SessionInfo, layout: WorkspaceLayout, context_length: int | None) -> str:
         """Put the requirements below a summary. In a small window only as many as have room, and where the others are."""
@@ -1146,12 +1148,13 @@ class ChunkArchiver:
         strategy = "archive" if report else strategy_of(self.config, session)
         used: Literal["", "fast", "llm"] = ""
         fallback = ""
+        took: list[SummaryUse] = []
         if strategy == "fast_compress":
             summary, used = card_of_steps(all_gone), "fast"
         elif strategy == "smart_compress" and _may_sum_up(session.id, turn_index, adapter):
             assert adapter is not None
             card, mode, fallback = await self._ask_for_summary(
-                session, adapter, [asked, *going], previous=summary, context_length=context_length, cancel_event=cancel_event
+                session, adapter, [asked, *going], took, previous=summary, context_length=context_length, cancel_event=cancel_event
             )
             if mode == "llm" or fallback != STOPPED:
                 summary, used = card, mode
@@ -1190,10 +1193,10 @@ class ChunkArchiver:
             manifest=self._manifest(session, chunks, long_from),
             context_breakdown=breakdown,
         )
-        return await self.note(session, done, _KINDS[used], automatic=True)
+        return await self.note(session, done, _KINDS[used], automatic=True, took=took)
 
     async def _ask_for_summary(
-        self, session: SessionInfo, adapter: BaseProviderAdapter, turns: list[StoredMessage], *, previous: str,
+        self, session: SessionInfo, adapter: BaseProviderAdapter, turns: list[StoredMessage], took: list[SummaryUse], *, previous: str,
         context_length: int | None, cancel_event: asyncio.Event | None,
     ) -> tuple[str, Literal["llm", "fast"], str]:
         """Let the model of the chat sum up, once. When it does not, this returns the card that the app wrote, and why."""
@@ -1203,7 +1206,7 @@ class ChunkArchiver:
                 adapter, model_id=session.active_model_id, turns=turns, previous_summary=previous,
                 chat_only=session.chat_only, timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
                 context_length=context_length, detailed=adapter.is_away(session.active_model_id),
-                session_id=session.id, cancel_event=cancel_event, may_load=True,
+                session_id=session.id, cancel_event=cancel_event, may_load=True, used=took,
             )
         finally:
             _SUMMING_UP.discard(session.id)
@@ -1452,15 +1455,16 @@ class ChunkArchiver:
         )
         if not arch_out.archived_messages:  # nothing new to sum up
             return await self.note(session, arch_out, "archive", automatic=True)
+        took: list[SummaryUse] = []
         summary, used, fallback = await self._ask_for_summary(
-            session, adapter, moved, previous=session.compressed_summary, context_length=context_length, cancel_event=cancel_event
+            session, adapter, moved, took, previous=session.compressed_summary, context_length=context_length, cancel_event=cancel_event
         )
         turn = protect_turn_index if protect_turn_index is not None else -1
         if fallback == STOPPED:
             _SUMMED_UP[session.id] = (turn, False)
             arch_out.reason = _with_summary(arch_out.reason, "", fallback)
             arch_out.fallback_note, arch_out.stopped = fallback, True
-            return await self.note(session, arch_out, "archive", automatic=True)
+            return await self.note(session, arch_out, "archive", automatic=True, took=took)
         summary = self._with_requirements(summary, session, layout, context_length)
         updated = await self.store.update_session_settings(
             session.id, compressed_summary=summary, compressed_summary_mode=used,
@@ -1482,15 +1486,18 @@ class ChunkArchiver:
                 "manifest": self._manifest(session, chunks, long_from),
             }
         )
-        return await self.note(session, outcome, _KINDS[used], automatic=True)
+        return await self.note(session, outcome, _KINDS[used], automatic=True, took=took)
 
-    async def note(self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool) -> RolloverOutcome:
+    async def note(
+        self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool, took: list[SummaryUse] | None = None
+    ) -> RolloverOutcome:
         """Record how the chat was shortened, and its size before and after, for the usage numbers."""
         outcome.automatic = automatic
         if outcome.triggered:
             await self.store.add_shortening(
                 session.id, kind=kind, tokens_before=outcome.before_tokens, tokens_after=outcome.after_tokens,
                 automatic=automatic, chunk_name=outcome.chunk.chunk_name if outcome.chunk else "",
+                summary_use=took[0] if took else None,
             )
         return outcome
 
