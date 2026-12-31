@@ -167,6 +167,11 @@ CREATE TABLE IF NOT EXISTS memories (
     pinned INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL,
+    -- 0.9.4: the project files and names a memory is about, and the hash of each file when it was true
+    files_json TEXT NOT NULL DEFAULT '[]',
+    symbols_json TEXT NOT NULL DEFAULT '[]',
+    file_hashes_json TEXT NOT NULL DEFAULT '{}',
+    stale INTEGER NOT NULL DEFAULT 0,
     UNIQUE(scope, content_key)
 );
 
@@ -365,6 +370,7 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN routed_skill TEXT NOT NULL DEFAULT ''")
         if "compact_content" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN compact_content TEXT NOT NULL DEFAULT ''")
+        await self._migrate_memories()
         async with self._conn.execute("PRAGMA table_info(cloud_use)") as cur:
             if "estimated_requests" not in {r["name"] for r in await cur.fetchall()}:
                 await self._conn.execute(
@@ -398,6 +404,20 @@ class SessionStore:
                 """
             )
         await self._conn.commit()
+
+    async def _migrate_memories(self) -> None:
+        """Memories from before 0.9.4 get the new columns. Their values say: no files, nothing stale."""
+        conn = self._require_conn()
+        async with conn.execute("PRAGMA table_info(memories)") as cur:
+            mem_cols = {r["name"] for r in await cur.fetchall()}
+        for name, kind in (
+            ("files_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("symbols_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("file_hashes_json", "TEXT NOT NULL DEFAULT '{}'"),
+            ("stale", "INTEGER NOT NULL DEFAULT 0"),
+        ):
+            if name not in mem_cols:
+                await conn.execute(f"ALTER TABLE memories ADD COLUMN {name} {kind}")
 
     async def close(self) -> None:
         """Close underlying SQLite connection."""
@@ -1438,6 +1458,45 @@ class SessionStore:
 
     # ---------------------------------------------------------------- cross-chat memory
 
+    @staticmethod
+    def _memory_links(
+        files: list[str] | None, symbols: list[str] | None, file_hashes: dict[str, str] | None
+    ) -> tuple[str | None, str | None, str | None]:
+        """The links of a memory as stored. None keeps what the row has."""
+        return (
+            None if files is None else json.dumps(list(dict.fromkeys(files))),
+            None if symbols is None else json.dumps(list(dict.fromkeys(symbols))),
+            None if file_hashes is None else json.dumps(dict(file_hashes), sort_keys=True),
+        )
+
+    @staticmethod
+    def _memory_fts_text(content: str, files_json: str, symbols_json: str) -> str:
+        """What the search finds a memory by: its text, and the names of its files and symbols."""
+        try:
+            files = [str(f) for f in json.loads(files_json or "[]")]
+            symbols = [str(s) for s in json.loads(symbols_json or "[]")]
+        except (TypeError, ValueError):
+            files, symbols = [], []
+        names = [Path(f).stem for f in files] + symbols
+        return " ".join([content, *names]) if names else content
+
+    async def _index_memory(self, conn: aiosqlite.Connection, mem_id: int) -> dict[str, object] | None:
+        """Write the search row of a memory again, and return the memory."""
+        async with conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)) as cur:
+            row = await cur.fetchone()
+        await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
+        if row is None:
+            return None
+        await conn.execute(
+            "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
+            (
+                mem_id,
+                str(row["scope"]),
+                self._memory_fts_text(str(row["content"]), str(row["files_json"]), str(row["symbols_json"])),
+            ),
+        )
+        return dict(row)
+
     async def upsert_memory(
         self,
         *,
@@ -1446,14 +1505,22 @@ class SessionStore:
         category: str = "fact",
         source_session_id: str = "",
         pinned: bool = False,
+        files: list[str] | None = None,
+        symbols: list[str] | None = None,
+        file_hashes: dict[str, str] | None = None,
     ) -> dict[str, object]:
-        """Insert a memory entry (deduplicated by scope + normalized content)."""
+        """Insert a memory entry (deduplicated by scope + normalized content).
+
+        New links replace the old ones, and the memory is then current again. Without links the old ones stay.
+        """
         cleaned = " ".join(content.strip().split())
         key = cleaned.lower()
         now = utc_now_iso()
+        files_json, symbols_json, hashes_json = self._memory_links(files, symbols, file_hashes)
+        linked = files is not None or symbols is not None or file_hashes is not None
         async with self._tx() as conn:
             async with conn.execute(
-                "SELECT id, pinned FROM memories WHERE scope = ? AND content_key = ?",
+                "SELECT * FROM memories WHERE scope = ? AND content_key = ?",
                 (scope, key),
             ) as cur:
                 existing = await cur.fetchone()
@@ -1461,30 +1528,47 @@ class SessionStore:
                 mem_id = int(existing["id"])
                 new_pinned = int(pinned or bool(existing["pinned"]))
                 await conn.execute(
-                    "UPDATE memories SET category = ?, content = ?, pinned = ?, updated_at = ? WHERE id = ?",
-                    (category, cleaned, new_pinned, now, mem_id),
-                )
-                await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
-                await conn.execute(
-                    "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
-                    (mem_id, scope, cleaned),
+                    """
+                    UPDATE memories SET category = ?, content = ?, pinned = ?, updated_at = ?,
+                        files_json = ?, symbols_json = ?, file_hashes_json = ?, stale = ?
+                    WHERE id = ?
+                    """,
+                    (
+                        category,
+                        cleaned,
+                        new_pinned,
+                        now,
+                        files_json if files_json is not None else existing["files_json"],
+                        symbols_json if symbols_json is not None else existing["symbols_json"],
+                        hashes_json if hashes_json is not None else existing["file_hashes_json"],
+                        0 if linked else int(existing["stale"]),
+                        mem_id,
+                    ),
                 )
             else:
                 cur = await conn.execute(
                     """
-                    INSERT INTO memories (scope, category, content, content_key, source_session_id, pinned, created_at, updated_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO memories (scope, category, content, content_key, source_session_id, pinned, created_at, updated_at,
+                        files_json, symbols_json, file_hashes_json)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (scope, category, cleaned, key, source_session_id, int(pinned), now, now),
+                    (
+                        scope,
+                        category,
+                        cleaned,
+                        key,
+                        source_session_id,
+                        int(pinned),
+                        now,
+                        now,
+                        files_json or "[]",
+                        symbols_json or "[]",
+                        hashes_json or "{}",
+                    ),
                 )
                 mem_id = int(cur.lastrowid or 0)
-                await conn.execute(
-                    "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
-                    (mem_id, scope, cleaned),
-                )
-            async with conn.execute("SELECT * FROM memories WHERE id = ?", (mem_id,)) as cur:
-                row = await cur.fetchone()
-        return dict(row) if row is not None else {"id": mem_id, "scope": scope, "category": category, "content": cleaned}
+            row = await self._index_memory(conn, mem_id)
+        return row if row is not None else {"id": mem_id, "scope": scope, "category": category, "content": cleaned}
 
     async def list_memories(
         self,
@@ -1493,6 +1577,8 @@ class SessionStore:
         query: str = "",
         pinned_only: bool = False,
         limit: int = 100,
+        include_stale: bool = True,
+        linked_only: bool = False,
     ) -> list[dict[str, object]]:
         """List memories, optionally filtered by scope, pinned flag, or substring search."""
         clauses: list[str] = []
@@ -1503,6 +1589,10 @@ class SessionStore:
             params.extend(scopes)
         if pinned_only:
             clauses.append("pinned = 1")
+        if not include_stale:
+            clauses.append("stale = 0")
+        if linked_only:
+            clauses.append("(files_json != '[]' OR file_hashes_json != '{}')")
         if query.strip():
             clauses.append("LOWER(content) LIKE ?")
             params.append(f"%{query.strip().lower()}%")
@@ -1515,18 +1605,19 @@ class SessionStore:
             return [dict(r) for r in await cur.fetchall()]
 
     async def search_memories_fts(
-        self, scopes: list[str], fts_query: str, *, limit: int = 5
+        self, scopes: list[str], fts_query: str, *, limit: int = 5, include_pinned: bool = False
     ) -> list[dict[str, object]]:
-        """Retrieve relevant unpinned memories matching an FTS5 query across active scopes."""
+        """Retrieve relevant memories matching an FTS5 query across active scopes. Stale ones are left out."""
         if not scopes or not fts_query.strip():
             return []
         marks = ",".join("?" for _ in scopes)
+        pinned = "" if include_pinned else "AND m.pinned = 0"
         async with self._require_conn().execute(
             f"""
             SELECT m.*
             FROM memories_fts f
             JOIN memories m ON m.id = CAST(f.memory_id AS INTEGER)
-            WHERE memories_fts MATCH ? AND f.scope IN ({marks}) AND m.pinned = 0
+            WHERE memories_fts MATCH ? AND f.scope IN ({marks}) {pinned} AND m.stale = 0
             ORDER BY bm25(memories_fts) ASC
             LIMIT ?
             """,
@@ -1542,8 +1633,13 @@ class SessionStore:
         category: str | None = None,
         pinned: bool | None = None,
         scope: str | None = None,
+        files: list[str] | None = None,
+        symbols: list[str] | None = None,
+        file_hashes: dict[str, str] | None = None,
+        stale: bool | None = None,
     ) -> dict[str, object] | None:
         """Edit an existing memory row and keep memories_fts in sync."""
+        files_json, symbols_json, hashes_json = self._memory_links(files, symbols, file_hashes)
         async with self._tx() as conn:
             async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
                 existing = await cur.fetchone()
@@ -1553,6 +1649,7 @@ class SessionStore:
             new_cat = category if category is not None else str(existing["category"])
             new_pinned = int(pinned) if pinned is not None else int(existing["pinned"])
             new_scope = scope if scope is not None else str(existing["scope"])
+            new_stale = int(stale) if stale is not None else int(existing["stale"])
             now = utc_now_iso()
             async with conn.execute(
                 "SELECT 1 FROM memories WHERE content_key = ? AND scope = ? AND id != ?", (new_content.lower(), new_scope, memory_id)
@@ -1562,19 +1659,39 @@ class SessionStore:
             await conn.execute(
                 """
                 UPDATE memories
-                SET scope = ?, category = ?, content = ?, content_key = ?, pinned = ?, updated_at = ?
+                SET scope = ?, category = ?, content = ?, content_key = ?, pinned = ?, updated_at = ?,
+                    files_json = ?, symbols_json = ?, file_hashes_json = ?, stale = ?
                 WHERE id = ?
                 """,
-                (new_scope, new_cat, new_content, new_content.lower(), new_pinned, now, memory_id),
+                (
+                    new_scope,
+                    new_cat,
+                    new_content,
+                    new_content.lower(),
+                    new_pinned,
+                    now,
+                    files_json if files_json is not None else existing["files_json"],
+                    symbols_json if symbols_json is not None else existing["symbols_json"],
+                    hashes_json if hashes_json is not None else existing["file_hashes_json"],
+                    new_stale,
+                    memory_id,
+                ),
             )
-            await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (memory_id,))
-            await conn.execute(
-                "INSERT INTO memories_fts (memory_id, scope, content) VALUES (?, ?, ?)",
-                (memory_id, new_scope, new_content),
-            )
-            async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
-                row = await cur.fetchone()
+            return await self._index_memory(conn, memory_id)
+
+    async def get_memory(self, memory_id: int) -> dict[str, object] | None:
+        """One memory row by ID, or None."""
+        async with self._require_conn().execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
+            row = await cur.fetchone()
         return dict(row) if row is not None else None
+
+    async def mark_memories_stale(self, stale_ids: list[int], current_ids: list[int] | None = None) -> None:
+        """Mark memories whose files changed as stale, and those whose files are back as current. Nothing is deleted."""
+        async with self._tx() as conn:
+            for ids, flag in ((stale_ids, 1), (current_ids or [], 0)):
+                if ids:
+                    marks = ",".join("?" for _ in ids)
+                    await conn.execute(f"UPDATE memories SET stale = ? WHERE id IN ({marks})", (flag, *ids))
 
     async def delete_memory(self, memory_id: int) -> bool:
         """Delete one memory row by ID."""
@@ -1582,6 +1699,20 @@ class SessionStore:
             await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (memory_id,))
             cur = await conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
             return (cur.rowcount or 0) > 0
+
+    async def delete_stale_memories(self, scopes: list[str] | None = None) -> int:
+        """Delete the memories marked stale, only when the user asks for it."""
+        where, params = "WHERE stale = 1", []
+        if scopes:
+            where += f" AND scope IN ({','.join('?' for _ in scopes)})"
+            params = list(scopes)
+        async with self._tx() as conn:
+            async with conn.execute(f"SELECT id FROM memories {where}", tuple(params)) as cur:
+                ids = [int(r["id"]) for r in await cur.fetchall()]
+            for mem_id in ids:
+                await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
+                await conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+        return len(ids)
 
     async def delete_memories_matching(self, query: str) -> int:
         """Delete all memories containing `query` (used by `/forget`)."""
