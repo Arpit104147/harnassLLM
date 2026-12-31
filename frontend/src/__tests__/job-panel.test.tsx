@@ -38,7 +38,7 @@ function aServer(first: Job | null) {
       const tasks = job!.tasks.map((t) => (t.id === taskId ? { ...t, status: "skipped" as const } : t));
       return put({ status: tasks.some((t) => t.status === "open") ? "paused" : "done", tasks });
     }),
-    previewJobBack: vi.fn(async () => ({ restores: ["a.py"], deletes: [] as string[], note: "" })),
+    previewJobBack: vi.fn(async () => ({ restores: ["a.py"], deletes: [] as string[], note: "", opens: [] as string[] })),
     goBackInJob: vi.fn(async () => ({
       job: put({ status: "paused", can_undo: true }), restored: ["a.py", "b.py"], deleted: ["c.py"], note: "",
     })),
@@ -474,6 +474,13 @@ describe("a job at work", () => {
     await waitFor(() => expect(again.client.runJob).toHaveBeenCalled());
   });
 
+  it("says which task is skipped when more than one did not work", async () => {
+    const failed = (id: string) => aTask(id, { status: "failed", tries: 3, started_at: "2026-12-23T09:00:00Z" });
+    const { client } = await setup(aJob({ status: "failed", tasks: [begun, failed("t1"), aTask("t2"), failed("t3")] }));
+    fireEvent.click(button("Skip task 2"));
+    await waitFor(() => expect(client.skipJobTask).toHaveBeenCalledWith("s1", "t1"));
+  });
+
   it("shows what a task waits for, and which tasks cannot start because one failed", async () => {
     const failed = second({ status: "failed", tries: 3 });
     const blocked = aTask("t3", { status: "blocked", depends_on: ["t2"], blocked_reason: "Waits for task 2, which failed." });
@@ -531,6 +538,7 @@ describe("going back", () => {
       restores: Array.from({ length: 13 }, (_, i) => `src/${i}.py`),
       deletes: ["new.py"],
       note: "Files over 50 MB are not saved: film.mp4.",
+      opens: ["Read the notes"],
     });
     render(<Screen client={server.client} />);
     fireEvent.click(await screen.findByRole("button", { name: /^Go back to before this/ }));
@@ -541,10 +549,20 @@ describe("going back", () => {
     expect(dialog.getByText("and 5 more")).toBeInTheDocument();
     expect(dialog.getByText("new.py")).toBeInTheDocument();
     expect(dialog.getByText("Files over 50 MB are not saved: film.mp4.")).toBeInTheDocument();
+    expect(dialog.getByText("This task is open again.")).toBeInTheDocument();
     expect(dialog.getByText("Files that you made since then are removed too. You can undo this.")).toBeInTheDocument();
     fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(server.client.goBackInJob).not.toHaveBeenCalled();
+  });
+
+  it("names the tasks that are open again, because these need not be the ones below", async () => {
+    const server = aServer(aJob({ status: "paused", tasks }));
+    server.client.previewJobBack.mockResolvedValueOnce({ restores: ["a.py"], deletes: [], note: "", opens: ["Add the store", "Read the notes"] });
+    render(<Screen client={server.client} />);
+    fireEvent.click(await screen.findByRole("button", { name: /^Go back to before this/ }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(await dialog.findByText("These tasks are open again: “Add the store”, “Read the notes”.")).toBeInTheDocument();
   });
 
   it("goes back, and can take that back as long as nothing else was done", async () => {

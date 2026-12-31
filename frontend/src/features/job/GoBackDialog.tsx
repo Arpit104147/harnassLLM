@@ -21,6 +21,13 @@ function Files({ title, names }: { title: string; names: string[] }) {
   );
 }
 
+/** The tasks whose work goes with the files. With tasks that wait for others, these need not be the ones below. */
+function openAgain(titles: string[]): string {
+  if (titles.length < 2) return "This task is open again.";
+  const more = titles.length > NAMES ? ` and ${titles.length - NAMES} more` : "";
+  return `These tasks are open again: ${titles.slice(0, NAMES).map((title) => `“${title}”`).join(", ")}${more}.`;
+}
+
 /** Shows which files change before the project goes back to where a task began. */
 export function GoBackDialog({
   task,
@@ -61,11 +68,11 @@ export function GoBackDialog({
     <Dialog title="Go back to before this task?" size="small" onClose={onClose}>
       <div className="dialog-body go-back">
         <p>
-          The files become what they were before “{task.title}” began. This task and the ones after it are open
-          again.
+          The files become what they were before “{task.title}” began.
         </p>
         {found ? (
           <>
+            <p>{openAgain(found.opens ?? [])}</p>
             <Files title="These files change back" names={found.restores} />
             <Files title="These files disappear" names={found.deletes} />
             {nothing && <p>No file has changed since then.</p>}

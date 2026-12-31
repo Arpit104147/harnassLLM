@@ -140,6 +140,7 @@ export function JobPanel({ h }: { h: Harness }) {
   // When all is done, the first sentence says no more than the line at the top
   const note = job.status === "done" ? job.note.replace(/^(All|\d+ of \d+) tasks are done[^.]*\.\s*/, "") : job.note;
   const main = { running: pausing ? "Pausing" : "Pause", paused: "Continue", failed: "Try again" };
+  const failed = job.tasks.flatMap((t, index) => (t.status === "failed" ? [{ id: t.id, number: index + 1 }] : []));
   const nothingToDo = job.tasks.every((t) => isFinished(t) || isBlank(t));
   const act = () => {
     if (!running) return attempt(run());
@@ -231,14 +232,14 @@ export function JobPanel({ h }: { h: Harness }) {
             >
               {ready ? "Start" : main[job.status as keyof typeof main]}
             </button>
-            {job.status === "failed" && (
+            {job.status === "failed" && failed.length > 0 && (
               <button
                 type="button"
                 className="btn wide"
                 disabled={answering}
-                onClick={() => attempt(skip(job.tasks.find((t) => t.status === "failed")?.id ?? ""))}
+                onClick={() => attempt(skip(failed[0].id))}
               >
-                Skip this task
+                {failed.length > 1 ? `Skip task ${failed[0].number}` : "Skip this task"}
               </button>
             )}
           </div>
