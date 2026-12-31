@@ -119,7 +119,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
       ))}
       <SettingRow
         name="Exact tool calls"
-        hint="Auto asks LM Studio and the built-in engine to keep calls to their form. It can make a small model slower."
+        hint="Auto asks LM Studio and the built-in engine to keep calls of the app's own tools to their form. With other programs and online models it changes nothing. It can make a small model slower."
       >
         <Choice
           label="Exact tool calls"
