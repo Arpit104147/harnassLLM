@@ -37,7 +37,7 @@ const CHECKS = [
   ["explore_tool", "Let the model explore the project", "In Code. A search of the project that keeps the main chat short. It asks no extra model, except for an online model with Multi-Agent Mode on."],
   ["lsp_enabled", "Use language servers that are installed", "Such as pyright or gopls, for exact names, types and mistakes. The app downloads none, and without one everything works as before."],
   ["retrieval_context", "Point the model to code that fits a question", "In Code. A few places in the project, about 60 tokens, found with no model call."],
-  ["adaptive_reasoning", "Suggest how long the model thinks", "Only when you left the effort on Auto. A level that you chose stays as it is."],
+  ["adaptive_reasoning", "Choose how long the model thinks", "Off: a chat without a chosen effort uses the model's usual one. On: the app chooses it for each message, as with Auto. An effort that you chose stays as it is."],
   ["code_craft_review", "Run a one-pass code craft review on larger edits", "Optional self-review after editing 2+ files or 40+ lines."],
 ] as const;
 

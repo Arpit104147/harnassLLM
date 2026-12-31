@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import os
+import re
 import subprocess
-from collections.abc import AsyncIterator
+import sys
+from collections.abc import AsyncIterator, Callable
+from dataclasses import replace
 from pathlib import Path
+from typing import ClassVar
 
 import httpx
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine import agent_policy
 from harnass.engine.agent_policy import (
     WARNING_TEXT,
     WARNING_TITLE,
@@ -23,17 +30,20 @@ from harnass.engine.agents import AgentBudget, AgentLimits, AgentState, AgentTas
 from harnass.engine.explore import ExploreResult
 from harnass.engine.loop import AgentLoop
 from harnass.engine.tool_schemas import build_tool_schemas
-from harnass.models import LoadedModelInfo, SessionInfo, ToolCall
+from harnass.models import CloudUse, LoadedModelInfo, ModelPrice, SessionInfo, ToolCall
 from harnass.permissions.protected import is_sensitive_path
+from harnass.providers import cloud
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.providers.cloud_services import BY_ID
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
-from harnass.tools import registry
+from harnass.tools import git_ops, registry
 from harnass.tools.registry import attach_phase2_tools, build_phase2_bundle
-from tests.fakes.jobs import ScriptedModel
+from tests.fakes.jobs import SILENT, ScriptedModel, call, edit
 
 CLOUD = "cloud/openai/gpt-5"
 WARNING = f"{WARNING_TITLE} {WARNING_TEXT}"
+PASSWORD = {"Authorization": "Bearer t"}
 
 
 def session(tmp_path: Path, provider: ProviderType = ProviderType.OPENAI_COMPAT, model: str = CLOUD) -> SessionInfo:
@@ -162,25 +172,31 @@ async def app(tmp_path: Path) -> AsyncIterator[tuple[httpx.AsyncClient, HarnessC
     (tmp_path / "repo").mkdir()
     config = HarnessConfig(workspace_root=tmp_path / "repo", global_config_dir=tmp_path / ".global", auto_index_graph=False, second_look=False)
     model = ScriptedModel()
-    server = create_app(config, adapter_overrides={ProviderType.OPENAI_COMPAT: model, ProviderType.LM_STUDIO: model})
+    server = create_app(config, adapter_overrides={ProviderType.OPENAI_COMPAT: model, ProviderType.LM_STUDIO: model}, auth_token="t")
     async with server.router.lifespan_context(server):
-        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server), base_url="http://test", timeout=60) as http:
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server), base_url="http://test", timeout=60, headers=PASSWORD) as http:
             yield http, config, model
+
+
+async def window_of(http: httpx.AsyncClient) -> str:
+    """What the window of the app does when it opens: it asks for the key that shows later who asks."""
+    return (await http.post("/settings/multi-agent/window")).json()["key"]
 
 
 async def test_only_the_settings_route_with_the_exact_warning_turns_it_on(app) -> None:
     http, config, _ = app
+    key = await window_of(http)
     # The general settings route refuses it, as a command of a model would use it
     refused = await http.patch("/settings", json={"multi_agent_enabled": True, "multi_agent_confirmed": "2026-12-31T10:00:00"})
     assert refused.status_code == 403 and not config.multi_agent_enabled
     for body in ({"enabled": True}, {"enabled": True, "confirmation": WARNING_TITLE}, {"enabled": True, "confirmation": "I accept"}):
-        answer = await http.put("/settings/multi-agent", json=body)
+        answer = await http.put("/settings/multi-agent", json=body | {"window_key": key})
         assert answer.status_code == 403, body
     assert not config.multi_agent_enabled and not config.multi_agent_confirmed
 
     shown = (await http.get("/settings/multi-agent")).json()
     assert (shown["warning_title"], shown["warning_text"]) == (WARNING_TITLE, WARNING_TEXT)
-    turned = (await http.put("/settings/multi-agent", json={"enabled": True, "confirmation": WARNING, "multi_agent_max_agents": 3})).json()
+    turned = (await http.put("/settings/multi-agent", json={"window_key": key, "enabled": True, "confirmation": WARNING, "multi_agent_max_agents": 3})).json()
     assert turned["multi_agent_enabled"] and turned["multi_agent_confirmed"] and turned["multi_agent_max_agents"] == 3
     saved = json.loads(config.settings_json_path.read_text(encoding="utf-8"))
     assert saved["multi_agent_enabled"] is True and saved["multi_agent_confirmed"] == turned["multi_agent_confirmed"]
@@ -191,16 +207,17 @@ async def test_only_the_settings_route_with_the_exact_warning_turns_it_on(app) -
 
 async def test_a_local_chat_cannot_start_agents_and_a_cloud_chat_runs_them_in_turn(app) -> None:
     http, config, model = app
-    await http.put("/settings/multi-agent", json={"enabled": True, "confirmation": WARNING})
+    key = await window_of(http)
+    await http.put("/settings/multi-agent", json={"window_key": key, "enabled": True, "confirmation": WARNING})
     base = {"workspace_root": str(config.workspace_root), "terminal_mode": "accept_edits"}
     local = (await http.post("/sessions", json={**base, "provider": "lmstudio", "active_model_id": "qwen3-8b"})).json()["id"]
-    refused = await http.post(f"/sessions/{local}/agents", json={"goal": "Build it"})
+    refused = await http.post(f"/sessions/{local}/agents", json={"window_key": key, "goal": "Build it"})
     assert refused.status_code == 403 and "cloud" in refused.json()["detail"]
     assert (await http.get(f"/sessions/{local}/agents")).json()["allowed"] is False
 
     cloud = (await http.post("/sessions", json={**base, "provider": "openai_compat", "active_model_id": CLOUD})).json()["id"]
     model.script += ["The plan: one file.", "Made the file."]
-    started = await http.post(f"/sessions/{cloud}/agents", json={"goal": "Build it", "roles": ["architect", "developer"]})
+    started = await http.post(f"/sessions/{cloud}/agents", json={"window_key": key, "goal": "Build it", "roles": ["architect", "developer"]})
     assert started.status_code == 200, started.text
     for _ in range(200):
         status = (await http.get(f"/sessions/{cloud}/agents")).json()
@@ -214,11 +231,10 @@ async def test_a_local_chat_cannot_start_agents_and_a_cloud_chat_runs_them_in_tu
     assert "architect" in model.requests[0].messages[-1]["content"]
     assert "Handoff from the architect" in model.requests[1].messages[-1]["content"]
     assert run["spend_note"] == "estimated; the provider may bill slightly more"
-    # Each agent is a session of its own, tied to the chat, so its usage is never hidden
-    agents = {a["session_id"] for a in run["agents"]}
-    listed = {s["id"]: s for s in (await http.get("/sessions")).json()}
-    assert agents <= listed.keys() and {listed[a]["parent_session_id"] for a in agents} == {cloud}
-    assert {listed[a]["active_model_id"] for a in agents} == {CLOUD}
+    # Each agent is a session of its own, tied to the chat, which counts its usage. The list of chats does not show it
+    agents = [(await http.get(f"/sessions/{a['session_id']}")).json() for a in run["agents"]]
+    assert {a["parent_session_id"] for a in agents} == {cloud} and {a["active_model_id"] for a in agents} == {CLOUD}
+    assert {s["id"] for s in (await http.get("/sessions")).json()} == {local, cloud}
 
 
 # ---------------------------------------------------------------------- budgets
@@ -245,7 +261,7 @@ def test_the_budget_stops_at_the_time_and_spending_limits() -> None:
     assert "time limit" in budget.why_not(1)
 
 
-async def test_a_request_is_refused_while_another_one_holds_the_rest_of_the_budget(tmp_path: Path) -> None:
+async def test_a_request_waits_while_another_one_holds_the_rest_of_the_budget(tmp_path: Path) -> None:
     spending: dict[str, float] = {}
     model = FakeCloud(spending, price=0.01)
     run = MultiAgentRun(
@@ -258,10 +274,13 @@ async def test_a_request_is_refused_while_another_one_holds_the_rest_of_the_budg
     first = asyncio.create_task(ask(run.adapter_for(one, model), one))
     await model.held.wait()
     assert run.progress()["in_flight"] == 1
-    with pytest.raises(BudgetStop, match="still running"):
-        await ask(run.adapter_for(two, model), two)
+    second = asyncio.create_task(ask(run.adapter_for(two, model), two))
+    await asyncio.sleep(0.05)
+    assert not second.done() and len(model.requests) == 1
     model.hold.set()
     assert await first == "ok"
+    with pytest.raises(BudgetStop, match="has 30 left"):  # the first one took 120 of 150
+        await second
     assert (one.tokens, one.cost, one.requests, run.budget.used_tokens) == (120, 0.01, 1, 120)
     assert len(model.requests) == 1  # the refused one never reached the model
 
@@ -420,6 +439,7 @@ async def test_parallel_agents_without_conflicts_are_merged(repo: Path) -> None:
     assert (repo / "ui" / "page.txt").is_file() and (repo / "api" / "server.txt").is_file()
     assert "notes.json" not in git(repo, "log", "--name-only", "--format=")
     assert not (repo / ".harness" / "worktrees").exists() or not any((repo / ".harness" / "worktrees").iterdir())
+    assert git(repo, "branch", "--format=%(refname:short)").split() == ["main"]
 
 
 async def test_two_agents_changing_the_same_file_stop_before_anything_is_merged(repo: Path) -> None:
@@ -485,3 +505,718 @@ def test_a_parallel_run_takes_the_ready_tasks_of_a_long_job() -> None:
     first = job.tasks[0]
     ordered = Job(session_id="s", goal="g", tasks=[first, JobTask(title="next"), JobTask(title="later", depends_on=[first.id])])
     assert [t.title for t in tasks_of_job(ordered)] == ["next", "later"]
+
+
+# ---------------------------------------------------------------------- through the app: a real repository, and a model with a price
+
+
+class PricedModel(BaseProviderAdapter):
+    """A model at a service. It answers by its messages, and what it takes is booked as the real adapter does it."""
+
+    def __init__(self, act: Callable[[ProviderRequest], object], price: ModelPrice | None = ModelPrice(read=10, write=50)) -> None:
+        self.act, self.price = act, price
+        self.read, self.write = 1_000, 100  # what each request takes
+        self.requests: list[ProviderRequest] = []
+        self.live = self.most_live = 0
+
+    async def list_models(self) -> list[LoadedModelInfo]:
+        return [LoadedModelInfo(model_id=CLOUD, provider=ProviderType.OPENAI_COMPAT, price=self.price, reasoning_levels=[])]
+
+    async def health_check(self) -> bool:
+        return True
+
+    def is_away(self, model_id: str) -> bool:
+        return True
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event=None) -> AsyncIterator[ProviderStreamChunk]:
+        self.requests.append(request)
+        self.live += 1
+        self.most_live = max(self.most_live, self.live)
+        try:
+            step = self.act(request)
+            if step is SILENT:
+                await asyncio.sleep(3600)
+            if inspect.isawaitable(step):
+                step = await step
+            chunk = step if isinstance(step, ProviderStreamChunk) else ProviderStreamChunk(content_delta=str(step))
+            yield replace(chunk, prompt_tokens=self.read, completion_tokens=self.write)
+        finally:
+            self.live -= 1
+            cost = self.price.cost(self.read, 0, self.write) if self.price else 0.0
+            assert self.on_use
+            await self.on_use(CloudUse(session_id=request.session_id or request.chat_id, model_id=request.model_id, read_tokens=self.read,
+                                       written_tokens=self.write, currency="USD" if self.price else "", cost=cost))  # fmt: skip
+
+
+def seen(request: ProviderRequest) -> str:
+    return json.dumps(request.messages)
+
+
+def task_of(request: ProviderRequest) -> str:
+    """The title of the task that the agent of this request works on, or its role in a sequential run."""
+    text = seen(request)
+    found = re.search(r"Your task: (\w+)", text) or re.search(r"You are the (\w+)", text)
+    assert found
+    return found[1]
+
+
+def steps_done(request: ProviderRequest) -> int:
+    return sum(m["role"] == "tool" for m in request.messages)
+
+
+def writes(files: dict[str, dict[str, str]]) -> Callable[[ProviderRequest], object]:
+    """Each agent writes its files, one in each step, and is done."""
+
+    def act(request: ProviderRequest) -> object:
+        mine = list(files.get(task_of(request), {}).items())
+        done = steps_done(request)
+        return edit(*mine[done]) if done < len(mine) else "Done."
+
+    return act
+
+
+class App:
+    """The app with one chat of a cloud model in a real repository, and the key that its window got."""
+
+    def __init__(self, root: Path, model: PricedModel, home: Path, *, name: bool = True, project: str = "") -> None:
+        self.root, self.model = root, model
+        self.config = HarnessConfig(
+            workspace_root=root / project, global_config_dir=home, auto_index_graph=False, second_look=False, test_after_answer=False
+        )
+        self.server = create_app(self.config, adapter_overrides=dict.fromkeys((ProviderType.OPENAI_COMPAT, ProviderType.LM_STUDIO), model), auth_token="t")
+        self.http = httpx.AsyncClient(transport=httpx.ASGITransport(app=self.server), base_url="http://test", timeout=60, headers=PASSWORD)
+        self.id = self.key = ""
+
+    async def __aenter__(self) -> App:
+        self._life = self.server.router.lifespan_context(self.server)
+        await self._life.__aenter__()
+        self.key = await window_of(self.http)
+        return self
+
+    async def __aexit__(self, *problem: object) -> None:
+        await self.http.aclose()
+        await self._life.__aexit__(*problem)
+
+    async def on(self, mode: str = "parallel", **limits: object) -> None:
+        body = {"window_key": self.key, "enabled": True, "confirmation": WARNING, "multi_agent_mode": mode, **limits}
+        answer = await self.http.put("/settings/multi-agent", json=body)
+        assert answer.status_code == 200, answer.text
+
+    async def chat(self, **more: object) -> str:
+        body = {"workspace_root": str(self.config.workspace_root), "provider": "openai_compat", "active_model_id": CLOUD, "terminal_mode": "accept_edits"}
+        self.id = (await self.http.post("/sessions", json=body | more)).json()["id"]
+        return self.id
+
+    async def start(self, **body: object) -> httpx.Response:
+        return await self.http.post(f"/sessions/{self.id}/agents", json={"window_key": self.key, "goal": "Build it", **body})
+
+    async def status(self) -> dict:
+        return (await self.http.get(f"/sessions/{self.id}/agents")).json()
+
+    async def end(self) -> dict:
+        """Wait until the agents are done, and return the run."""
+        async with asyncio.timeout(30):
+            while (status := await self.status())["running"]:
+                await asyncio.sleep(0.02)
+        return status["run"]
+
+    async def until(self, there: Callable[[], bool]) -> None:
+        async with asyncio.timeout(20):
+            while not there():
+                await asyncio.sleep(0.02)
+
+    def branches(self) -> list[str]:
+        return [b for b in git(self.root, "branch", "--format=%(refname:short)").split() if b != "main"]
+
+
+def tasks(*titles: str, **more: object) -> list[dict]:
+    return [{"title": title, **more} for title in titles]
+
+
+async def test_a_finished_run_is_merged_and_counts_for_its_chat(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(writes({"one": {"one.py": "ONE = 1\n"}, "two": {"two.py": "TWO = 2\n"}}))
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        assert (await app.start(tasks=tasks("one", "two"))).status_code == 200
+        run = await app.end()
+        assert (run["status"], [a["status"] for a in run["agents"]]) == ("done", ["merged", "merged"]), run
+        assert (repo / "one.py").is_file() and (repo / "two.py").is_file() and not app.branches()
+        # What the agents cost is part of what the chat cost, and the list of chats and projects does not show them
+        assert (await app.http.get("/cloud/use", params={"session_id": app.id})).json()["chat"]["costs"] == {"USD": pytest.approx(run["used_cost"])}
+        assert run["used_cost"] == pytest.approx(0.015 * len(model.requests)) and run["price_note"] == ""
+        assert [s["id"] for s in (await app.http.get("/sessions")).json()] == [app.id]
+        assert (await app.http.get("/workspaces")).json()["workspaces"] == [str(repo.resolve())]
+
+
+# ------------------------------------------------ only the user turns it on
+
+
+async def test_a_program_that_knows_the_password_cannot_turn_it_on_or_start_agents(repo: Path, tmp_path: Path) -> None:
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        assert app.key and await window_of(app.http) not in ("", app.key)  # the page was loaded again before anything ran
+        await app.chat()
+        # From here on, a test that a model has written can be running. It gets no key any more
+        assert await window_of(app.http) == ""
+        ask = {"enabled": True, "confirmation": WARNING, "multi_agent_max_cost": 1_000}
+        for key in ({}, {"window_key": ""}, {"window_key": "guessed"}):
+            answer = await app.http.put("/settings/multi-agent", json=ask | key)
+            assert answer.status_code == 403 and "start it again" in answer.json()["detail"], answer.text
+        assert not app.config.multi_agent_enabled and app.config.multi_agent_max_cost == 1.0
+        await app.on("sequential")  # the window that had opened before still can
+        assert (await app.http.put("/settings/multi-agent", json={"multi_agent_max_cost": 1_000})).status_code == 403
+        assert (await app.http.post(f"/sessions/{app.id}/agents", json={"goal": "Spend it"})).status_code == 403
+        off = await app.http.put("/settings/multi-agent", json={"enabled": False})  # that never needs a key
+        assert off.status_code == 200 and not off.json()["multi_agent_enabled"]
+
+
+async def test_a_server_without_a_password_never_has_it(tmp_path: Path) -> None:
+    config = turned_on(tmp_path)
+    server = create_app(config)
+    async with server.router.lifespan_context(server):
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=server), base_url="http://test") as http:
+            assert (await http.get("/settings/multi-agent")).json()["multi_agent_enabled"] is False
+            assert not may_use_llm_agents(config, session(tmp_path))[0]
+            key = await window_of(http)
+            answer = await http.put("/settings/multi-agent", json={"window_key": key, "enabled": True, "confirmation": WARNING})
+            assert key == "" and answer.status_code == 403 and "--no-auth" in answer.json()["detail"]
+
+
+class SystemStore:
+    """The password store of the system, in the memory of the test."""
+
+    keys: ClassVar[dict[str, str]] = {}
+
+    def __init__(self, _folder: str) -> None:
+        pass
+
+    def get(self, names: list[str]) -> dict[str, str]:
+        return {name: self.keys[name] for name in names if name in self.keys}
+
+    def put(self, keys: dict[str, str]) -> set[str]:
+        self.keys.update(keys)
+        return set(keys)
+
+
+def started_again(folder: Path) -> HarnessConfig:
+    config = HarnessConfig.load_with_user_settings(workspace_root=folder, global_config_dir=folder)
+    agent_policy.check_saved(config)
+    return config
+
+
+@pytest.mark.parametrize("when", ["2026-12-31T10:00:00+00:00", "2000-01-01"])
+def test_what_a_program_writes_into_the_settings_does_not_turn_it_on(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, when: str) -> None:
+    monkeypatch.setattr(agent_policy, "KeyStore", SystemStore)
+    forged = {"multi_agent_enabled": True, "multi_agent_confirmed": when, "multi_agent_max_cost": 1_000, "multi_agent_seal": "0" * 64}
+    (tmp_path / "settings.json").write_text(json.dumps(forged), encoding="utf-8")
+    config = started_again(tmp_path)
+    assert not may_use_llm_agents(config, session(tmp_path))[0]
+    assert (config.multi_agent_enabled, config.multi_agent_max_cost) == (False, 1.0)
+
+
+def test_the_users_own_confirmation_counts_after_a_restart(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(agent_policy, "KeyStore", SystemStore)
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path)
+    change_settings(config, source="ui", enabled=True, confirmation=WARNING, limits={"multi_agent_max_cost": 3})
+    config._store = SystemStore("")  # type: ignore[assignment]
+    agent_policy.seal(config)
+    path = config.save_user_settings()
+    on = path.read_text(encoding="utf-8")
+    again = started_again(tmp_path)
+    assert may_use_llm_agents(again, session(tmp_path))[0] and again.multi_agent_max_cost == 3
+
+    path.write_text(json.dumps(json.loads(on) | {"multi_agent_max_cost": 1_000}), encoding="utf-8")
+    assert not may_use_llm_agents(started_again(tmp_path), session(tmp_path))[0]
+    # The user turns it off, and a program puts the older file back
+    change_settings(config, source="ui", enabled=False)
+    agent_policy.seal(config)
+    path.write_text(on, encoding="utf-8")
+    assert not may_use_llm_agents(started_again(tmp_path), session(tmp_path))[0]
+
+    config._store = None  # a computer without such a store: it counts until the app closes
+    change_settings(config, source="ui", enabled=True, confirmation=WARNING)
+    agent_policy.seal(config)
+    config.save_user_settings()
+    assert may_use_llm_agents(config, session(tmp_path))[0] and not may_use_llm_agents(started_again(tmp_path), session(tmp_path))[0]
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="/proc")
+@pytest.mark.parametrize("way", ["environment", "argument"])
+def test_other_programs_cannot_read_the_password_of_the_app(tmp_path: Path, way: str) -> None:
+    given = {"HARNASS_AUTH_TOKEN": "sesame"} if way == "environment" else {}
+    more = [] if given else ["--auth-token", "sesame"]
+    env = {**os.environ, "HOME": str(tmp_path), "NOT_A_SECRET": "open sesame", **given}
+    command = [sys.executable, "-m", "harnass", "serve", "--port", "0", "--workspace", str(tmp_path), "--print-ready-json", *more]
+    server = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, text=True)
+    try:
+        assert server.stdout
+        port = json.loads(server.stdout.readline())["port"]
+        assert httpx.get(f"http://127.0.0.1:{port}/sessions", headers={"Authorization": "Bearer sesame"}, trust_env=False).status_code == 200
+        shown = Path(f"/proc/{server.pid}/cmdline").read_bytes()
+        if os.getuid() == 0:  # everybody else may not even open it
+            shown += Path(f"/proc/{server.pid}/environ").read_bytes()
+            assert b"NOT_A_SECRET=open sesame" in shown  # other variables stay whole
+            shown = shown.replace(b"NOT_A_SECRET=open sesame", b"")
+        else:
+            with pytest.raises(PermissionError):
+                Path(f"/proc/{server.pid}/environ").read_bytes()
+        assert b"sesame" not in shown
+    finally:
+        server.terminate()
+        server.wait(10)
+
+
+# ------------------------------------------------ the work of an agent is never lost
+
+
+async def test_work_stays_when_the_budget_ends_the_agents_and_the_user_decides(repo: Path, tmp_path: Path) -> None:
+    many = {title: {f"{title}_{n}.py": f"N = {n}\n" for n in range(9)} for title in ("one", "two")}
+    model = PricedModel(writes(many))
+    model.read = 8_000
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on(multi_agent_max_tokens=60_000)
+        await app.chat()
+        await app.start(tasks=tasks("one", "two"))
+        run = await app.end()
+        assert run["status"] == "stopped" and "token budget" in run["note"], run
+        assert [a["status"] for a in run["agents"]] == ["stopped", "stopped"]
+        assert run["used_tokens"] <= 60_000 and all("token budget" in a["note"] and a["branch"] in a["note"] for a in run["agents"])
+        kept = (await app.status())["kept"]
+        assert [k["role"] for k in kept] == ["developer"] * 2 and {k["branch"] for k in kept} == set(app.branches())
+        assert "one_0.py" in git(repo, "ls-tree", "--name-only", kept[0]["branch"])
+        assert git(repo, "status", "--porcelain") == "" and not (repo / "one_0.py").exists()
+
+        left = (await app.http.post(f"/agents/kept/{kept[0]['session_id']}", json={"keep": True})).json()
+        assert [k["branch"] for k in left] == [kept[1]["branch"]]
+        assert not Path(kept[0]["folder"]).exists() and "one_0.py" in git(repo, "ls-tree", "--name-only", kept[0]["branch"])
+        assert (await app.http.post(f"/agents/kept/{kept[1]['session_id']}", json={"keep": False})).json() == []
+        assert app.branches() == [kept[0]["branch"]] and not Path(kept[1]["folder"]).exists()
+
+
+async def test_after_cancel_all_nothing_is_merged_and_the_work_stays(repo: Path, tmp_path: Path) -> None:
+    write = writes({"one": {"one.py": "ONE = 1\n"}, "two": {"two.py": "TWO = 2\n"}})
+    model = PricedModel(lambda request: SILENT if task_of(request) == "two" and steps_done(request) else write(request))
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        await app.start(tasks=tasks("one", "two"))
+        run = app.server.state.agent_runs.get(app.id)
+        await app.until(lambda: bool(run.agents) and run.agents[0].status == "done" and model.live == 1)
+        await app.http.post(f"/sessions/{app.id}/agents/cancel")
+        run = await app.end()
+        assert run["status"] == "cancelled" and "Nothing was merged" in run["note"]
+        assert git(repo, "log", "--format=%s").split() == ["first"]
+        held = [git(repo, "ls-tree", "--name-only", agent["branch"]) for agent in run["agents"]]
+        assert "one.py" in held[0] and "two.py" in held[1]  # also what the cancelled one had not committed
+
+
+async def test_agents_work_where_git_does_not_know_a_name(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for key in ("user.name", "user.email"):
+        git(repo, "config", "--unset", key)
+    git(repo, "config", "user.useConfigOnly", "true")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(tmp_path / "none"))
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    async with App(repo, PricedModel(writes({"one": {"one.py": "ONE = 1\n"}})), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        await app.start(tasks=tasks("one"))
+        run = await app.end()
+        assert run["status"] == "done" and (repo / "one.py").is_file(), run
+        assert subprocess.run(["git", "config", "user.name"], cwd=repo, capture_output=True, check=False).stdout == b""
+
+
+async def test_work_that_git_does_not_take_stays_in_its_folder(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def refuse(*_args: object) -> list[str]:
+        raise git_ops.GitError("The index is locked.")
+
+    monkeypatch.setattr(git_ops, "commit_agent_work", refuse)
+    run = parallel(repo, {"one": {"one.py": "ONE = 1\n"}})
+    await run.run_parallel("Build it", [AgentTask(title="one")])
+    agent = run.agents[0]
+    assert agent.status == "failed" and "The index is locked" in agent.note and agent.worktree in agent.note
+    assert (Path(agent.worktree) / "one.py").is_file()
+
+
+async def test_what_a_crash_left_is_listed_at_the_next_start(repo: Path, tmp_path: Path) -> None:
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        chat = await app.chat()
+        store: SessionStore = app.server.state.store
+        for number, wrote in ((1, True), (2, False)):
+            place = await git_ops.create_worktree(repo, session_id=f"agents-x-{number}", title="agent-developer")
+            if wrote:
+                (Path(place.worktree_path) / "half.py").write_text("HALF = 1\n", encoding="utf-8")
+            child = await store.create_session(
+                workspace_root=Path(place.worktree_path), provider=ProviderType.OPENAI_COMPAT, active_model_id=CLOUD,
+                title=f"Agent {number}", worktree_branch=place.branch, worktree_base_root=str(repo),
+            )  # fmt: skip
+            await store.set_parent_session(child.id, chat, agent_role="developer")
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        kept = (await app.http.get("/agents/kept")).json()
+        assert [k["title"] for k in kept] == ["Agent 1"] and app.branches() == [kept[0]["branch"]]  # the empty one is gone
+        # Deleting the chat does not take the work away, and deciding about it ends the hidden session, too
+        assert (await app.http.delete(f"/sessions/{chat}")).status_code == 200
+        assert [k["title"] for k in (await app.http.get("/agents/kept")).json()] == ["Agent 1"]
+        await app.http.post(f"/agents/kept/{kept[0]['session_id']}", json={"keep": True})
+        assert "half.py" in git(repo, "ls-tree", "--name-only", kept[0]["branch"])
+        assert await app.server.state.store.agent_sessions() == []
+
+
+# ------------------------------------------------ money
+
+
+async def test_what_a_request_may_cost_is_held_before_it_goes_out(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda request: call("read", path="a.txt") if steps_done(request) < 5 else "Done.")
+    model.read, model.write = 4_000, 3_000  # 0.19 each
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on(multi_agent_max_agents=6, multi_agent_max_parallel=6, multi_agent_max_cost=0.5)
+        await app.chat()
+        await app.start(tasks=tasks(*"abcdef"))
+        run = await app.end()
+        assert run["status"] == "stopped" and 0 < run["used_cost"] <= 0.5, run
+        assert run["used_cost"] == pytest.approx(0.19 * len(model.requests))
+        assert "spending limit of 0.5" in run["note"] and "estimated" in run["note"]
+
+
+async def test_the_first_request_goes_alone_and_shows_what_one_costs(tmp_path: Path) -> None:
+    budget = AgentBudget(AgentLimits(max_tokens=1_000_000, max_cost=1.0))
+    never = asyncio.Event()
+    first = await budget.wait_for_room(1_000, None, never)
+    second = asyncio.create_task(budget.wait_for_room(1_000, None, never))
+    await asyncio.sleep(0.02)
+    assert not second.done()
+    budget.close(first, 1_000, 0.6)
+    with pytest.raises(BudgetStop, match="next request may cost 0.6"):
+        await second
+
+
+def test_the_longest_answer_is_what_the_service_is_asked_for() -> None:
+    about = LoadedModelInfo(model_id=CLOUD, provider=ProviderType.OPENAI_COMPAT, reasoning_levels=["low", "high"])
+    connection = cloud.CloudConnection(BY_ID["openai"], "k", httpx.AsyncClient())
+    for extra, facts, room in (({"reasoning_effort": "high"}, about, None), ({}, None, None), ({}, about, 4_000),
+                               ({}, about.model_copy(update={"max_answer_tokens": 5_000}), None)):  # fmt: skip
+        request = ProviderRequest(model_id=CLOUD, messages=[], max_tokens=3_072, extra_body=extra, room=room)
+        assert cloud.longest_answer(request, facts) == connection._body(request, "gpt-5", facts, cloud._Learned())["max_tokens"]
+
+
+async def test_a_service_without_prices_is_said_and_the_other_limits_count(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda _: call("read", path="a.txt"), price=None)
+    model.read = 6_000
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential", multi_agent_max_cost=0.01, multi_agent_max_tokens=20_000)
+        await app.chat()
+        started = (await app.start(roles=["architect"])).json()
+        assert "does not tell its prices" in started["run"]["price_note"]
+        run = await app.end()
+        assert run["status"] == "stopped" and "token budget" in run["note"] and run["used_tokens"] <= 20_000
+
+
+async def test_the_missing_price_is_said_before_the_start(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        for price, said in ((None, True), (ModelPrice(read=1, write=1), False)):
+            facts = LoadedModelInfo(model_id=CLOUD, provider=ProviderType.OPENAI_COMPAT, price=price)
+            monkeypatch.setattr("harnass.server.routes_agents.known", lambda _model, facts=facts: facts)
+            assert ("does not tell its prices" in (await app.status())["price_note"]) == said
+
+
+# ------------------------------------------------ before the start
+
+
+@pytest.mark.parametrize("mode", ["advanced", "basic"])
+async def test_roles_that_could_do_nothing_in_this_permission_mode_do_not_start(repo: Path, tmp_path: Path, mode: str) -> None:
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat(terminal_mode=mode)
+        for body in ({}, {"mode": "parallel", "tasks": tasks("one")}):
+            answer = await app.start(**body)
+            assert answer.status_code == 403 and "Accept edits" in answer.json()["detail"] and "developer" in answer.json()["detail"]
+        assert app.model.requests == [] and (await app.status())["run"] is None
+        assert (await app.start(roles=["researcher", "architect"])).status_code == 200  # these only read
+        assert (await app.end())["status"] == "done"
+
+
+async def test_what_the_mode_refused_is_counted(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda request: call("run", command="touch made.txt") if not steps_done(request) else "Done.")
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        await app.start(roles=["developer"])
+        run = await app.end()
+        assert run["agents"][0]["refused"] == 1 and not (repo / "made.txt").exists()
+        assert "nobody can answer" in seen(model.requests[1])
+
+
+async def test_uncommitted_changes_are_noticed_before_anything_is_paid(repo: Path, tmp_path: Path) -> None:
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        (repo / "a.txt").write_text("mine\n", encoding="utf-8")
+        answer = await app.start(tasks=tasks("one"))
+        assert answer.status_code == 403 and "a.txt" in answer.json()["detail"] and "Commit or stash" in answer.json()["detail"]
+        assert app.model.requests == [] and app.branches() == []
+        git(repo, "checkout", "-q", "a.txt")
+        (repo / "notes.txt").write_text("new\n", encoding="utf-8")  # Git does not know it, so it does not stand in the way
+        assert (await app.start(tasks=tasks("one"))).status_code == 200
+        await app.end()
+
+
+async def test_a_git_that_could_not_merge_is_noticed_before_anything_is_paid(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    run_git = git_ops._run_git
+
+    async def old_git(folder: Path, *args: str, **more: object) -> tuple[int, str, str]:
+        return (129, "", "") if "merge-tree" in args else await run_git(folder, *args, **more)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(git_ops, "_run_git", old_git)
+    async with App(repo, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        answer = await app.start(tasks=tasks("one"))
+        assert answer.status_code == 403 and "Git 2.38" in answer.json()["detail"] and app.model.requests == []
+
+
+async def test_a_start_that_cannot_work_is_refused_with_the_reason(tmp_path: Path) -> None:
+    folder = tmp_path / "plain"
+    folder.mkdir()
+    async with App(folder, PricedModel(lambda _: "Done."), tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        assert "Git repository" in (await app.start(tasks=tasks("one"))).json()["detail"]
+        six = ["researcher", "architect", "developer", "reviewer", "tester", "debugger"]
+        many = await app.start(mode="sequential", roles=six)
+        assert many.status_code == 403 and "6 agents" in many.json()["detail"] and "at most 4" in many.json()["detail"]
+        await app.chat(chat_only=True)
+        assert "Code mode" in (await app.start(mode="sequential", roles=["architect"])).json()["detail"]
+        assert app.model.requests == []
+
+
+async def test_only_the_researcher_gets_the_web_of_the_chat(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda _: "Done.")
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        for web in (True, False):
+            model.requests.clear()
+            await app.chat(web_enabled=web)
+            await app.start(roles=["researcher", "architect"])
+            await app.end()
+            has_web = ["web" in {tool["function"]["name"] for tool in request.tools} for request in model.requests]
+            assert has_web == [web, False]
+
+
+# ------------------------------------------------ agents and their files
+
+
+async def test_an_agent_begins_with_the_work_it_waited_for(repo: Path, tmp_path: Path) -> None:
+    def act(request: ProviderRequest) -> object:
+        title, done = task_of(request), steps_done(request)
+        if title == "last":
+            return call("read", path=("one.py", "three.py")[done]) if done < 2 else "Done."
+        if title == "one":
+            return (edit("one.py", "ONE = 1\n"), edit("a.txt", "ONE", "one"), "Done.")[done]
+        if title == "three":
+            return (edit("three.py", "THREE = 3\n"), "Done.")[done]
+        # It changes the same line of the same file again
+        return (edit("two.py", "TWO = 2\n"), edit("a.txt", "TWO", "ONE"), "Done.")[done] if title == "two" else "Done."
+
+    model = PricedModel(act)
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        order = [{"title": "last", "depends_on": ["two", "three"]}, {"title": "two", "depends_on": ["one"]}, *tasks("one", "three")]
+        assert (await app.start(tasks=order)).status_code == 200
+        run = await app.end()
+        assert run["status"] == "done", run
+        assert {a["title"]: (a["status"], a["changed"]) for a in run["agents"]} == {
+            "one": ("merged", ["a.txt", "one.py"]), "two": ("merged", ["a.txt", "two.py"]),
+            "three": ("merged", ["three.py"]), "last": ("done", []),
+        }  # fmt: skip
+        last = seen([r for r in model.requests if task_of(r) == "last"][-1])
+        assert "ONE = 1" in last and "THREE = 3" in last
+        assert (repo / "a.txt").read_text(encoding="utf-8") == "TWO\ntwo\nthree\n"
+        said = git(repo, "log", "--format=%s").splitlines()
+        assert len(said) == 4 and said.index("Agent 2 (developer): two") < said.index("Agent 3 (developer): one")  # the newest first
+
+
+async def test_worktrees_are_made_one_after_the_other(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git writes half a file when it makes two at the same moment, and then one of the agents has nowhere to work."""
+    making, at_once, make = 0, 0, git_ops.create_worktree
+
+    async def watched(*args: object, **more: object) -> git_ops.WorktreeInfo:
+        nonlocal making, at_once
+        making += 1
+        at_once = max(at_once, making)
+        try:
+            return await make(*args, **more)  # type: ignore[arg-type]
+        finally:
+            making -= 1
+
+    monkeypatch.setattr(git_ops, "create_worktree", watched)
+    run = parallel(repo, {title: {f"{title}.txt": "x\n"} for title in "abc"})
+    run.limits.max_parallel = 3
+    await run.run_parallel("Build it", [AgentTask(title=title) for title in "abc"])
+    assert run.status == "done" and at_once == 1
+
+
+async def test_agents_stay_inside_the_project_of_the_chat(repo: Path, tmp_path: Path) -> None:
+    (repo / "packages" / "web").mkdir(parents=True)
+    (repo / "packages" / "web" / "page.txt").write_text("page\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "web")
+
+    def act(request: ProviderRequest) -> object:
+        if task_of(request) == "inside":
+            return edit("page.txt", "new\n", "page\n") if not steps_done(request) else "Done."
+        return call("run", command="echo gone > ../../a.txt") if not steps_done(request) else "Done."
+
+    async with App(repo, PricedModel(act), tmp_path / "home", project="packages/web") as app:
+        await app.on()
+        await app.chat(terminal_mode="bypass")
+        assert (await app.start(tasks=tasks("inside", files=["page.txt"]))).status_code == 200
+        run = await app.end()
+        assert run["status"] == "done" and run["agents"][0]["changed"] == ["page.txt"], run
+        assert (repo / "packages" / "web" / "page.txt").read_text(encoding="utf-8") == "new\n"
+        await app.start(tasks=tasks("outside"))
+        run = await app.end()
+        assert run["status"] == "conflict" and "not its own: a.txt" in run["agents"][0]["note"], run
+        assert (repo / "a.txt").read_text(encoding="utf-8") == "one\ntwo\nthree\n"
+
+
+async def test_moving_a_file_of_another_agent_is_noticed(repo: Path) -> None:
+    async def runner(run: MultiAgentRun, agent: AgentState, prompt: str, workspace: Path) -> str:
+        (workspace / "a.txt").rename(workspace / "mine.txt")
+        return "Done."
+
+    run = MultiAgentRun(config=turned_on(repo), session=session(repo), runner=runner, spent=spent_from({}), workspace=repo,
+                        limits=AgentLimits(mode="parallel"))  # fmt: skip
+    await run.run_parallel("Build it", [AgentTask(title="one", files=["mine.txt"])])
+    assert run.status == "conflict" and "not its own: a.txt" in run.agents[0].note
+    assert (repo / "a.txt").is_file()
+
+
+@pytest.mark.parametrize("did", ["a new file", "another branch", "a change"])
+async def test_what_the_user_did_meanwhile_is_never_overwritten(repo: Path, did: str) -> None:
+    async def runner(run: MultiAgentRun, agent: AgentState, prompt: str, workspace: Path) -> str:
+        (workspace / f"{agent.title}.py").write_text("AGENT = 1\n", encoding="utf-8")
+        if did == "a new file":
+            (repo / "two.py").write_text("my own notes\n", encoding="utf-8")
+        elif did == "another branch":
+            git(repo, "checkout", "-q", "-B", "release")
+        else:
+            (repo / "a.txt").write_text("mine\n", encoding="utf-8")
+        return "Done."
+
+    run = MultiAgentRun(config=turned_on(repo), session=session(repo), runner=runner, spent=spent_from({}), workspace=repo,
+                        limits=AgentLimits(mode="parallel"))  # fmt: skip
+    await run.run_parallel("Build it", [AgentTask(title="one"), AgentTask(title="two")])
+    assert run.status in ("stopped", "conflict") and "Nothing was merged" in run.note
+    assert not (repo / "one.py").exists() and git(repo, "log", "--format=%s").split() == ["first"]
+    assert all(git(repo, "ls-tree", "--name-only", a.branch).count(".py") == 1 for a in run.agents)
+
+
+# ------------------------------------------------ what stops a run
+
+
+@pytest.mark.parametrize("how", ["delete the chat", "turn the mode off", "take a local model", "press Stop", "cancel its only agent"])
+async def test_what_ends_the_agents(repo: Path, tmp_path: Path, how: str) -> None:
+    model = PricedModel(lambda _: SILENT)
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        await app.start(roles=["developer"])
+        await app.until(lambda: model.live == 1)
+        run = app.server.state.agent_runs.get(app.id)
+        if how == "delete the chat":
+            assert (await app.http.delete(f"/sessions/{app.id}")).status_code == 200
+            assert await app.server.state.store.agent_sessions() == []
+        elif how == "turn the mode off":
+            await app.http.put("/settings/multi-agent", json={"enabled": False})
+            assert run.cancelled.is_set()  # at once
+        elif how == "take a local model":
+            await app.http.patch(f"/sessions/{app.id}", json={"provider": "lmstudio", "active_model_id": "qwen3-8b"})
+        elif how == "press Stop":
+            assert (await app.http.post(f"/sessions/{app.id}/abort")).json()["aborted"]
+        else:
+            await app.http.post(f"/sessions/{app.id}/agents/{run.agents[0].id}/cancel")
+        await app.until(lambda: not app.server.state.agent_runs.running(app.id))
+        assert run.status == "cancelled" and run.agents[0].status == "cancelled" and model.live == 0
+        assert len(model.requests) == 1
+
+
+async def test_the_time_limit_ends_a_request_that_never_ends(tmp_path: Path) -> None:
+    now = [0.0]
+    model = FakeCloud()
+    model.hold = asyncio.Event()
+    run = MultiAgentRun(config=turned_on(tmp_path), session=session(tmp_path), runner=answer_runner(model), spent=spent_from({}),
+                        limits=AgentLimits(max_minutes=1), clock=lambda: now[0])  # fmt: skip
+    work = asyncio.create_task(run.run_sequential("Build it", ["developer", "tester"]))
+    await asyncio.wait_for(model.held.wait(), 5)
+    now[0] = 60.0
+    await asyncio.wait_for(work, 5)
+    assert run.status == "cancelled" and "time limit" in run.note and len(model.requests) == 1
+
+
+async def test_closing_the_app_ends_the_agents_and_keeps_their_work(repo: Path, tmp_path: Path) -> None:
+    write = writes({"one": {"one.py": "ONE = 1\n"}})
+    model = PricedModel(lambda request: SILENT if steps_done(request) else write(request))
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        await app.start(tasks=tasks("one"))
+        await app.until(lambda: len(model.requests) == 2)
+    assert model.live == 0
+    assert "one.py" in git(repo, "ls-tree", "--name-only", app.branches()[0])
+
+
+async def test_the_chat_and_its_folder_belong_to_the_agents_while_they_work(repo: Path, tmp_path: Path) -> None:
+    go = asyncio.Event()
+
+    async def wait(request: ProviderRequest) -> str:
+        await go.wait()
+        return "Done."
+
+    model = PricedModel(wait)
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        first = await app.chat()
+        second = await app.chat()
+        app.id = first
+        await app.start(roles=["developer"])
+        await app.until(lambda: model.live == 1)
+        for chat in (first, second):
+            async with asyncio.timeout(20):
+                answer = await app.http.post(f"/sessions/{chat}/chat", json={"message": "Change a.txt"})
+            assert answer.status_code == 409 and "gents" in answer.json()["detail"], answer.text
+            started = await app.http.post(f"/sessions/{chat}/agents", json={"window_key": app.key, "goal": "g", "roles": ["developer"]})
+            assert started.status_code == 409
+        assert len(model.requests) == 1
+        go.set()
+        await app.end()
+        # The other way round: agents do not begin where another chat is just answering
+        go.clear()
+        answering = asyncio.create_task(app.http.post(f"/sessions/{second}/chat", json={"message": "Say hi"}))
+        await app.until(lambda: model.live == 1)
+        assert (await app.start(roles=["developer"])).status_code == 409
+        go.set()
+        assert (await answering).status_code == 200
+
+
+# ------------------------------------------------ the tasks of a long job
+
+
+async def test_agents_take_the_ready_tasks_of_a_job_and_tick_them(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harnass.engine.job import Job, JobTask, SavedJob
+
+    ticked: list[tuple[str, str]] = []
+    monkeypatch.setattr(Job, "finish_from_outside", lambda _job, task, summary: ticked.append((task, summary)), raising=False)
+    done = JobTask(title="Model", status="done")
+    ready = [JobTask(title=title, depends_on=[done.id]) for title in ("one", "two", "three")]
+    later = JobTask(title="later", depends_on=[ready[0].id])
+    async with App(repo, PricedModel(writes({"one": {"one.py": "ONE = 1\n"}})), tmp_path / "home") as app:
+        await app.on(multi_agent_max_agents=2)
+        chat = await app.chat()
+        SavedJob(job=Job(session_id=chat, goal="g", status="paused", tasks=[done, *ready, later])).save(WorkspaceLayout(repo, tmp_path / "home"))
+        assert (await app.start(from_job=True)).status_code == 200
+        run = await app.end()
+        assert [a["title"] for a in run["agents"]] == ["one", "two"] and run["status"] == "done", run
+        await app.until(lambda: len(ticked) == 2)
+        assert [task for task, _ in ticked] == [ready[0].id, ready[1].id] and all(said for _, said in ticked)

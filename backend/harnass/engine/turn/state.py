@@ -222,7 +222,8 @@ class Turn:
     effective_level: str = ""
     advice: Advice | None = None  # how much the app suggests the model thinks, see engine/reasoning_budget.py
     reasoning_auto: bool = False  # the app chose the effort by itself
-    budget_left: float | None = None  # what may still be spent at a service in this chat, read once in a message
+    budget_left: float | None = None  # what may still be spent at a service on this repair, read once in a message
+    failed_before: int = 0  # in the messages that this one goes on with
     request: ProviderRequest = field(init=False)
     prompt_size: int = 0
     reply: Reply = field(init=False)

@@ -42,6 +42,7 @@ import { docName, isDirty, useEditor } from "./state/useEditor";
 import { type InspectorTab, useHarness } from "./state/useHarness";
 import { isBegun } from "./state/useJob";
 import { ResearchView } from "./features/research/ResearchView";
+import { AgentsNotice } from "./features/settings/AgentsNotice";
 import { followUps, isWorking } from "./features/research/report";
 import { costWords } from "./utils/cloudKeys";
 import { LOOK_IDS, setThemeChoice, useLook, useReadingWidth, useTheme, useVisualEffects } from "./utils/appearance";
@@ -600,13 +601,18 @@ export function App() {
   }
   if (!h.connected) return <main className="boot" aria-busy="true" aria-label="Starting" />;
 
-  const banner = h.banner && (
-    <div className="banner" role="alert">
-      <span>{h.banner}</span>
-      <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
-        <X size={15} />
-      </button>
-    </div>
+  const banner = (
+    <>
+      <AgentsNotice client={h.client} onOpen={() => openSettings("agents")} />
+      {h.banner && (
+        <div className="banner" role="alert">
+          <span>{h.banner}</span>
+          <button type="button" className="ghost-btn" aria-label="Dismiss" onClick={() => h.setBanner(null)}>
+            <X size={15} />
+          </button>
+        </div>
+      )}
+    </>
   );
   const showSidebar = !sidebarOpen && (
     <button

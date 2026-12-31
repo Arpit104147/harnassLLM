@@ -7,11 +7,12 @@ import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse
 
 from harnass import __version__
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.agent_policy import WindowKeys
 from harnass.engine.agents import AgentRuns
 from harnass.engine.mutation import clear_old
 from harnass.engine.research_runner import Web
@@ -87,6 +88,12 @@ def create_app(
     adapters = Adapters(cfg, engine_manager, store, adapter_overrides)
     beginnings = Beginnings(cfg, store, bundle, turns, engine_manager, adapters.get)
     agent_runs = AgentRuns()  # 0.9.4 phase 11: Multi-Agent Mode, cloud models only
+    window_keys = WindowKeys(has_password=bool(token))
+    if not token:  # any program could have changed it
+        cfg._agents_confirmed = ""
+
+    async def look_at(request: Request) -> None:
+        window_keys.look_at(request.method, request.url.path)
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -124,6 +131,7 @@ def create_app(
     app.state.layout = layout
     app.state.store = store
     app.state.bundle = bundle
+    app.state.agent_runs = agent_runs
 
     async def known_folders() -> list[str]:
         return await all_known_workspaces(cfg, store)
@@ -140,7 +148,7 @@ def create_app(
         build_messages_router(cfg, store, turns, beginnings),
         build_chat_router(cfg, store, turns.is_running),
         build_job_router(cfg, store, bundle, beginnings.start_job, turns.busy_with),
-        build_agents_router(cfg, store, agent_runs, LoopAgentRunner(cfg, store, bundle, adapters.get), turns.is_running),
+        build_agents_router(cfg, store, agent_runs, LoopAgentRunner(cfg, store, bundle, adapters.get, turns), turns, window_keys),
         build_requirements_router(cfg, store),
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),
         build_engine_router(engine_manager),
@@ -161,5 +169,5 @@ def create_app(
         build_browser_router(cfg, store, bundle.browsers),
         build_voice_router(cfg, voice),
     ):
-        app.include_router(router)
+        app.include_router(router, dependencies=[Depends(look_at)])
     return app

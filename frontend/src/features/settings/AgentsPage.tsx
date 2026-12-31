@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
-import type { MultiAgentLimits, MultiAgentSettings } from "../../api/agents";
+import { useCallback, useEffect, useState } from "react";
+import { AGENTS_CHANGED, type AgentWork, type MultiAgentLimits, type MultiAgentSettings } from "../../api/agents";
 import type { HarnassClient } from "../../api/client";
 import { Choice } from "../../components/Choice";
 import { Dialog } from "../../components/Dialog";
+import { AgentWorkList } from "../job/AgentWorkList";
 import { Switch } from "../models/load/controls";
 import { SettingRow } from "./SettingRow";
 
@@ -10,7 +11,7 @@ const LIMITS = [
   ["multi_agent_max_agents", "Most agents in one run", "Each agent is a model session of its own.", 1, 12, 1],
   ["multi_agent_max_parallel", "Most agents at the same time", "Only in parallel mode.", 1, 6, 1],
   ["multi_agent_max_tokens", "Token budget of one run", "No new request starts when the requests that ran and those still running could pass it.", 1000, 100_000_000, 1000],
-  ["multi_agent_max_cost", "Spending limit of one run", "In the currency of the service. This is an estimate; the provider may bill slightly more.", 0.01, 1000, 0.01],
+  ["multi_agent_max_cost", "Spending limit of one run", "In the currency of the service. This is an estimate; the provider may bill slightly more. Where a service does not tell its prices, only the token and time limits count.", 0.01, 1000, 0.01],
   ["multi_agent_max_minutes", "Most minutes for one run", "When the time is up, every agent stops.", 1, 1440, 1],
 ] as const;
 
@@ -57,6 +58,9 @@ export function AgentsPage({ client }: { client: HarnassClient }) {
   const [asking, setAsking] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [work, setWork] = useState<AgentWork[]>([]);
+  const lookForWork = useCallback(() => void client.keptAgentWork?.().then(setWork, () => setWork([])), [client]);
+  useEffect(lookForWork, [lookForWork]);
 
   const take = (next: MultiAgentSettings) => {
     setSettings(next);
@@ -67,11 +71,12 @@ export function AgentsPage({ client }: { client: HarnassClient }) {
   }, [client]);
   if (!settings || !draft) return status ? <p className="error-text">{status.text}</p> : null;
 
-  const change = async (work: Promise<MultiAgentSettings>, done: string) => {
+  const change = async (answer: Promise<MultiAgentSettings>, done: string) => {
     setBusy(true);
     try {
-      take(await work);
+      take(await answer);
       setStatus({ ok: true, text: done });
+      window.dispatchEvent(new Event(AGENTS_CHANGED));
     } catch (err) {
       setStatus({ ok: false, text: err instanceof Error ? err.message : String(err) });
     } finally {
@@ -91,7 +96,11 @@ export function AgentsPage({ client }: { client: HarnassClient }) {
       </p>
       <SettingRow
         name="Multi-Agent Mode"
-        hint={on ? `On since ${new Date(settings.multi_agent_confirmed).toLocaleString()}` : "Off. Turning it on shows a warning first."}
+        hint={
+          on
+            ? `On since ${new Date(settings.multi_agent_confirmed).toLocaleString()}. ${settings.note ?? ""}`
+            : "Off. Turning it on shows a warning first."
+        }
       >
         <Switch
           label="Multi-Agent Mode"
@@ -147,6 +156,7 @@ export function AgentsPage({ client }: { client: HarnassClient }) {
           )}
         </div>
       )}
+      <AgentWorkList client={client} work={work} onDecided={lookForWork} />
       {asking && (
         <Warning
           settings={settings}

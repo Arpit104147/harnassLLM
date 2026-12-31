@@ -15,7 +15,7 @@ from harnass.models import SessionInfo
 from harnass.runtime.manager import EngineManager
 from harnass.server.live_turns import LiveTurns
 from harnass.server.routes_workspaces import dedupe_workspaces, resolve_workspace
-from harnass.server.sessions import find_session, remove_session_files, stop_session
+from harnass.server.sessions import delete_agents_of, find_session, remove_session_files, stop_session
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools import Phase2ToolBundle, git_ops
 
@@ -144,7 +144,7 @@ def build_sessions_router(
         workspace_root: str | None = Query(default=None),
     ) -> list[SessionInfo]:
         ws_filter = resolve_workspace(cfg, workspace_root) if workspace_root else None
-        sessions = await store.list_sessions(workspace_root=ws_filter)
+        sessions = await store.list_sessions(workspace_root=ws_filter, agents=False)  # agents show in their own chat
         out: list[SessionInfo] = []
         for s in sessions:
             s_dir = WorkspaceLayout(Path(s.workspace_root), cfg.global_config_dir).sessions_dir / s.id
@@ -163,6 +163,7 @@ def build_sessions_router(
         if deleted is None:
             raise HTTPException(status_code=404, detail="Session not found")
         await remove_session_files(cfg, deleted.workspace_root, session_id)
+        await delete_agents_of(cfg, store, session_id)
         engine_manager.forget_read_chats()
         return DeleteSessionResponse(
             deleted=True,

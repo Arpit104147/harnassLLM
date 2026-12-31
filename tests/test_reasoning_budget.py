@@ -17,8 +17,8 @@ from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.loop import AgentLoop
 from harnass.engine.reasoning_budget import Facts, advise, is_auto, on_scale
 from harnass.engine.verification import Size, size_of
-from harnass.models import LoadedModelInfo
-from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.models import JOB_CHECK, CloudUse, LoadedModelInfo
+from harnass.providers.base import BaseProviderAdapter, EngineTiming, ProviderRequest, ProviderStreamChunk
 from harnass.providers.openai_compat import OpenAICompatAdapter
 from harnass.storage import SessionStore, WorkspaceLayout
 
@@ -41,6 +41,22 @@ _BIG_JOB = (
         ("Add a --verbose flag to the command line tool", Size.NORMAL),
         (_BIG_JOB, Size.BIG),
         ("Build it:\n- a\n- b\n- c\n- d\n- e", Size.BIG),
+        # Short, and not small at all
+        ("Rewrite the whole project in Rust", Size.BIG),
+        ("Migrate the whole codebase to TypeScript", Size.BIG),
+        ("Can you rewrite the whole project in Rust?", Size.BIG),
+        ("Rename every file and change the whole build system to CMake", Size.BIG),
+        ("Debug the race condition in scheduler.py", Size.NORMAL),
+        ("Could you update the parser?", Size.NORMAL),
+        ("Baue das ganze Projekt neu in Rust", Size.NORMAL),
+        ("Change the comment system to support threads and moderation", Size.NORMAL),
+        ("Add a comment to the parser", Size.SMALL),
+        ("Rename the button", Size.SMALL),
+        ("Rewrite this sentence", Size.SMALL),
+        # A question stays one, whatever it is about
+        ("What does the update function do?", Size.QUESTION),
+        ("Explain the architecture of this app", Size.QUESTION),
+        ("thanks!", Size.QUESTION),
     ],
 )
 def test_the_size_of_a_request_comes_from_its_words(task: str, size: Size) -> None:
@@ -60,10 +76,29 @@ def test_a_big_job_gets_more() -> None:
     assert advise(Facts(task="Add a --verbose flag to the command line tool", levels=_SLIDER)).effort == "medium"
 
 
-def test_earlier_failures_and_deep_checks_raise_the_effort_but_never_for_a_question() -> None:
+def test_earlier_failures_raise_the_effort_and_deep_checks_not_for_a_question() -> None:
     normal = "Add a --verbose flag to the command line tool"
     assert advise(Facts(task=normal, levels=_SLIDER, errors=2)).effort == "high"
-    assert advise(Facts(task="What is this?", levels=_SLIDER, errors=5, checks="extreme")).effort == "low"
+    assert advise(Facts(task="What is this?", levels=_SLIDER, errors=1, checks="extreme")).effort == "low"
+    raised = advise(Facts(task="What is this?", levels=_SLIDER, errors=2))
+    assert raised.effort == "medium" and "earlier tries failed" in raised.why
+
+
+@pytest.mark.parametrize("message", ["continue", "yes", "yes, do it", "go on with the next phase", "ok, go ahead please", "Next step"])
+def test_a_message_that_only_goes_on_is_as_big_as_the_work_before(message: str) -> None:
+    assert advise(Facts(task=message, before=_BIG_JOB, levels=_SLIDER)).effort == "high"
+    assert advise(Facts(task=message, before="Add a --verbose flag to the command line tool", levels=_SLIDER)).effort == "medium"
+    assert advise(Facts(task=message, levels=_SLIDER)).size == "normal"  # it is not known, and never a small question
+
+
+@pytest.mark.parametrize("message", ["thanks", "Next, add a button to the page", "What is next?", "Yesterday it worked"])
+def test_other_messages_do_not_only_go_on(message: str) -> None:
+    assert not reasoning_budget.goes_on(message)
+
+
+def test_a_slow_computer_turns_thinking_off_where_it_is_only_on_or_off() -> None:
+    for speed, effort in ((3.0, "off"), (7.0, "off"), (12.0, "on"), (None, "on")):
+        assert advise(Facts(task=_BIG_JOB, levels=("off", "on"), write_speed=speed)).effort == effort
 
 
 def test_a_slow_computer_or_a_small_context_keeps_it_lower() -> None:
@@ -108,6 +143,17 @@ def test_only_auto_or_an_allowed_unset_effort_lets_the_app_choose() -> None:
         assert not is_auto(picked, adaptive_unset=True)
 
 
+def test_auto_changes_between_messages_only_with_the_size_of_the_work() -> None:
+    def pick(task: str, **facts: Any) -> str:
+        return reasoning_budget.stay_with("chat-stays", "m", advise(Facts(task=task, levels=_SLIDER, **facts))).effort
+
+    # Around 10 tokens in a second, where the suggestion alone would jump back and forth
+    assert [pick(_BIG_JOB, write_speed=speed) for speed in (10.4, 9.6, 10.2, 3.0)] == ["high"] * 4
+    assert pick("What is this?", write_speed=9.6) == "low"
+    assert pick(_BIG_JOB, write_speed=9.6) == "medium"
+    assert reasoning_budget.stay_with("chat-stays", "other", advise(Facts(task=_BIG_JOB, levels=_SLIDER))).effort == "high"  # another model
+
+
 def test_auto_is_kept_and_never_sent_as_a_level() -> None:
     model = "inkling-2-mini"
     assert ModelDialectRegistry.resolve_reasoning_level(model, ReasoningMode.FAST, "auto") == "auto"
@@ -120,9 +166,11 @@ def test_auto_is_kept_and_never_sent_as_a_level() -> None:
 
 
 class _Adapter(BaseProviderAdapter):
-    def __init__(self, away: bool = False) -> None:
+    def __init__(self, away: bool = False, script: list[str] | None = None, cost: float = 0.0) -> None:
         self.requests: list[ProviderRequest] = []
         self.away = away
+        self.script = script or []  # files that are read one after the other before the answer
+        self.cost = cost
 
     async def list_models(self) -> list[LoadedModelInfo]:
         return []
@@ -137,7 +185,13 @@ class _Adapter(BaseProviderAdapter):
         self, request: ProviderRequest, cancel_event: asyncio.Event | None = None
     ) -> AsyncIterator[ProviderStreamChunk]:
         self.requests.append(request)
-        yield ProviderStreamChunk(content_delta="Done.", prompt_tokens=50, completion_tokens=5)
+        if self.cost and self.on_use:
+            await self.on_use(CloudUse(session_id=request.chat_id, model_id=request.model_id, currency="USD", cost=self.cost))
+        if self.script and (name := self.script.pop(0)):
+            called = json.dumps({"name": "read", "arguments": {"path": name}})
+            yield ProviderStreamChunk(content_delta=f"<tool_call>{called}</tool_call>", prompt_tokens=50, completion_tokens=5)
+        else:
+            yield ProviderStreamChunk(content_delta="Done.", prompt_tokens=50, completion_tokens=5)
 
 
 async def _ask(tmp_path: Path, text: str, level: str, *, away: bool = False, **settings: Any) -> tuple[ProviderRequest, dict]:
@@ -210,3 +264,89 @@ def test_speeds_are_kept_per_model() -> None:
     reasoning_budget.note_speed("m-speed", 6.5)
     reasoning_budget.note_speed("m-speed", 0)
     assert reasoning_budget.speed_of("m-speed") == 6.5
+
+
+async def _talk(tmp_path: Path, adapter: _Adapter, *texts: str | dict[str, Any], level: str = "auto", **settings: Any) -> list[dict]:
+    """Send several messages of one chat, and return the last telemetry of each."""
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / ".global", **settings)
+    layout = WorkspaceLayout(tmp_path, config.global_config_dir)
+    layout.ensure_initialized()
+    store = SessionStore(layout.sessions_db_path)
+    await store.initialize()
+    adapter.on_use = store.add_cloud_use
+    try:
+        session = await store.create_session(workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="inkling-2-mini")
+        session = await store.update_session_settings(session.id, reasoning_level=level)
+        loop = AgentLoop(config=config, layout=layout, store=store, adapter=adapter)
+        said = []
+        for text in texts:
+            more = {"user_text": text} if isinstance(text, str) else text
+            events = [event async for event in loop.run_turn(session=session, **more)]
+            said.append([e.data for e in events if e.type == "telemetry"][-1])
+            session = await store.get_session(session.id) or session
+        return said
+    finally:
+        await store.close()
+
+
+def _efforts(adapter: _Adapter) -> list[str | None]:
+    return [request.extra_body.get("reasoning_effort") for request in adapter.requests]
+
+
+async def test_a_message_keeps_one_effort_and_what_failed_counts_when_the_work_goes_on(tmp_path: Path) -> None:
+    adapter = _Adapter(script=["no1.py", "no2.py", "no3.py", "", ""])
+    said = await _talk(tmp_path, adapter, "Add a --verbose flag to the command line tool", "continue")
+    # Three calls failed in the first message. Only the next one, which goes on with it, thinks more
+    assert _efforts(adapter) == ["medium"] * 4 + ["high"]
+    assert "earlier tries failed" in said[1]["reasoning_why"] and "goes on" in said[1]["reasoning_why"]
+
+
+async def test_continue_is_as_big_as_the_work_it_goes_on_with(tmp_path: Path) -> None:
+    adapter = _Adapter()
+    said = await _talk(tmp_path, adapter, "Rewrite the whole project in Rust", "yes, do it", "What is Cargo?", "continue")
+    assert _efforts(adapter) == ["high", "high", "low", "high"]
+    assert said[1]["reasoning_why"] == "it goes on with work, and it is a large change"
+
+
+async def test_what_failed_before_does_not_count_for_other_work(tmp_path: Path) -> None:
+    adapter = _Adapter(script=["no1.py", "no2.py", "", ""])
+    await _talk(tmp_path, adapter, "Add a --verbose flag to the command line tool", "Add a flag for the output file")
+    assert _efforts(adapter) == ["medium"] * 4
+
+
+async def test_a_picked_effort_stays_while_the_suggestion_follows_the_failures(tmp_path: Path) -> None:
+    adapter = _Adapter(script=["no1.py", "no2.py", "no3.py", ""])
+    said = await _talk(tmp_path, adapter, "Add a --verbose flag to the command line tool", level="low")
+    assert _efforts(adapter) == ["low"] * 4 and said[0]["reasoning_suggested"] == "high"
+
+
+async def test_the_measured_speed_reaches_the_suggestion(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    speeds: dict[str, float] = {}
+    monkeypatch.setattr(reasoning_budget, "_speeds", speeds)
+
+    class Slow(_Adapter):
+        async def stream_chat(self, request: ProviderRequest, cancel_event: asyncio.Event | None = None) -> AsyncIterator[ProviderStreamChunk]:
+            self.requests.append(request)
+            timing = EngineTiming(read_tokens=50, read_ms=10, written_tokens=60, write_ms=20_000)  # 3 tokens in a second
+            yield ProviderStreamChunk(content_delta="Done.", prompt_tokens=50, completion_tokens=60, timing=timing)
+
+    adapter = Slow()
+    await _talk(tmp_path, adapter, "What is this?", _BIG_JOB)
+    assert speeds["inkling-2-mini"] == pytest.approx(3.0, rel=0.1)
+    assert _efforts(adapter) == ["low", "low"]
+
+
+async def test_auto_gives_a_big_job_more_room_and_works_from_the_command_line(tmp_path: Path) -> None:
+    adapter = _Adapter()
+    await _talk(tmp_path, adapter, _BIG_JOB, level="", reasoning_effort="auto")
+    assert _efforts(adapter) == ["high"] and adapter.requests[0].max_tokens == 4_608
+
+
+async def test_the_limit_for_repairs_counts_only_repairs(tmp_path: Path) -> None:
+    """A message is no repair, however much the chat has cost. And a repair counts from where it began."""
+    adapter = _Adapter(away=True, cost=0.8)
+    normal = "Implement a B-tree with concurrent deletes in src/btree.py"
+    repair = {"user_text": "The tests fail.", "name": JOB_CHECK, "about": normal}
+    said = await _talk(tmp_path, adapter, normal, normal, normal, repair, repair, repair, repair_max_cost=2.0)
+    assert _efforts(adapter) == ["medium", "medium", "medium", "medium", "medium", "low"]
+    assert "little is left" in said[-1]["reasoning_why"] and "little is left" not in said[-2]["reasoning_why"]

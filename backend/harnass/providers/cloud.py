@@ -71,6 +71,15 @@ def known(model_id: str, *, own_url: str | None = None) -> LoadedModelInfo | Non
     return None
 
 
+def longest_answer(request: ProviderRequest, facts: LoadedModelInfo | None) -> int:
+    """How many tokens a service may write for this question, with its thinking. The same as `_body` asks for."""
+    levels = facts.reasoning_levels if facts else []
+    thinks = bool(levels) and not ("off" in levels and _wish(request.extra_body) == "off")
+    length = request.max_tokens + (ROOM_TO_THINK if thinks else 0)
+    room = max(1_024, request.room - request.room // 16) if request.room else None
+    return min(n for n in (length, room, facts.max_answer_tokens if facts else None) if n)
+
+
 def _keep(call_id: str, **facts: Any) -> None:
     _kept.setdefault(call_id, {}).update({k: v for k, v in facts.items() if v})
     while len(_kept) > 500:

@@ -26,7 +26,7 @@ from harnass.engine.stopping import until_cancelled
 from harnass.engine.tool_schemas import constrained
 from harnass.engine.turn.opening import look_in_files, look_up_earlier
 from harnass.engine.turn.state import Reply, Then, Turn
-from harnass.models import ChatMessage, StreamEvent, ToolCall, ToolExecutionResult
+from harnass.models import JOB_CHECK, ChatMessage, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.storage import TranscriptLogger
 
@@ -191,6 +191,14 @@ async def _shorten_this_turn(
             yield StreamEvent(type="rollover", data=fewer.model_dump())
 
 
+def _asked_before(turn: Turn) -> str:
+    """The last work the user asked for, before messages such as "continue" and questions in between."""
+    from harnass.engine.verification import Size, size_of  # not on import: it would import the tools too early
+
+    asked = (m.content for m in reversed(turn.prior_messages) if m.role == "user" and not m.name)
+    return next((text for text in asked if not reasoning_budget.goes_on(text) and size_of(text)[0] != Size.QUESTION), "")
+
+
 async def _advise(turn: Turn) -> reasoning_budget.Advice:
     """How much the app suggests the model thinks for this message. Asks no model."""
     from harnass.engine import verification  # not on import: it would import the tools too early
@@ -198,19 +206,27 @@ async def _advise(turn: Turn) -> reasoning_budget.Advice:
     session, config = turn.session, turn.config
     model, task = session.active_model_id, turn.about or turn.user_text
     online = turn.adapter.is_away(model)
-    if online and config.repair_max_cost and turn.budget_left is None:  # read once in a message
+    repairs = turn.name == JOB_CHECK
+    goes_on = repairs or reasoning_budget.goes_on(task)
+    if turn.step == 1:
+        turn.failed_before = reasoning_budget.failed_before(session.id) + int(repairs) if goes_on else 0
+    if online and repairs and config.repair_max_cost and turn.budget_left is None:  # read once in a message
         spent = sum((await turn.store.cloud_spending(session_id=session.id)).costs.values())
-        turn.budget_left = max(0.0, config.repair_max_cost - spent)
+        turn.budget_left = max(0.0, config.repair_max_cost - reasoning_budget.spent_on_repair(session.id, task, spent))
+    errors = turn.failed_before + sum(turn.failures.values()) + int(turn.repair_asked)
+    reasoning_budget.note_failures(session.id, errors)
     checks = verification.decide(config.verification_level, task, context_length=turn.context_length, online=online)
     facts = reasoning_budget.Facts(
         task=task,
+        before=_asked_before(turn) if goes_on and not repairs else "",
         levels=tuple(ModelDialectRegistry.get_profile(model).reasoning_levels),
         context_length=turn.context_length,
         write_speed=None if online else reasoning_budget.speed_of(model),
-        errors=sum(turn.failures.values()) + int(turn.repair_asked),
+        errors=errors,
         checks=checks.level.value,
         online=online,
         budget_left=turn.budget_left,
+        budget=config.repair_max_cost or None,
         plain_server=config.plain_server,
         max_output_tokens=config.max_output_tokens,
     )
@@ -246,13 +262,18 @@ async def make_request(turn: Turn) -> None:
         turn.kv_status = "Re-prefilled"
 
     session = turn.session
-    turn.advice = await _advise(turn)
+    advice = await _advise(turn)
     # Only where the user picked Auto, or left it unset and allowed it. A picked effort always counts
-    turn.reasoning_auto = reasoning_budget.is_auto(
+    auto = reasoning_budget.is_auto(
         session.reasoning_level,
         thinking_mode=session.reasoning_mode == ReasoningMode.THINK,
         adaptive_unset=turn.config.adaptive_reasoning,
     ) or reasoning_budget.is_auto(turn.config.reasoning_effort)  # `--effort auto` of a headless run
+    if not auto:
+        turn.advice = advice
+    elif turn.advice is None or not turn.reasoning_auto:  # one effort for the whole message
+        turn.advice = reasoning_budget.stay_with(session.id, session.active_model_id, advice)
+    turn.reasoning_auto = auto
     most = turn.advice.max_tokens if turn.reasoning_auto else turn.config.max_output_tokens
     turn.request = ProviderRequest(
         model_id=turn.session.active_model_id,

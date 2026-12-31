@@ -323,7 +323,7 @@ def _safe_slug(name: str) -> str:
     return (_SLUG_RE.sub("-", (name or "session").lower()).strip("-") or "session")[:24]
 
 
-async def create_worktree(base_ws: Path, *, session_id: str, title: str = "session") -> WorktreeInfo:
+async def create_worktree(base_ws: Path, *, session_id: str, title: str = "session", start_at: str = "HEAD") -> WorktreeInfo:
     root = await repo_root(base_ws)
     if root is None:
         raise GitError("This project is not a Git repository yet. Run `git init` and make one commit first.")
@@ -337,7 +337,7 @@ async def create_worktree(base_ws: Path, *, session_id: str, title: str = "sessi
     if not wt_root.is_relative_to(root):
         raise GitError("Invalid worktree path.")
     wt_root.parent.mkdir(parents=True, exist_ok=True)
-    await _run_git(root, "worktree", "add", "-b", branch, str(wt_root), "HEAD", hooks=True)
+    await _run_git(root, "worktree", "add", "-b", branch, str(wt_root), start_at, hooks=True)
     return WorktreeInfo(
         worktree_path=str(wt_root),
         branch=branch,
@@ -415,37 +415,134 @@ async def head_commit(folder: Path) -> str:
     return (await _run_git(folder, "rev-parse", "HEAD"))[1].strip()
 
 
+async def _signed_by(folder: Path) -> list[str]:
+    """What Git needs to make a commit where the user never told it a name: one for this command only."""
+    known = (await _run_git(folder, "var", "GIT_COMMITTER_IDENT", check=False))[0] == 0
+    return [] if known else ["-c", "user.name=harnassLLM agent", "-c", "user.email=agent@harnassllm.invalid"]
+
+
+async def has_commit(folder: Path) -> bool:
+    return (await _run_git(folder, "rev-parse", "-q", "--verify", "HEAD", check=False))[0] == 0
+
+
+async def current_branch(folder: Path) -> str:
+    """The name of the branch that is checked out, or of the commit where there is none."""
+    name = (await _run_git(folder, "rev-parse", "--abbrev-ref", "HEAD"))[1].strip()
+    return name if name != "HEAD" else await head_commit(folder)
+
+
 async def commit_agent_work(worktree_path: Path, message: str, start: str) -> list[str]:
     """Commit what an agent changed in its worktree, and return the names changed since the commit `start`."""
     await _run_git(worktree_path, "add", "-A")
-    await _run_git(worktree_path, "reset", "-q", "--", _APP_FOLDER, check=False)
+    _, staged, _ = await _run_git(worktree_path, "diff", "--cached", "--name-only", "--no-renames", "-z")
+    if own := {f"{name.partition(f'{_APP_FOLDER}/')[0]}{_APP_FOLDER}" for name in staged.split("\0") if _is_the_apps(name)}:
+        await _run_git(worktree_path, "reset", "-q", "--", *sorted(own), check=False)
     if (await _run_git(worktree_path, "diff", "--cached", "--quiet", check=False))[0] != 0:
-        await _run_git(worktree_path, "commit", "-q", "--no-verify", "-m", message)
-    _, names, _ = await _run_git(worktree_path, "diff", "--name-only", "-z", start, "HEAD")
-    return sorted(name for name in names.split("\0") if name and not name.startswith(f"{_APP_FOLDER}/"))
+        await _run_git(worktree_path, *await _signed_by(worktree_path), "commit", "-q", "--no-verify", "--no-gpg-sign", "-m", message)
+    # A file that was moved counts as two: the one that is gone, and the new one
+    _, names, _ = await _run_git(worktree_path, "diff", "--name-only", "--no-renames", "-z", start, "HEAD")
+    return sorted(name for name in names.split("\0") if name and not _is_the_apps(name))
 
 
-async def merge_conflicts(base_root: Path, branch: str) -> list[str]:
-    """The names that would conflict if `branch` were merged now. Nothing is changed. Needs Git 2.38 or newer."""
-    rc, out, err = await _run_git(base_root, "merge-tree", "--write-tree", "--name-only", "-z", "HEAD", branch, check=False)
+def _is_the_apps(name: str) -> bool:
+    return _APP_FOLDER in name.split("/")[:-1]
+
+
+async def bring_in(worktree_path: Path, branch: str) -> list[str]:
+    """Merge the work of another agent into a worktree, before its own agent begins. Returns the names that conflict."""
+    signed = await _signed_by(worktree_path)
+    rc, _, err = await _run_git(worktree_path, *signed, "merge", "-q", "--no-verify", "--no-gpg-sign", "--no-edit", branch, check=False)
     if rc == 0:
         return []
-    if rc != 1:
+    _, names, _ = await _run_git(worktree_path, "diff", "--name-only", "--diff-filter=U", "-z", check=False)
+    await _run_git(worktree_path, "merge", "--abort", check=False)
+    if clash := [name for name in names.split("\0") if name]:
+        return clash
+    raise GitError(err or f"The branch {branch} could not be merged.")
+
+
+async def merged_tree(base_root: Path, onto: str, start: str, branch: str) -> tuple[str, list[str]]:
+    """What `onto` would hold with the changes from `start` to `branch`, and the names that conflict.
+
+    Nothing in the project changes. `onto` is a commit or a tree. Needs Git 2.38 or newer.
+    """
+    signed = await _signed_by(base_root)
+
+    async def commit_of(what: str, *parent: str) -> str:
+        """A commit that no branch holds. With one parent for both sides, only the changes since `start` count."""
+        tree = (await _run_git(base_root, "rev-parse", "--verify", f"{what}^{{tree}}"))[1].strip()
+        return (await _run_git(base_root, *signed, "commit-tree", tree, *parent, "-m", "agents"))[1].strip()
+
+    base = await commit_of(start)
+    sides = [await commit_of(what, "-p", base) for what in (onto, branch)]
+    rc, out, err = await _run_git(base_root, "merge-tree", "--write-tree", "--name-only", "-z", *sides, check=False)
+    if rc not in (0, 1):
         raise GitError(err or "Git cannot check this merge. Git 2.38 or newer is needed.")
-    parts = out.split("\0\0")[0].split("\0")
-    return sorted({name for name in parts[1:] if name})
+    tree, *names = out.split("\0\0")[0].split("\0")
+    return tree.strip(), sorted({name for name in names if name}) if rc else []
 
 
-async def merge_agent_branch(base_root: Path, branch: str, message: str) -> None:
-    """Bring the work of one agent into the project as one commit. A merge that fails leaves the project as it was."""
-    if not branch.startswith("harnass/"):
-        raise GitError("Refusing to merge non-harnass worktree branch.")
-    rc, out, err = await _run_git(base_root, "merge", "--squash", branch, check=False)
-    if rc != 0:
-        await _run_git(base_root, "reset", "-q", "--merge", check=False)
-        raise GitError(err or out or "Merge reported conflicts.")
+async def why_tree_does_not_fit(base_root: Path, tree: str) -> str:
+    """Whether the files of the project stand in the way of a merged tree, such as a new one with the same name."""
+    await _run_git(base_root, "update-index", "-q", "--refresh", check=False)
+    rc, out, err = await _run_git(base_root, "read-tree", "-n", "-m", "-u", "HEAD", tree, check=False)
+    return (err or out or "Git cannot write these files.").strip()[:300] if rc else ""
+
+
+async def commit_tree_as(base_root: Path, tree: str, message: str) -> None:
+    """Bring a merged tree into the project as one commit."""
+    await _run_git(base_root, "update-index", "-q", "--refresh", check=False)
+    await _run_git(base_root, "read-tree", "-m", "-u", "HEAD", tree)
     if (await _run_git(base_root, "diff", "--cached", "--quiet", check=False))[0] == 0:
         return
-    rc, out, err = await _run_git(base_root, "commit", "-q", "-m", message, check=False, hooks=True)
+    rc, out, err = await _run_git(base_root, *await _signed_by(base_root), "commit", "-q", "-m", message, check=False, hooks=True)
     if rc != 0:
         raise GitError(f"The changes are staged in your project, but not committed. Git says: {(err or out).strip()[:600]}")
+
+
+async def worktree_of(base_root: Path, branch: str) -> Path | None:
+    """The folder in which a branch is checked out, if there is one."""
+    _, listed, _ = await _run_git(base_root, "worktree", "list", "--porcelain", "-z", check=False)
+    for entry in listed.split("\0\0"):
+        lines = entry.split("\0")
+        if f"branch refs/heads/{branch}" in lines:
+            return Path(lines[0].removeprefix("worktree "))
+    return None
+
+
+async def holds_work(base_root: Path, branch: str) -> bool:
+    """Whether the branch of an agent, or the folder it is checked out in, holds anything that no other branch has.
+
+    Those of other agents do not count, since they can go, too.
+    """
+    rc, only_here, _ = await _run_git(
+        base_root, "rev-list", "-n", "1", branch, "--not", "--exclude=harnass/agent-*", "--branches", "--", check=False
+    )
+    if rc != 0:
+        return False  # the branch is gone
+    if only_here.strip():
+        return True
+    folder = await worktree_of(base_root, branch)
+    if folder is None or not folder.is_dir():
+        return False
+    # Every new file by its own name, since a new folder can hold only what the app put there
+    _, new, _ = await _run_git(folder, "status", "--porcelain", "--untracked-files=all", "-z")
+    return any(entry and not _is_the_apps(entry[3:]) for entry in new.split("\0"))
+
+
+async def discard_branch(base_root: Path, branch: str) -> None:
+    """Throw the work of an agent away: its branch, and the folder it is checked out in."""
+    folder = await worktree_of(base_root, branch)
+    if folder is None or not folder.exists():
+        await _run_git(base_root, "worktree", "prune", check=False)
+    await discard_worktree(base_root, folder or base_root / _APP_FOLDER / "worktrees" / "gone", branch)
+
+
+async def keep_branch(base_root: Path, branch: str) -> None:
+    """Take the folder of an agent away and leave its branch, with everything the agent wrote."""
+    folder = await worktree_of(base_root, branch)
+    if folder is None or not folder.is_dir():
+        await _run_git(base_root, "worktree", "prune", check=False)
+        return
+    await commit_agent_work(folder, "The work of an agent that did not finish", "HEAD")
+    await discard_worktree(base_root, folder, "")  # only the folder: no branch is named

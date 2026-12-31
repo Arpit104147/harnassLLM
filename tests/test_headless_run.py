@@ -183,3 +183,35 @@ def test_a_run_that_is_stopped_leaves_its_steps(tmp_path: Path, slow_server: str
     assert "5" in steps["steps"][1]["observation"]["results"][0]["content"]
     assert steps["extra"] == {"ended": "aborted", "exit_code": 2}
     assert list((tmp_path / "task").iterdir()) == []  # the folder holds the work and nothing else
+
+
+def test_a_run_says_when_auto_chooses_no_effort(tmp_path: Path) -> None:
+    """A plain server is only told an effort that the user named, and with Auto it once was silent about that."""
+    seen: list[dict[str, Any]] = []
+
+    class Server(BaseHTTPRequestHandler):
+        def log_message(self, *_: object) -> None:
+            pass
+
+        def do_POST(self) -> None:
+            seen.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+            self.send_response(200)
+            self.send_header("Content-Type", "text/event-stream")
+            self.end_headers()
+            self.wfile.write(_ANSWER.encode())
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Server)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    (tmp_path / "task").mkdir()
+    command = [sys.executable, "-m", "harnass", "run", "--no-graph", "--base-url", f"http://127.0.0.1:{server.server_port}/v1", "--model", "m"]
+    command += ["--workspace", str(tmp_path / "task"), "--prompt", "Say hi"]
+    env = {**os.environ, "HARNASS_CONFIG_DIR": str(tmp_path / "config"), "HOME": str(tmp_path)}
+    try:
+        said = {
+            effort: subprocess.run([*command, "--effort", effort], capture_output=True, text=True, encoding="utf-8", env=env, timeout=60, check=True).stderr
+            for effort in ("auto", "high")
+        }
+    finally:
+        server.shutdown()
+    assert "gets no effort" in said["auto"] and "--think" in said["auto"] and "gets no effort" not in said["high"]
+    assert [body.get("reasoning_effort") for body in seen] == [None, "high"]

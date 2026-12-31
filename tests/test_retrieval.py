@@ -14,6 +14,7 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine import explore, memory, retrieval
+from harnass.engine.agent_policy import WARNING_TEXT, WARNING_TITLE, change_settings
 from harnass.engine.explore import ExploreResult, explores_with_model, run_explore
 from harnass.engine.retrieval import CodeIndex, RetrievalHit, choose, code_note, lsp_places
 from harnass.models import LoadedModelInfo, SessionInfo, ToolCall, ToolExecutionResult
@@ -536,7 +537,8 @@ def test_which_models_explore_with_a_model(tmp_path: Path) -> None:
     assert not explores_with_model(_config(tmp_path, custom_url="https://api.example.com/v1"), _session(tmp_path, ProviderType.OPENAI_COMPAT))
     cloud = _session(tmp_path, ProviderType.OPENAI_COMPAT, "cloud/openrouter/some-model")
     assert not explores_with_model(config, cloud)
-    on = _config(tmp_path, multi_agent_enabled=True, multi_agent_confirmed="2026-12-31T15:00:00+00:00")
+    on = _config(tmp_path)
+    change_settings(on, source="ui", enabled=True, confirmation=f"{WARNING_TITLE} {WARNING_TEXT}")
     assert explores_with_model(on, cloud)
     assert not explores_with_model(on, _session(tmp_path, ProviderType.LM_STUDIO))
 

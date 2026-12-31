@@ -1074,6 +1074,7 @@ export function useHarness() {
     async function boot() {
       const api = new HarnassClient(await resolveBackendConnection());
       await api.health();
+      void api.openWindow();
       const [loaded, savedRules, list, known] = await Promise.all([
         api.getSettings(),
         api.listPermissionRules(),

@@ -19,8 +19,8 @@ COMMAND = "key-store"
 MARK = "@store"  # stands in settings.json in place of a key that is in the store
 OFF = "HARNASS_KEY_STORE"  # "off" keeps keys in the file, such as in tests
 _SERVICE = "harnassLLM"
-# What a packed app sets for itself would make the system's libraries mix with ours
-_NOT_FOR_THE_HELPER = ("LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GTK_PATH", "GI_TYPELIB_PATH")
+# What a packed app sets for itself would make the system's libraries mix with ours. And others could read the password
+_NOT_FOR_THE_HELPER = ("LD_LIBRARY_PATH", "LD_PRELOAD", "GIO_MODULE_DIR", "GTK_PATH", "GI_TYPELIB_PATH", "HARNASS_AUTH_TOKEN")
 
 
 class KeyStore:

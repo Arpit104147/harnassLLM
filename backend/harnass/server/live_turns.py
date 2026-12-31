@@ -36,6 +36,7 @@ class LiveTurn:
 
     session_id: str
     job: str = ""  # of a job or a research: what to tell who wants to do something else
+    why: str = ""  # the same for other work that holds the chat, such as its agents
     events: asyncio.Queue[StreamEvent | None] = field(default_factory=asyncio.Queue)
     cancel: asyncio.Event = field(default_factory=asyncio.Event)
     task: asyncio.Task[None] = field(init=False)
@@ -56,6 +57,10 @@ class LiveTurns:
         self.running: dict[str, LiveTurn] = {}
         # The session, what to show, and where the answer goes
         self.questions: dict[str, tuple[str, dict[str, Any], asyncio.Future[PermissionDecision]]] = {}
+        # Sessions that work without a window, such as agents: what to tell them in place of a question
+        self.unattended: dict[str, Callable[[], str]] = {}
+        # Why nothing may begin in a chat right now, such as agents of another one at work in its folder
+        self.why_not: Callable[[str], Awaitable[str]] | None = None
         self._stopping: set[asyncio.Task[None]] = set()
         self._keepalive_s = keepalive_s
 
@@ -63,11 +68,11 @@ class LiveTurns:
         return session_id in self.running
 
     @asynccontextmanager
-    async def hold(self, session_id: str) -> AsyncIterator[asyncio.Event]:
+    async def hold(self, session_id: str, why: str = "") -> AsyncIterator[asyncio.Event]:
         """Work on a chat that is no answer. Nothing else begins there meanwhile, and Stop sets the event."""
-        if session_id in self.running:
-            raise HTTPException(status_code=409, detail="This chat is still answering. Stop it or wait for it to finish.")
-        turn, ended = LiveTurn(session_id=session_id), asyncio.Event()
+        if (busy := self.running.get(session_id)) is not None:
+            raise HTTPException(status_code=409, detail=busy.why or "This chat is still answering. Stop it or wait for it to finish.")
+        turn, ended = LiveTurn(session_id=session_id, why=why), asyncio.Event()
         turn.task = asyncio.create_task(_until(ended))
         self.running[session_id] = turn
         try:
@@ -85,6 +90,8 @@ class LiveTurns:
 
     async def ask_user(self, req: PermissionPromptRequest) -> PermissionDecision:
         """Put a question into the stream of a turn, and wait for the answer."""
+        if refuse := self.unattended.get(req.session_id):
+            return PermissionDecision(allowed=False, scope=ApprovalScope.DENY, reason=refuse())
         turn = self.running.get(req.session_id)
         if turn is None or turn.cancel.is_set():
             return PermissionDecision(
@@ -146,13 +153,15 @@ class LiveTurns:
 
     async def start(self, session_id: str, begin: Begin, *, job: str = "") -> LiveTurn:
         """Start answering, first letting a turn that was just stopped finish saving."""
+        if self.why_not and (why := await self.why_not(session_id)):
+            raise HTTPException(status_code=409, detail=why)
         while (previous := self.running.get(session_id)) is not None:
             if not previous.cancel.is_set():
                 raise HTTPException(
                     status_code=409,
                     detail=previous.job
-                    if previous.job
-                    else "This chat is still answering. Stop it or wait for it to finish.",
+                    or previous.why
+                    or "This chat is still answering. Stop it or wait for it to finish.",
                 )
             await self.finish_stopped(previous)
             if self.running.get(session_id) is previous:
