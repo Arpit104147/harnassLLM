@@ -65,7 +65,10 @@ benchmark guide).
   `lsp_idle_seconds`. The app uses only servers that are already installed (pyright or pylsp, typescript-language-server,
   gopls, rust-analyzer, clangd). It never installs one. Without them, everything works as in 0.9.3.
 - **Code retrieval**: one search over the code map (Graphify), language-server symbols and a word index that is
-  updated by file hash (**added in 0.9.4 phase 3**). It does not search by meaning (embeddings).
+  updated by file hash (**added in 0.9.4 phase 3**). It does not search by meaning (embeddings), but it knows common
+  words for the same thing, and it reads comments and the text at the top of a file. The files are read beside the
+  answer: a message waits at most 0.3 s for the search, also in a big project, and Explore says when it does not know
+  all files yet. While a model on this computer reads or answers, the reading waits.
 - **Explore**: `explore_tool` (on). For a model on this computer, `explore` becomes a search without a model
   request (**phase 3**). The version where a model searches is kept for models at a service in Multi-Agent Mode
   (**phase 11**).

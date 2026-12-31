@@ -35,6 +35,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harnass.config import HarnessConfig
+from harnass.engine.code_words import FILLING, is_about_tests, other_words, told_and_code
 from harnass.engine.index_build import IndexBuild, IndexUpdate
 from harnass.engine.prompt import _IGNORED_SCAN_DIRS, _blocked_non_code_roots, estimate_tokens, workspace_has_code
 from harnass.engine.recall import _COMMON
@@ -42,7 +43,7 @@ from harnass.engine.recall import _COMMON
 
 INDEX_NAME = "code_index.sqlite"
 CODE_HEAD = "[Places in the code that may fit, found by the app. Read the ones you need]"
-_INDEX_VERSION = "2"  # another number: what older versions kept is read again
+_INDEX_VERSION = "3"  # another number: what older versions kept is read again
 _MAX_FILE_BYTES = 400_000
 _WINDOW_LINES = 60  # code outside of functions and classes, and very long ones, in parts of this size
 _MAX_SYMBOL_LINES = 120
@@ -58,14 +59,25 @@ _LOOK_AGAIN_S = 0.05  # as far as it gets in this time
 _FRESH_SECONDS = 2.0  # a search right after another one does not look at the files again
 _MAX_QUERY_TERMS = 12
 _MIN_SHARE = 0.2  # places with less than this share of the best score are left out
+_FULL_SCORE = 2.0  # a better one says that the name is exact, not that the other places fit less
 _MOST_HITS = 8
+_OF_ONE_FILE = 1  # a question that names nothing is better served with places in several files
 _NOTE_REFS = 4
 _NOTE_TOKENS = 1_500  # what the model would read if it opened every place named behind a question
 _SERVER_SECONDS = 5.0  # a language server that needs longer is left out
 _USES_NAMED = 12
+_FEW_WORDS = 5  # a question as short as "where is total defined" is about names
 _LONG_WORD = 7  # letters of an ordinary word that may be the name of a function too, if only one has it
+_TOP_LINES = 40  # of a file, where a text says what it is for
 _MOST_COMMENT_LINES = 10  # above a function, that count as a part of it
-_WEIGHTS = {"bm25": 1.0, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "changed": 0.3}
+# What a word counts in the name and path, in the comments, and in the code or, of a file, in the names in it
+_IN_PLACE = "3.0, 2.0, 1.0"
+_IN_FILE = "3.0, 2.0, 1.0"
+_OTHER_WORDS = 0.3  # what a word counts that only means the same as one of the question
+_MEANT_NAME = 1.7  # what the name of a function or a class counts that the question means
+_EVERYDAY_NAME = 0.1  # and the name of a function that is an ordinary word of the question
+_TEST_SHARE = 0.5  # and a test, unless the question is about tests
+_WEIGHTS = {"bm25": 1.0, "about": 0.7, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "changed": 0.3}
 _EXTRA_WEIGHT = 0.5
 _USES = frozenset({"calls", "indirect_call", "inherits", "imports", "imports_from", "references", "uses"})
 _SKIPPED_NAMES = frozenset({"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "Cargo.lock"})
@@ -84,6 +96,13 @@ _QUOTED_RE = re.compile(r"`([A-Za-z_$][\w$./-]*(?:\(\))?)`")
 _KIND_RE = re.compile(
     r"\b(?:function|method|class|component|hook|struct|interface)\s+([A-Za-z_$][\w$]*)"
     r"|\b([A-Za-z_$][\w$]*)\s+(?:function|method|class|component|hook|struct|interface)\b"
+)
+# An ordinary word that is used like a name, without "the" or "a": "what does total do", "make checkout quicker"
+_BARE_RE = re.compile(
+    r"\bdoes\s+(\w+)\s+(?:do|return|work|take|need|mean|expect|raise|throw|call|use)\b"
+    r"|\b(?:make|fix|change|rename|refactor|rewrite|simplify|extend|explain|optimi[sz]e|speed up|document|test|call|calls"
+    r"|calling|who uses)\s+(\w+)",
+    re.IGNORECASE,
 )
 _LINE_RE = re.compile(r"\d+")
 _TEST_NAME_RE = re.compile(r"(?:test_.*|.*_test|.*\.(?:test|spec)|.*Test|.*Tests)\.\w+")
@@ -126,7 +145,8 @@ class _Read:
     path: str
     digest: str
     facts: tuple[int, int]  # time and size
-    places: list[tuple[int, int, str, str, int, str, str]] | None = None  # None: the text is the same as before
+    places: list[tuple[int, int, str, str, int, str, str, str]] | None = None  # None: the text is the same as before
+    words: tuple[str, str, str] = ("", "", "")  # of the file: its path, the text at its top, and the names in it
     imports: set[str] = field(default_factory=set)
 
 
@@ -138,12 +158,13 @@ class _Candidate:
     symbol: str
     tokens: int
     scores: dict[str, float] = field(default_factory=dict)
+    share: float = 1.0  # what is left of the score
 
     def add(self, source: str, value: float) -> None:
         self.scores[source] = max(self.scores.get(source, 0.0), value)
 
     def total(self) -> float:
-        return sum(_WEIGHTS.get(name, _EXTRA_WEIGHT) * value for name, value in self.scores.items())
+        return self.share * sum(_WEIGHTS.get(name, _EXTRA_WEIGHT) * value for name, value in self.scores.items())
 
 
 # ---------------------------------------------------------------------------------------------- words
@@ -166,7 +187,7 @@ def terms(text: str) -> list[str]:
 def _query_terms(query: str) -> list[str]:
     seen: list[str] = []
     for term in terms(query):
-        if term not in seen and term not in _COMMON and term not in _CODE_WORDS and (len(term) > 2 or term.isdigit()):
+        if term not in seen and term not in _COMMON | FILLING | _CODE_WORDS and (len(term) > 2 or term.isdigit()):
             seen.append(term)
     # Names such as `compute_total` are the best signs, then the longer words
     named = {w.lower().replace("_", "") for w in _IDENT_RE.findall(query) if "_" in w or re.search(r"[a-z][A-Z]", w)}
@@ -277,9 +298,13 @@ def _chunks(path: PurePosixPath, text: str) -> list[tuple[int, int, str]]:
     return _with_their_comments(found, lines, path.suffix.lower())
 
 
+def _comment_marks(suffix: str) -> tuple[str, ...]:
+    return ("#",) if suffix in _HASH_COMMENTS else ("//", "/*", "*", "<!--")
+
+
 def _with_their_comments(places: list[tuple[int, int, str]], lines: list[str], suffix: str) -> list[tuple[int, int, str]]:
     """Give the comments between two functions to the one that follows, so that they are no places of their own."""
-    marks = ("#",) if suffix in _HASH_COMMENTS else ("//", "/*", "*", "<!--")
+    marks = _comment_marks(suffix)
     kept: list[tuple[int, int, str]] = []
     above: tuple[int, int] | None = None  # comments that wait for what they are about
     for start, end, name in places:
@@ -524,7 +549,8 @@ CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
 CREATE INDEX IF NOT EXISTS chunks_name ON chunks(name_key);
 CREATE TABLE IF NOT EXISTS imports(path TEXT, module TEXT);
 CREATE INDEX IF NOT EXISTS imports_path ON imports(path);
-CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(name, body, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(name, told, body, tokenize='porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS file_fts USING fts5(name, told, parts, tokenize='porter unicode61 remove_diacritics 2');
 """
 
 
@@ -588,10 +614,13 @@ class CodeIndex:
 
     @staticmethod
     def _prepared(db: sqlite3.Connection) -> sqlite3.Connection:
-        db.executescript(_SCHEMA)
+        db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
         row = db.execute("SELECT value FROM meta WHERE key = 'version'").fetchone()
-        if row is None or row[0] != _INDEX_VERSION:
-            db.executescript("DELETE FROM meta; DELETE FROM files; DELETE FROM chunks; DELETE FROM imports; DELETE FROM chunk_fts;")
+        if row is not None and row[0] == _INDEX_VERSION:
+            db.executescript(_SCHEMA)
+        else:
+            db.executescript("DROP TABLE IF EXISTS chunk_fts; DROP TABLE IF EXISTS file_fts;")
+            db.executescript(_SCHEMA + "DELETE FROM meta; DELETE FROM files; DELETE FROM chunks; DELETE FROM imports;")
             db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('version', ?)", (_INDEX_VERSION,))
             db.commit()
         return db
@@ -750,12 +779,16 @@ class CodeIndex:
                     db.execute("UPDATE files SET mtime_ns = ?, size = ? WHERE path = ?", (*read.facts, read.path))
                     continue
                 self._forget(read.path)
-                for start, end, symbol, key, tokens, name, body in read.places:
+                first = 0
+                for start, end, symbol, key, tokens, *words in read.places:
                     cur = db.execute(
                         "INSERT INTO chunks(path, start_line, end_line, symbol, name_key, tokens) VALUES (?, ?, ?, ?, ?, ?)",
                         (read.path, start, end, symbol, key, tokens),
                     )
-                    db.execute("INSERT INTO chunk_fts(rowid, name, body) VALUES (?, ?, ?)", (cur.lastrowid, name, body))
+                    db.execute("INSERT INTO chunk_fts(rowid, name, told, body) VALUES (?, ?, ?, ?)", (cur.lastrowid, *words))
+                    first = first or cur.lastrowid
+                if first:  # the words of the file go under the number of its first place
+                    db.execute("INSERT INTO file_fts(rowid, name, told, parts) VALUES (?, ?, ?, ?)", (first, *read.words))
                 db.executemany("INSERT INTO imports(path, module) VALUES (?, ?)", [(read.path, m) for m in read.imports])
                 db.execute(
                     "INSERT OR REPLACE INTO files(path, hash, mtime_ns, size, stem) VALUES (?, ?, ?, ?, ?)",
@@ -763,7 +796,8 @@ class CodeIndex:
                 )
 
     def _forget(self, rel: str) -> None:
-        self._db.execute("DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)", (rel,))
+        for table in ("chunk_fts", "file_fts"):
+            self._db.execute(f"DELETE FROM {table} WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)", (rel,))
         self._db.execute("DELETE FROM chunks WHERE path = ?", (rel,))
         self._db.execute("DELETE FROM imports WHERE path = ?", (rel,))
         self._db.execute("DELETE FROM files WHERE path = ?", (rel,))
@@ -774,15 +808,19 @@ class CodeIndex:
         pure = PurePosixPath(read.path)
         lines = text.splitlines()
         path_terms = " ".join(terms(read.path.replace("/", " ")))
-        named: set[str] = set()
+        named: dict[str, None] = {}
+        marks = _comment_marks(pure.suffix.lower())
         read.places = []
         for start, end, symbol in _chunks(pure, text):
             body = "\n".join(lines[start - 1 : end])
             # A long function or a class with methods is several places. Asked for by its name, the first one is meant
             key = "" if symbol in named else symbol.rpartition(".")[2].lower()
-            named.add(symbol)
-            name = f"{' '.join(terms(symbol))} {path_terms}"
-            read.places.append((start, end, symbol, key, estimate_tokens(body), name, " ".join(terms(body))))
+            named[symbol] = None
+            told, code = told_and_code(lines[start - 1 : end], marks)
+            words = (f"{' '.join(terms(symbol))} {path_terms}", " ".join(terms(told)), " ".join(terms(code)))
+            read.places.append((start, end, symbol, key, estimate_tokens(body), *words))
+        top = told_and_code(lines[:_TOP_LINES], marks)[0]
+        read.words = (path_terms, " ".join(terms(top)), " ".join(terms(" ".join(named))))
         read.imports = set(_imports(pure, text))
 
     def _look_again(self, found: dict[tuple[str, int], _Candidate]) -> bool:
@@ -819,49 +857,79 @@ class CodeIndex:
         return _Candidate(*row) if row else None
 
     def _from_words(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
+        """The places whose words fit: those of the place itself, and those of its file."""
         words = _query_terms(query)
         if not words:
             return
-        expr = " OR ".join(f'"{w}"' for w in words)
-        rows = self._db.execute(
-            "SELECT c.path, c.start_line, c.end_line, c.symbol, c.tokens, bm25(chunk_fts, 4.0, 1.0) FROM chunk_fts "
-            "JOIN chunks c ON c.id = chunk_fts.rowid WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts, 4.0, 1.0) LIMIT 40",
-            (expr,),
-        ).fetchall()
-        best = max((-row[5] for row in rows), default=0.0)
-        for *place, rank in rows:
-            if best > 0:
-                _put(found, _Candidate(*place)).add("bm25", -rank / best)
+        others = other_words(words)
+        places = self._ranked("chunk_fts", _IN_PLACE, words, others)
+        files = self._ranked("file_fts", _IN_FILE, words, others)
+        of_file: dict[str, float] = {}
+        for number, share in files.items():
+            row = self._db.execute("SELECT path FROM chunks WHERE id = ?", (number,)).fetchone()
+            of_file[row[0]] = share
+        for number, share in places.items():
+            cand = _put(found, self._chunk(number))
+            cand.add("bm25", share)
+            cand.add("about", of_file.get(cand.path, 0.0))
+        seen = {c.path for c in found.values()}
+        for number, share in sorted(files.items(), key=lambda item: -item[1])[:_MOST_HITS]:
+            if (cand := self._chunk(number)).path not in seen:
+                cand = _put(found, self._best_in_file(cand.path, [*words, *others]) or cand)
+                cand.add("about", share)
+
+    def _chunk(self, number: int) -> _Candidate:
+        return _Candidate(*self._db.execute("SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE id = ?", (number,)).fetchone())
+
+    def _best_in_file(self, path: str, words: list[str]) -> _Candidate | None:
+        first, last = self._db.execute("SELECT MIN(id), MAX(id) FROM chunks WHERE path = ?", (path,)).fetchone()
+        row = self._db.execute(
+            f"SELECT rowid FROM chunk_fts WHERE chunk_fts MATCH ? AND rowid BETWEEN ? AND ? ORDER BY bm25(chunk_fts, {_IN_PLACE}) LIMIT 1",
+            (" OR ".join(f'"{w}"' for w in words), first, last),
+        ).fetchone()
+        return self._chunk(row[0]) if row else None
+
+    def _ranked(self, table: str, weights: str, words: list[str], others: list[str]) -> dict[int, float]:
+        """The rows that fit best, each with its share of the best score."""
+        score: dict[int, float] = {}
+        for some, weight in ((words, 1.0), (others, _OTHER_WORDS)):
+            if some and weight:
+                rows = self._db.execute(
+                    f"SELECT rowid, bm25({table}, {weights}) FROM {table} WHERE {table} MATCH ? ORDER BY 2 LIMIT 80",
+                    (" OR ".join(f'"{w}"' for w in some),),
+                ).fetchall()
+                for number, rank in rows:
+                    score[number] = score.get(number, 0.0) - weight * rank
+        best = max(score.values(), default=0.0)
+        return {number: value / best for number, value in score.items()} if best > 0 else {}
 
     def _from_names(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
         names = _names_in(query)
         if not names:
             return
-        marks = ",".join("?" * len(names))
-        rows = self._db.execute(
-            f"SELECT path, start_line, end_line, symbol, tokens, name_key FROM chunks WHERE name_key IN ({marks}) LIMIT 30",
-            names,
-        ).fetchall()
-        for *place, _key in rows:
-            _put(found, _Candidate(*place)).add("symbol", 1.0)
-        for name in names[:6]:
-            if len(name) < 4:
-                continue
-            for *place, _key in self._db.execute(
-                "SELECT path, start_line, end_line, symbol, tokens, name_key FROM chunks WHERE name_key LIKE ? LIMIT 10",
-                (f"%{name}%",),
+        sure = _meant_as_names(query)
+        for some, value in ([n for n in names if n in sure], _MEANT_NAME), ([n for n in names if n not in sure], _EVERYDAY_NAME):
+            marks = ",".join("?" * len(some))
+            for place in self._db.execute(
+                f"SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key IN ({marks}) LIMIT 30", some
+            ):
+                _put(found, _Candidate(*place)).add("symbol", value)
+        for name in [name for name in names if name in sure and len(name) > 3][:6]:
+            for place in self._db.execute(
+                "SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key LIKE ? LIMIT 10", (f"%{name}%",)
             ):
                 _put(found, _Candidate(*place)).add("symbol", 0.5)
 
     def _from_file_names(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
         named = {p.strip("./") for p in _PATH_IN_TEXT_RE.findall(query)}
         stems = set(_names_in(query))
+        sure = _meant_as_names(query)
         rows = self._db.execute("SELECT path, stem FROM files").fetchall()
         for path, stem in rows:
             if path in named or any(path.endswith(f"/{n}") for n in named):
                 value = 1.0
             elif stem in stems:
-                value = 0.7
+                value = 0.7 if stem in sure else _EVERYDAY_NAME
             else:
                 continue
             mine = [c for c in found.values() if c.path == path]
@@ -888,9 +956,10 @@ class CodeIndex:
         graph = self._graph()
         if graph is None:
             return
-        names = _names_in(query)
+        # Everyday words of a question would lead to whatever happens to have that name
+        names = sorted(_meant_as_names(query))[:6]
         best = sorted(found.values(), key=lambda c: -c.total())[:4]
-        names += [c.symbol.rpartition(".")[2].lower() for c in best if c.symbol]
+        names += [f"{c.path}:{c.symbol.rpartition('.')[2]}" for c in best if c.symbol]
         seen: set[str] = set()
         for name in dict.fromkeys(names):
             for rank, node_id in enumerate(self._graph_manager._resolve_nodes(graph, name, limit=3)):
@@ -954,6 +1023,13 @@ class CodeIndex:
         self._from_file_names(query, found)
         if links:
             self._from_graph(query, found)
+        if not is_about_tests(query):
+            from harnass.engine.verification import is_test_file
+
+            sure = _meant_as_names(query)
+            for cand in found.values():
+                if is_test_file(cand.path) and cand.symbol.rpartition(".")[2].lower() not in sure:
+                    cand.share = _TEST_SHARE
         return found
 
     # ------------------------------------------------------------------ searching
@@ -973,7 +1049,7 @@ class CodeIndex:
                     got.close()  # only `aretrieve` can wait for it
                 continue
             extra.append((name, got))
-        return self._finish(found, extra, max_tokens, shown_lines)
+        return self._finish(query, found, extra, max_tokens, shown_lines)
 
     async def aretrieve(
         self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, quick: bool = False,
@@ -995,7 +1071,7 @@ class CodeIndex:
             extra.append((name, got))
         if not quick:
             await self._from_lsp(found)
-        return await asyncio.to_thread(self._finish, found, extra, max_tokens, shown_lines, keep)
+        return await asyncio.to_thread(self._finish, query, found, extra, max_tokens, shown_lines, keep)
 
     async def _from_lsp(self, found: dict[tuple[str, int], _Candidate]) -> None:
         """The places that use the best function or class, as a language server sees them, if one is installed."""
@@ -1096,14 +1172,16 @@ class CodeIndex:
                     return None, (cand.path, number, match.start() + 1)
         return None, None
 
-    def rare_names(self, words: set[str]) -> set[str]:
-        """Those of these words that are exactly the name of one function or class. `publish` in five places means none."""
-        found = set()
+    def rare_names(self, words: set[str]) -> list[RetrievalHit]:
+        """The places of those words that are exactly the name of one function or class. `publish` in five places means none."""
+        found = []
         with self._session():
-            for word in words:
-                rows = self._db.execute("SELECT symbol FROM chunks WHERE name_key = ? LIMIT 2", (word.lower(),)).fetchall()
-                if len(rows) == 1 and rows[0][0].rpartition(".")[2] == word:
-                    found.add(word)
+            for word in sorted(words):
+                rows = self._db.execute(
+                    "SELECT path, start_line, end_line, symbol FROM chunks WHERE name_key = ? LIMIT 2", (word.lower(),)
+                ).fetchall()
+                if len(rows) == 1 and rows[0][3].rpartition(".")[2] == word:
+                    found.append(RetrievalHit(*rows[0]))
         return found
 
     def _lines(self, path: str) -> list[str]:
@@ -1117,8 +1195,8 @@ class CodeIndex:
             return [self._chunk_at(path, line) for path, line in places]
 
     def _finish(
-        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int, shown_lines: int = 0,
-        keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
+        self, query: str, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int,
+        shown_lines: int = 0, keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
     ) -> list[RetrievalHit]:  # fmt: skip
         hits = [
             RetrievalHit(c.path, c.start, c.end, c.symbol, round(c.total(), 4), sorted(c.scores), c.tokens)
@@ -1128,7 +1206,8 @@ class CodeIndex:
         if others:
             with self._session():
                 hits += [self._located(name, hit) for name, hit in others]
-        return choose(keep(hits) if keep else hits, max_tokens, shown_lines=shown_lines)
+        of_one_file = 0 if _meant_as_names(query) else _OF_ONE_FILE
+        return choose(keep(hits) if keep else hits, max_tokens, shown_lines=shown_lines, of_one_file=of_one_file)
 
     def _located(self, source: str, hit: RetrievalHit) -> RetrievalHit:
         """A hit of another source. One that knows only the file, or a name in it, gets the lines from the index."""
@@ -1240,11 +1319,12 @@ def _safe_call(fn: Source, query: str) -> Any:
 
 
 def choose(
-    hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS, shown_lines: int = 0
+    hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS, shown_lines: int = 0, of_one_file: int = 0
 ) -> list[RetrievalHit]:
     """Merge places that are the same or overlap, then keep the best ones that fit the budget.
 
-    With `shown_lines`, only that many lines of a place are shown and count, and the best place always stays."""
+    With `shown_lines`, only that many lines of a place are shown and count, and the best place always stays.
+    After `of_one_file` places of a file, the best ones of the other files come first."""
     hits = sorted(hits, key=lambda h: (-h.score, h.path, h.start_line))
     kept: list[RetrievalHit] = []
     for hit in hits:
@@ -1257,11 +1337,18 @@ def choose(
         kept.append(hit)
     if not kept:
         return []
-    floor = kept[0].score * _MIN_SHARE
+    floor = min(kept[0].score, _FULL_SCORE) * _MIN_SHARE
+    seen: dict[str, int] = {}
+    place: dict[int, int] = {}
+    for hit in kept:
+        seen[hit.path] = seen.get(hit.path, 0) + 1
+        place[id(hit)] = seen[hit.path]
     chosen: list[RetrievalHit] = []
     room = max_tokens
-    for hit in kept:
-        if hit.score < floor or len(chosen) >= most:
+    for hit in sorted(kept, key=lambda h: 0 < of_one_file < place[id(h)]):
+        if hit.score < floor:
+            continue
+        if len(chosen) >= most:
             break
         cost = hit.tokens or estimate_tokens(hit.ref)
         if 0 < shown_lines < (lines := hit.end_line - hit.start_line + 1):
@@ -1365,6 +1452,13 @@ def _named_in(question: str) -> tuple[set[str], set[str]]:
     return sure, maybe
 
 
+def _meant_as_names(question: str) -> set[str]:
+    """The words of a question, in small letters, that are the name of something in the code and not everyday words."""
+    sure = {name.lower() for named in _named_in(question)[0] for name in re.split(r"[./]", named)}
+    sure |= {word.lower() for pair in _BARE_RE.findall(question) for word in pair if word}
+    return sure | set(_names_in(question) if len(question.split()) <= _FEW_WORDS else ())
+
+
 def _is_named(hit: RetrievalHit, names: set[str]) -> bool:
     """Whether one of the names is that of the place: `total`, `Cart.total`, or `cart.total` for total in cart.py."""
     owner, _, last = hit.symbol.rpartition(".")
@@ -1392,9 +1486,10 @@ async def code_note(workspace_root: Path | str, config: HarnessConfig, question:
         async with asyncio.timeout(_NOTE_SECONDS):
             index = code_index(root, config)
             hits = await index.aretrieve(question, max_tokens=_NOTE_TOKENS, shown_lines=_MAX_SYMBOL_LINES, quick=True)
-            rare = await asyncio.to_thread(index.rare_names, maybe) if maybe and len(question.split()) > 3 else set()
+            rare = await asyncio.to_thread(index.rare_names, maybe) if maybe and len(question.split()) > 3 else []
     except Exception:  # the question is answered without it
         return ""
     # Only places whose name or file the question names: words alone would bring too much that does not fit
-    named = [h for h in hits if _is_named(h, sure | rare)][:_NOTE_REFS]
-    return f"{CODE_HEAD}\n{format_refs(named)}" if named else ""
+    named = [h for h in hits if _is_named(h, sure)]
+    named += [h for h in rare if h.ref not in {other.ref for other in named}]
+    return f"{CODE_HEAD}\n{format_refs(named[:_NOTE_REFS])}" if named else ""
