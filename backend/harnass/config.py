@@ -137,6 +137,9 @@ USER_SETTINGS = (
     # 0.9.4 phase 02: language servers
     "lsp_enabled",
     "lsp_idle_seconds",
+    # 0.9.4 phase 03: code retrieval
+    "retrieval_context",
+    "retrieval_embeddings",
 )
 
 
@@ -374,6 +377,9 @@ class HarnessConfig(BaseModel):
     # 0.9.4 phase 02: language servers that are already installed (tools/lsp.py). Nothing is downloaded
     lsp_enabled: bool = True
     lsp_idle_seconds: int = Field(default=300, ge=10, le=86_400)  # a server nobody asked for this long ends
+    # 0.9.4 phase 03: one search over the code (words, names, the map, a language server), see engine/retrieval.py
+    retrieval_context: bool = True  # in Code, name the few places in the code that fit a question, behind it
+    retrieval_embeddings: bool = False  # also compare meanings, only with an embedding model the user already has
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

@@ -155,6 +155,7 @@ class Turn:
     attached: list[Attachment] = field(default_factory=list)
     rows_before: list[StoredMessage] = field(default_factory=list)
     from_files: str = ""
+    from_code: str = ""  # places in the code that the question names, see engine/retrieval.py
     sources: list[DocumentSource] = field(default_factory=list)
     data_enabled: bool = False
     servers_enabled: bool = False
@@ -268,7 +269,10 @@ class Turn:
 
     def note_for_question(self) -> str:
         """Return everything that was found for the question. The model reads it right behind the question."""
-        found = (self.skill_note, self.grounding_note, self.matched_memory_block, self.from_files, self.earlier, self.still_open)
+        found = (
+            self.skill_note, self.grounding_note, self.matched_memory_block, self.from_code, self.from_files, self.earlier,
+            self.still_open,
+        )  # fmt: skip
         return "\n\n".join(part for part in found if part)
 
     def work_again(self) -> None:

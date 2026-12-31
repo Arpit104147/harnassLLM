@@ -77,7 +77,9 @@ async def run(project: Path, script: Script, *flags: str) -> tuple[int, dict[str
     return code, json.loads(steps.read_text(encoding="utf-8")), json.loads(atif.read_text(encoding="utf-8"))
 
 
-async def test_both_files_count_every_token(project: Path) -> None:
+async def test_both_files_count_every_token(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # As with a model at a service: its explore makes calls of its own, which count as well
+    monkeypatch.setattr("harnass.engine.explore.explores_with_model", lambda *_: True)
     script = Script(("explore", {"question": "Where is add?"}), "calc.py:1 has it.", edit("notes.txt", "hello\n"), "Done.")
     code, steps, atif = await run(project, script)
     assert (code, steps["status"], script.calls) == (0, "completed", 4)
