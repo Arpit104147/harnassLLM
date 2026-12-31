@@ -375,7 +375,7 @@ def _for_the_model(turn: Turn, tc: ToolCall, res: ToolExecutionResult) -> str:
         # In `python x.py | head` the command counts as done, because `head` worked
         if tc.name in COMMAND_TOOLS and (right_name := _right_name_hint(res.output)):
             payload += f"\n[{right_name}]"
-        return f"{payload}{fixed}".lstrip("\n")
+        return f"{payload}{fixed}" if payload else fixed[1:]
     payload = f"ERROR: {res.error}"
     if res.output and res.output not in (res.error or ""):
         payload += f"\n{res.output}"
