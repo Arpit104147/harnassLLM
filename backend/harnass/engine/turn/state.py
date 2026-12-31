@@ -303,8 +303,9 @@ class Turn:
     async def give_back(self, found: Any) -> StreamEvent:
         """Tell the model what the app found in its work, and return the event that says so."""
         await self.tell_model(TEST_CHECK, f"{found.for_user}\n\n{found.for_model}")
+        good = getattr(found, "only_hint", False)
         return StreamEvent(
-            type="test_check", data={"good": False, "for_user": found.for_user, "detail": SecretScrubber.scrub(found.for_model)}
+            type="test_check", data={"good": good, "for_user": found.for_user, "detail": SecretScrubber.scrub(found.for_model)}
         )
 
     async def end_because(self, stopped_by: str, content: str = "", reason: str = "") -> StreamEvent:

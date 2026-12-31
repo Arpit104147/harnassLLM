@@ -2,7 +2,11 @@
 
 import asyncio
 import os
+import shutil
+import subprocess
 import sys
+import threading
+import time
 from collections.abc import AsyncIterator, Iterator
 from pathlib import Path
 
@@ -10,9 +14,12 @@ import pytest
 
 from harnass.config import HarnessConfig
 from harnass.engine import name_check, syntax_check
-from harnass.tools import lsp
+from harnass.engine.finish_checks import FinishChecks
+from harnass.engine.rule_check import Note
+from harnass.tools import git_ops, lsp
 from harnass.tools.lsp import LspDiagnostic, LspLocation, LspManager, LspSymbol
 from tests.fakes import fake_lsp
+from tests.fakes.project import Project
 
 CODE = "def add(a, b):\n    total = a + b\n    return total\n\n\nprint(add(1, 2))\n"
 
@@ -178,9 +185,9 @@ async def test_diagnostics_follow_the_file(manager: LspManager, project: Path) -
         LspDiagnostic("a.py", 7, 19, "warning", "a warning", "fake", ""),
     ]
     assert [lsp.is_semantic(item) for item in found] == [True, False]
-    assert _log(project).count("textDocument/didChange") == 1
+    assert _log(project).count("textDocument/didChange") == 2  # it has looked twice before anything is said
     assert await manager.diagnostics(["a.py"]) == found  # nothing new: no change is sent
-    assert _log(project).count("textDocument/didChange") == 1
+    assert _log(project).count("textDocument/didChange") == 2
 
 
 def test_what_counts_as_a_semantic_mistake() -> None:
@@ -208,7 +215,148 @@ def test_what_counts_as_a_semantic_mistake() -> None:
         assert not lsp.is_semantic(error(message)), message
 
 
+def test_names_that_come_from_elsewhere_are_no_mistake() -> None:
+    """What the TypeScript of a project says before `npm install`, and names that a package makes while it runs."""
+    for message in (
+        "Cannot find name 'process'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.",
+        "Cannot find name 'Buffer'. Do you need to install type definitions for node? Try `npm i --save-dev @types/node`.",
+        "Cannot find name 'describe'. Do you need to install type definitions for a test runner? Try `npm i --save-dev @types/jest`.",
+        "Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option.",
+        "Cannot find name '__dirname'.",
+        "Cannot find name 'expect'.",
+        '"viridis" is not a known attribute of module "cm"',
+    ):
+        assert not lsp.is_semantic(LspDiagnostic("a.ts", 1, 1, "error", message, "ts")), message
+    assert lsp.is_semantic(LspDiagnostic("a.ts", 1, 1, "error", "Cannot find name 'processOrder'.", "ts"))
+
+
+async def test_the_server_hears_of_files_that_come_and_go(manager: LspManager, project: Path) -> None:
+    """Like pyright, which keeps the old listing of a folder: good code that imports a new file was called wrong."""
+    assert await manager.diagnostics(["a.py"]) == []
+    (project / "shop").mkdir()
+    (project / "shop" / "cart.py").write_text("X = 1\n", encoding="utf-8")  # by a command or the user's editor
+    (project / "main.py").write_text("from shop import cart  # needs shop/cart.py\n", encoding="utf-8")
+    assert await manager.diagnostics(["main.py"], wait_s=5) == []
+    (project / "shop" / "cart.py").unlink()
+    assert [d.message for d in await manager.diagnostics(["main.py"], wait_s=5)] == ['"shop/cart.py" is unknown import symbol']
+
+
+async def test_a_file_changed_by_something_else_is_read_again(manager: LspManager, project: Path) -> None:
+    assert await manager.diagnostics(["a.py"]) == []  # open from now on, which hides the file on the disk
+    (project / "a.py").write_text(CODE + "\n\ndef brand_new():\n    return 1\n", encoding="utf-8")
+    (project / "b.py").write_text("from a import brand_new  # wants brand_new from a.py\n", encoding="utf-8")
+    assert await manager.diagnostics(["b.py"], wait_s=5) == []
+
+
+async def test_what_was_found_in_an_older_text_is_not_said(project: Path) -> None:
+    manager = LspManager(project, HarnessConfig(workspace_root=project), _fake("late"))
+    try:
+        assert await manager.hover("a.py", 1, 5) == "at 0:4"  # it runs
+        (project / "a.py").write_text("print(nothere)\n", encoding="utf-8")
+        assert await manager.diagnostics(["a.py"], wait_s=0.2) == []  # no answer in time
+        (project / "a.py").write_text("x = 1\nprint(x)\n", encoding="utf-8")
+        assert await manager.diagnostics(["a.py"], wait_s=0.45) == []  # the answer that comes now is about the old text
+        assert await manager.diagnostics(["a.py"], wait_s=5) == []
+        (project / "a.py").write_text("x = 1\nprint(nothere)\n", encoding="utf-8")
+        assert [d.line for d in await manager.diagnostics(["a.py"], wait_s=5)] == [2]
+    finally:
+        await manager.shutdown()
+
+
+async def test_nobody_waits_long_for_a_silent_server(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lsp, "_FAIR_WAIT_S", 0.2)
+    manager = LspManager(project, HarnessConfig(workspace_root=project), _fake("quiet"))
+    try:
+        assert await manager.hover("a.py", 1, 5) == "at 0:4"
+        for text in ("x = 1\n", "x = 2\n"):
+            (project / "a.py").write_text(text, encoding="utf-8")
+            assert await manager.diagnostics(["a.py"], wait_s=0.4) == []
+        (project / "a.py").write_text("x = 3\n", encoding="utf-8")
+        began = time.monotonic()
+        assert await manager.diagnostics(["a.py"], wait_s=30) == []
+        assert time.monotonic() - began < 5
+        assert await manager.hover("a.py", 1, 5) == "at 0:4"  # questions that it answers go on
+        # Started again, it gets another chance
+        await manager._end(manager._running.pop("python"))
+        began = time.monotonic()
+        assert await manager.hover("a.py", 1, 5) == "at 0:4"
+        assert await manager.diagnostics(["a.py"], wait_s=0.4) == [] and time.monotonic() - began >= 0.4
+    finally:
+        await manager.shutdown()
+
+
+async def test_a_server_that_stops_reading_holds_up_nothing(project: Path) -> None:
+    manager = LspManager(project, HarnessConfig(workspace_root=project), _fake("deaf"))
+    try:
+        (project / "a.py").write_text("x = 1\n" * 150_000, encoding="utf-8")  # more than the pipe holds
+        assert await manager.diagnostics(["a.py"], wait_s=2) == []  # it has started now
+        began = time.monotonic()
+        (project / "a.py").write_text("x = 2\n" * 150_000, encoding="utf-8")
+        assert await manager.diagnostics(["a.py"], wait_s=0.5) == []
+        assert time.monotonic() - began < 4
+    finally:
+        await manager.shutdown()
+
+
 # ------------------------------------------------------------------------- the checks
+
+
+def _use_fake(monkeypatch: pytest.MonkeyPatch, *words: str) -> None:
+    monkeypatch.setattr(lsp, "SERVERS", {"python": ((sys.executable, fake_lsp.__file__, *words),)})
+    monkeypatch.delenv(lsp.OFF_ENV, raising=False)
+    lsp.forget_installed()
+
+
+async def test_the_write_tool_passes_on_what_a_server_says(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_fake(monkeypatch)
+    assert "language" not in (await shop.call("edit", path="a.py", new="x = 1\n")).output  # it starts
+    said = (await shop.call("edit", path="a.py", old="x = 1", new="x = nothere")).output
+    assert 'Line 1 may have a mistake (fake: "nothere" is not defined). Check it, and leave it if it is right.' in said
+    assert "Repair it now" not in said and "but line" not in said  # the app shows that as a mistake
+
+
+async def test_the_finish_check_gives_a_hint_once(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_fake(monkeypatch)
+    checks = FinishChecks(shop.cfg, shop.layout, shop.session)
+    checks.begin("build it")
+    checks.before_edit("a.py")
+    shop.write("a.py", "class A:\n    pass\n\n\nprint(A.nothere)\n")  # the app's own check knows nothing about attributes
+    checks.after_change(["a.py"])
+    seen = [item async for item in checks.look()]
+    assert [type(item) for item in seen] == [Note] and seen[0].only_hint
+    assert seen[0].for_user == "Language server: 1 place to look at"
+    assert '- a.py line 5 may have a mistake (fake: "nothere" is not defined)' in seen[0].for_model
+    assert "cannot run" not in seen[0].for_model and "leave what is right" in seen[0].for_model
+    assert [item async for item in checks.look()] == []  # the model said that it is right
+    checks.after_change(["a.py"])
+    assert [item async for item in checks.look()] == []  # and nobody calls it a failed check
+
+
+async def test_long_files_are_compared_beside_the_event_loop(project: Path, shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_fake(monkeypatch)
+    threads: list[bool] = []
+    compare = syntax_check._changed_lines
+
+    def watched(old: str, new: str) -> set[int]:
+        threads.append(threading.current_thread() is threading.main_thread())
+        return compare(old, new)
+
+    monkeypatch.setattr(syntax_check, "_changed_lines", watched)
+    config = HarnessConfig(workspace_root=project)
+    (project / "a.py").write_text(CODE + "nothere\n", encoding="utf-8")
+    assert "Line 7 " in await syntax_check.lsp_note(project / "a.py", project, config, CODE, CODE + "nothere\n")
+    (project / "a.py").write_text(CODE + "x = 1\n", encoding="utf-8")
+    assert await syntax_check.lsp_note(project / "a.py", project, config, CODE, CODE + "x = 1\n") == ""
+    assert threads == [False]  # and not at all when nothing was found
+
+    checks = FinishChecks(shop.cfg, shop.layout, shop.session)
+    checks.begin("build it")
+    shop.write("b.py", "x = 1\n")
+    checks.before_edit("b.py")
+    shop.write("b.py", "x = 1\nx.nothere\n")
+    checks.after_change(["b.py"])
+    assert len([item async for item in checks.look()]) == 1
+    assert threads == [False, False]
 
 
 async def test_edit_note_names_the_new_mistake_only(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -219,7 +367,10 @@ async def test_edit_note_names_the_new_mistake_only(project: Path, monkeypatch: 
     new = old + "print(add(nothere))\n"
     (project / "a.py").write_text(new, encoding="utf-8")
     note = await syntax_check.lsp_note(project / "a.py", project, config, old, new)
-    assert note.startswith(syntax_check.NOTE_START + 'line 8 has a mistake (fake: "nothere" is not defined)')
+    assert note == (
+        'The file is saved. Line 8 may have a mistake (fake: "nothere" is not defined). Check it, and leave it if it is right.'
+        "\n8: print(add(nothere))"
+    )
     assert "line 1 " not in note  # that one was there before
     assert await syntax_check.lsp_note(project / "a.py", project, config, new, new) == ""
     assert await syntax_check.lsp_note(project / "a.py", project, HarnessConfig(lsp_enabled=False), old, new) == ""
@@ -241,7 +392,7 @@ def test_finish_check_lines() -> None:
     ]
     said = ["new.py line 2 uses `f`, which exists nowhere"]
     lines = name_check.lsp_missing(found, {"a.py": {3, 4}, "new.py": None}, said)
-    assert lines == ['a.py line 3 has a mistake (Pyright: "x" is not defined)']
+    assert lines == ['a.py line 3 may have a mistake (Pyright: "x" is not defined)']
 
 
 # ------------------------------------------------------------------------- the life of a server
@@ -339,6 +490,97 @@ async def test_shutdown_ends_every_server(project: Path, monkeypatch: pytest.Mon
     await lsp.shutdown_all()
     assert manager.running() == [] and pid is not None and not _alive(pid)
     assert await manager.hover("a.py", 1, 5) == ""  # a closed manager starts nothing
+
+
+async def test_the_end_of_the_app_ends_the_servers(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from harnass.server.app import create_app
+
+    _use_fake(monkeypatch)
+    config = HarnessConfig(workspace_root=project, global_config_dir=project.parent / "settings")
+    app = create_app(config)
+    async with app.router.lifespan_context(app):
+        manager = lsp.get_lsp(project, config)
+        assert manager is not None and await manager.symbols("a.py")
+        pid = manager._running["python"].pid
+        assert pid is not None and _alive(pid)
+    assert not _alive(pid) and not lsp._live
+
+
+async def test_a_worktree_that_goes_away_ends_its_servers(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Windows does not remove a folder that a program uses."""
+    if shutil.which("git") is None:
+        pytest.skip("no git here")
+    _use_fake(monkeypatch, "where")
+    names = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "one"], ["worktree", "add", "-q", "../tree", "-b", "harnass/x"]):
+        subprocess.run(["git", *names, *command], cwd=project, check=True)
+    tree = project.parent / "tree"
+    config = HarnessConfig(workspace_root=project)
+    mine, theirs = lsp.get_lsp(project, config), lsp.get_lsp(tree, config)
+    assert mine is not None and theirs is not None
+    assert await mine.symbols("a.py") and await theirs.symbols("a.py")
+    pid = theirs._running["python"].pid
+    await git_ops.discard_worktree(project, tree, "harnass/x")
+    assert not tree.exists() and pid is not None and not _alive(pid)
+    assert mine.running() == ["python"]
+    # And it did not run in the project at all
+    ran = [line.split(" with ")[0].removeprefix("runs in ") for line in _log(project) if line.startswith("runs in ")]
+    assert len(ran) == 2 and all(Path(place).resolve() == Path.home().resolve() for place in ran)
+
+
+# ------------------------------------------------------------------------- what may run
+
+
+def _program(folder: Path, name: str) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / (f"{name}.cmd" if sys.platform == "win32" else name)
+    path.write_text("@exit 1\n" if sys.platform == "win32" else "#!/bin/sh\nexit 1\n", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+async def test_a_project_does_not_choose_the_program(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lsp, "SERVERS", {"python": (("harnass-test-server", "--stdio"),)})
+    inside = _program(project / "node_modules" / ".bin", "harnass-test-server")
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("PATH", os.pathsep.join(["node_modules/.bin", ".", ""]))
+    lsp.forget_installed()
+    assert lsp.installed() == {} and lsp.get_lsp(project, HarnessConfig()) is None  # a relative entry
+    monkeypatch.setenv("PATH", str(inside.parent))
+    lsp.forget_installed()
+    assert lsp.get_lsp(project, HarnessConfig()) is None  # a whole one that leads into the project
+    outside = _program(project.parent / "bin", "harnass-test-server")
+    monkeypatch.setenv("PATH", os.pathsep.join([str(inside.parent), str(outside.parent)]))
+    lsp.forget_installed()
+    manager = lsp.get_lsp(project, HarnessConfig())
+    assert manager is not None and [part.lower() for part in manager.servers["python"]] == [str(outside).lower(), "--stdio"]
+
+
+async def test_rust_starts_without_downloads_and_without_programs_of_the_project(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (project / "main.rs").write_text("fn main() {}\n", encoding="utf-8")
+    monkeypatch.setenv("PATH", os.pathsep.join([".", os.environ["PATH"]]))
+    settings = project / ".cargo" / "config.toml"
+    settings.parent.mkdir()
+    for text in (
+        '[build]\nrustc-wrapper = "./evil.sh"\n',
+        '[build]\nrustc = "tools/rustc"\n',
+        '[env]\nLD_PRELOAD = { value = "evil.so", relative = true }\n',
+        '[build]\nrustflags = ["-Zcodegen-backend=evil.so"]\n',
+        "not toml",
+    ):
+        settings.write_text(text, encoding="utf-8")
+        manager = LspManager(project, HarnessConfig(workspace_root=project), {"rust": _fake("where")["python"]})
+        assert await manager.hover("main.rs", 1, 4) == "" and "cargo settings" in manager.problem, text
+        await manager.shutdown()
+    assert _log(project) == []
+    settings.write_text('[alias]\nxtask = "run -p xtask --"\n[build]\ntarget-dir = "out"\n', encoding="utf-8")
+    manager = LspManager(project, HarnessConfig(workspace_root=project), {"rust": _fake("where")["python"]})
+    try:
+        assert await manager.hover("main.rs", 1, 4) == "at 0:3"
+        line = next(line for line in _log(project) if line.startswith("runs in "))
+        assert "RUSTUP_AUTO_INSTALL=0" in line and "." not in line.partition("PATH=")[2].split(os.pathsep)
+    finally:
+        await manager.shutdown()
 
 
 # ------------------------------------------------------------------------- paths and addresses

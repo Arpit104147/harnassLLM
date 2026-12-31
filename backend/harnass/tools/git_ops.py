@@ -18,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel, Field
 
 from harnass.end_program import end_with_children
+from harnass.tools import lsp
 
 
 _GIT_TIMEOUT_S = 30.0
@@ -395,6 +396,7 @@ async def discard_worktree(base_root: Path, worktree_path: Path, branch: str) ->
     root = await repo_root(base_root)
     if root is None:
         raise GitError("Base repository not found.")
+    await lsp.close(worktree_path)  # Windows does not remove a folder that a program still uses
     if worktree_path.exists():
         await _run_git(root, "worktree", "remove", "--force", str(worktree_path), check=False)
     if worktree_path.exists():

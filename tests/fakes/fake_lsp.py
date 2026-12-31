@@ -8,16 +8,30 @@ Words after its name change what it does:
   "asks"       asks the app for its settings before it answers the greeting, and waits for that answer
   "no-hover"   says that it cannot answer hover questions
   "links"      answers definition questions in the newer form, with links
+  "late"       says what is wrong half a second later, and about which version of the text
+  "quiet"      never says what is wrong
+  "deaf"       reads nothing more after the first text
+  "where"      writes the folder it runs in, and its settings for downloads, to the log
+Like real ones, it only knows the files that were there when it started, and those it was told about since. A line with
+`needs NAME.py` is wrong without that file, and one with `wants WORD from NAME.py` without that word in the file: in
+the text the app has opened, or else on the disk.
 The file named by FAKE_LSP_LOG gets one line for each message that arrives.
 """
 
 import json
 import os
+import re
 import sys
+import threading
+import time
+from pathlib import Path
 
 WORDS = set(sys.argv[1:])
 LOG = os.environ.get("FAKE_LSP_LOG")
 documents: dict[str, str] = {}
+listing: set[str] = set()  # the addresses of the files it knows
+root = ""
+writing = threading.Lock()
 
 
 def log(text: str) -> None:
@@ -43,17 +57,31 @@ def read() -> dict | None:
 
 def write(message: dict) -> None:
     body = json.dumps(message).encode("utf-8")
-    sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
-    sys.stdout.buffer.flush()
+    with writing:
+        sys.stdout.buffer.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+        sys.stdout.buffer.flush()
 
 
 def answer(number: int, result: object) -> None:
     write({"jsonrpc": "2.0", "id": number, "result": result})
 
 
-def publish(uri: str) -> None:
+def text_of(uri: str) -> str:
+    return documents[uri] if uri in documents else Path(root, uri.removeprefix(f"{Path(root).as_uri()}/")).read_text("utf-8")
+
+
+def publish(uri: str, version: int) -> None:
+    if "quiet" in WORDS:
+        return
     found = []
     for number, line in enumerate(documents[uri].split("\n")):
+        for need in re.finditer(r"(?:needs|wants (\w+) from) (\S+\.py)", line):
+            there = f"{Path(root).as_uri()}/{need[2]}"
+            if there not in listing or (need[1] and not re.search(rf"\b{need[1]}\b", text_of(there))):
+                found.append({
+                    "range": {"start": {"line": number, "character": 0}, "end": {"line": number, "character": 1}},
+                    "severity": 1, "message": f'"{need[1] or need[2]}" is unknown import symbol', "source": "fake",
+                })  # fmt: skip
         if (at := line.find("nothere")) >= 0:
             found.append({
                 "range": {"start": {"line": number, "character": at}, "end": {"line": number, "character": at + 7}},
@@ -64,7 +92,12 @@ def publish(uri: str) -> None:
                 "range": {"start": {"line": number, "character": at}, "end": {"line": number, "character": at + 6}},
                 "severity": 2, "message": "a warning", "source": "fake",
             })  # fmt: skip
-    write({"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}})
+    message = {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": uri, "diagnostics": found}}
+    if "late" in WORDS:
+        message["params"]["version"] = version
+        threading.Timer(0.5, write, (message,)).start()
+    else:
+        write(message)
 
 
 def place(uri: str, line: int, character: int) -> dict:
@@ -84,9 +117,14 @@ def capabilities() -> dict:
 
 def handle(message: dict) -> bool:
     """Do what a message asks. Returns False to end."""
+    global root
     method, number, params = message.get("method"), message.get("id"), message.get("params") or {}
     log(str(method or f"answer {number}"))
     if method == "initialize":
+        root = params["rootPath"]
+        listing.update(path.as_uri() for path in Path(root).rglob("*.py"))
+        if "where" in WORDS:
+            log(f"runs in {os.getcwd()} with RUSTUP_AUTO_INSTALL={os.environ.get('RUSTUP_AUTO_INSTALL')} PATH={os.environ['PATH']}")
         if "silent" in WORDS:
             return True
         if "asks" in WORDS:
@@ -99,11 +137,18 @@ def handle(message: dict) -> bool:
     elif method == "exit":
         return False
     elif method == "textDocument/didOpen":
+        if "deaf" in WORDS:
+            time.sleep(600)
         documents[params["textDocument"]["uri"]] = params["textDocument"]["text"]
-        publish(params["textDocument"]["uri"])
+        publish(params["textDocument"]["uri"], params["textDocument"]["version"])
     elif method == "textDocument/didChange":
         documents[params["textDocument"]["uri"]] = params["contentChanges"][-1]["text"]
-        publish(params["textDocument"]["uri"])
+        publish(params["textDocument"]["uri"], params["textDocument"]["version"])
+    elif method == "textDocument/didClose":
+        documents.pop(params["textDocument"]["uri"], None)
+    elif method == "workspace/didChangeWatchedFiles":
+        for change in params["changes"]:
+            (listing.discard if change["type"] == 3 else listing.add)(change["uri"])
     elif method == "textDocument/definition":
         uri = params["textDocument"]["uri"]
         if "links" in WORDS:
