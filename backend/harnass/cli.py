@@ -32,7 +32,7 @@ from harnass.engine.analytics import compare as compare_analytics
 from harnass.engine.analytics import from_file as analytics_from_file
 from harnass.engine.analytics import price_as_paid
 from harnass.engine.analytics import to_csv as analytics_csv
-from harnass.engine.archive import ChunkArchiver
+from harnass.engine.archive import ChunkArchiver, strategy_of
 from harnass.engine.atif import AtifLog
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillRegistry
@@ -58,6 +58,21 @@ _STOP_LIMIT_S = 20  # stopping the engine takes up to 10
 NOT_FINISHED = 3  # how a headless run ends when the app stopped it, or when tests fail that passed before
 # `/rollover archive|fast|smart`: how a chat shortens itself
 _STYLES = {"archive": "archive", "fast": "fast_compress", "smart": "smart_compress"}
+_SMART_COSTS = (
+    "Each time, the model of this chat writes a summary of the older messages. On this computer, that takes extra time and "
+    "compute. With an online model, it uses extra tokens and API credits."
+)
+
+
+def _say_rollover(cfg: HarnessConfig, session: SessionInfo) -> None:
+    """Say how the chat shortens itself now, and what that costs."""
+    if session.rollover_mode != RolloverMode.AUTO:
+        print(f"Rollover mode: {session.rollover_mode.value}")
+        return
+    style = strategy_of(cfg, session)
+    print(f"Rollover mode: auto, {style.replace('_', ' ')}")
+    if style == "smart_compress":
+        print(_SMART_COSTS)
 
 
 def _choice(kind: type[_E], raw: str) -> _E | None:
@@ -481,6 +496,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             reasoning_mode=(
                 ReasoningMode.THINK if args.think else ReasoningMode.FAST
             ),
+            rollover_mode=cfg.rollover_mode,
         )
         if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(cfg.resolve_workspace())
@@ -547,6 +563,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                             f"\n[{ev.data.get('kind', 'rollover').upper()}] {ev.data.get('reason')} "
                             f"({ev.data.get('before_tokens')} -> {ev.data.get('after_tokens')} tok)"
                         )
+                    elif ev.type == "status" and ev.data.get("stage") == "waiting":
+                        print(f"\n[{ev.data.get('label')}]", flush=True)
                     elif ev.type == "telemetry":
                         print(f"\n[{AnswerTiming.model_validate(ev.data['timing']).summary()}]")
                     elif ev.type == "content_recalled":
@@ -678,7 +696,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 session = await store.update_session_settings(
                     session.id, rollover_mode=RolloverMode.AUTO, auto_rollover_strategy=style
                 )
-                print(f"Rollover mode: auto, {style.replace('_', ' ')}")
+                _say_rollover(cfg, session)
                 continue
             if line.startswith("/rollover "):
                 rollover_mode = _choice(RolloverMode, line[10:])
@@ -687,7 +705,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                 session = await store.update_session_settings(
                     session.id, rollover_mode=rollover_mode
                 )
-                print(f"Rollover mode: {session.rollover_mode.value}")
+                _say_rollover(cfg, session)
                 continue
             if line in ("/graph", "/graph rebuild"):
                 force_graph = line == "/graph rebuild"

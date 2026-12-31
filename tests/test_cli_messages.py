@@ -3,8 +3,10 @@
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
+from contextlib import closing
 from pathlib import Path
 
 import httpx
@@ -47,6 +49,23 @@ def test_the_three_ways_to_shorten_by_itself_can_be_typed(tmp_path: Path) -> Non
     assert done.returncode == 0, done.stderr
     assert "Rollover mode: auto, smart compress" in done.stdout and "Rollover mode: auto, fast compress" in done.stdout
     assert "Rollover mode: off" in done.stdout
+    # What Smart compress costs is said here as well as in the app, and only for it
+    assert done.stdout.count("extra time and compute") == done.stdout.count("API credits") == 1
+
+
+def test_a_chat_starts_with_the_choice_of_the_settings(tmp_path: Path) -> None:
+    """It began with "by itself" whatever was chosen, and a way left there from before went on asking the model."""
+    env = _env(tmp_path)
+    settings = Path(env["HARNASS_CONFIG_DIR"]) / "settings.json"
+    chosen = {"rollover_mode": "off", "auto_rollover_strategy": "smart_compress"}
+    settings.write_text(json.dumps({**json.loads(settings.read_text(encoding="utf-8")), **chosen}), encoding="utf-8")
+    command = [sys.executable, "-m", "harnass.cli", "chat", "--model", "m", "--workspace", str(tmp_path)]
+    done = subprocess.run(command, input="/quit\n", capture_output=True, text=True, env=env, cwd=tmp_path, timeout=30)
+    assert done.returncode == 0, done.stderr
+    with closing(sqlite3.connect(settings.with_name("sessions.db"))) as db:
+        assert db.execute("SELECT rollover_mode, auto_rollover_strategy FROM sessions").fetchall() == [("off", "")]
+    done = subprocess.run(command, input="/rollover auto\n/quit\n", capture_output=True, text=True, env=env, cwd=tmp_path, timeout=30)
+    assert "Rollover mode: auto, archive" in done.stdout and "API credits" not in done.stdout
 
 
 def test_a_missing_model_server_is_explained(tmp_path: Path) -> None:
