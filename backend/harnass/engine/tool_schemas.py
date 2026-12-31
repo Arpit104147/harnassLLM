@@ -90,8 +90,25 @@ _INSPECT_PAGE_TOOL = _tool(
 )
 
 _SERVER_TOOLS = (_SERVER_START_TOOL, _SERVER_LOGS_TOOL, _SERVER_STOP_TOOL, _INSPECT_PAGE_TOOL)
+
+
+BROWSER_ACTIONS = (
+    "open", "tabs", "new_tab", "switch", "back", "forward", "reload", "dom", "styles", "screenshot",
+    "console", "network", "click", "type", "press", "drag", "scroll", "select", "dialog", "mouse",
+    "wait", "resize", "assert", "measure", "close",
+)  # fmt: skip
+_BROWSER_TOOL = _tool(
+    "browser",
+    "Use a hidden browser on project files or allowed localhost dev servers. Target: [n] from dom, CSS or text",
+    "action",
+    action="string", url="string", target="string", text="string", key="string", x="number", y="number",
+    to="string", value="string", width="integer", height="integer", ms="integer", code="string", full="boolean",
+)  # fmt: skip
+_BROWSER_TOOL["function"]["parameters"]["properties"]["action"]["enum"] = list(BROWSER_ACTIONS)
 # With every parameter that a tool can have
-_ALL_TOOLS = (*_CODE_TOOLS, _EDIT_MANY_TOOL, _MAP_TOOL, _EXPLORE_TOOL, _WEB_TOOL, _ANALYZE_TOOL, *_SERVER_TOOLS)
+_ALL_TOOLS = (
+    *_CODE_TOOLS, _EDIT_MANY_TOOL, _MAP_TOOL, _EXPLORE_TOOL, _WEB_TOOL, _ANALYZE_TOOL, *_SERVER_TOOLS, _BROWSER_TOOL
+)  # fmt: skip
 
 # The app's earlier names. Saved sessions are full of them, and models repeat what they see
 _EARLIER_NAMES = {
@@ -135,6 +152,8 @@ def _with_earlier_names(*names: str) -> frozenset[str]:
 READ_ONLY_TOOLS = _with_earlier_names("read", "search", "map", "explore", "web", "analyze", "server_logs", "inspect_page")
 MUTATING_TOOLS = _with_earlier_names("edit", "run", "server_start", "server_stop")
 COMMAND_TOOLS = _with_earlier_names("run")
+# They change only the hidden browser, not a file. They run one after the other, and Stop leaves them
+BROWSER_TOOLS = frozenset({"browser"})
 EDIT_TOOLS = MUTATING_TOOLS - COMMAND_TOOLS
 
 
@@ -148,6 +167,7 @@ def build_tool_schemas(
     servers_enabled: bool = False,
     explore_enabled: bool = False,
     many_edits: bool = False,
+    browser_enabled: bool = False,
 ) -> list[dict[str, Any]]:
     """Return the tools a model is told about. Toggleable tools come last."""
     tools = (
@@ -162,4 +182,5 @@ def build_tool_schemas(
     chat_run = [_RUN_TOOL] if chat_only and shell_enabled else []
     data_tools = [_ANALYZE_TOOL] if data_enabled else []
     server_tools = _SERVER_TOOLS if servers_enabled and not chat_only else ()
-    return [*tools, *extra, *chat_run, *data_tools, *server_tools, *([_WEB_TOOL] if web_enabled else [])]
+    browser = [_BROWSER_TOOL] if browser_enabled and not chat_only else []
+    return [*tools, *extra, *chat_run, *data_tools, *server_tools, *browser, *([_WEB_TOOL] if web_enabled else [])]

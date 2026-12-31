@@ -23,6 +23,7 @@ from harnass.server.guards import add_guards
 from harnass.server.live_turns import LiveTurns
 from harnass.server.routes_analytics import build_analytics_router
 from harnass.server.routes_app_updates import build_app_updates_router
+from harnass.server.routes_browser import build_browser_router
 from harnass.server.routes_chats import build_chat_router
 from harnass.server.routes_cloud import build_cloud_router
 from harnass.server.routes_engine import build_engine_router
@@ -147,6 +148,7 @@ def create_app(
         build_spaces_router(cfg, store),
         build_git_router(cfg, store),
         build_servers_router(cfg, store, bundle.dev_servers),
+        build_browser_router(cfg, store, bundle.browsers),
         build_voice_router(cfg, voice),
     ):
         app.include_router(router)

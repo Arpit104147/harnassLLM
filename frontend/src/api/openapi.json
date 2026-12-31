@@ -6462,6 +6462,84 @@
         }
       }
     },
+    "/sessions/{session_id}/browser": {
+      "get": {
+        "summary": "Browser State",
+        "operationId": "browser_state_sessions__session_id__browser_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/browser/close": {
+      "post": {
+        "summary": "Close Browser",
+        "operationId": "close_browser_sessions__session_id__browser_close_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BrowserState"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/voice": {
       "get": {
         "summary": "Overview",
@@ -7234,6 +7312,130 @@
         ],
         "title": "Attachment",
         "description": "A file added to a message. The file itself is kept in the chat's own folder."
+      },
+      "BrowserState": {
+        "properties": {
+          "available": {
+            "type": "boolean",
+            "title": "Available"
+          },
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running"
+          },
+          "tabs": {
+            "items": {
+              "$ref": "#/components/schemas/BrowserTab"
+            },
+            "type": "array",
+            "title": "Tabs"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/BrowserStep"
+            },
+            "type": "array",
+            "title": "Steps"
+          },
+          "screenshot_id": {
+            "type": "string",
+            "title": "Screenshot Id",
+            "default": ""
+          },
+          "console": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Console"
+          },
+          "checks": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Checks"
+          }
+        },
+        "type": "object",
+        "required": [
+          "available",
+          "enabled",
+          "running"
+        ],
+        "title": "BrowserState",
+        "description": "What the browser of a session did, for the Browser panel."
+      },
+      "BrowserStep": {
+        "properties": {
+          "number": {
+            "type": "integer",
+            "title": "Number"
+          },
+          "action": {
+            "type": "string",
+            "title": "Action"
+          },
+          "detail": {
+            "type": "string",
+            "title": "Detail",
+            "default": ""
+          },
+          "ok": {
+            "type": "boolean",
+            "title": "Ok"
+          },
+          "said": {
+            "type": "string",
+            "title": "Said",
+            "default": ""
+          },
+          "screenshot_id": {
+            "type": "string",
+            "title": "Screenshot Id",
+            "default": ""
+          },
+          "at": {
+            "type": "number",
+            "title": "At",
+            "default": 0.0
+          }
+        },
+        "type": "object",
+        "required": [
+          "number",
+          "action",
+          "ok"
+        ],
+        "title": "BrowserStep",
+        "description": "One action of the model, for the Browser panel."
+      },
+      "BrowserTab": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "url": {
+            "type": "string",
+            "title": "Url"
+          },
+          "current": {
+            "type": "boolean",
+            "title": "Current"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title",
+          "url",
+          "current"
+        ],
+        "title": "BrowserTab"
       },
       "ChangeJobRequest": {
         "properties": {
@@ -12891,6 +13093,11 @@
             "title": "Page Check",
             "default": true
           },
+          "browser_tool": {
+            "type": "boolean",
+            "title": "Browser Tool",
+            "default": false
+          },
           "rule_check": {
             "type": "boolean",
             "title": "Rule Check",
@@ -15247,6 +15454,17 @@
               }
             ],
             "title": "Page Check"
+          },
+          "browser_tool": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Tool"
           },
           "rule_check": {
             "anyOf": [

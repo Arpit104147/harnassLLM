@@ -38,7 +38,17 @@ import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
 
 export type AppMode = "chat" | "research" | "code";
-export type InspectorTab = "tasks" | "context" | "changes" | "git" | "servers" | "archive" | "notes" | "map" | "terminal";
+export type InspectorTab =
+  | "tasks"
+  | "context"
+  | "changes"
+  | "git"
+  | "servers"
+  | "browser"
+  | "archive"
+  | "notes"
+  | "map"
+  | "terminal";
 
 /** Choices for the next conversation, before it is saved as a session */
 interface Drafts {

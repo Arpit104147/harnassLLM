@@ -78,6 +78,7 @@ class RuntimeSettingsResponse(BaseModel):
     explore_tool: bool = True
     code_craft_review: bool = False
     page_check: bool = True
+    browser_tool: bool = False
     rule_check: bool = True
     verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] = "balanced"
     repair_max_tries: int = 0  # 0: the level decides
@@ -139,6 +140,7 @@ class UpdateSettingsRequest(BaseModel):
     explore_tool: bool | None = None
     code_craft_review: bool | None = None
     page_check: bool | None = None
+    browser_tool: bool | None = None
     rule_check: bool | None = None
     verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] | None = None
     repair_max_tries: int | None = Field(default=None, ge=0, le=10)

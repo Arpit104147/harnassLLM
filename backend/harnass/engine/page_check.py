@@ -22,6 +22,7 @@ from typing import Any, NamedTuple
 from urllib.parse import unquote, urlsplit
 
 from harnass.engine.name_check import NameCheck, is_foreign
+from harnass.permissions.protected import is_sensitive_path
 from harnass.runtime.devtools import BrowserError, StartError, Tab, find_browser, hidden_browser
 
 #: Set by tests and evals to leave this check out
@@ -94,6 +95,11 @@ class PageReport(NamedTuple):
         )
 
 
+def browser_env() -> dict[str, str]:
+    """What the browser may know of the app's surroundings: no keys, and nothing that a packaged app sets for itself."""
+    return {k: v for k, v in os.environ.items() if not _NOT_FOR_THE_BROWSER.search(k)}
+
+
 def _asks_a_server(check: NameCheck, page: str) -> bool:
     """Return whether a page gets something from a program that runs behind it, which is not there now."""
     code = [s.text for s in check.pages[page].scripts] + [check.text(n) for n in check.used_by(page)]
@@ -145,14 +151,13 @@ async def look(root: Path, page: str, program: str | None = None) -> PageReport 
 
 
 async def _look(root: Path, page: str, program: str) -> list[str]:
-    env = {k: v for k, v in os.environ.items() if not _NOT_FOR_THE_BROWSER.search(k)}
-    async with hidden_browser(program, env) as new_tab:
+    async with hidden_browser(program, browser_env()) as new_tab:
         first = _Visit(root, await new_tab())
         await first.open((root / page).as_uri())
         if not first.needs_server:
             return first.result()
         # A double click does not work. What else is wrong only shows up over a server
-        async with _served(root) as address:
+        async with served(root) as address:
             second = _Visit(root, await new_tab(), address)
             await second.open(f"{address}/{page}")
         return [
@@ -397,7 +402,7 @@ def _points(png: bytes) -> list[bytes]:
 
 
 @asynccontextmanager
-async def _served(root: Path) -> AsyncIterator[str]:
+async def served(root: Path) -> AsyncIterator[str]:
     """Give out the files of the project on this computer only, while the page is open."""
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
@@ -406,7 +411,7 @@ async def _served(root: Path) -> AsyncIterator[str]:
             method, target = (head.split(" ") + [""])[:2]
             name = unquote(urlsplit(target).path).lstrip("/") or "index.html"
             path = (root / name).resolve()
-            hidden = any(part.startswith(".") for part in Path(name).parts)
+            hidden = any(part.startswith(".") for part in Path(name).parts) or is_sensitive_path(path)
             found = method == "GET" and not hidden and path.is_relative_to(root) and path.is_file()
             body = path.read_bytes() if found else b""
             kind = {".js": "text/javascript", ".mjs": "text/javascript"}.get(path.suffix) or mimetypes.guess_type(name)[0]

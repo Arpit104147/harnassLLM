@@ -27,6 +27,8 @@ async def find_session(store: SessionStore, session_id: str) -> SessionInfo:
 async def stop_session(turns: LiveTurns, bundle: Phase2ToolBundle, session_id: str, reason: str) -> None:
     """Stop a running turn and any managed dev servers so nothing lingers after a delete."""
     await bundle.dev_servers.stop_for_session(session_id)
+    await bundle.browsers.close(session_id)
+    bundle.browsers.forget(session_id)
     turn = turns.running.get(session_id)
     if turn is not None:
         turns.stop(turn, reason)

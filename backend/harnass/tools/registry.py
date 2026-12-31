@@ -18,6 +18,7 @@ from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResul
 from harnass.permissions.broker import ApprovalCallback, PermissionManager
 from harnass.runtime.dev_servers import DevServerManager
 from harnass.storage import SessionStore, WorkspaceLayout
+from harnass.tools.browser import BrowserTools
 from harnass.tools.data_sandbox import run_analysis
 from harnass.tools.exit_codes import said_no
 from harnass.tools.fs import FileSystemTools
@@ -51,6 +52,7 @@ class Phase2ToolBundle:
     mcp: McpServers
     dev_servers: DevServerManager
     store: SessionStore | None = None
+    browsers: BrowserTools = field(default_factory=BrowserTools)
     _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
 
     async def initialize(self) -> None:
@@ -58,7 +60,8 @@ class Phase2ToolBundle:
         await self.permissions.initialize()
 
     async def close(self) -> None:
-        """End dev servers, MCP servers, and close the SQLite permission rule store."""
+        """End browsers, dev servers, MCP servers, and close the SQLite permission rule store."""
+        await self.browsers.close_all()
         await self.dev_servers.close_all()
         await self.mcp.close()
         await self.permissions.close()
@@ -117,13 +120,15 @@ def build_phase2_bundle(
         auto_allow_workspace_edits=auto_allow_workspace_edits,
     )
     graph_manager = GraphManager(config)
+    dev_servers = DevServerManager(config, permissions)
     return Phase2ToolBundle(
         config=config,
         permissions=permissions,
         graph_manager=graph_manager,
         mcp=McpServers(layout.global_config_dir, permissions),
-        dev_servers=DevServerManager(config, permissions),
+        dev_servers=dev_servers,
         store=store,
+        browsers=BrowserTools(dev_servers.ports_for, enabled=lambda: config.browser_tool),
     )
 
 
@@ -288,6 +293,15 @@ def attach_phase2_tools(
         save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
         return await bundle.dev_servers.tool_inspect(tc, save_dir=save_dir)
 
+    async def _browser(tc: ToolCall) -> ToolExecutionResult:
+        sess = await get_session()
+        save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
+        vision = await bundle.browsers.sees_pictures(sess.active_model_id, loop.adapter.list_models)
+        res = await bundle.browsers.run(sess, tc, vision=vision, save_dir=save_dir)
+        if cancel_event is not None:
+            bundle.browsers.close_on(sess.id, cancel_event)
+        return res
+
     async def _explore(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         tools = bundle.for_workspace(sess.workspace_root)
@@ -325,6 +339,7 @@ def attach_phase2_tools(
     loop.register_tool("server_logs", _server_logs)
     loop.register_tool("server_stop", _server_stop)
     loop.register_tool("inspect_page", _inspect_page)
+    loop.register_tool("browser", _browser)
     loop.has_server = lambda session_id: bool(bundle.dev_servers.list_servers(session_id=session_id))
     loop.register_tool(EXTRA_TOOLS, _extra)
 

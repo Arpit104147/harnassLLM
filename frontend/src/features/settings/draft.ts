@@ -14,6 +14,7 @@ export function editable(s: RuntimeSettingsResponse) {
     explore_tool: s.explore_tool ?? true,
     code_craft_review: s.code_craft_review ?? false,
     page_check: s.page_check ?? true,
+    browser_tool: s.browser_tool ?? false,
     rule_check: s.rule_check ?? true,
     verification_level: s.verification_level ?? "balanced",
     repair_max_tries: s.repair_max_tries ?? 0,

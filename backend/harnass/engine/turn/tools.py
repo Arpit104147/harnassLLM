@@ -123,7 +123,7 @@ async def note_changes(turn: Turn) -> None:
                 turn.unverified_code_files.clear()  # it wrote something and ran it too
             else:
                 turn.unverified_code_files |= {name for name in written if name and _is_verifiable(name)}
-        elif tool_name(tc.name) in ("run", "inspect_page") and tc.id not in turn.blocked_calls:
+        elif tool_name(tc.name) in ("run", "inspect_page", "browser") and tc.id not in turn.blocked_calls:
             turn.unverified_code_files.clear()
         if res.ok and res.diff:
             turn.craft_changed_lines += sum(map(_is_a_change, res.diff.splitlines()))
@@ -170,6 +170,7 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
                 name=tc.name,
                 model_id=turn.session.active_model_id,
                 diff=res.diff,
+                attachments=res.attachments,
             )
         )
     if shown:

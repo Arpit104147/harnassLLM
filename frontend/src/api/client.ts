@@ -82,6 +82,8 @@ export type TerminalExecResponse = Schema["TerminalExecResponse"];
 export type ChatCommandResponse = Schema["ChatCommandResponse"];
 export type RuntimeSettingsResponse = Schema["RuntimeSettingsResponse"];
 export type UpdateSettingsRequest = Schema["UpdateSettingsRequest"];
+/** What the hidden browser of a session did, for the Browser panel */
+export type BrowserState = Complete<Schema["BrowserState"]>;
 export type UpdateSessionRequest = Schema["UpdateSessionRequest"];
 export type ProjectPromptsResponse = Schema["ProjectPromptsResponse"];
 export type UpdateProjectPromptsRequest = Schema["UpdateProjectPromptsRequest"];
@@ -812,6 +814,14 @@ export class HarnassClient {
       `/sessions/${sessionId}/graph/refresh`,
       { method: "POST" },
     );
+  }
+
+  browserState(sessionId: string) {
+    return this.req<BrowserState>(`/sessions/${sessionId}/browser`);
+  }
+
+  closeBrowser(sessionId: string) {
+    return this.req<BrowserState>(`/sessions/${sessionId}/browser/close`, { method: "POST" });
   }
 
   listSnapshots(sessionId: string) {

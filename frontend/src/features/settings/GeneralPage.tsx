@@ -29,6 +29,7 @@ const CHECKS = [
   ["help_when_stuck", "Help a model that goes in circles", "After the third same step, the app tells the model what it did, what came back and what is wrong with that. If this is not enough, the model begins once more with the report, without its wrong attempts."],
   ["rule_check", "Compare finished work with your task", "For tasks with three or more points. The model is asked for each rule where it is done, and goes on with what is missing."],
   ["page_check", "Open a finished web page once", "In a hidden browser without internet, to find mistakes that only show there. Needs Chrome, Chromium, Edge or Brave."],
+  ["browser_tool", "Let the model use a browser", "In Code. The model opens the project's pages and your dev servers in a hidden browser, clicks, types and measures. No internet, and an empty profile. Its tool costs about 200 tokens."],
   ["second_look", "Look over finished work again", "After each task of a long job, and once after a Code answer that changed code. Only a mistake that a small test proves goes back to the model. You see the other doubts."],
   ["test_after_answer", "Run the project's tests after an answer that changed files", "Baselines tests before editing and re-runs once after; on by default in --benchmark-mode."],
   ["verify_after_edit", "Prompt to verify code edits with a command", "Reminds the model once to run a check when no auto-detected test suite ran."],

@@ -14,7 +14,8 @@ import shutil
 import struct
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Sequence
+from dataclasses import dataclass, field
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
@@ -206,13 +207,40 @@ def _place_for(program: str) -> str | None:
     return str(own)
 
 
+@dataclass
+class Browser:
+    """A started browser. Calling it opens a new tab."""
+
+    process: asyncio.subprocess.Process
+    profile: Path  # the empty profile of its own, gone when the browser ends
+    port: int
+    tabs: list[Tab] = field(default_factory=list)
+
+    async def __call__(self) -> Tab:
+        page = await _ask_http(self.port, "/json/new?about:blank")
+        tab = await _connect(self.port, "/" + page["webSocketDebuggerUrl"].split("/", 3)[3])
+        self.tabs.append(tab)
+        return tab
+
+    async def close_tab(self, tab: Tab) -> None:
+        """Close one tab, in the browser too."""
+        with suppress(BrowserError, OSError):
+            await tab.send("Page.close", wait=3.0)
+        await tab.close()
+        if tab in self.tabs:
+            self.tabs.remove(tab)
+
+
 @asynccontextmanager
-async def hidden_browser(program: str, env: dict[str, str] | None = None) -> AsyncIterator[Callable[[], Any]]:
-    """Start a browser with an empty profile of its own. Yields a function that opens a tab."""
+async def hidden_browser(
+    program: str, env: dict[str, str] | None = None, flags: Sequence[str] = ()
+) -> AsyncIterator[Browser]:
+    """Start a browser with an empty profile of its own. Yields it; calling it opens a tab."""
     with tempfile.TemporaryDirectory(prefix="harnass-browser-", dir=_place_for(program), ignore_cleanup_errors=True) as profile:
         process = await asyncio.create_subprocess_exec(
             program,
             *_FLAGS,
+            *flags,
             f"--user-data-dir={profile}",
             "about:blank",
             stdin=asyncio.subprocess.DEVNULL,
@@ -221,19 +249,12 @@ async def hidden_browser(program: str, env: dict[str, str] | None = None) -> Asy
             env=env,
             start_new_session=sys.platform != "win32",
         )
-        tabs: list[Tab] = []
+        browser: Browser | None = None
         try:
-            port = await _port_of(process, Path(profile) / "DevToolsActivePort")
-
-            async def new_tab() -> Tab:
-                page = await _ask_http(port, "/json/new?about:blank")
-                tab = await _connect(port, "/" + page["webSocketDebuggerUrl"].split("/", 3)[3])
-                tabs.append(tab)
-                return tab
-
-            yield new_tab
+            browser = Browser(process, Path(profile), await _port_of(process, Path(profile) / "DevToolsActivePort"))
+            yield browser
         finally:
-            for tab in tabs:
+            for tab in browser.tabs if browser else ():
                 await tab.close()
             await _end(process)
 

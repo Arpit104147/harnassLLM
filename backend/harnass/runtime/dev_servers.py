@@ -160,6 +160,11 @@ class DevServerManager:
                 ports.add(srv.port)
         return ports
 
+    def ports_for(self, session_id: str) -> set[int]:
+        """The ports a page of this session may reach: those of its running servers, and those the user allowed."""
+        own = {s.port for s in self._servers.values() if s.session_id == session_id and s.process.returncode is None and s.port}
+        return own | self._confirmed_ports
+
     def list_servers(self, *, session_id: str | None = None) -> list[DevServerInfo]:
         out: list[DevServerInfo] = []
         for srv in self._servers.values():

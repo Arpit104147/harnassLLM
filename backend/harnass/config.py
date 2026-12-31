@@ -115,6 +115,7 @@ USER_SETTINGS = (
     "explore_tool",
     "code_craft_review",
     "page_check",
+    "browser_tool",
     "rule_check",
     "verification_level",
     "repair_max_tries",
@@ -357,6 +358,7 @@ class HarnessConfig(BaseModel):
     explore_tool: bool = True  # expose the isolated read-only `explore` sub-agent in Code mode
     code_craft_review: bool = False  # opt-in one-pass craft self-review on multi-file/large edits
     page_check: bool = True  # open a web page the model has built once, in a hidden browser without internet
+    browser_tool: bool = False  # in Code, the model may drive a hidden browser on the project and its dev servers
     rule_check: bool = True  # compare finished work with the rules of the task
     # How carefully finished work is checked, apart from how long the model thinks. See engine/verification.py.
     # "auto" lets the app pick, but it never picks more than "balanced" by itself for a model at a service

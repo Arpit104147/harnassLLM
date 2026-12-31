@@ -274,7 +274,12 @@ def build_anthropic_payload(request: ProviderRequest) -> dict[str, Any]:
             continue
 
         if isinstance(msg.get("content"), list):
-            anthropic_messages.append({"role": role, "content": _anthropic_parts(msg["content"])})
+            parts = _anthropic_parts(msg["content"])
+            last = anthropic_messages[-1] if anthropic_messages else None
+            if role == "user" and last and last["role"] == "user" and isinstance(last["content"], list):
+                last["content"].extend(parts)  # a tool's picture goes with its result
+            else:
+                anthropic_messages.append({"role": role, "content": parts})
             continue
 
         text_content = str(msg.get("content", "")) or (NO_ANSWER if role == "assistant" else "")

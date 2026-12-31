@@ -34,7 +34,7 @@ from harnass.engine.loop import AgentLoop
 from harnass.engine.project_facts import find_test_command
 from harnass.engine.rule_check import RuleBook
 from harnass.engine.task_changes import TaskChanges, digest
-from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
+from harnass.engine.tool_schemas import BROWSER_TOOLS, COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
 from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
 from harnass.permissions.policy import TerminalPolicyEngine
 from harnass.runtime.awake import keep_awake
@@ -595,7 +595,7 @@ class JobRunner:
                     if raw and name:
                         changes.before(name)
                         self._calls[data["id"]] = name
-            elif data["name"] not in READ_ONLY_TOOLS:
+            elif data["name"] not in READ_ONLY_TOOLS | BROWSER_TOOLS:
                 self._calls[data["id"]] = None
                 if self._before_command is None:
                     with suppress(SavePointError):

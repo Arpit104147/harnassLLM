@@ -7,6 +7,7 @@ import {
   FileDiff,
   FilePen,
   Gauge,
+  Globe,
   GitBranch,
   ListChecks,
   Map as MapIcon,
@@ -29,6 +30,7 @@ import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { JobPanel } from "../job/JobPanel";
 import { Requirements } from "../job/Requirements";
+import { BrowserTab } from "./BrowserTab";
 import { GitTab } from "./GitTab";
 import { ProjectMap } from "./ProjectMap";
 import { ServersTab } from "./ServersTab";
@@ -41,6 +43,7 @@ const TABS: [InspectorTab, string, AppMode[], typeof Gauge][] = [
   ["git", "Git", ["code"], GitBranch],
   ["terminal", "Terminal", ["code"], SquareTerminal],
   ["servers", "Servers", ["code"], Server],
+  ["browser", "Browser", ["code"], Globe],
   ["context", "Context", ["chat", "code"], Gauge],
   ["notes", "Notes", ["code"], NotebookPen],
   ["archive", "Archive", ["chat", "code"], Archive],
@@ -666,6 +669,7 @@ export function DetailsPanel({
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
     git: <GitTab key={sessionId ?? h.project} h={h} />,
     servers: <ServersTab key={sessionId ?? "srv"} h={h} onPreviewUrl={onPreviewUrl} />,
+    browser: <BrowserTab key={sessionId ?? "browser"} h={h} />,
     archive: <ArchiveTab key={sessionId ?? "new"} h={h} />,
     notes: <NotesTab h={h} />,
     map: <MapTab h={h} onOpenFile={onOpenFile} />,

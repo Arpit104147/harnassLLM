@@ -6046,3 +6046,17 @@ button.row-button:hover {
     transition: none;
   }
 }
+.browser-shot {
+  display: block;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-control);
+  overflow: hidden;
+}
+.browser-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+.v049-server-logs.browser-failed {
+  border-color: var(--err);
+}

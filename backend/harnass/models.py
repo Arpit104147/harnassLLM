@@ -343,6 +343,8 @@ class ToolExecutionResult(BaseModel):
     diff: str = ""  # only shown to the user
     wrote: str = ""  # of an edit: what `task_changes.digest` says about the file it saved
     files: list[str] = Field(default_factory=list, exclude=True)  # of a command: the code files it wrote
+    # Pictures for a model that can see, such as a screenshot of the browser
+    attachments: list[Attachment] = Field(default_factory=list)
 
 
 class ContextBreakdown(BaseModel):

@@ -23,6 +23,7 @@ from harnass.engine.recall import with_note
 from harnass.engine.repeats import same_results
 from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
+from harnass.runtime.devtools import find_browser
 from harnass.models import (
     IMAGE_TOKENS,
     Attachment,
@@ -202,6 +203,27 @@ def _content_with_attachments(
     return [{"type": "text", "text": joined}, *images] if images else joined
 
 
+KEPT_TOOL_PICTURES = 2
+
+
+def _pictures(message: ChatMessage) -> list[dict[str, Any]]:
+    """The pictures of a tool's result as image parts. A tool message itself can only hold text."""
+    parts = []
+    for item in message.attachments:
+        if item.kind != "image":
+            continue
+        try:
+            raw = Path(item.path).read_bytes()
+        except OSError:
+            continue
+        parts.append({"type": "image_url", "image_url": {"url": f"data:{item.mime};base64,{base64.b64encode(raw).decode('ascii')}"}})
+    return parts
+
+
+def _tool_pictures(parts: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"role": "user", "content": [{"type": "text", "text": "[The picture the tool took]"}, *parts]}
+
+
 def _content_tokens(content: Any) -> int:
     if isinstance(content, list):
         return sum(
@@ -362,6 +384,7 @@ class PromptAssembler:
         return same | {
             "has_map": start.has_map,
             "explore_enabled": config.explore_tool,
+            "browser_enabled": config.browser_tool and find_browser() is not None,
             # A model on another server is usually a big one
             "many_edits": config.benchmark_mode or session.provider == ProviderType.OPENAI_COMPAT,
             "project_notes": "\n\n".join(p for p in (start.notes, start.style_hint) if p),
@@ -381,6 +404,7 @@ class PromptAssembler:
         has_map: bool = False,
         explore_enabled: bool = False,
         many_edits: bool = False,
+        browser_enabled: bool = False,
         extra_tools: Sequence[ExtraTool] = (),
         compressed_summary: str = "",
         archive_manifest: str = "",
@@ -411,6 +435,7 @@ class PromptAssembler:
             shell_enabled=shell_enabled,
             data_enabled=data_enabled,
             servers_enabled=servers_enabled,
+            browser_enabled=browser_enabled,
         )
         sys_base_parts = [system_prompt, profile, pinned_memory_block]
         if chat_only and shell_enabled:
@@ -462,7 +487,18 @@ class PromptAssembler:
 
         skills_toks = 0
         files_toks = 0
+        # Pictures that tools took, such as the browser's screenshots. Only the latest few: each one is large
+        seen = [
+            i for i, m in enumerate(active_messages) if m.role == "tool" and any(a.kind == "image" for a in m.attachments)
+        ][-KEPT_TOOL_PICTURES:]
+        pictures: list[dict[str, Any]] = []
         for idx, msg in enumerate(active_messages):
+            if pictures and msg.role != "tool":
+                outbound.append(_tool_pictures(pictures))
+                files_toks += len(pictures) * IMAGE_TOKENS
+                pictures = []
+            if idx in seen:
+                pictures += _pictures(msg)
             content_text = without_animations(msg.content) if msg.role == "assistant" else msg.content
             note = msg.skill_note.strip()
             if not note and idx == last_user_idx and injected_skill_note.strip():
@@ -505,6 +541,9 @@ class PromptAssembler:
                 if msg.name:
                     payload_msg["name"] = msg.name
             outbound.append(payload_msg)
+        if pictures:
+            outbound.append(_tool_pictures(pictures))
+            files_toks += len(pictures) * IMAGE_TOKENS
 
         static_bytes = json.dumps(
             {"system": system_prompt, "tools": tools},

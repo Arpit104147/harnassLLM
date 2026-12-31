@@ -2347,6 +2347,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Browser State */
+        get: operations["browser_state_sessions__session_id__browser_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/browser/close": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Close Browser */
+        post: operations["close_browser_sessions__session_id__browser_close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/voice": {
         parameters: {
             query?: never;
@@ -2763,6 +2797,72 @@ export interface components {
              * @enum {string}
              */
             use: "" | "whole" | "parts";
+        };
+        /**
+         * BrowserState
+         * @description What the browser of a session did, for the Browser panel.
+         */
+        BrowserState: {
+            /** Available */
+            available: boolean;
+            /** Enabled */
+            enabled: boolean;
+            /** Running */
+            running: boolean;
+            /** Tabs */
+            tabs?: components["schemas"]["BrowserTab"][];
+            /** Steps */
+            steps?: components["schemas"]["BrowserStep"][];
+            /**
+             * Screenshot Id
+             * @default
+             */
+            screenshot_id: string;
+            /** Console */
+            console?: string[];
+            /** Checks */
+            checks?: string[];
+        };
+        /**
+         * BrowserStep
+         * @description One action of the model, for the Browser panel.
+         */
+        BrowserStep: {
+            /** Number */
+            number: number;
+            /** Action */
+            action: string;
+            /**
+             * Detail
+             * @default
+             */
+            detail: string;
+            /** Ok */
+            ok: boolean;
+            /**
+             * Said
+             * @default
+             */
+            said: string;
+            /**
+             * Screenshot Id
+             * @default
+             */
+            screenshot_id: string;
+            /**
+             * At
+             * @default 0
+             */
+            at: number;
+        };
+        /** BrowserTab */
+        BrowserTab: {
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+            /** Current */
+            current: boolean;
         };
         /**
          * ChangeJobRequest
@@ -5839,6 +5939,11 @@ export interface components {
              */
             page_check: boolean;
             /**
+             * Browser Tool
+             * @default false
+             */
+            browser_tool: boolean;
+            /**
              * Rule Check
              * @default true
              */
@@ -6926,6 +7031,8 @@ export interface components {
             code_craft_review?: boolean | null;
             /** Page Check */
             page_check?: boolean | null;
+            /** Browser Tool */
+            browser_tool?: boolean | null;
             /** Rule Check */
             rule_check?: boolean | null;
             /** Verification Level */
@@ -11915,6 +12022,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["InspectResult"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    browser_state_sessions__session_id__browser_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserState"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    close_browser_sessions__session_id__browser_close_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BrowserState"];
                 };
             };
             /** @description Validation Error */

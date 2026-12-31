@@ -40,6 +40,7 @@ const ICONS: Record<string, typeof Search> = {
   server_logs: Server,
   server_stop: Server,
   inspect_page: Globe,
+  browser: Globe,
 };
 
 const CHART_RE = /!\[([^\]\n]*)\]\(attachment:(\w+)\)/g;
