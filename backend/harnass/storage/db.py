@@ -265,6 +265,10 @@ _SESSIONS = """
 """
 
 
+# The use of a chat with that of its agents, each once. A branch has a parent too, but no role, and stays out
+_OF_CHAT = "(session_id = ? OR session_id IN (SELECT id FROM sessions WHERE parent_session_id = ? AND agent_role != ''))"
+
+
 class SameMemory(Exception):
     """A memory would get the text of another one."""
 
@@ -629,13 +633,13 @@ class SessionStore:
             )  # fmt: skip
 
     async def cloud_spending(self, *, session_id: str | None = None, since: str = "") -> CloudSpending:
-        """Add up what the services took, in one chat or since a day such as 2026-12-01."""
-        where, value = ("session_id = ?", session_id) if session_id is not None else ("day >= ?", since)
+        """Add up what the services took, in one chat with its agents or since a day such as 2026-12-01."""
+        where, values = (_OF_CHAT, (session_id, session_id)) if session_id is not None else ("day >= ?", (since,))
         total = CloudSpending()
         async with self._require_conn().execute(
             "SELECT currency, SUM(read_tokens) AS read, SUM(cached_tokens) AS cached, SUM(written_tokens) AS written,"
             f" SUM(cost) AS cost FROM cloud_use WHERE {where} GROUP BY currency ORDER BY SUM(cost) DESC",
-            (value,),
+            values,
         ) as cur:
             for row in await cur.fetchall():
                 total.read_tokens += row["read"]
@@ -653,12 +657,17 @@ class SessionStore:
             "SELECT model_id, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
             " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
             " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
-            " FROM cloud_use WHERE session_id = ? OR session_id IN"
-            " (SELECT id FROM sessions WHERE parent_session_id = ? AND agent_role != '')"
-            " GROUP BY model_id, currency ORDER BY model_id, currency",
+            f" FROM cloud_use WHERE {_OF_CHAT} GROUP BY model_id, currency ORDER BY model_id, currency",
             (session_id, session_id),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
+
+    async def agent_sessions(self, session_id: str) -> list[SessionInfo]:
+        """The sessions of the agents that worked for a chat, the oldest first."""
+        async with self._require_conn().execute(
+            f"{_SESSIONS} WHERE parent_session_id = ? AND agent_role != '' ORDER BY created_at, id", (session_id,)
+        ) as cur:
+            return [self._row_to_session(row) for row in await cur.fetchall()]
 
     async def session_agent_use(self, session_id: str) -> list[dict[str, Any]]:
         """Return what each role of Multi-Agent Mode took for one chat, by currency. Empty when it had no agents.

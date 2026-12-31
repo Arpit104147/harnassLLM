@@ -504,8 +504,11 @@ def _changed(diff: str) -> bool:
     return any(ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")) for ln in lines)
 
 
-def _files(messages: list[StoredMessage], root: Path | None) -> FileChanges:
-    """Read which files the edits created or changed. Files that commands wrote are not known here."""
+def _files(messages: list[StoredMessage], root: Path | None, folders: dict[str, Path] | None = None) -> FileChanges:
+    """Read which files the edits created or changed. Files that commands wrote are not known here.
+
+    `folders` are those of the agents by their session, because one can work in a copy of the project.
+    """
     calls = {tc.id: tc for m in messages for tc in m.message.tool_calls}
     created: dict[str, None] = {}
     modified: dict[str, None] = {}
@@ -517,7 +520,7 @@ def _files(messages: list[StoredMessage], root: Path | None) -> FileChanges:
         raw = str(call.argument("path", "file_path") or "").strip() if call else ""
         if not raw or root is None:
             continue
-        name = _relative(raw, root)
+        name = _relative(raw, (folders or {}).get(m.session_id, root))
         if "--- /dev/null" in message.diff.splitlines() and name not in modified:
             created[name] = None
         elif name not in created:
@@ -581,15 +584,20 @@ def analyse(
     checks: Sequence[dict[str, Any]] = (),
     cloud_rows: Sequence[dict[str, Any]] = (),
     agent_rows: Sequence[dict[str, Any]] = (),
+    agent_messages: Sequence[StoredMessage] = (),
+    agent_folders: dict[str, Path] | None = None,
     ram: RamUse | None = None,
     reasoning_effort: str = "",
 ) -> SessionAnalytics:
     """Put the record together from what the store keeps. It reads the changed files on disk, nothing else.
 
     `agent_rows` are usage records that name a role of Multi-Agent Mode; they are a part of `cloud_rows` and only
-    split them up. `ram` is what a headless run measured of its own process.
+    split them up. `agent_messages` are what the agents said in sessions of their own, and count as work of the chat.
+    `ram` is what a headless run measured of its own process.
     """
-    answers = [m.message for m in messages if _is_model_answer(m.message)]
+    everyone = [*messages, *agent_messages]
+    answers = [m.message for m in everyone if _is_model_answer(m.message)]
+    times = sorted(m.message.created_at for m in everyone)
     record = SessionAnalytics(
         session_id=session.id,
         title=session.title,
@@ -603,10 +611,10 @@ def analyse(
             effort=reasoning_effort,
         ),
         task_sha256=_task_digest(messages),
-        started_at=messages[0].message.created_at if messages else session.created_at,
-        ended_at=messages[-1].message.created_at if messages else session.updated_at,
+        started_at=times[0] if times else session.created_at,
+        ended_at=times[-1] if times else session.updated_at,
         api_requests=Figure(value=len(answers), source="counted", note="Answers of the model that were saved."),
-        wall_time_ms=_span_ms(messages),
+        wall_time_ms=_span_ms(everyone),
     )
     _tokens(record, answers)
     _tools(record, list(steps))
@@ -627,12 +635,12 @@ def analyse(
     record.ram_peak_mb, record.ram_average_mb = _ram(ram)
     record.agents = _agents(list(agent_rows))
     root = None if session.chat_only else Path(session.workspace_root)
-    record.files = _files(messages, root)
+    record.files = _files(everyone, root, agent_folders)
     record.cost = _cost(record, session, list(cloud_rows))
     if session.reasoning_level or reasoning_effort:
         record.notes.append("Reasoning settings are those of the chat now. They may have changed during it.")
     if record.agents:
-        record.notes.append("The numbers of the agents are a part of those of the chat, and are not added to them.")
+        record.notes.append("The numbers of the agents are a part of those of the chat, and are not added to them again.")
     record.paid_equivalent.note = "Give a paid price (`--paid-price`) to see what the same tokens would cost."
     if record.cost.service_requests and record.cost.service_requests != len(answers):
         record.notes.append(
@@ -644,16 +652,20 @@ def analyse(
 async def build_analytics(
     store: SessionStore, session: SessionInfo, *, reasoning_effort: str = "", ram: RamUse | None = None
 ) -> SessionAnalytics:
-    """Read everything the store keeps about one chat, and put the record together."""
+    """Read everything the store keeps about one chat and its agents, and put the record together."""
+    agents = await store.agent_sessions(session.id)
+    ids = [session.id, *(agent.id for agent in agents)]
     return analyse(
         session,
         await store.get_all_messages(session.id, include_archived=True),
-        steps=await store.get_all_steps(session.id),
+        steps=[step for one in ids for step in await store.get_all_steps(one)],
         chunks=await store.list_archive_chunks(session.id),
-        shortenings=await store.shortenings(session.id),
+        shortenings=[row for one in ids for row in await store.shortenings(one)],
         checks=await store.check_results(session.id),
         cloud_rows=await store.session_cloud_use(session.id),
         agent_rows=await store.session_agent_use(session.id),
+        agent_messages=[m for one in ids[1:] for m in await store.get_all_messages(one, include_archived=True)],
+        agent_folders={agent.id: Path(agent.workspace_root) for agent in agents},
         ram=ram,
         reasoning_effort=reasoning_effort,
     )
