@@ -1221,6 +1221,12 @@ textarea.input-line {
   flex: 0 1 auto;
   min-width: 53px;
 }
+/* In Code, the menu for the checks gives its word away first, so that the name of the model stays whole */
+@container (max-width: 760px) {
+  .composer-row .check-menu .chip > span {
+    display: none;
+  }
+}
 @container (max-width: 660px) {
   .composer-row:has(.skill-chip) .chip:not(.skill-chip) > span {
     display: none;

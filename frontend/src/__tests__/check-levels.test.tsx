@@ -32,7 +32,7 @@ describe("how carefully the work is checked", () => {
     const { onSend, send } = box();
     send("Add a login");
     expect(onSend.mock.calls[0][1].checks).toBeUndefined();
-    fireEvent.click(screen.getByRole("button", { name: "Checks: as in the settings" }));
+    fireEvent.click(screen.getByRole("button", { name: "Checks: your usual level" }));
     fireEvent.click(screen.getByRole("menuitemradio", { name: /^Deep/ }));
     expect(screen.getByRole("button", { name: "Checks: Deep" })).toBeInTheDocument();
     send("Add a login");

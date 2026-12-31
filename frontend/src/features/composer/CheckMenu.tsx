@@ -11,14 +11,14 @@ export function CheckMenu({ level, onChange }: { level: CheckLevel | ""; onChang
     close();
   };
   return (
-    <div className="permission-menu" ref={rootRef} onKeyDown={onKeyDown}>
+    <div className="permission-menu check-menu" ref={rootRef} onKeyDown={onKeyDown}>
       <button
         ref={buttonRef}
         type="button"
         className="chip"
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-label={label ? `Checks: ${label}` : "Checks: as in the settings"}
+        aria-label={label ? `Checks: ${label}` : "Checks: your usual level"}
         title="How carefully the app checks the work, apart from how long the model thinks"
         onClick={() => (open ? close() : setOpen(true))}
       >
