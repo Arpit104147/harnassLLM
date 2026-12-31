@@ -4,17 +4,26 @@ Python cannot do this alone: what is switched off in Python is still there in an
 that runs the code locks itself in before it reads the first line of it, with Landlock for files and seccomp
 for system calls. Neither can be taken off again. Only Linux 6.2 or newer on Intel and AMD has all that is
 needed; everywhere else `available` says no, and the user has to be asked before the code runs.
+
+Mutation testing starts the project's own tests through `main`. They may read everything and start programs, but
+only write in the folder of their copy, and no process of them gets more memory than it should. This file is then
+started on its own, so it only needs what comes with Python.
 """
 
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import suppress
 import ctypes
+import json
 import os
 from pathlib import Path
 import platform
 import struct
 import sys
+
+NAME = "run-in-walls"
+_LARGEST_FILE = 1024 * 1024 * 1024  # a program that never stops writing should not fill the disk
 
 # From linux/landlock.h
 _CREATE_RULESET, _ADD_RULE, _RESTRICT_SELF = 444, 445, 446
@@ -22,6 +31,7 @@ _ASK_VERSION = 1
 _PATH_BENEATH = 1
 _WRITE_FILE, _READ_FILE, _READ_DIR = 1 << 1, 1 << 2, 1 << 3
 _REMOVE_FILE, _MAKE_REG, _TRUNCATE = 1 << 5, 1 << 8, 1 << 14
+_EXECUTE = 1 << 0
 _ALL_FILE_RIGHTS = (1 << 15) - 1  # everything up to version 3
 _READ = _READ_FILE | _READ_DIR
 _CHANGE = _READ | _WRITE_FILE | _REMOVE_FILE | _MAKE_REG | _TRUNCATE
@@ -88,14 +98,20 @@ def python_files() -> list[Path]:
 
 
 def _guard_files(readable: Iterable[Path], writable: Iterable[Path], listable: Iterable[Path]) -> None:
-    rules = struct.pack("=Q", _ALL_FILE_RIGHTS)
-    ruleset = _system_call(_CREATE_RULESET, rules, ctypes.c_size_t(len(rules)), ctypes.c_uint32(0))
-    try:
-        wanted = [
+    _allow_only(
+        [
             *((path, _READ) for path in (*readable, *map(Path, _SYSTEM_FILES))),
             *((path, _CHANGE) for path in writable),
             *((path, _READ_DIR) for path in listable),
         ]
+    )
+
+
+def _allow_only(wanted: Iterable[tuple[Path, int]]) -> None:
+    """Take away every right to files but these, for this process and all it starts."""
+    rules = struct.pack("=Q", _ALL_FILE_RIGHTS)
+    ruleset = _system_call(_CREATE_RULESET, rules, ctypes.c_size_t(len(rules)), ctypes.c_uint32(0))
+    try:
         for path, rights in wanted:
             try:
                 folder = os.open(path, os.O_PATH | os.O_CLOEXEC)
@@ -166,3 +182,48 @@ def raise_walls(readable: Iterable[Path], writable: Iterable[Path], listable: It
         raise OSError(ctypes.get_errno(), "The rights of this program could not be limited.")
     _guard_files(readable, writable, listable)
     _guard_system_calls()
+
+
+def only_write_in(folder: Path) -> None:
+    """Let this process and all it starts read and run everything, but only change what is in `folder`."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    if libc.prctl(_NO_NEW_PRIVS, 1, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "The rights of this program could not be limited.")
+    _allow_only(
+        [
+            (Path("/"), _READ | _EXECUTE),
+            (Path("/dev"), _READ | _WRITE_FILE | _TRUNCATE),  # the terminal and /dev/null
+            (Path("/dev/shm"), _ALL_FILE_RIGHTS),  # memory that the processes of a program share
+            (folder, _ALL_FILE_RIGHTS),
+        ]
+    )
+
+
+def command_for(command: list[str], folder: Path, memory: int) -> list[str]:
+    """The same command, that can only write in `folder` where the system can ensure it, with a limit on memory."""
+    plan = json.dumps({"command": command, "folder": str(folder), "memory": memory, "walls": available()})
+    if getattr(sys, "frozen", False):
+        return [sys.executable, NAME, plan]
+    return [sys.executable, "-I", "-S", os.path.abspath(__file__), plan]
+
+
+def main(arguments: list[str]) -> int:
+    """Set the limits, raise the walls, and become the command. If the walls fail, nothing runs."""
+    import resource
+
+    plan = json.loads(arguments[0])
+    for limit, most in ((resource.RLIMIT_DATA, plan["memory"]), (resource.RLIMIT_FSIZE, _LARGEST_FILE), (resource.RLIMIT_CORE, 0)):
+        with suppress(ValueError, OSError):  # already lower
+            resource.setrlimit(limit, (most, most))
+    if plan["walls"]:
+        only_write_in(Path(plan["folder"]))
+    command = plan["command"]
+    try:
+        os.execvp(command[0], command)
+    except OSError as error:
+        sys.stderr.write(f"{command[0]}: command not found ({error.strerror})\n")
+    return 127
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))

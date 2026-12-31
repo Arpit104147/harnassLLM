@@ -3,19 +3,24 @@
 Started like a browser: it takes `--user-data-dir=...`, writes the port it took into that folder and
 answers on it. It holds every page load until the app says whether the request may go, as Chrome does
 with `Fetch.enable`. What it was asked is written, one method a line, to the file in `FAKE_CDP_LOG`.
+
+With `FAKE_CDP_LOADS` it really loads pages over HTTP, see `LoadingPage`.
 """
 
 from __future__ import annotations
 
 import asyncio
 import base64
+import http.client
 import json
 import os
+import re
 import struct
 import sys
 import zlib
 from pathlib import Path
 from typing import Any
+from urllib.parse import urljoin, urlsplit
 
 
 def one_colour_png(size: int = 8) -> bytes:
@@ -77,7 +82,8 @@ class Page:
             if "lost" in url:  # a page that asks for a file that is not there
                 gone = url.rsplit("/", 1)[0] + "/gone.js"
                 self.send({"method": "Network.requestWillBeSent", "params": {"requestId": "n1", "request": {"url": gone}}})
-                self.send({"method": "Network.loadingFailed", "params": {"requestId": "n1", "errorText": "net::ERR_FILE_NOT_FOUND"}})
+                answer = {"requestId": "n1", "type": "Script", "response": {"url": gone, "status": 404, "mimeType": "text/plain"}}
+                self.send({"method": "Network.responseReceived", "params": answer})
             self.send({"method": "Page.loadEventFired", "params": {}})
             return
         result: dict[str, Any] = {}
@@ -87,7 +93,9 @@ class Page:
             result = {"data": base64.b64encode(one_colour_png()).decode()}
         elif method == "Runtime.evaluate":
             code = params.get("expression", "")
-            value: Any = OUTLINE if "__hRefs = []" in code else LAYOUT if "boxes" in code else True if code == "1 + 1 === 2" else None
+            value: Any = OUTLINE if "__hRefs = []" in code else LAYOUT if "boxes" in code else None
+            if "===" in code and "=>" not in code:  # an assert: only the title is as it says
+                value = code == "1 + 1 === 2" or "document.title === 'Fake'" in code
             if "requestAnimationFrame(step)" in code:  # only a game has WebGL mistakes here
                 value = {**MEASURED, "glErrors": MEASURED["glErrors"] if "game" in self.url else {}}
             result = {"result": {"type": "object", "value": value}}
@@ -96,6 +104,86 @@ class Page:
         elif method == "SystemInfo.getInfo":
             result = {"gpu": {"devices": [{"deviceString": "Intel(R) Iris(R) Xe Graphics"}]}}
         self.send({"id": number, "result": result})
+
+
+class LoadingPage(Page):
+    """Loads the page and the files it names over HTTP, and asks for /favicon.ico when it names no icon, as Chrome does.
+
+    It runs no script. Of the text of a page it understands: `// LOG words` is a console error, `// GET address` a
+    `fetch`, and `needs(NAME)` throws when a request to the internet was blocked. `// NEVER` keeps it from finishing.
+    """
+
+    def __init__(self, writer: asyncio.StreamWriter, log: Path | None) -> None:
+        super().__init__(writer, log)
+        self.decided: dict[str, asyncio.Future[bool]] = {}
+        self.job: asyncio.Future[None] | None = None
+
+    def event(self, method: str, **params: Any) -> None:
+        self.send({"method": method, "params": params})
+
+    async def ask(self, url: str, kind: str) -> tuple[int, str]:
+        """One request: first held, then sent. Status 0 means that it was blocked, and 1 that nobody answered."""
+        self.count += 1
+        number, job = f"9.{self.count}", f"interception-job-{self.count}.0"
+        self.event("Network.requestWillBeSent", requestId=number, request={"url": url}, type=kind)
+        self.decided[job] = asyncio.get_running_loop().create_future()
+        self.event("Fetch.requestPaused", requestId=job, networkId=number, request={"url": url}, resourceType=kind)
+        if not await self.decided[job]:
+            self.event("Network.loadingFailed", requestId=number, type=kind, errorText="net::ERR_BLOCKED_BY_CLIENT", canceled=False)
+            return 0, ""
+        try:
+            status, holds, body = await asyncio.to_thread(self.fetch, url)
+        except OSError:
+            self.event("Network.loadingFailed", requestId=number, type=kind, errorText="net::ERR_CONNECTION_REFUSED", canceled=False)
+            return 1, ""
+        self.event("Network.responseReceived", requestId=number, type=kind, response={"url": url, "status": status, "mimeType": holds})
+        return status, body
+
+    @staticmethod
+    def fetch(url: str) -> tuple[int, str, str]:
+        parts = urlsplit(url)
+        connection = http.client.HTTPConnection(parts.hostname or "", parts.port or 80, timeout=5)
+        connection.request("GET", parts.path or "/")
+        answer = connection.getresponse()
+        return answer.status, answer.headers.get_content_type(), answer.read().decode("utf-8", "replace")
+
+    async def load(self, call: int, url: str) -> None:
+        status, html = await self.ask(url, "Document")
+        if status in (0, 1):
+            self.send({"id": call, "result": {"frameId": "1", "errorText": "net::ERR_CONNECTION_REFUSED" if status else "net::ERR_BLOCKED_BY_CLIENT"}})
+            return
+        self.url = url
+        self.send({"id": call, "result": {"frameId": "1"}})
+        cut_off = False
+        for tag, address in re.findall(r"<(script|link|img)[^>]*?(?:src|href)=[\"']([^\"']+)", html):
+            kind = {"script": "Script", "link": "Stylesheet", "img": "Image"}[tag]
+            cut_off |= not address.startswith("data:") and (await self.ask(urljoin(url, address), kind))[0] == 0
+        if cut_off and (name := re.search(r"needs\((\w+)\)", html)):
+            thrown = {"description": f"ReferenceError: {name[1]} is not defined"}
+            self.event("Runtime.exceptionThrown", exceptionDetails={"text": "Uncaught", "exception": thrown, "url": url, "lineNumber": 3})
+        for address in re.findall(r"// GET (\S+)", html):
+            await self.ask(urljoin(url, address), "Fetch")
+        for said in re.findall(r"// LOG (.+)", html):
+            frame = {"url": url, "lineNumber": 1}
+            self.event("Runtime.consoleAPICalled", type="error", args=[{"type": "string", "value": said}], stackTrace={"callFrames": [frame]})
+        if "// NEVER" not in html:
+            self.event("Page.loadEventFired")
+        if "rel=\"icon\"" not in html:
+            await self.ask(urljoin(url, "/favicon.ico"), "Other")
+        await self.writer.drain()
+
+    def take(self, said: dict[str, Any]) -> None:
+        method, params = said.get("method", ""), said.get("params", {})
+        if method == "Page.navigate":
+            if self.log:
+                with self.log.open("a") as file:
+                    file.write(f"{method} {params['url']}\n")
+            self.job = asyncio.ensure_future(self.load(said["id"], params["url"]))
+        elif method in ("Fetch.continueRequest", "Fetch.failRequest"):
+            self.send({"id": said["id"], "result": {}})
+            self.decided.pop(params["requestId"]).set_result(method == "Fetch.continueRequest")
+        else:
+            super().take(said)
 
 
 async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, port: list[int], log: Path | None) -> None:
@@ -107,7 +195,7 @@ async def _serve(reader: asyncio.StreamReader, writer: asyncio.StreamWriter, por
         writer.close()
         return
     writer.write(b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n")
-    page = Page(writer, log)
+    page = (LoadingPage if os.environ.get("FAKE_CDP_LOADS") else Page)(writer, log)
     try:
         while True:
             first, second = await reader.readexactly(2)

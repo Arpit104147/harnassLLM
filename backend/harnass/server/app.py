@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
@@ -12,6 +13,7 @@ from fastapi.responses import JSONResponse
 from harnass import __version__
 from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.agents import AgentRuns
+from harnass.engine.mutation import clear_old
 from harnass.engine.research_runner import Web
 from harnass.providers import BaseProviderAdapter
 from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
@@ -95,10 +97,12 @@ def create_app(
         await bundle.initialize()
         engine_manager.watch_for_updates()
         voice.watch()
+        clearing = asyncio.create_task(asyncio.to_thread(clear_old))  # copies that a crash has left
         try:
             yield
         finally:
             await turns.stop_all("Server shutting down.")
+            await clearing
             await lsp.shutdown_all()
             await agent_runs.close()
             await app_installer.close()

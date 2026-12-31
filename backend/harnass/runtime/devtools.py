@@ -57,13 +57,14 @@ _FLAGS = (
     "--password-store=basic",
     "--use-mock-keychain",
     "--window-size=1280,720",
-    # No way to the internet: nothing of the user's work leaves this computer
-    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
+    # No way to the internet: nothing of the user's work leaves this computer. This computer has three names
+    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1 , EXCLUDE [::1]",
 )
 # Pictures are drawn by the processor, so that it works the same without a graphics card
 SOFTWARE_FLAGS = ("--use-angle=swiftshader", "--enable-unsafe-swiftshader")
-# Or by the graphics card, where the user wants real frame numbers. A browser that cannot falls back by itself
-GPU_FLAGS = ("--enable-gpu", "--ignore-gpu-blocklist")
+# Or by the graphics card, where the user wants real frame numbers. Without one that works, newer browsers only
+# draw 3D in software when that is allowed
+GPU_FLAGS = ("--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader")
 
 
 class BrowserError(RuntimeError):

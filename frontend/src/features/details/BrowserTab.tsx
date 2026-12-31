@@ -101,7 +101,7 @@ export function BrowserTab({ h }: { h: Harness }) {
       {state.verdict && (
         <section aria-label="Checks of finished work">
           <h3 className="list-label">Checks of finished work</h3>
-          <pre className={`v049-server-logs ${state.verdict.includes("problem") ? "browser-failed" : ""}`}>{state.verdict}</pre>
+          <pre className={`v049-server-logs ${/^Checked in the browser: \d+ problem/.test(state.verdict) ? "browser-failed" : ""}`}>{state.verdict}</pre>
         </section>
       )}
       {state.screenshot_id && (

@@ -562,18 +562,22 @@ class RuleBook:
     def attach_browser(self, asserts: dict[str, bool]) -> list[str]:
         """Link browser asserts to the requirements they are about, as with test names. Returns the ids it changed.
 
-        An assert is about a requirement when its code names the id (a comment such as `/* R2 */`), or has two of
-        its words beside the names of the page's own functions.
+        An assert is about a requirement when its code names the id (a comment such as `/* R2 */`). With only two of
+        its words, beside the names of the page's own functions, it supports the requirement but cannot decide it.
+        One that reads nothing from the page proves nothing.
         """
         changed: list[str] = []
+        telling = {code: passed for code, passed in asserts.items() if checks_something(code)}
         for rule in self.rules:
-            fitting = [(code, passed) for code, passed in asserts.items() if _assert_fits(rule, code)]
+            named = [(code, passed) for code, passed in telling.items() if _names_rule(rule, code)]
+            fitting = named or [(code, passed) for code, passed in telling.items() if _has_its_words(rule, code)]
             if not fitting:
                 continue
             bad = [code for code, passed in fitting if not passed]
             code = bad[0] if bad else fitting[-1][0]
             text = f"Browser assert {'failed' if bad else 'passed'}: {code}"
-            rule.evidence = [*rule.evidence, Evidence("browser", _one_line(text, _EVIDENCE_LETTERS), not bad)][-_MOST_EVIDENCE:]
+            proof = Evidence("browser" if named else "none", _one_line(text, _EVIDENCE_LETTERS), not bad)
+            rule.evidence = [*rule.evidence, proof][-_MOST_EVIDENCE:]
             changed.append(rule.id)
         if changed:
             self.save()
@@ -798,9 +802,27 @@ _DOM_WORDS = frozenset(
 )
 
 
-def _assert_fits(rule: Rule, code: str) -> bool:
-    if rule.id and re.search(rf"(?<![A-Za-z0-9]){re.escape(rule.id)}(?![0-9])", code):
-        return True
+# Names in a script that do not come from the page
+_OF_THE_LANGUAGE = frozenset(
+    """true false null undefined NaN Infinity void typeof instanceof in of new delete return const let var if else async await
+    function Math Number String Boolean Array Object JSON parseInt parseFloat""".split()
+)
+_QUOTED_OR_COMMENT_RE = re.compile(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"|/\*.*?\*/|//[^\n]*", re.DOTALL)
+_ALWAYS_TRUE_RE = re.compile(r"\|\|\s*(?:true|1)\s*(?:$|[)&|;])|(?:^|[(&|])\s*(?:true|1)\s*\|\|")
+
+
+def checks_something(code: str) -> bool:
+    """Whether a browser assert reads something from the page. `true` and `1 + 1 === 2` prove nothing."""
+    bare = _QUOTED_OR_COMMENT_RE.sub(lambda found: "''" if found[0][0] in "'\"" else " ", code)
+    names = {name for name in re.findall(r"(?<![\w$.])[A-Za-z_$][\w$]*", bare)}
+    return bool(names - _OF_THE_LANGUAGE) and not _ALWAYS_TRUE_RE.search(bare)
+
+
+def _names_rule(rule: Rule, code: str) -> bool:
+    return bool(rule.id) and re.search(rf"(?<![A-Za-z0-9]){re.escape(rule.id)}(?![0-9])", code) is not None
+
+
+def _has_its_words(rule: Rule, code: str) -> bool:
     return len((_words(code) - _DOM_WORDS) & _words(rule.text)) >= 2
 
 

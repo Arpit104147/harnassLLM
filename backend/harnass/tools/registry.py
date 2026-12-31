@@ -130,7 +130,9 @@ def build_phase2_bundle(
         mcp=McpServers(layout.global_config_dir, permissions),
         dev_servers=dev_servers,
         store=store,
-        browsers=BrowserTools(dev_servers.ports_for, enabled=lambda: config.browser_tool, gpu=lambda: config.browser_gpu),
+        browsers=BrowserTools(
+            dev_servers.ports_for, own_port=dev_servers.newest_port, enabled=lambda: config.browser_tool, gpu=lambda: config.browser_gpu
+        ),
     )
 
 

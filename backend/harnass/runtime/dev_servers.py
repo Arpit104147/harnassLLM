@@ -165,6 +165,11 @@ class DevServerManager:
         own = {s.port for s in self._servers.values() if s.session_id == session_id and s.process.returncode is None and s.port}
         return own | self._confirmed_ports
 
+    def newest_port(self, session_id: str) -> int | None:
+        """The port of the server that this session started last and that still runs."""
+        own = [s for s in self._servers.values() if s.session_id == session_id and s.process.returncode is None and s.port]
+        return max(own, key=lambda s: s.started_at).port if own else None
+
     def list_servers(self, *, session_id: str | None = None) -> list[DevServerInfo]:
         out: list[DevServerInfo] = []
         for srv in self._servers.values():
