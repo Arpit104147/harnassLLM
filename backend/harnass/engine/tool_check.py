@@ -19,6 +19,7 @@ from harnass.config import TerminalMode
 from harnass.engine.tool_schemas import (
     ARGUMENT_ALIASES,
     EDIT_TOOLS,
+    MUTATING_TOOLS,
     NEEDED_ARGUMENTS,
     PARAMETERS,
     QUIET_ARGUMENTS,
@@ -43,7 +44,8 @@ _NAMESPACES = ("functions.", "function.", "tools.", "tool.", "default_api.")
 _ARGUMENT_SLIPS = {"file": "path", "filename": "path", "file_name": "path", "filepath": "path", "regex": "pattern"}
 _TRUE = frozenset({"true", "yes", "1", "on"})
 _FALSE = frozenset({"false", "no", "0", "off"})
-_WHOLE_NUMBER = re.compile(r"[+-]?\d+(?:\.0*)?")
+_NOTHING = frozenset({"", "null", "none"})  # written as text, for an argument that is no text
+_WHOLE_NUMBER = re.compile(r"[+-]?\d{1,18}(?:\.0*)?")
 _KIND_WORDS = {
     "integer": "a whole number",
     "number": "a number",
@@ -53,6 +55,7 @@ _KIND_WORDS = {
 }
 UNREADABLE = "The arguments could not be read. Send them as a JSON object."
 _NOT_GUESSED = "Nothing was run: the app never guesses a path or a command."
+_WRAPPERS = ("arguments", "parameters", "input", "args")
 _WRONG = object()
 
 
@@ -77,9 +80,12 @@ def told_tools(tools: Sequence[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def fit(value: Any, kind: str) -> Any:
-    """Give a value the kind a tool wants, where that changes nothing of what it means. `_WRONG` where it cannot."""
-    if value is None:
-        return value
+    """Give a value the kind a tool wants, where that changes nothing of what it means. `_WRONG` where it cannot.
+
+    None means that nothing was given.
+    """
+    if value is None or (kind in _KIND_WORDS and isinstance(value, str) and value.strip().lower() in _NOTHING):
+        return None
     if kind == "string":  # text stays text, also an object, which a tool writes as JSON
         return str(value) if isinstance(value, int | float) and not isinstance(value, bool) else value
     if kind == "integer":
@@ -164,6 +170,20 @@ def _kinds(canon: str, schema: dict[str, Any]) -> dict[str, str]:
     return kinds | QUIET_ARGUMENTS.get(canon, {})
 
 
+def _unwrapped(arguments: dict[str, Any], kinds: Collection[str]) -> dict[str, Any]:
+    """Take the arguments out of a second wrapping: `{"arguments": {...}}`, or a JSON object written as text."""
+    key = next(iter(arguments), "")
+    if len(arguments) != 1 or key in kinds or key not in (*_WRAPPERS, "_raw"):
+        return arguments
+    inside = arguments[key]
+    try:
+        for _ in range(2):
+            inside = json.loads(inside) if isinstance(inside, str) else inside
+    except ValueError:
+        return arguments
+    return dict(inside) if isinstance(inside, dict) else arguments
+
+
 def check_call(tc: ToolCall, told: dict[str, dict[str, Any]], extra: Collection[str] = ()) -> Checked:
     """Check one call against the tool it names. Return it as it runs, or the reason it does not run."""
     if tc.name in extra:
@@ -178,7 +198,8 @@ def check_call(tc: ToolCall, told: dict[str, dict[str, Any]], extra: Collection[
     canon = tool_name(name)
     schema = told[canon] if canon in told else told.get(name, {})
     changes = canon not in READ_ONLY_TOOLS
-    arguments = dict(tc.arguments)
+    kinds = _kinds(canon, schema)
+    arguments = _unwrapped(dict(tc.arguments), kinds)
     if "_raw" in arguments:
         return Checked(tc, UNREADABLE)
     if "_positional" in arguments:
@@ -186,7 +207,6 @@ def check_call(tc: ToolCall, told: dict[str, dict[str, Any]], extra: Collection[
         if changes or not order or not isinstance(given, list) or len(given) > len(order):
             return Checked(tc, f"Give each argument of `{canon}` its name, as a JSON object. {_NOT_GUESSED}")
         arguments = dict(zip(order, given, strict=False)) | arguments
-    kinds = _kinds(canon, schema)
     needed = NEEDED_ARGUMENTS.get(canon, tuple(n for n in schema.get("required") or () if isinstance(n, str)))
     aliases = ARGUMENT_ALIASES.get(canon, {})
     if not changes:
@@ -205,7 +225,10 @@ def check_call(tc: ToolCall, told: dict[str, dict[str, Any]], extra: Collection[
             continue
         fitted = fit(value, kind)
         if fitted is _WRONG:
-            if changes or key in needed:
+            if changes and not (kind == "boolean" and canon in MUTATING_TOOLS):
+                clean[key] = value  # the tool rounds it, or says itself what is wrong with it
+                continue
+            if changes or key in needed:  # to take "maybe" for a yes would change every place in a file
                 return Checked(tc, f"`{key}` must be {_KIND_WORDS[kind]}, not {json.dumps(value, default=str)[:60]}. Nothing was run.")
             notes.append(f"`{key}` was not {_KIND_WORDS[kind]}, so it was left out.")
             continue
@@ -222,26 +245,30 @@ def check_call(tc: ToolCall, told: dict[str, dict[str, Any]], extra: Collection[
 
 
 def only_looks(tc: ToolCall, session: SessionInfo) -> bool:
-    """Whether a command only reads or checks: one that Basic mode runs without asking."""
+    """Whether a command only reads or checks: one that Basic mode runs without asking. In doubt it does not."""
     if tool_name(tc.name) != "run" or session.chat_only or tc.argument("cwd") is not None:
         return False
     command = str(tc.argument("command") or "").strip()
-    root = Path(session.workspace_root).resolve()
     try:
+        root = Path(session.workspace_root).resolve()
         decision = TerminalPolicyEngine.evaluate(command, root, root, TerminalMode.BASIC)
-    except (OSError, ValueError):
+    except Exception:  # also what the policy cannot read, such as a thousand nested brackets
         return False
     return decision.allowed and not decision.requires_approval
 
 
 def _key(tc: ToolCall) -> str:
-    return f"{tool_name(tc.name)}:{json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False, default=str)}"
+    try:
+        arguments = json.dumps(tc.arguments, sort_keys=True, ensure_ascii=False, default=str)
+    except (TypeError, ValueError, RecursionError):  # such as numbers beside words as the names in a dictionary
+        arguments = str(tc.arguments)
+    return f"{tool_name(tc.name)}:{arguments}"
 
 
 def same_calls(calls: Sequence[ToolCall], skip: Collection[str], harmless: Callable[[ToolCall], bool]) -> dict[str, str]:
     """Find calls sent twice in one step. Return the ID of each later one, with the ID of the first.
 
-    A read is the same wherever it stands, because all reads run before the changes. An edit or a command
+    A read is the same as an earlier one, as long as nothing was changed between the two. An edit or a command
     that only looks is the same only right behind its twin. Anything else, such as a key pressed in the
     browser, may be meant twice.
     """
@@ -262,5 +289,7 @@ def same_calls(calls: Sequence[ToolCall], skip: Collection[str], harmless: Calla
         if last is not None and last[0] == key and (canon in EDIT_TOOLS or harmless(tc)):
             found[tc.id] = last[1]
             continue
+        if not harmless(tc):
+            reads.clear()  # the next read sees what this call did
         last = (key, tc.id)
     return found
