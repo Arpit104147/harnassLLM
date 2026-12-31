@@ -577,6 +577,7 @@ the program needs a new option for the output folder
 save the window size and use it next time
 make the computer opponent smarter
 let the snake come out on the other side
+save every prompt we send to the model in a log
 
 [new-project]
 words: new project, from scratch, brand new, fresh project, set up a fresh, start a new, start an app
@@ -1586,6 +1587,7 @@ turn the functions into a class
 convert the loops into comprehensions
 put the files into a better folder structure
 use functions instead of copy and paste
+clean up the code that builds the prompts
 
 [small-change]
 words: change the value, change the default, set it to, set the value, new value, to true, to false
@@ -1721,6 +1723,7 @@ turn the volume down
 rename the tab to overview
 call the button next instead of continue
 the menu item should be called archive
+the question the cli prompt asks should say name instead of user
 
 [migrate-code]
 words: convert from, convert this project, from javascript to, javascript to typescript, migrate from
@@ -5161,6 +5164,9 @@ recommend me a book for the holidays
 which series should i watch this evening
 we continue tomorrow
 see you later
+what is prompt engineering
+how do people write good prompts
+what was the prompt i gave you before
 
 [show-it]
 words: draw, diagram, flowchart, flow chart, animate, animation, visualise, visualize, plot, picture, show me how, still don't understand, bar chart, line chart
@@ -5183,3 +5189,98 @@ show this as a picture
 explain it with a diagram
 i still don't understand
 i still don't get it, can you show it
+
+[prompt-creator]
+words: a prompt, the prompt, prompt for, prompt to, prompt that, prompt only, only the prompt, just the prompt
+words: system prompt, my prompt, this prompt, detailed prompt, better prompt, master prompt, write a prompt
+words: give me a prompt, make a prompt, create a prompt, generate a prompt, improve my prompt, prompt for claude
+words: prompt for chatgpt, prompt for cursor, prompt for codex, prompt for gemini, prompt for an agent
+words: prompt engineer, prompt bana, prompt likh, prompt chahiye, ek prompt, mega prompt, a promt
+give me a prompt to build a 3d game
+create a detailed prompt for claude code
+improve my existing prompt
+write a benchmark prompt for local llms
+generate a system prompt for an ai agent
+make this prompt more detailed
+give me a prompt for fixing this repository
+prompt only, do not implement anything
+write me a prompt for chatgpt to sort my class notes
+i need a prompt for cursor to add login to my app
+give me a good prompt to make a portfolio website
+can you write a prompt that i can paste into claude
+make a master prompt for building a full stack todo app
+write the perfect prompt for a coding agent
+rewrite my prompt so a small model understands it
+my prompt is too vague, make it better
+turn this idea into a prompt for claude code
+convert these notes into a prompt
+just give me the prompt, i will run it myself
+dont build it, only write the prompt
+i want a prompt, not the code
+draft a prompt for gemini to review my essay
+write a system prompt for a customer support bot
+generate a prompt for an llm to write unit tests for my parser
+create a prompt for an ai agent that refactors a react project
+give me a long prompt for building a chess engine
+make a very detailed prompt for making a minecraft clone
+write a prompt that tells the model to fix the failing tests
+prompt for claude code to migrate my app to typescript
+a prompt for codex to add dark mode
+need a prompt for building a 2d platformer in godot
+give me prompt for making an android app
+giv me a promt for a 3d racing game
+plz write promt for claude to make website
+make a propmt for gpt to build a discord bot
+can u make prompt for my project
+write a better version of this prompt
+improve this prompt and keep all my requirements
+expand my prompt with acceptance criteria
+add more details to my prompt
+make my prompt clearer for a local model
+refine the prompt below
+optimize this prompt for qwen
+make this prompt shorter but keep every requirement
+check my prompt and fix what is missing
+critique my prompt and give an improved one
+write a prompt to test reasoning of local models
+create benchmark prompts for my llm league
+give me 5 prompts to compare coding models
+write a hard prompt to see if a model can think ahead
+give me a prompt to evaluate local llms on coding tasks
+generate a prompt for an agent that does research and writes a report
+write a prompt for a multi agent system
+create a system prompt for my rag chatbot
+write instructions for an ai agent as a prompt
+make a prompt for an image model, a cat on the moon
+write a midjourney prompt for a fantasy castle
+write a stable diffusion prompt for a city at night
+make a prompt for a video model
+give me the best prompt to learn dsa with chatgpt
+write a prompt so chatgpt quizzes me on operating systems
+mujhe ek prompt do 3d game banane ke liye
+ek accha prompt likh do claude code ke liye
+prompt bana do website ke liye
+prompt chahiye mujhe android app ka
+bhai ek detailed prompt de do
+give me a prompt that says: build a chess game and fix the tests
+write a prompt that asks the agent to add auth, write tests and deploy
+give me a prompt for building a shop with cart, payments and admin panel
+i am making a game in unity, give me a prompt for adding multiplayer
+here is my project idea, write a full prompt for an ai coder
+take my requirements and turn them into one clear prompt
+write a prompt for claude to review my pull request
+make a prompt for an agent to set up docker for my app
+give me a prompt to make the ai build a rest api with fastapi
+a prompt to give to an ai model so it builds an operating system
+help me write a prompt for my ai assistant
+help me prompt claude to build a game engine
+how should i prompt an ai to write a novel, write the prompt
+prompt engineer this for me
+write me a mega prompt for a saas landing page
+create an agent prompt with goals, steps and checks
+write a prompt with acceptance criteria for a todo app
+make a prompt that i can reuse for every new feature
+make me a reusable prompt template for bug reports to an ai
+write one prompt for the whole project, ready to copy
+i dont want you to code, give me a prompt instead
+only the prompt please, no code

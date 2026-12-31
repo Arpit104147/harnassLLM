@@ -58,6 +58,12 @@ the canvas in my game stays black | FIX+web-and-games
 the cube in three.js does not rotate | FIX+web-and-games
 my accuracy is stuck at 10 percent, something is wrong | FIX+machine-learning
 the game runs at 10 fps with 500 bullets | faster+web-and-games
+give me a prompt that says: build a chess game, add tests and deploy it to vercel | prompt-creator
+write a prompt for claude code to fix the login bug, add a dark mode and write tests | prompt-creator
+1. build a snake game 2. add a high score 3. deploy it. turn this list into a prompt for cursor | prompt-creator
+make a prompt for an agent: refactor the parser, write docs and commit | prompt-creator
+fix the login bug and then give me a prompt for writing the docs | FIX+prompt-creator
+build a chess game, then write a prompt that explains how to extend it | web-and-games+prompt-creator (new-project)
 loading 100000 rows from postgres is slow | faster+database
 add payments with stripe to the checkout | build-feature+use-library
 add a dark mode switch to the settings page | build-feature+interface

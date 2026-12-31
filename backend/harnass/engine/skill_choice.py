@@ -262,6 +262,9 @@ def fitting_skills(
         return [m for m in ranked if m.score >= _OWN_WORDS][:most]
     message = _read(text, ())
     usable = {s.name: s for s in skills if s.enabled and s.mode in ("any", "code")}
+    # The tasks in a prompt are for the model that gets it, and steps for doing them would be followed here
+    if best.skill.name == "prompt-creator" and (message.only_prompt or not message.wants_prompt):
+        return [best]
     if best.skill.name == "ask-first":
         about = next((m for m in ranked if m.skill.name in _SUBJECTS and m.score >= _CLEAR), None)
         return [best, *([about] if about else [])][:most]

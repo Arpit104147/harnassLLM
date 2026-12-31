@@ -293,8 +293,91 @@ _OWN_VALUES_RE = re.compile(
     rf"|{_VALUE}\s+(?:and )?(?:[a-z]+\s*[:=]?\s*)?{_VALUE}"
     r"|\by ?=|\bf\(x\)|\bx ?(?:[\^*+/]|- ?\d)|\dx\b|/ ?x\b|\b(?:sin|cos|tan|log|exp|sqrt) ?\(?x\b"
 )
+# The answer is to be a prompt for another model, and not the work that the prompt describes
+_PROMPT = r"(?:prompts?|promts?|propmts?|prmpts?)"
+# "Write a prompt for X", "my prompt is fine, ...", and not "the prompt router" or "prompt-handling code"
+_AFTER_PROMPT = (
+    r"(?=\s*(?:$|[.,:;!?\"'()]|(?:for|to|that|which|so|about|on|where|with|in|of|please|pls|plz|only|instead|ready"
+    r"|i|we|you|u|and|or|now|here|below|like|more|less|better|clearer|shorter|longer|detailed|stronger|simpler"
+    r"|easier|good|great|perfect|specific|precise|professional|bana\w*|likh\w*|de|do|dedo|chahiye|ke|ka|ki)\b"
+    r"|work (?:better|well)\b|templates?\b(?!\s*(?:engines?|code|files?|class\w*|functions?|loaders?|system|in the)\b)))"
+    r"(?!\s*(?:for|to|before|asking) (?:confirm\w*|the user|users?|passwords?|input)\b)"
+)
+# Words such as "detailed", "3d game" or "claude code" in front of it, but no other request
+_BEFORE_PROMPT = (
+    r"(?:(?!(?:for|of|in|on|to|from|with|that|which|and|or|this|the|my|our|your|is|was|it|me|an?|then|also|so|but|please"
+    r"|write|give|make|create|generate|build|fix|add|implement|deploy|refactor)\b)[\w'-]+,? ){0,5}?"
+)
+_PROMPT_WANTED_RE = re.compile(
+    # A new one
+    r"\b(?:give|giv|gimme|gib|write|wrte|make|mak|create|creat|generate|genrate|draft|craft|compose|prepare|design"
+    r"|produce|suggest|need|want|get|send|provide|frame|formulate|come up with|share|build)(?: me| us| u)?"
+    r"(?: (?:a|an|one|some|another|ek|the best|the perfect|the full|the complete|\d+))? "
+    rf"{_BEFORE_PROMPT}{_PROMPT}\b{_AFTER_PROMPT}"
+    rf"|\b(?:write|draft|craft|compose|generate|create|give)(?: me)? the {_PROMPT}\b{_AFTER_PROMPT}"
+    # One that is there already
+    r"|\b(?:improve|refine|rewrite|re-write|enhance|polish|expand|optimi[sz]e|upgrade|tune|tweak|strengthen|tighten"
+    r"|shorten|clean up|fix|review|critique|rate|check|edit|update|extend|elaborate|detail|make|rework|redo|perfect)"
+    r"(?: up)? (?:my|this|the|our|that|these|those|existing|current|your|above|below|following|dis|ths|dat|mera|meri)"
+    r"(?: (?:existing|current|old|original|own|above|below|following|system|whole|full|first|last|new|claude|chatgpt"
+    rf"|gpt|agent|coding|image))*? {_PROMPT}\b{_AFTER_PROMPT}"
+    rf"|\b(?:my|this|the) {_PROMPT} (?:is|feels|looks|seems|sounds) (?:too |very |so |really |a bit |kind of )?"
+    r"(?:vague|weak|bad|short|long|unclear|generic|confusing|messy|basic|simple|poor|lazy)\b"
+    rf"|^(?:is|are) (?:this|my|the|these) {_PROMPT} (?:good|ok|okay|fine|clear|detailed|enough|right)\b"
+    rf"|\b(?:better|improved|stronger|clearer|longer|shorter|detailed|new) version of (?:my|this|the|that) {_PROMPT}\b"
+    rf"|\badd (?:more )?(?:details?|context|examples|constraints|steps|criteria) to (?:my|this|the) {_PROMPT}\b"
+    rf"|\b(?:write|give|make|send|create)\b.{{0,60}}\bas an? (?:[\w-]+ )?{_PROMPT}\b"
+    rf"|\b(?:turn|convert|change|transform) (?:this|it|that|these|those|them|my|the)(?: [\w'-]+){{0,3}}? (?:in)?to"
+    rf" (?:an? |one )?(?:[\w'-]+ ){{0,2}}?{_PROMPT}\b"
+    # Nothing else
+    rf"|\b{_PROMPT} only\b|\b(?:only|just|nothing but) (?:write |give (?:me )?)?(?:the |a |one )?{_PROMPT}\b"
+    rf"|\b{_PROMPT},? (?:and )?not (?:the )?(?:code|implementation)\b|\b{_PROMPT} instead\b"
+    rf"|\bhelp me (?:to )?(?:write an? |make an? )?{_PROMPT}\b(?! (?:router|cach|handl))|\bprompt[- ]?engineer (?:this|it|my|that|for)\b"
+    rf"|\b(?:ek|mujhe|muje|koi) (?:[\w'-]+ ){{0,3}}?{_PROMPT}\b|\b{_PROMPT} (?:bana\w*|likh\w*|de|do|dedo|chahiye|chaiye)\b"
+    r"|^(?:(?:a|an|one|ek|good|better|detailed|full|proper|system|quick|short|long|master|mega|claude|gpt|chatgpt|cursor"
+    rf"|codex|gemini|llm|ai|agent|coding) ){{0,3}}{_PROMPT} (?:for|to) (?!(?:confirm\w*|the user|users?|passwords?|input)\b)"
+)
+# "Update the system prompt in prompt.py" is work on the program
+_IN_THE_CODE_RE = re.compile(
+    r"\b[\w/-]+\.(?:py|tsx?|jsx?|rs|go|java|kt|rb|php|cpp|c|h|cs|swift|vue|svelte|json|ya?ml|toml)\b"
+    r"|\b(?:in|of|from|inside) (?:the|this|our) (?:code(?:base)?|repo\w*|project|app|backend|frontend|engine|source|harness)\b"
+)
+# "..., then build it" asks for more than the prompt
+_THEN_DO_IT_RE = re.compile(
+    r"\b(?:then|and then|after that|afterwards|also)\s+(?:please )?(?:build|implement|run|do|make|code|apply|execute|use)"
+    r" (?:it|that|this|the prompt|them)\b"
+)
+
+
+def _asked_prompt(plain: str, words: str) -> tuple[bool, bool]:
+    """Tell whether a prompt is the answer that is wanted, and whether nothing else is asked for.
+
+    In "give me a prompt that says: build a chess game", what comes after is the content of the prompt.
+    """
+    found = _PROMPT_WANTED_RE.search(plain) or _PROMPT_WANTED_RE.search(words)
+    if not found:
+        return False, False
+    head, rest = (plain[: found.start()], plain[found.end() :]) if found.string is plain else ("", "")
+    # "How do I write good prompts?" asks how, unless it says for what
+    if re.search(r"\bhow (?:do|can|should|would|could) (?:i|we|you|one) $|\bhow to $|\btips (?:on|for) $", head) and not re.match(
+        r"\s*(?:for|to|that|which)\b", rest
+    ):
+        return False, False
+    new_one = re.search(r"\b(?:a|an|one|some|me|us|u|ek|mujhe)\b", found[0])
+    if _IN_THE_CODE_RE.search(head) or (_IN_THE_CODE_RE.search(rest) and not new_one):
+        return False, False
+    # "1. build a game 2. deploy it. Turn this list into a prompt": what comes before is its content
+    about_what_came = re.search(r"\b(?:this|these|those|them|it|that|above)\b", found[0])
+    orders = not about_what_came and any(
+        part.split() and part.split()[0] in _ACTIONS - {"give", "write", "make", "create", "generate", "get", "draft"}
+        for part in (_POLITE_RE.sub("", p.strip(), count=1) for p in _PART_RE.split(head))
+    )
+    return True, not (orders or _THEN_DO_IT_RE.search(rest))
+
+
 _CHAT_ASKS_FOR = {
     "show-it": _ASKS_FOR_PICTURE,
+    "prompt-creator": _PROMPT_WANTED_RE,
     # Without this, it would be next in line for what the gates of the other skills keep out
     "web-research": re.compile(
         r"\b(?:search\w*|look\w* (?:\w+ ){0,2}up|google|online|internet|web(?:site)?|brows\w*|https?|url|link|latest"
@@ -426,6 +509,10 @@ FROM_NOTHING = frozenset("web-and-games algorithm college-program machine-learni
 _ANOTHER_KIND, _HARDLY = 4.0, 2.0
 # Most new things are features, so without better signs it is one
 _A_FEATURE = 0.5
+# A prompt to write is clearer than every word of the task it describes
+_A_PROMPT = 4.0
+# Skills that need a clear sign also in Code
+_ALWAYS_GATED = frozenset(("show-it", "prompt-creator"))
 # Small calibrated bonus when a built-in Chat skill passes its strict `_CHAT_ASKS_FOR` intent gate
 _CHAT_INTENT = 1.15
 # Long messages have much background: only so many words count, the others not at all
@@ -705,6 +792,9 @@ class _Message:
     about_project: bool
     tasks: int
     empty: bool
+    # The answer is to be a prompt for another model, and maybe nothing else
+    wants_prompt: bool = False
+    only_prompt: bool = False
 
 
 def _count_tasks(text: str, asks: bool) -> int:
@@ -750,6 +840,7 @@ def _read(text: str, own: Sequence[str]) -> _Message:
     parts = [_POLITE_RE.sub("", part.strip(), count=1) for part in _PART_RE.split(plain)]
     orders = [part for part in parts if part.split() and part.split(maxsplit=1)[0] in _ACTIONS - _NOT_IN_FILES]
     makes = bool(_MAKES_RE.search(plain))
+    wants_prompt, only_prompt = _asked_prompt(plain, " ".join(words))
     return _Message(
         words=words,
         plain=plain,
@@ -770,6 +861,8 @@ def _read(text: str, own: Sequence[str]) -> _Message:
         tasks=max(_count_tasks("\n".join(lines)[:_MAX_LIST], asks), 3 * bool(_SO_MANY_THINGS_RE.search(plain))),
         # Somebody who pastes nothing but an error wants it fixed
         empty=not (plain.strip() or failed or setup_failed) or bool(_SMALL_TALK_RE.match(plain.strip())),
+        wants_prompt=wants_prompt,
+        only_prompt=only_prompt,
     )
 
 
@@ -864,9 +957,11 @@ def rank_skills(
     usable_chat_intent: list[Match] = []
     unusable_floor = none
     for skill in skills:
-        gated = skill.source == "builtin" and (now.chat_only or skill.name == "show-it")
+        gated = skill.source == "builtin" and (now.chat_only or skill.name in _ALWAYS_GATED)
         asked = _CHAT_ASKS_FOR.get(skill.name) if gated else None
         matched_chat_intent = bool(asked and any(asked.search(text) for text in said))
+        if asked and skill.name == "prompt-creator":  # also looks at where the prompt goes
+            matched_chat_intent = message.wants_prompt
         if asked and skill.name != known_as and not matched_chat_intent:
             continue
         if skill.name == "show-it" and gated and skill.name != known_as and _is_code_to_write(message, now.chat_only):
@@ -941,11 +1036,17 @@ def _add_signals(match: Match, message: _Message, chat_only: bool) -> None:
     elif message.failed and name == "debug-verify":
         match.score += _ERROR
         match.reasons.insert(0, "an error message")
-    elif name == "many-tasks" and message.tasks >= 3:
+    elif name == "many-tasks" and message.tasks >= 3 and not message.only_prompt:
         match.score += _SEVERAL_TASKS
         match.reasons.insert(0, f"{message.tasks} tasks")
     elif name == "many-tasks" and message.tasks < 2:
         match.score -= _ONE_TASK
+    if message.wants_prompt and match.skill.source == "builtin":
+        if name == "prompt-creator":
+            match.score += _A_PROMPT
+            match.reasons.insert(0, "a prompt")
+        elif message.only_prompt:  # the tasks in it are for the model that gets the prompt
+            match.score -= _A_PROMPT
     if not chat_only:
         plain = message.plain
         resolved = bool(_RESOLVED_RE.search(plain))
