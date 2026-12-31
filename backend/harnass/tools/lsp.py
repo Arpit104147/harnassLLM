@@ -21,9 +21,10 @@ import signal
 import subprocess
 import sys
 import time
+import tomllib
 from collections import OrderedDict, deque
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any
 from urllib.parse import unquote, urlsplit
@@ -60,8 +61,14 @@ SERVERS: dict[str, tuple[tuple[str, ...], ...]] = {
 # The servers must not fetch anything from the internet, nor run code of the project to learn about it
 _ENVIRONMENT: dict[str, dict[str, str]] = {
     "go": {"GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=mod"},
-    "rust": {"CARGO_NET_OFFLINE": "true"},
+    # rustup would download the version that a project asks for, some hundred MB, only to answer that it is there
+    "rust": {"CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"},
 }
+# rust-analyzer asks cargo about the project, and cargo starts the compiler and the wrappers that the project's own
+# settings name, with the environment they give. Only with nothing but these settings it runs no code of the project
+_HARMLESS_CARGO = frozenset({"alias", "build", "doc", "http", "net", "profile", "target", "term"})
+_HARMLESS_CARGO_BUILD = frozenset({"incremental", "jobs", "rustdocflags", "rustflags", "target", "target-dir"})
+_AT_HOME = frozenset({"python", "typescript", "cpp"})  # they need no program that is chosen by the folder they run in
 _RUST_SETTINGS = {
     "cargo": {"buildScripts": {"enable": False}},
     "procMacro": {"enable": False},
@@ -78,6 +85,9 @@ _START_S = 30.0  # a big project can take a while before the server answers its 
 _ASK_S = 10.0
 _WAIT_S = 5.0  # for diagnostics
 _SETTLE_S = 0.15  # some servers send diagnostics twice in a row
+_LOOK_AGAIN_S = 0.3  # what a server knows about the other files can be this old
+_FAIR_WAIT_S = 1.0  # a shorter wait says nothing about a server
+_MOST_IN_VAIN = 2  # waits without an answer, then nobody waits for that server until it is started again
 _STOP_S = 1.5
 _MAX_FAILURES = 3  # failed starts and crashes within _FAILURES_WINDOW_S, then the language rests
 _FAILURES_WINDOW_S = 600.0
@@ -100,15 +110,23 @@ _KINDS = {
     23: "struct", 24: "event", 25: "operator", 26: "type parameter",
 }  # fmt: skip
 # What a server says about a name that exists nowhere or a call with the wrong number of arguments.
-# Pyright, pyflakes, TypeScript, gopls, rust-analyzer and clangd word it like this
+# Pyright, pyflakes, TypeScript, gopls, rust-analyzer and clangd word it like this. "is not a known attribute of
+# module" is left out: many packages make their names while they run
 _SEMANTIC = re.compile(
     r"\bis not defined\b|\bundefined name\b|\bundefined: \S|\bcannot find (?:name|value|function|macro|type|struct)\b"
-    r"|\buse of undeclared identifier\b|\bis unknown import symbol\b|\bis not a known attribute of module\b"
+    r"|\buse of undeclared identifier\b|\bis unknown import symbol\b"
     r"|\bhas no exported member\b|\bunresolved import\b"
     r"|\bexpected (?:at least |at most )?\d+ (?:positional )?arguments?\b|\barguments? missing for parameters?\b"
     r"|\bno parameter named\b|\b(?:too many|too few|not enough) arguments\b"
     r"|\btakes \d+ (?:positional )?arguments? but \d+ (?:arguments? )?(?:were|was) (?:supplied|given)\b"
     r"|\bno matching function for call\b",
+    re.IGNORECASE,
+)
+# Names that come with Node, a browser or a test runner. TypeScript does not know them until their types are installed
+_FROM_ELSEWHERE = re.compile(
+    r"\bdo you need to (?:install type definitions|change your target library)\b|\bcannot find name '(?:process|Buffer|global"
+    r"|require|module|exports|__dirname|__filename|describe|suite|it|test|expect|before|after|beforeEach|afterEach|beforeAll"
+    r"|afterAll|jest|vi)'",
     re.IGNORECASE,
 )
 
@@ -145,15 +163,17 @@ class LspSymbol:
     line: int
     end_line: int
     container: str = ""
+    name_line: int = field(default=0, compare=False)  # the name itself: a question is asked about this place
+    name_col: int = field(default=0, compare=False)
 
 
 def is_semantic(found: LspDiagnostic) -> bool:
     """Whether an error is about a name that exists nowhere or a wrong number of arguments.
 
     Such mistakes stop a program that has a correct syntax. Other findings, like a package that is not
-    installed here, are often not the model's fault.
+    installed here, are often not the model's fault. Also these can be wrong, so they are only ever a hint.
     """
-    return found.severity == "error" and bool(_SEMANTIC.search(found.message))
+    return found.severity == "error" and bool(_SEMANTIC.search(found.message)) and not _FROM_ELSEWHERE.search(found.message)
 
 
 # ------------------------------------------------------------------------- paths and addresses
@@ -195,22 +215,62 @@ def language_of(path: str | os.PathLike[str]) -> str | None:
 
 # ------------------------------------------------------------------------- installed servers
 
-_found: dict[str, list[str] | None] = {}
+_found: dict[str, list[list[str]]] = {}
 _found_at = 0.0
 
 
-def installed() -> dict[str, list[str]]:
-    """The server program of each language that has one on PATH. Nothing is installed for this."""
+def installed(root: Path | None = None) -> dict[str, list[str]]:
+    """The server program of each language that has one on PATH. Nothing is installed for this.
+
+    One that lies inside the project `root` does not count: a project from somebody else must not choose what runs."""
     global _found_at
     if time.monotonic() - _found_at > _FOUND_FOR_S:
         _found.clear()
         _found_at = time.monotonic()
+    chosen: dict[str, list[str]] = {}
     for language, choices in SERVERS.items():
         if language not in _found:
-            _found[language] = next(
-                ([program, *choice[1:]] for choice in choices if (program := shutil.which(choice[0]))), None
-            )
-    return {language: command for language, command in _found.items() if command}
+            _found[language] = [[program, *choice[1:]] for choice in choices for program in _on_path(choice[0])]
+        for command in _found[language]:
+            if root is None or not _lies_in(Path(command[0]), root):
+                chosen[language] = command
+                break
+    return chosen
+
+
+def _on_path(name: str) -> list[str]:
+    """Every program of this name on PATH. A relative entry, or the folder that Windows looks into first, can be a project."""
+    if os.path.isabs(name):
+        return [name] if shutil.which(name) else []
+    found = [shutil.which(name, path=folder) for folder in _path_entries()]
+    return list(dict.fromkeys(program for program in found if program and os.path.isabs(program)))
+
+
+def _path_entries() -> list[str]:
+    return [folder for folder in os.environ.get("PATH", os.defpath).split(os.pathsep) if os.path.isabs(folder)]
+
+
+def _lies_in(program: Path, root: Path) -> bool:
+    return program.is_relative_to(root) or program.resolve().is_relative_to(root)
+
+
+def _cargo_is_harmless(root: Path) -> bool:
+    """Whether cargo starts nothing here that the project has chosen. What cannot be read counts as a no."""
+    try:
+        for folder in [root, *(entry for entry in root.iterdir() if entry.is_dir())]:
+            for name in ("config.toml", "config"):
+                if (file := folder / ".cargo" / name).is_file():
+                    settings = tomllib.loads(file.read_text("utf-8"))
+                    if set(settings) - _HARMLESS_CARGO or set(settings.get("build", {})) - _HARMLESS_CARGO_BUILD:
+                        return False
+                    if "codegen-backend" in str(settings):
+                        return False
+            for name in ("rust-toolchain.toml", "rust-toolchain"):
+                if (file := folder / name).is_file() and re.search(r"\bpath\s*=", file.read_text("utf-8")):
+                    return False
+    except (OSError, ValueError, TypeError):
+        return False
+    return True
 
 
 def forget_installed() -> None:
@@ -242,8 +302,13 @@ def _signal_group(pid: int, number: int) -> None:
 
 @dataclass
 class _Document:
+    path: str
+    language_id: str
     version: int
     text: str
+    sent: str  # what the server has: the text, or that with one more empty line at the end
+    facts: tuple[int, int] = (0, 0)  # time and size of the file when it was read
+    looked_twice: bool = False  # and nothing in the project has changed since
 
 
 class LspServer:
@@ -263,8 +328,11 @@ class LspServer:
         self._ids = itertools.count(1)
         self._waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
         self._documents: OrderedDict[str, _Document] = OrderedDict()  # by _key of the path
-        self.found: dict[str, list[dict[str, Any]]] = {}  # diagnostics by _key of the path
-        self._published: dict[str, int] = {}
+        self._versions = itertools.count(1)  # over all documents, so that a late answer never fits a newer text
+        self.on_disk: dict[str, tuple[str, int, int]] = {}  # the files it knows about: path, time and size
+        self._looking = asyncio.Lock()
+        self.found: dict[str, tuple[int, list[dict[str, Any]]]] = {}  # by _key: the version, and what is wrong in it
+        self.in_vain = 0  # waits in a row that brought no answer
         self._pulse = asyncio.Event()
 
     @property
@@ -284,7 +352,7 @@ class LspServer:
             spawn: dict[str, object] = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
         else:
             # The system ends the server if this app dies, even when it is killed
-            guard = shutil.which("setpriv")
+            guard = next(iter(_on_path("setpriv")), None)
             command = [*([guard, "--pdeathsig", "TERM", "--"] if guard else []), *self.command]
             spawn = {"start_new_session": True}
         try:
@@ -293,8 +361,8 @@ class LspServer:
                 stdin=asyncio.subprocess.PIPE,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
-                cwd=self.root,
-                env={**os.environ, **_ENVIRONMENT.get(self.language, {})},
+                cwd=self._folder(),
+                env={**os.environ, "PATH": os.pathsep.join(_path_entries()), **_ENVIRONMENT.get(self.language, {})},
                 limit=64 * 1024,
                 **spawn,  # type: ignore[arg-type]
             )
@@ -309,6 +377,14 @@ class LspServer:
         except BaseException:
             await self.stop()
             raise
+
+    def _folder(self) -> Path:
+        """Where the program runs. Not in the project, if it can do without: it could start a program that lies there,
+        and Windows does not let go of a folder that a program runs in."""
+        with contextlib.suppress(RuntimeError):
+            if self.language in _AT_HOME and (home := Path.home()).is_dir():
+                return home
+        return self.root
 
     def _greeting(self) -> dict[str, Any]:
         uri = path_to_uri(self.root)
@@ -378,8 +454,8 @@ class LspServer:
         self._waiting[number] = answer
         self.busy += 1
         try:
-            await self._send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
             async with asyncio.timeout(_ASK_S if timeout_s is None else timeout_s):
+                await self._send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
                 message = await answer
         except TimeoutError:
             self._call_off(number)
@@ -496,8 +572,11 @@ class LspServer:
             key = _key(uri_to_path(str(params.get("uri", ""))))
         except ValueError:
             return
-        self.found[key] = [d for d in params.get("diagnostics") or [] if isinstance(d, dict)][:_MAX_DIAGNOSTICS]
-        self._published[key] = self._published.get(key, 0) + 1
+        document, version = self._documents.get(key), params.get("version")
+        if document is None or (isinstance(version, int) and version != document.version):
+            return  # about a text that is not there any more
+        found = [d for d in params.get("diagnostics") or [] if isinstance(d, dict)][:_MAX_DIAGNOSTICS]
+        self.found[key] = (document.version, found)
         self._pulse.set()
         self._pulse = asyncio.Event()
 
@@ -516,40 +595,84 @@ class LspServer:
         document = self._documents.get(key)
         return document.text if document else None
 
-    async def sync(self, path: Path, text: str, language_id: str) -> bool:
-        """Tell the server what the file holds now. Returns whether that is news to it."""
+    async def catch_up(self, root: Path, files: Iterable[Path] = ()) -> bool:
+        """Tell the server which files came, changed or went since the last look, whoever did that. An open text hides
+        the file on the disk, so the open ones that changed are sent again, except `files`, whose text follows anyway.
+        Returns whether there was any news."""
+        async with self._looking:
+            open_now = [*(document.path for document in self._documents.values()), *map(str, files)]
+            now = await asyncio.to_thread(_on_disk, root, self.language, open_now)
+            before, self.on_disk = self.on_disk, now
+            changes = [(facts[0], 2 if key in before else 1) for key, facts in now.items() if before.get(key) != facts]
+            changes += [(facts[0], 3) for key, facts in before.items() if key not in now]
+            if changes:
+                events = [{"uri": path_to_uri(path), "type": kind} for path, kind in changes]
+                for document in self._documents.values():
+                    document.looked_twice = False
+                await self.notify("workspace/didChangeWatchedFiles", {"changes": events})
+            follows = {_key(str(file)) for file in files}
+            for key, document in list(self._documents.items()):
+                if key in now and (key in follows or now[key][1:] == document.facts):
+                    continue
+                text = await asyncio.to_thread(_read, Path(document.path)) if key in now else None
+                if text is not None:
+                    await self.sync(Path(document.path), text, document.language_id)
+                elif self._documents.pop(key, None):
+                    await self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(document.path)}})
+            return bool(changes)
+
+    async def sync(self, path: Path, text: str, language_id: str, *, again: bool = False) -> int:
+        """Tell the server what the file holds now, if that is news to it. Returns the version that it has then.
+
+        With `again` it looks once more at a text that it knows. Some servers only do that when something differs, so
+        an empty line comes or goes at the end, where it changes nothing."""
         key, uri = _key(str(path)), path_to_uri(path)
         document = self._documents.get(key)
-        if document is not None and document.text == text:
+        facts = self.on_disk.get(key, (str(path), 0, 0))[1:]
+        if document is not None and document.text == text and not again:
             self._documents.move_to_end(key)
-            return False
+            document.facts = facts
+            return document.version
+        version = next(self._versions)
+        sent = f"{text}\n" if document is not None and document.sent == text else text
         if document is None:
             while len(self._documents) >= _MAX_OPEN:
-                old, _ = self._documents.popitem(last=False)
-                await self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(old)}})
-            document = self._documents[key] = _Document(1, text)
-            item = {"uri": uri, "languageId": language_id, "version": 1, "text": text}
+                old, gone = self._documents.popitem(last=False)
+                self.found.pop(old, None)
+                await self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(gone.path)}})
+            self._documents[key] = _Document(str(path), language_id, version, text, sent, facts)
+            item = {"uri": uri, "languageId": language_id, "version": version, "text": sent}
             await self.notify("textDocument/didOpen", {"textDocument": item})
         else:
-            document.version += 1
-            document.text = text
+            document.version, document.text, document.sent, document.facts = version, text, sent, facts
+            document.looked_twice = False
             self._documents.move_to_end(key)
-            change = {"textDocument": {"uri": uri, "version": document.version}, "contentChanges": [{"text": text}]}
+            change = {"textDocument": {"uri": uri, "version": version}, "contentChanges": [{"text": sent}]}
             await self.notify("textDocument/didChange", change)
-        return True
+        return version
 
-    def published(self, key: str) -> int:
-        return self._published.get(key, 0)
+    def looked_twice(self, key: str) -> bool:
+        return key in self._documents and self._documents[key].looked_twice
 
-    async def wait_published(self, marks: dict[str, int], deadline: float) -> None:
-        """Wait until the server said something new about each file, or the time is up."""
+    def note_looked_twice(self, keys: Iterable[str]) -> None:
+        for key in keys:
+            if key in self._documents:
+                self._documents[key].looked_twice = True
+
+    def findings(self, key: str) -> list[dict[str, Any]] | None:
+        """What is wrong in the text that the server has now, or None when it has not said anything about it yet."""
+        document, (version, found) = self._documents.get(key), self.found.get(key, (0, []))
+        return found if document is not None and version == document.version else None
+
+    async def wait_published(self, wanted: dict[str, int], deadline: float) -> bool:
+        """Wait until the server said something about these versions of the files, or the time is up."""
         loop = asyncio.get_running_loop()
         settled = False
         while self.running:
             pulse = self._pulse
-            if all(self.published(key) > mark for key, mark in marks.items()):
+            if all(self.found.get(key, (0,))[0] >= version for key, version in wanted.items()):
                 if settled or loop.time() + _SETTLE_S > deadline:
-                    return
+                    return True
                 settled = True
                 with contextlib.suppress(TimeoutError):  # a second message may follow at once
                     async with asyncio.timeout(_SETTLE_S):
@@ -557,10 +680,11 @@ class LspServer:
                 continue
             left = deadline - loop.time()
             if left <= 0:
-                return
+                return False
             with contextlib.suppress(TimeoutError):
                 async with asyncio.timeout(left):
                     await pulse.wait()
+        return False
 
 
 # ------------------------------------------------------------------------- the manager
@@ -574,7 +698,7 @@ class LspManager:
     ) -> None:
         self.root = Path(workspace_root).resolve()
         self.config = config
-        self.servers = installed() if servers is None else dict(servers)
+        self.servers = installed(self.root) if servers is None else dict(servers)
         self.problem = ""  # the last trouble, for the logs
         self._idle_s = idle_s
         self._running: dict[str, LspServer] = {}
@@ -644,6 +768,7 @@ class LspManager:
         found = await self._ask(file, "textDocument/documentSymbol", "documentSymbolProvider")
         symbols: list[LspSymbol] = []
         shown = self._shown(str(file))
+        text = next((t for s in self._running.values() if (t := s.text_of(_key(str(file)))) is not None), None)
 
         def walk(items: Iterable[Any], container: str) -> None:
             for item in items:
@@ -657,8 +782,12 @@ class LspManager:
                 else:
                     place, where, outer = item.get("range", {}), shown, container
                 start, end = place.get("start", {}), place.get("end", {})
+                name = (item.get("selectionRange") or {}).get("start") or start
                 symbols.append(
-                    LspSymbol(str(item.get("name", "")), kind, where, start.get("line", 0) + 1, end.get("line", 0) + 1, outer)
+                    LspSymbol(
+                        str(item.get("name", "")), kind, where, start.get("line", 0) + 1, end.get("line", 0) + 1, outer,
+                        name.get("line", 0) + 1, _column(text, name.get("line", 0), name.get("character", 0)),
+                    )  # fmt: skip
                 )
                 walk(item.get("children") or [], f"{container}.{item.get('name')}" if container else str(item.get("name")))
 
@@ -682,23 +811,21 @@ class LspManager:
         return [found for result in results for found in result][:_MAX_DIAGNOSTICS]
 
     async def _diagnose(self, language: str, files: list[Path], deadline: float) -> list[LspDiagnostic]:
+        server = self._running.get(language)
+        if server is not None and server.running and server.in_vain >= _MOST_IN_VAIN:
+            return []  # it is not used now, so it ends when it has been idle for a while, and starts afresh
         server = await self._server(language, deadline)
         if server is None:
             return []
         server.busy += 1
         try:
-            marks = {}
-            for file in files:
-                text = _read(file)
-                if text is None:
-                    continue
-                key = _key(str(file))
-                mark = server.published(key)
-                if await server.sync(file, text, LANGUAGES[file.suffix.lower()][1]) or key not in server.found:
-                    marks[key] = mark
-            if marks:
-                await server.wait_published(marks, deadline)
-            return [d for file in files for d in self._converted(server, _key(str(file)), str(file))]
+            found = await self._look(server, files, deadline)
+            if any(is_semantic(item) for item in found) and not all(server.looked_twice(_key(str(file))) for file in files):
+                # It may not have seen yet what changed around these files. Only what it says twice is passed on
+                await asyncio.sleep(_LOOK_AGAIN_S)
+                sure = await self._look(server, files, deadline, again=True)
+                found = [item for item in found if item in sure or not is_semantic(item)]
+            return found
         except LspError as exc:
             self.problem = str(exc)
             return []
@@ -706,10 +833,33 @@ class LspManager:
             server.busy -= 1
             server.last_used = time.monotonic()
 
+    async def _look(self, server: LspServer, files: list[Path], deadline: float, *, again: bool = False) -> list[LspDiagnostic]:
+        """What the server says about the files as they are on the disk now. Nothing about a file without an answer in time."""
+        began, answered = self.loop.time(), False
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout_at(deadline):
+                news = await server.catch_up(self.root, files)
+                wanted = {}
+                for file in files:
+                    text = await asyncio.to_thread(_read, file)
+                    if text is not None:
+                        wanted[_key(str(file))] = await server.sync(
+                            file, text, LANGUAGES[file.suffix.lower()][1], again=again or news
+                        )  # fmt: skip
+                if again and not news:
+                    server.note_looked_twice(wanted)
+            answered = await server.wait_published(wanted, deadline)
+        if answered:
+            server.in_vain = 0
+        elif not again and self.loop.time() - began >= _FAIR_WAIT_S:
+            server.in_vain += 1
+            self.problem = "It gave no answer in time."
+        return [item for file in files for item in self._converted(server, _key(str(file)), str(file))]
+
     def _converted(self, server: LspServer, key: str, full: str) -> list[LspDiagnostic]:
         found = []
         text = server.text_of(key)
-        for item in server.found.get(key, []):
+        for item in server.findings(key) or []:
             start = (item.get("range") or {}).get("start") or {}
             line = int(start.get("line", 0))
             code = item.get("code")
@@ -744,18 +894,20 @@ class LspManager:
         server = await self._server(language, deadline)
         if server is None or not server.supports(provider):
             return None
-        text = _read(file)
-        if text is None:
-            return None
         server.busy += 1
         try:
-            await server.sync(file, text, LANGUAGES[file.suffix.lower()][1])
+            async with asyncio.timeout(_ASK_S):
+                await server.catch_up(self.root, [file])
+                text = await asyncio.to_thread(_read, file)
+                if text is None:
+                    return None
+                await server.sync(file, text, LANGUAGES[file.suffix.lower()][1])
             params: dict[str, Any] = {"textDocument": {"uri": path_to_uri(file)}, **(extra or {})}
             if line is not None:
                 params["position"] = _position(text, line, col or 1)
             return await server.request(method, params)
-        except LspError as exc:
-            self.problem = str(exc)
+        except (LspError, TimeoutError) as exc:
+            self.problem = str(exc) or "It does not read what it is sent."
             return None
         finally:
             server.busy -= 1
@@ -839,6 +991,10 @@ class LspManager:
     async def _start(self, language: str) -> LspServer | None:
         server = LspServer(language, self.servers[language], self.root)
         try:
+            if language == "rust" and not await asyncio.to_thread(_cargo_is_harmless, self.root):
+                self.problem = "The project's own cargo settings can start other programs."
+                return None
+            server.on_disk = await asyncio.to_thread(_on_disk, self.root, language)  # what comes later is news to it
             await server.start()
         except LspError as exc:
             self.problem = str(exc)
@@ -901,22 +1057,38 @@ def get_lsp(workspace_root: Path, config: Any) -> LspManager | None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return None
-    servers = installed()
+    root = Path(workspace_root).resolve()
+    servers = installed(root)
     if not servers:
         return None
-    root = Path(workspace_root).resolve()
     manager = _managers.get(root)
     if manager is not None and (manager.loop is not loop or manager._closed):
-        for server in manager._running.values():  # its loop is gone: end its programs the hard way
-            if server.pid is not None and server.pid in _live:
-                _signal_group(server.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
-                _live.discard(server.pid)
+        _end_the_hard_way(manager)
         manager = None
     if manager is None:
         manager = _managers[root] = LspManager(root, config, servers)
     manager.config = config
     manager.servers = servers
     return manager
+
+
+def _end_the_hard_way(manager: LspManager) -> None:
+    """End the programs of a manager whose event loop is gone."""
+    for server in manager._running.values():
+        if server.pid is not None and server.pid in _live:
+            _signal_group(server.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+            _live.discard(server.pid)
+
+
+async def close(folder: Path) -> None:
+    """End the language servers of a folder that goes away. Windows keeps a folder while a program uses it."""
+    root = Path(folder).resolve()
+    managers = [_managers.pop(known) for known in list(_managers) if known.is_relative_to(root)]
+    here = [manager for manager in managers if manager.loop is asyncio.get_running_loop()]
+    for manager in managers:
+        if manager not in here:
+            _end_the_hard_way(manager)
+    await asyncio.gather(*(manager.shutdown() for manager in here), return_exceptions=True)
 
 
 async def shutdown_all() -> None:
@@ -927,6 +1099,24 @@ async def shutdown_all() -> None:
 
 
 # ------------------------------------------------------------------------- helpers
+
+
+def _on_disk(root: Path, language: str, also: Iterable[str] = ()) -> dict[str, tuple[str, int, int]]:
+    """The files of a language in a project, and those in `also`, by _key: path, time and size."""
+    from harnass.tools.written_files import walk  # here, because the tools import this module
+
+    found: dict[str, tuple[str, int, int]] = {}
+    for entry in walk(root):
+        if LANGUAGES.get(os.path.splitext(entry.name)[1].lower(), ("",))[0] == language:
+            with contextlib.suppress(OSError):
+                facts = entry.stat(follow_symlinks=False)
+                found[_key(entry.path)] = (entry.path, facts.st_mtime_ns, facts.st_size)
+    for path in also:  # also in a folder that the walk leaves out, and exactly: Windows lists the time a little late
+        found.pop(_key(path), None)
+        with contextlib.suppress(OSError):
+            facts = os.stat(path)
+            found[_key(path)] = (path, facts.st_mtime_ns, facts.st_size)
+    return found
 
 
 def _read(file: Path) -> str | None:

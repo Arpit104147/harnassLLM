@@ -924,6 +924,12 @@ class GraphManager:
 
         graph_path = ws / "graphify-out" / "graph.json"
         build_res = await self.ensure_graph(ws)
+        # An installed language server knows exactly where a name is defined, its type and who uses it
+        from harnass.engine.retrieval import code_index  # here, because it loads this module
+
+        exact = await code_index(ws, self.config, graph_manager=self).about_name(target) if mode == "query" else ""
+        if exact and not graph_path.exists():
+            return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output=exact)
         if not graph_path.exists():
             return ToolExecutionResult(
                 tool_call_id=tc.id,
@@ -953,6 +959,7 @@ class GraphManager:
             text = self._mode_god_nodes(graph)
         elif mode == "query":
             text = self._mode_query(graph, target, depth)
+            text = f"{exact}\n\n{text}" if exact else text
         elif mode == "node":
             text = self._mode_node(graph, target)
         elif mode == "neighbors":

@@ -6,6 +6,7 @@ wrong before the change is not the model's fault, and any trouble of the check i
 
 from __future__ import annotations
 
+import asyncio
 import difflib
 import importlib
 import json
@@ -24,6 +25,7 @@ import yaml
 #: Set by the evals to compare with and without
 OFF_ENV = "HARNASS_NO_SYNTAX_CHECK"
 NOTE_START = "The file is saved, but "
+HINT_START = "The file is saved. "
 _MAX_BYTES = 1024 * 1024
 _MAX_PLACES = 2
 _LINE_CHARS = 120
@@ -91,7 +93,9 @@ def note_for(path: Path, root: Path, old: str | None, new: str, session_id: str 
 
 async def lsp_note(path: Path, root: Path, config: object, old: str | None, new: str) -> str:
     """What an installed language server finds that the syntax cannot show: a name that exists nowhere, a call
-    with the wrong number of arguments. Only on the lines that just changed. Nothing without such a server."""
+    with the wrong number of arguments. Only on the lines that just changed. Nothing without such a server.
+
+    It can be wrong, about names that are made at run time or a file that comes next, so this is only a hint."""
     if os.environ.get(OFF_ENV) or len(new) > _MAX_BYTES:
         return ""
     try:
@@ -100,15 +104,23 @@ async def lsp_note(path: Path, root: Path, config: object, old: str | None, new:
         manager = lsp.get_lsp(root, config)
         if manager is None or not manager.handles(path):
             return ""
-        found = await manager.diagnostics([path], wait_s=_LSP_SECONDS)
-        changed = None if old is None else _changed_lines(old, new)
+        found = [d for d in await manager.diagnostics([path], wait_s=_LSP_SECONDS) if lsp.is_semantic(d)]
+        if not found:
+            return ""
+        # In a thread, because a long file takes seconds, and the whole app would stand still
+        changed = None if old is None else await asyncio.to_thread(_changed_lines, old, new)
         lines = new.splitlines()
         problems = [
-            Problem(d.line, f"has a mistake ({d.source}: {d.message.splitlines()[0][:_LINE_CHARS]})", _line_of(lines, d.line))
-            for d in found
-            if lsp.is_semantic(d) and (changed is None or d.line in changed)
-        ]
-        return _say(sorted(problems, key=lambda p: p.line))
+            Problem(d.line, f"({d.source}: {d.message.splitlines()[0][:_LINE_CHARS]})", _line_of(lines, d.line))
+            for d in sorted(found, key=lambda d: d.line)
+            if changed is None or d.line in changed
+        ][:_MAX_PLACES]
+        if not problems:
+            return ""
+        first, *rest = problems
+        more = f", and line {rest[0].line} too {rest[0].what}" if rest else ""
+        shown = "\n".join(f"{p.line}: {p.text}" for p in problems)
+        return f"{HINT_START}Line {first.line} may have a mistake {first.what}{more}. Check it, and leave it if it is right.\n{shown}"
     except Exception:  # the check must never get in the way of the work
         return ""
 

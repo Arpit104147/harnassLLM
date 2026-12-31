@@ -171,6 +171,7 @@ class Rule:
 class Note(NamedTuple):
     for_user: str
     for_model: str
+    only_hint: bool = False  # nothing is known to be wrong, so the user sees no failed check
 
 
 def is_small_talk(text: str) -> bool:

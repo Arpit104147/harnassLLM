@@ -57,6 +57,7 @@ class _Found(NamedTuple):
     for_model: str
     mistakes: tuple[str, ...]
     sure: bool  # and no guess, which the model may know better
+    only_hint: bool = False  # not even a mistake, only a place to look at
 
     @property
     def key(self) -> tuple[str, ...]:
@@ -92,6 +93,7 @@ class FinishChecks:
         self._news = False  # something changed since the last look
         self._told: dict[tuple[str, ...], int] = {}
         self._wrong: _Found | None = None  # what the last look found
+        self._names: list[str] = []  # the names that were missing then
         self._said_unused = False
         self._rounds = 0
         self._goes_on = False
@@ -141,7 +143,6 @@ class FinishChecks:
             return ""
         files = await asyncio.to_thread(self._files)
         missing = await asyncio.to_thread(self._missing, files)
-        missing += await self._lsp_missing(missing)
         unused = [str(item) for item in await asyncio.to_thread(self._unused, files) if item.surely][:_MAX_OPEN // 2]
         rules = [f"{rule.text} ({rule.why})" if rule.why else rule.text for rule in self.book.open if rule.seen]
         lines = [*missing, *self.book.page, *unused, *rules][:_MAX_OPEN]
@@ -209,6 +210,7 @@ class FinishChecks:
                         yield seen
                     else:
                         self._wrong = seen
+            self._wrong = self._wrong or await self._hint()
         if self._wrong is None:
             return
         if note := self._tell(self._wrong, fresh):
@@ -219,8 +221,7 @@ class FinishChecks:
 
     async def _look(self) -> AsyncIterator[StreamEvent | _Found]:
         files = await asyncio.to_thread(self._files)
-        missing = await asyncio.to_thread(self._missing, files)
-        missing += await self._lsp_missing(missing)
+        missing = self._names = await asyncio.to_thread(self._missing, files)
         names = None
         if missing:
             count = "1 mistake" if len(missing) == 1 else f"{len(missing)} mistakes"
@@ -349,7 +350,7 @@ class FinishChecks:
             return None
         times = self._told[found.key] = self._told.get(found.key, 0) + 1
         if times == 1:
-            return Note(found.for_user, found.for_model)
+            return Note(found.for_user, found.for_model, found.only_hint)
         began = (
             "The app looked again after your last change. Exactly the same is still wrong, so that was not the cause:"
             if changed
@@ -393,6 +394,19 @@ class FinishChecks:
         except Exception:  # the check must never get in the way of the work
             return []
 
+    async def _hint(self) -> _Found | None:
+        """What only a language server finds. It can be wrong, so it comes last, once, and nobody calls it a mistake."""
+        lines = [] if self.cancel.is_set() else await self._lsp_missing(self._names)
+        if not lines:
+            return None
+        count = "1 place" if len(lines) == 1 else f"{len(lines)} places"
+        text = (
+            f"A language server read the changed files. It may be right about this, but it is not sure:\n{_as_points(lines)}\n\n"
+            "Look at these lines. Repair what is really wrong, and leave what is right."
+        )
+        found = _Found(f"Language server: {count} to look at", text, tuple(lines), False, only_hint=True)
+        return found if self._may_tell(found) else None
+
     async def _lsp_missing(self, said: list[str]) -> list[str]:
         """What an installed language server finds in the changed files: names that exist nowhere, calls with the
         wrong number of arguments. Only on changed lines. Nothing without such a server."""
@@ -407,15 +421,18 @@ class FinishChecks:
                 return []
             names = names[:_MAX_LSP_FILES]
             found = await self._unless_stopped(manager.diagnostics(names, wait_s=_LSP_SECONDS))
-            changed: dict[str, set[int] | None] = {}
-            for name in names:
-                old = self._before.get(name)
-                new = (self.root / name).read_text("utf-8", "replace") if old is not None else ""
-                changed[name] = None if old is None else syntax_check._changed_lines(old, new)
             semantic = [item for item in found or [] if lsp.is_semantic(item)]
+            changed: dict[str, set[int] | None] = {}
+            for name in dict.fromkeys(item.path for item in semantic):
+                old = self._before.get(name)
+                # In a thread, because a long file takes seconds, and the whole app would stand still
+                changed[name] = None if old is None else await asyncio.to_thread(self._lines_since, name, old)
             return name_check.lsp_missing(semantic, changed, said)[: name_check._MAX_SAID - len(said)]
         except Exception:  # the check must never get in the way of the work
             return []
+
+    def _lines_since(self, name: str, old: str) -> set[int]:
+        return syntax_check._changed_lines(old, (self.root / name).read_text("utf-8", "replace"))
 
     # ------------------------------------------------------------------ mutation testing
 

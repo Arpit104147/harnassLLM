@@ -143,7 +143,6 @@ USER_SETTINGS = (
     "lsp_idle_seconds",
     # 0.9.4 phase 03: code retrieval
     "retrieval_context",
-    "retrieval_embeddings",
     # 0.9.4 phase 05: tool calls that the engine keeps to their schema
     "constrained_tool_calls",
     # 0.9.4 phase 07: adaptive reasoning
@@ -402,7 +401,6 @@ class HarnessConfig(BaseModel):
     lsp_idle_seconds: int = Field(default=300, ge=10, le=86_400)  # a server nobody asked for this long ends
     # 0.9.4 phase 03: one search over the code (words, names, the map, a language server), see engine/retrieval.py
     retrieval_context: bool = True  # in Code, name the few places in the code that fit a question, behind it
-    retrieval_embeddings: bool = False  # also compare meanings, only with an embedding model the user already has
     # 0.9.4 phase 05: tool calls that the engine keeps to their schema, by a grammar made of the tools.
     # "auto" only for engines known to do it (the built-in engine and LM Studio). It can slow a small model
     constrained_tool_calls: Literal["off", "auto"] = "off"

@@ -22,9 +22,10 @@ from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import estimate_tokens
-from harnass.engine.retrieval import RetrievalHit, code_index
+from harnass.engine.retrieval import CodeIndex, RetrievalHit, code_index
 from harnass.engine.tool_schemas import tool_name
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
+from harnass.permissions.protected import is_sensitive_path
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
 from harnass.providers.cloud_services import PREFIX
 from harnass.providers.openai_compat import is_nearby
@@ -48,6 +49,7 @@ EXPLORE_BENCHMARK_STEPS = 8
 EXPLORE_APP_TOKENS = 700  # what the app shows of the code itself when it explores without a model
 _APP_SNIPPETS = 3
 _APP_SNIPPET_LINES = 30
+_USERS_SECONDS = 2.0
 
 _EXPLORE_READ_SCHEMA: dict[str, Any] = {
     "type": "function",
@@ -264,8 +266,12 @@ def explores_with_model(config: HarnessConfig, session: SessionInfo) -> bool:
     return bool(config.custom_url) and not is_nearby(config.custom_url)
 
 
-def _numbered(path: Path, hit: RetrievalHit) -> str:
+def _numbered(root: Path, hit: RetrievalHit) -> str:
+    path = root / hit.path
     try:
+        # `read` asks the user about a file outside the project. Nobody is asked here, so it stays out, also behind a link
+        if not path.resolve().is_relative_to(root) or is_sensitive_path(path) or is_sensitive_path(path.resolve()):
+            return ""
         lines = path.read_text("utf-8", "replace").splitlines()
     except OSError:
         return ""
@@ -274,6 +280,15 @@ def _numbered(path: Path, hit: RetrievalHit) -> str:
     if end < hit.end_line:
         shown.append(f"     ... to line {hit.end_line}")
     return "\n".join(shown)
+
+
+async def _users_of(index: CodeIndex, path: str) -> list[str]:
+    """The files that use this one, or those found in a short time. The answer never waits long for them."""
+    try:
+        async with asyncio.timeout(2 * _USERS_SECONDS):  # another chat can be busy with the index
+            return await asyncio.to_thread(index.affected_by, [path], seconds=_USERS_SECONDS)
+    except TimeoutError:
+        return []
 
 
 def _in_scope(hits: list[RetrievalHit], scope_path: str) -> list[RetrievalHit]:
@@ -301,18 +316,21 @@ async def _explore_without_model(
     root = Path(session.workspace_root).resolve()
     try:
         index = code_index(root, config, graph_manager=graph_manager)
-        hits = _in_scope(await index.aretrieve(f"{question} {scope_path}".strip(), max_tokens=EXPLORE_APP_TOKENS), scope_path)
+        asked = f"{question} {scope_path}".strip()
+        hits = await index.aretrieve(
+            asked, max_tokens=EXPLORE_APP_TOKENS, shown_lines=_APP_SNIPPET_LINES, keep=lambda found: _in_scope(found, scope_path)
+        )
         result.searches = 1
-        users = await asyncio.to_thread(index.affected_by, [hits[0].path]) if hits else []
+        users = await _users_of(index, hits[0].path) if hits else []
         if index._graph() is not None:
             result.maps = 1
     except Exception as exc:  # an index that cannot be read
         result.ok = False
         result.error = f"Explore failed: {exc}"
         hits, users = [], []
-    parts: list[str] = []
+    parts: list[str] = [index.partial] if result.ok and index.partial else []
     for hit in hits[:_APP_SNIPPETS]:
-        text = await asyncio.to_thread(_numbered, root / hit.path, hit)
+        text = await asyncio.to_thread(_numbered, root, hit)
         if text:
             result.reads += 1
             parts.append(f"{hit.ref}\n{text}")

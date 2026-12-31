@@ -583,5 +583,6 @@ def lsp_missing(found: Iterable[Any], changed: Mapping[str, set[int] | None], sa
         if place in told:
             continue
         told.add(place)
-        lines.append(str(Missing(item.path, item.line, f"has a mistake ({item.source}: {item.message.splitlines()[0][:200]})")))
+        what = f"may have a mistake ({item.source}: {item.message.splitlines()[0][:200]})"  # it can be wrong
+        lines.append(str(Missing(item.path, item.line, what)))
     return lines[:_MAX_SAID]
