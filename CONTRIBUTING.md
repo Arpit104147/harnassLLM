@@ -60,6 +60,8 @@ npm --prefix frontend run test:e2e
 
 On a slow computer, things go wrong that never do on a quick one. `E2E_SLOW_MS=400 npm --prefix frontend run test:e2e` lets every answer of the backend wait 400 ms, which finds them.
 
+A test that measures how long something takes gets the tag `@speed`. These run last, one by one, so that no other test takes the computer's time. `npm --prefix frontend run test:e2e -- --project=speed --no-deps` runs only them.
+
 The pictures in the README come from the same demo server: `npm --prefix frontend run pictures`.
 
 No model is needed. The tests use a scripted model and a stand-in for llama.cpp. GitHub runs all of them on every pull request.

@@ -11,6 +11,11 @@ export default defineConfig({
   // Every test makes its own chats, so they can share one backend
   fullyParallel: true,
   workers: 3,
+  projects: [
+    { name: "app", grepInvert: /@speed/ },
+    // How long something takes can only be told while nothing else uses the computer, so these come last and one by one
+    { name: "speed", grep: /@speed/, dependencies: ["app"], workers: 1 },
+  ],
   use: {
     baseURL: "http://127.0.0.1:15173",
     trace: "retain-on-failure",
