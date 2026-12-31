@@ -79,6 +79,13 @@ Rules, decisions and pinned notes never go stale by themselves. Notes are looked
 the work, not all sent every time. You can view, change and delete them where you
 see memories now. The whole memory still switches with `memory_enabled` (on).
 
+When the app keeps something from what you write, or a proven repair, the chat says so in one line below that message:
+"Remembered for this project: ..." or "Remembered for all projects: ...", with **Undo**. Undo takes back exactly that
+memory and brings back what it had replaced, also after a restart, as long as you have not changed the memory since.
+When the code of a pinned note about code changed, one line asks once for each change whether the note is **Still true**
+or to **Remove** it; until then the model still gets it. The model never reads these lines. In `harnassllm chat`, type
+`/memory undo`, `/memory true` or `/memory remove`.
+
 ## Tool calls
 
 Tool validation and constrained calls (**added in 0.9.4 phase 5**): every call is checked against the tool's

@@ -2137,6 +2137,26 @@ export interface paths {
         patch: operations["update_memory_memories__memory_id__patch"];
         trace?: never;
     };
+    "/memories/{memory_id}/answer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Memory Note
+         * @description Undo what was kept from a message, or say about a pinned memory whether it is still true.
+         */
+        post: operations["answer_memory_note_memories__memory_id__answer_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/spaces": {
         parameters: {
             query?: never;
@@ -3332,6 +3352,8 @@ export interface components {
              * @default
              */
             routed_skill: string;
+            /** Memory Notes */
+            memory_notes?: components["schemas"]["MemoryNote"][];
             /** Created At */
             created_at?: string;
         };
@@ -5405,6 +5427,16 @@ export interface components {
             ticked: boolean;
         };
         /**
+         * MemoryAnswer
+         * @description What came of the button on a line about a memory.
+         */
+        MemoryAnswer: {
+            /** Done */
+            done: boolean;
+            /** Text */
+            text: string;
+        };
+        /**
          * MemoryEntry
          * @description A persistent cross-chat memory item stored in SQLite.
          */
@@ -5474,6 +5506,45 @@ export interface components {
             available: number;
             /** Fits */
             fits: boolean;
+        };
+        /**
+         * MemoryNote
+         * @description One thing that the chat says about the app's memory, under the message that it belongs to.
+         */
+        MemoryNote: {
+            /** Memory Id */
+            memory_id: number;
+            /**
+             * Kind
+             * @default kept
+             * @enum {string}
+             */
+            kind: "kept" | "changed";
+            /**
+             * Project
+             * @default false
+             */
+            project: boolean;
+            /** Text */
+            text: string;
+            /**
+             * Why
+             * @default
+             */
+            why: string;
+        };
+        /**
+         * MemoryNoteAnswer
+         * @description The button that the user pressed on a line about a memory in the chat.
+         */
+        MemoryNoteAnswer: {
+            /** Message Id */
+            message_id: number;
+            /**
+             * Do
+             * @enum {string}
+             */
+            do: "undo" | "still_true" | "remove";
         };
         /**
          * ModelCard
@@ -12455,6 +12526,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["MemoryEntry"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_memory_note_memories__memory_id__answer_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                memory_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["MemoryNoteAnswer"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MemoryAnswer"];
                 };
             };
             /** @description Validation Error */

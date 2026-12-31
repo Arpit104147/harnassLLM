@@ -28,6 +28,7 @@ from harnass.config import (
     RolloverMode,
     TerminalMode,
 )
+from harnass.engine import memory_notes
 from harnass.engine.agent_policy import check_saved
 from harnass.engine.analytics import SessionAnalytics, add_run, build_analytics, comparison_csv
 from harnass.engine.analytics import compare as compare_analytics
@@ -506,6 +507,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         if cfg.auto_index_graph and not session.chat_only:
             await bundle.graph_manager.ensure_graph(cfg.resolve_workspace())
         loop = AgentLoop(config=cfg, layout=layout, store=store, adapter=adapter)
+        told: dict[str, Any] = {}  # the last line about the memory, for /memory
 
         async def run_one(
             text: str,
@@ -571,6 +573,9 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         )
                     elif ev.type == "status" and ev.data.get("stage") == "waiting":
                         print(f"\n[{ev.data.get('label')}]", flush=True)
+                    elif ev.type == "memory":
+                        told.update(ev.data)
+                        print("\n" + "\n".join(f"[{said}]" for said in memory_notes.spoken(told, can_type=not args.message)))
                     elif ev.type == "telemetry":
                         print(f"\n[{AnswerTiming.model_validate(ev.data['timing']).summary()}]")
                     elif ev.type == "content_recalled":
@@ -600,7 +605,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             f"Commands: /chat, /web, /fast, /think, /model <id>, /mode {'|'.join(TerminalMode)}, "
             "/rollover auto|ask|off|archive|fast|smart, /checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
             "/plan <task>, /skills, /skill <name> <prompt>, "
-            "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
+            "/graph [rebuild], /snapshots, /undo <step_id>, /memory undo|true|remove, /rules, /quit"
         )
         while True:
             try:
@@ -618,7 +623,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     f"/mode {'|'.join(TerminalMode)}, /rollover auto|ask|off|archive|fast|smart, "
                     "/checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
                     "/plan <task>, /skills, /skill <name> <prompt>, "
-                    "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
+                    "/graph [rebuild], /snapshots, /undo <step_id>, /memory undo|true|remove, /rules, /quit"
                 )
                 continue
             if line == "/skills":
@@ -750,6 +755,9 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                         print(f"What was changed after that step is kept in {entry.kept_copy}")
                 except (ValueError, OSError) as exc:
                     print(f"Undo failed: {exc}")
+                continue
+            if line == "/memory" or line.startswith("/memory "):
+                print(await memory_notes.typed(store, line[7:], told))
                 continue
             if line == "/rules":
                 rules = await bundle.permissions.list_rules()

@@ -10,7 +10,12 @@ import type {
   ToolCallEventData,
   ToolResultEventData,
 } from "../api/client";
+import type { MemoryNote } from "../api/v049";
 import { tasksFromNote } from "./tasks";
+
+/** What the chat says about the memory, with the message that the server keeps it with */
+export type KeptNote = MemoryNote & { messageId: number };
+export const notesOf = (messageId: number, notes: MemoryNote[] = []): KeptNote[] => notes.map((note) => ({ ...note, messageId }));
 
 export interface ToolItem {
   call: ToolCallEventData;
@@ -32,6 +37,8 @@ export interface UserEntry {
   attachments: Attachment[];
   /** What the app made of the message for the model: one line for each task */
   tasks?: string[];
+  /** What the app kept in its memory from it, and pinned notes whose code had changed by then */
+  memory?: KeptNote[];
   createdAt?: string;
   archived?: boolean;
   /** It did not reach the server, and goes away when something else is sent */
@@ -66,6 +73,8 @@ export interface AssistantEntry {
   report?: boolean;
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
+  /** Repairs that were proven, which the app keeps in its memory */
+  memory?: KeptNote[];
   /** Zero-LLM Chat accuracy / grounding checks computed on the server */
   grounding?: ChatGroundingInfo;
   createdAt?: string;
@@ -251,6 +260,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         text: msg.content ?? "",
         attachments: msg.attachments ?? [],
         ...(note.includes("[TASKS]") && { tasks: tasksFromNote(note) }),
+        ...(msg.memory_notes?.length && { memory: notesOf(row.id, msg.memory_notes) }),
         createdAt: msg.created_at,
         archived: row.is_archived,
       });
@@ -319,6 +329,8 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       answer.messageId = row.id;
       if (!answer.skill && msg.routed_skill) answer.skill = msg.routed_skill;
     }
+
+    if (msg.memory_notes?.length) answer.memory = [...(answer.memory ?? []), ...notesOf(row.id, msg.memory_notes)];
 
     let text = msg.content ?? "";
     if (msg.name === "stream_error") {

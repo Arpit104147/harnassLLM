@@ -714,6 +714,25 @@ textarea.input-line {
   color: var(--text-muted);
   font-size: 12.5px;
 }
+.memory-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 6px;
+  max-width: 100%;
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  overflow-wrap: anywhere;
+}
+.user-message .memory-line {
+  max-width: 85%;
+  justify-content: flex-end;
+}
+.memory-line .ghost-btn {
+  padding: 2px 5px;
+  color: var(--accent-text);
+}
 .divider {
   display: flex;
   align-items: center;

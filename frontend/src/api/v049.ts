@@ -34,6 +34,11 @@ export interface MemoryEntry {
   author?: string;
 }
 
+/** What the chat says about the memory below a message, and what the user can do about it there */
+export type MemoryNote = components["schemas"]["MemoryNote"];
+export type MemoryAnswer = components["schemas"]["MemoryAnswer"];
+export type MemoryDeed = components["schemas"]["MemoryNoteAnswer"]["do"];
+
 export interface ChatSpace {
   id: string;
   name: string;
@@ -137,6 +142,7 @@ export interface V049Methods {
   deleteMemory: (id: number) => Promise<{ deleted: number }>;
   clearMemories: (match?: string) => Promise<{ deleted: number }>;
   clearStaleMemories: () => Promise<{ deleted: number }>;
+  answerMemoryNote: (id: number, messageId: number, deed: MemoryDeed) => Promise<MemoryAnswer>;
   // Spaces
   listSpaces: () => Promise<ChatSpace[]>;
   createSpace: (body: { name: string; description?: string; instructions?: string }) => Promise<ChatSpace>;
@@ -186,6 +192,8 @@ export function buildV049Methods(
     deleteMemory: (id) => req(`/memories/${id}`, { method: "DELETE" }),
     clearMemories: (match = "") => req(`/memories${match ? `?match=${encodeURIComponent(match)}` : ""}`, { method: "DELETE" }),
     clearStaleMemories: () => req("/memories?stale_only=true", { method: "DELETE" }),
+    answerMemoryNote: (id, messageId, deed) =>
+      req(`/memories/${id}/answer`, { method: "POST", body: JSON.stringify({ message_id: messageId, do: deed }) }),
 
     listSpaces: () => req("/spaces"),
     createSpace: (body) => req("/spaces", { method: "POST", body: JSON.stringify(body) }),

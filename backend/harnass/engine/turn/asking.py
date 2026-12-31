@@ -19,6 +19,7 @@ from harnass.engine.archive import (
 )
 from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
 from harnass.engine.kept_thoughts import letters_for
+from harnass.engine.memory_notes import memory_event
 from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
 from harnass.engine.prompt import AssembledPrompt, PromptAssembler, estimate_tokens
 from harnass.engine.repeats import Brake
@@ -90,6 +91,8 @@ async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
         # Also the files, because only now is it settled how the model gets them
         seen = {"attachments": [a.model_dump() for a in turn.attached], "sources": [s.model_dump() for s in turn.sources]}
         yield StreamEvent(type="files", data=seen)
+    if turn.step == 1 and turn.memory_notes:
+        yield memory_event(turn.user_message_id, turn.memory_notes, of="question")
     if turn.step == 1 and turn.earlier:
         # Shown like a step of the model, so that the user sees what was added
         look_up = ToolCall(id="earlier", name="recall")
