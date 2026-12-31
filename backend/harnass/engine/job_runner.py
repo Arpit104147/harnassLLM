@@ -219,6 +219,7 @@ class JobRunner:
             async for event in self._do(task):
                 yield event
             if task.finished:
+                job.update_blocked()  # what waited for it can start
                 continue
             if task.status != "failed" or not job.has_dependencies:
                 return
@@ -259,7 +260,7 @@ class JobRunner:
         self._requirements_go_back(task)
         task.save_point = None  # the project is as if it had never begun
         back = TAKEN_BACK if taken else ""
-        task.check = one_line(f"{_BEST_TRY_RE.sub('', task.check)} {back}", 400)
+        task.check = f"{one_line(_BEST_TRY_RE.sub('', task.check), 300)} {back}".strip()
         if not passed_over:
             self._failure = f"{_BEST_TRY_RE.sub('', self.job.note)} {back}".strip()
         passed_over.append(task)

@@ -418,6 +418,8 @@ async def test_the_best_try_of_a_failed_task_can_be_brought_back(calc: JobServer
     stream = await calc.run("It is right.", edit("calc.py", MUL), "Now it multiplies.", edit("EXPLAIN.md", "x"), "Explained it.")
     assert [c["good"] for c in only("job_check", stream)] == [False, True, True]
     assert _states(await calc.job()) == ["done", "done", "done"]
+    read = str([r.messages for r in calc.model.requests])
+    assert "Its changes were taken back." in read and "Changes tab" not in read  # that is only for the user
 
 
 async def test_a_failed_task_keeps_its_files_when_nothing_else_can_go_on(calc: JobServer) -> None:
@@ -481,9 +483,29 @@ async def test_two_failed_tasks_are_both_tried_again_and_both_named(calc: JobSer
     assert calc.files() == {"calc.py": CALC, "test_calc.py": TESTS}  # what is left of one is never blamed on the other
 
     look = call("read", path="calc.py")
-    stream = await calc.run(look, *_fails(), look, edit("calc.py", MUL.replace("mul", "pow")), "Added pow.")
-    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(1, 1), (1, 2), (1, 3), (3, 1)]
-    assert _states(await calc.job()) == ["failed", "blocked", "done"]
+    stream = await calc.run(look, *_fails(), look, *_fails("pow"))
+    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(n, k) for n in (1, 3) for k in (1, 2, 3)]
+    assert _states(await calc.job()) == ["failed", "blocked", "failed"]
+
+    # When one of them works, what waited for it goes on, whatever becomes of the other
+    good = look, edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies."
+    wrong = MUL + "\ndef pow(a, b):\n    return a + b\n"
+    bad = look, edit("calc.py", wrong), edit("test_pow.py", TEST_MUL.replace("mul", "pow")), "a b c.", "a b c.", "a b c."
+    stream = await calc.run(*good, *bad, edit("EXPLAIN.md", "x"), "Explained it.")
+    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(1, 1), (3, 1), (3, 2), (3, 3), (2, 1)]
+    assert _states(await calc.job()) == ["done", "done", "failed"]
+    assert calc.files()["calc.py"] == MUL
+
+
+async def test_a_task_goes_on_as_soon_as_what_it_waits_for_is_done(calc: JobServer) -> None:
+    await calc.plan("Add mul", ("Add pow", ""), ("Add mul", ""), ("Explain mul (after 2)", ""), check=QUICK)
+    look = call("read", path="calc.py")
+    await calc.run(*_fails("pow"), look, *_fails())
+    assert _states(await calc.job()) == ["failed", "failed", "blocked"]
+    # The first fails once more. The second works now, so the third is not blocked any longer
+    good = look, edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies."
+    await calc.run(look, *_fails("pow"), *good, edit("EXPLAIN.md", "x"), "Explained it.")
+    assert _states(await calc.job()) == ["failed", "done", "done"]
 
 
 async def test_a_requirement_is_blocked_with_its_task_and_free_again(calc: JobServer) -> None:
