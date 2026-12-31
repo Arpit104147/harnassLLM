@@ -354,6 +354,8 @@ Not measured yet: whether a long job gets further than one long message, models 
 
 The interface is written in React and TypeScript and shown in a window by [Tauri](https://tauri.app). It talks to a server written in Python (FastAPI) on your own computer. That server runs the loop: it sends your message to the model, runs the tools the model asks for after checking the permissions, and sends the results back. The start of what the model reads stays the same from message to message, so the engine does not have to read it again.
 
+The whole app in one picture, with what each part does, is in [ARCHITECTURE.md](ARCHITECTURE.md).
+
 ## Privacy and safety
 
 **What leaves your computer**
@@ -404,6 +406,7 @@ The `.deb` and the AppImage are built and tried out on clean systems by [the rel
 ## More
 
 - [Contributing](CONTRIBUTING.md), with the folders of the project and how to add a skill
+- [Architecture](ARCHITECTURE.md): the parts of the app in one picture, and how they work together
 - [Accessibility](ACCESSIBILITY.md): what works with keyboard and screen reader, and what is still missing
 - [Code of conduct](CODE_OF_CONDUCT.md)
 - [Security](SECURITY.md): please report security holes privately, as described there
