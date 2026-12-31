@@ -39,8 +39,10 @@ proxy, the web tool tests and the save point test are expected to pass.
   main: three `settings.json` files (rollover modes auto / ask / off, strategies archive / fast_compress, changed
   `explore_tool`, and on main also `verification_level` and `browser_tool`), a chat in `sessions.db` (messages,
   a tool call, a step, a memory, a compressed summary), its long job (`session/job.json`, a `SavedJob`) and its
-  requirements (`session/rules.json`). `make_fixtures.py` there writes them again.
-- `tests/test_compat_0_9_3.py` (24 tests, all pass on main): every saved value comes back; keys, columns and
+  requirements (`session/rules.json`). Added after the review: `settings_all_changed.json` with every setting
+  changed, and `chats.db` with three shortened chats (archives, a space, documents, costs, memories).
+  `make_fixtures.py` there writes them again.
+- `tests/test_compat_0_9_3.py` (28 tests): every saved value comes back, and a setting that is renamed or dropped fails; keys, columns and
   fields of a later version do not stop loading; settings saved again keep old and unknown keys.
 
-    python -m pytest -q tests/test_compat_0_9_3.py    # 24 passed
+    python -m pytest -q tests/test_compat_0_9_3.py    # 28 passed
