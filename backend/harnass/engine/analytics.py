@@ -282,7 +282,7 @@ def _span_ms(messages: list[StoredMessage]) -> Figure:
 def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
     """Add up what the answers read and wrote, as the server told it where it did."""
     read, cached, written, thought = _Tally(), _Tally(), _Tally(), _Tally()
-    rate_read = rate_cached = 0
+    rate_read = rate_cached = part_only = 0
     model_ms, timed = 0.0, 0
     for message in answers:
         timing = message.timing
@@ -291,8 +291,10 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
             read.add(usage.prompt_tokens, told=True)
             if usage.cached_tokens is not None:
                 rate_read, rate_cached = rate_read + usage.prompt_tokens, rate_cached + usage.cached_tokens
+        elif timing is not None and timing.prompt_estimate is not None:
+            read.add(timing.prompt_estimate, told=False)
         elif timing is not None:
-            read.add(timing.prompt_estimate or timing.read_tokens, told=False)
+            part_only += 1  # `read_tokens` is only what was not in the cache, and no part of the same sum
         if usage and usage.cached_tokens is not None:
             cached.add(usage.cached_tokens, told=True)
         if usage and usage.completion_tokens is not None:
@@ -306,7 +308,10 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
         if timing is not None and (timing.first_token_ms is not None or timing.write_ms is not None):
             model_ms += (timing.first_token_ms or 0) + (timing.write_ms or 0)
             timed += 1
-    record.input_tokens = read.figure("Older answers keep only the app's own count, some only the unread part.")
+    record.input_tokens = read.figure("Counted by the app itself.")
+    if part_only:
+        note = f"{part_only} of {len(answers)} answers are from before 0.9.4, which kept only what was not in the cache."
+        record.input_tokens = Figure(note=f"{note} The files of a headless run have the whole count, see `--run`.")
     record.output_tokens = written.figure("Counted from the length of the text.")
     record.output_tokens.note = f"{record.output_tokens.note} Includes the thinking.".strip()
     record.cached_input_tokens = cached.figure()
@@ -763,6 +768,20 @@ def to_csv(record: SessionAnalytics) -> str:
 # ---------------------------------------------------------------------------------------------- compare
 
 
+def _not_alike(a: SessionAnalytics, b: SessionAnalytics) -> dict[str, str]:
+    """The token counts that were not made in the same way on both sides, and why."""
+    found = {}
+    for name in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens"):
+        mine, theirs = getattr(a, name), getattr(b, name)
+        if (mine.value is None) != (theirs.value is None):
+            found[name] = "only one side knows it"
+        elif (mine.source == "estimated") != (theirs.source == "estimated"):
+            found[name] = "one side is estimated, the other as the server said"
+    if "input_tokens" in found or "cached_input_tokens" in found:
+        found["cache_hit_rate"] = "it follows from the counts above"
+    return found
+
+
 def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     """Put two records side by side, and say what makes them not comparable."""
     warnings: list[str] = []
@@ -775,7 +794,10 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     same_task = bool(a.task_sha256) and a.task_sha256 == b.task_sha256
     if not same_task:
         warnings.append("Different tasks, or a task that is not known." if a.task_sha256 or b.task_sha256 else "The tasks are not known.")
-    equivalent = not warnings
+    unlike = _not_alike(a, b)
+    warnings += [f"{name}: not comparable, because {why}." for name, why in unlike.items() if name != "cache_hit_rate"]
+    # A run without thinking has no number for it, which says nothing about how the others were counted
+    equivalent = len(warnings) == ("reasoning_tokens" in unlike)
     if a.provider != b.provider:
         warnings.append(f"Different engines: {a.provider} and {b.provider}.")
     rows_a, rows_b = rows(a), rows(b)
@@ -783,7 +805,7 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     differences: list[Difference] = []
     for name, value, source, _ in rows_a:
         other, other_source = by_name.pop(name, (None, ""))
-        numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in (value, other))
+        numbers = name not in unlike and all(isinstance(v, int | float) and not isinstance(v, bool) for v in (value, other))
         differences.append(
             Difference(
                 metric=name, a=_plain(value), a_source=source, b=_plain(other), b_source=other_source,
@@ -793,8 +815,8 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     differences += [Difference(metric=n, b=_plain(v), b_source=s) for n, (v, s) in by_name.items()]
     for name in ("input_tokens", "output_tokens", "cost"):
         sources = {_source(a, name), _source(b, name)}
-        if sources & {"estimated", "mixed"} and sources & {"provider"}:
-            warnings.append(f"{name}: one side is estimated, the other as the server said.")
+        if name not in unlike and sources & {"estimated", "mixed"} and sources & {"provider"}:
+            warnings.append(f"{name}: a part of one side is estimated, the other is as the server said.")
     if (a.ram_peak_mb.source == "measured") != (b.ram_peak_mb.source == "measured"):
         warnings.append("ram_peak_mb: only one side measured the memory.")
     if bool(a.agents) != bool(b.agents):
@@ -832,6 +854,62 @@ def comparison_csv(comparison: Comparison) -> str:
     return _csv(("metric", "a", "a_source", "b", "b_source", "change"), lines)
 
 
+def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
+    """Fill in what only the run itself knew, from its `--trajectory-out` or `--atif` file. What is known stays.
+
+    A chat of 0.9.3 keeps neither whole token counts nor test results. Both versions write them into these files in the
+    same way, so two runs can be compared.
+    """
+    if str(data.get("schema_version") or "").startswith("ATIF"):
+        replies = [s["metrics"] for s in data.get("steps") or [] if s.get("metrics")]
+        cached = [int(m["cached_tokens"]) for m in replies if m.get("cached_tokens") is not None]
+        if replies:
+            read, written = (sum(int(m.get(name) or 0) for m in replies) for name in ("prompt_tokens", "completion_tokens"))
+            _take_counts(record, read, written, sum(cached) if cached else None)
+        return record
+    # The numbers of the run hold those of the search helper too, which are no answers of the chat
+    alone = not data.get("explore_calls")
+    if data.get("prompt_tokens"):
+        read, written = (int(data[name]) - int(data.get(f"explore_{name}") or 0) for name in ("prompt_tokens", "completion_tokens"))
+        thought = int(data.get("thinking_tokens") or 0) if alone else 0
+        if thought and record.input_tokens.source in ("unknown", "counted"):
+            record.reasoning_tokens = Figure(value=thought, source="counted", note="Part of output_tokens, not added to it.")
+        _take_counts(record, read, written, int(data.get("cached_tokens") or 0) or None if alone else None)
+    outcomes = [{"outcome": e["outcome"]} for e in data.get("events") or [] if e.get("type") == "test_check" and e.get("outcome")]
+    if outcomes and not record.tests.runs:
+        record.tests, record.verification = _tests(outcomes), _verification(outcomes)
+    if record.ram_peak_mb.value is None and isinstance(data.get("process_ram"), dict):
+        record.ram_peak_mb, record.ram_average_mb = _ram(RamUse.model_validate(data["process_ram"]))
+    return record
+
+
+def _take_counts(record: SessionAnalytics, read: int, written: int, cached: int | None) -> None:
+    if record.input_tokens.value is not None:
+        return
+    note = "Added up by the run after each answer, without the search helper."
+    record.input_tokens = Figure(value=read, source="counted", note=note)
+    record.output_tokens = Figure(value=written, source="counted", note=f"{note} Includes the thinking.")
+    if cached is not None:
+        record.cached_input_tokens = Figure(value=cached, source="counted", note=note)
+        record.cache_hit_rate = Figure(value=round(cached / read, 4) if read else None, source="counted", note=note)
+
+
+def _of_run(data: dict[str, Any], name: str) -> SessionAnalytics:
+    """A record from the file of a run alone, as 0.9.3 wrote it. Time, files and cost are not in it."""
+    model, results = str(data.get("model") or ""), [e for e in data.get("events") or [] if e.get("type") == "tool_result"]
+    record = SessionAnalytics(
+        session_id=name,
+        provider=str(data.get("provider") or ""),
+        model_id=model,
+        models_used=[model] if model else [],
+        task_sha256=hashlib.sha256(str(data["prompt"]).strip().encode("utf-8")).hexdigest(),
+        tool_calls=Figure(value=int(data.get("steps") or 0), source="counted"),
+        failed_tool_calls=Figure(value=sum(not e.get("ok") for e in results), source="counted", note="Failed or not allowed."),
+        notes=["From the file of the run alone. Time, files and cost are not in it, and neither are the reasoning settings."],
+    )
+    return add_run(record, data)
+
+
 def from_file(path: Path) -> SessionAnalytics:
     """Read a record from an export, or from the `--trajectory-out` file of a headless run."""
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -840,4 +918,6 @@ def from_file(path: Path) -> SessionAnalytics:
     for found in (data, data.get("analytics")):
         if isinstance(found, dict) and found.get("schema_version") == SCHEMA:
             return SessionAnalytics.model_validate(found)
-    raise ValueError(f"{path} holds no analytics record. Runs from before harnassLLM kept one have none.")
+    if "prompt" in data and "prompt_tokens" in data:  # a run of 0.9.3, or one that ended before its record was made
+        return _of_run(data, path.stem)
+    raise ValueError(f"{path} holds no analytics record, and is no file of a headless run.")

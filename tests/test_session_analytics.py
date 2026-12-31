@@ -93,8 +93,12 @@ def test_every_number_says_whether_the_server_told_it_or_the_app_guessed_it(tmp_
     engine = _answer(written_tokens=25, estimated=False)  # llama.cpp measured it, and sent no usage
     told = _answer(ReportedUsage(prompt_tokens=900, completion_tokens=30))
     record = analyse(_session(tmp_path), _stored(ASK, old, engine, told))
-    assert (record.input_tokens.value, record.input_tokens.source) == (900 + 300, "mixed")
-    assert "1 of 3 answers" in record.input_tokens.note
+    # The older ones say only what was not in the cache, which added to a whole prompt means nothing
+    assert (record.input_tokens.value, record.input_tokens.source) == (None, "unknown")
+    assert "2 of 3 answers" in record.input_tokens.note
+    whole = _answer(prompt_estimate=1_000, read_tokens=50)
+    both = analyse(_session(tmp_path), _stored(ASK, whole, told)).input_tokens
+    assert (both.value, both.source) == (900 + 1_000, "mixed") and "1 of 2 answers" in both.note
     assert (record.output_tokens.value, record.output_tokens.source) == (40 + 25 + 30, "mixed")
     assert (record.reasoning_tokens.value, record.reasoning_tokens.source) == (43, "estimated")
     assert (record.cached_input_tokens.value, record.cached_input_tokens.source) == (None, "unknown")
@@ -282,7 +286,8 @@ async def test_chats_from_before_still_load(tmp_path: Path) -> None:
         loaded = await store.get_all_messages(session.id)
         assert loaded[1].message.timing is not None and loaded[1].message.timing.usage is None
         record = await build_analytics(store, session)
-        assert (record.input_tokens.value, record.input_tokens.source) == (12, "estimated")
+        assert (record.input_tokens.value, record.input_tokens.source) == (None, "unknown")  # 12 were not in the cache
+        assert (record.output_tokens.value, record.output_tokens.source) == (4, "estimated")
         assert record.cost.amounts == {"USD": 0.5} and record.cost.estimated_requests == 0
         assert record.reasoning.mode == "think"
         await store.add_check_result(session.id, 1, outcome="passed", good=True)

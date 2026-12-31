@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import sqlite3
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -382,10 +383,97 @@ async def test_a_headless_run_measures_its_memory_and_writes_the_new_numbers_to_
     assert "--paid-price" in capsys.readouterr().err
 
 
+def test_counts_made_in_another_way_are_not_comparable(tmp_path: Path) -> None:
+    """0.9.3 kept 400 unread tokens where 0.9.4 keeps the whole 1,000, which made 0.9.4 look 2.5 times as expensive."""
+    told = _answer(ReportedUsage(prompt_tokens=1_000, cached_tokens=600, completion_tokens=200, reasoning_tokens=150))
+    new = analyse(_session(tmp_path), _stored(ASK, told))
+    old = analyse(_session(tmp_path), _stored(ASK, _answer(read_tokens=400, written_tokens=200, estimated=True)))
+    both = compare(old, new)
+    assert not both.equivalent and any("input_tokens: not comparable" in w for w in both.warnings)
+    change = {d.metric: d.change for d in both.differences}
+    assert [change[name] for name in ("input_tokens", "cached_input_tokens", "output_tokens", "cache_hit_rate")] == [None] * 4
+    guessed = compare(analyse(_session(tmp_path), _stored(ASK, _answer(prompt_estimate=900, written_tokens=200))), new)
+    assert not guessed.equivalent and any("one side is estimated" in w for w in guessed.warnings)
+    silent = analyse(_session(tmp_path), _stored(ASK, _answer(ReportedUsage(prompt_tokens=1_000, cached_tokens=600, completion_tokens=50))))
+    assert compare(silent, new).equivalent  # it did not think, which is no other way to count
+
+
+async def test_the_files_of_a_run_give_0_9_3_the_same_count(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """The same traffic, once as 0.9.3 left it and once as 0.9.4 does. The comparison must not see a difference."""
+    ws, cfg = tmp_path / "repo", HarnessConfig(workspace_root=tmp_path / "repo", global_config_dir=tmp_path / "cfg")
+    ws.mkdir()
+    out, atif = tmp_path / "trajectory.json", tmp_path / "run.atif.json"
+    args = cli._build_parser().parse_args(
+        [
+            "run", "--workspace", str(ws), "--prompt", "Create hello.txt with 'done'.", "--full-access", "--benchmark-mode",
+            "--no-graph", "--model", "demo-model", "--base-url", "http://127.0.0.1:8000/v1",
+            "--trajectory-out", str(out), "--atif", str(atif),
+        ]
+    )  # fmt: skip
+    with patch("harnass.cli.create_provider_adapter", return_value=_Thinker()):
+        assert await cli._cmd_run(args, cfg) == 0
+    run = json.loads(out.read_text(encoding="utf-8"))
+    chat = run["analytics"]["session_id"]
+    new = tmp_path / "new.json"
+    new.write_text(json.dumps(run["analytics"]), encoding="utf-8")
+    # 0.9.3 wrote the same files without the record, and kept only the unread tokens in the chat
+    old_run = tmp_path / "old_trajectory.json"
+    old_run.write_text(json.dumps({k: v for k, v in run.items() if k not in ("analytics", "process_ram")}), encoding="utf-8")
+    with sqlite3.connect(cfg.global_config_dir / "sessions.db") as db:
+        for row, timing in db.execute("SELECT id, timing_json FROM messages WHERE timing_json IS NOT NULL").fetchall():
+            kept = {k: v for k, v in json.loads(timing).items() if k in ("read_tokens", "written_tokens", "estimated")}
+            db.execute("UPDATE messages SET timing_json = ? WHERE id = ?", (json.dumps(kept), row))
+    db.close()
+
+    async def against_new(*command: str) -> tuple[int, dict[str, Any]]:
+        capsys.readouterr()
+        parsed = cli._build_parser().parse_args(["analytics", *command, "--compare", str(new), "--strict"])
+        code = await cli._cmd_analytics(parsed, cfg)
+        return code, json.loads(capsys.readouterr().out)
+
+    code, alone = await against_new(chat)
+    assert code == 1 and not alone["equivalent"]
+    for files in (["--run", str(atif), "--run", str(old_run)], ["--run", str(old_run)]):
+        code, both = await against_new(chat, *files)
+        assert (code, both["equivalent"]) == (0, True), both["warnings"]
+        change = {d["metric"]: (d["a"], d["b"], d["change"]) for d in both["differences"]}
+        assert change["input_tokens"] == (2_200, 2_200, 0) and change["output_tokens"] == (210, 210, 0)
+        assert change["cached_input_tokens"] == (900, 900, 0) and change["reasoning_tokens"] == (150, 150, 0)
+    # The file of the run alone is a record too
+    from_run = from_file(old_run)
+    assert (from_run.input_tokens.value, from_run.input_tokens.source, from_run.model_id) == (2_200, "counted", "demo-model")
+    assert from_run.task_sha256 == run["analytics"]["task_sha256"] and from_run.tool_calls.value == 1
+
+    wrong = cli._build_parser().parse_args(["analytics", chat, "--run", str(tmp_path / "nothing.json")])
+    assert await cli._cmd_analytics(wrong, cfg) == 1 and "nothing.json" in capsys.readouterr().err
+
+
+def test_a_run_of_0_9_3_brings_its_test_results_and_leaves_out_the_helper(tmp_path: Path) -> None:
+    run = {
+        "model": "m", "provider": "lmstudio", "prompt": "Add a function.", "prompt_tokens": 5_000, "cached_tokens": 800,
+        "completion_tokens": 700, "thinking_tokens": 90, "explore_calls": 2, "explore_prompt_tokens": 3_000,
+        "explore_completion_tokens": 200, "steps": 2,
+        "events": [
+            {"type": "tool_result", "ok": False}, {"type": "test_check", "good": False, "outcome": "failed"},
+            {"type": "test_check", "good": True, "for_user": "The page works."}, {"type": "test_check", "good": True, "outcome": "passed"},
+        ],
+    }  # fmt: skip
+    path = tmp_path / "trajectory.json"
+    path.write_text(json.dumps(run), encoding="utf-8")
+    record = from_file(path)
+    assert (record.input_tokens.value, record.output_tokens.value) == (2_000, 500)
+    assert (record.cached_input_tokens.value, record.reasoning_tokens.value) == (None, None)  # not known apart from the helper's
+    assert (record.tests.final, record.verification.failed, record.verification.passed) == ("passed", 1, 1)
+    assert record.failed_tool_calls.value == 1
+    path.write_text('{"prompt": 1}', encoding="utf-8")
+    with pytest.raises(ValueError, match="no analytics record"):
+        from_file(path)
+
+
 def test_atif_keeps_the_new_numbers_apart_from_its_own(tmp_path: Path) -> None:
     log = AtifLog(tmp_path / "a.json", task="t", model="m")
     chunks = [_chunk(1, **{"kind": "fast_compress", "tokens_before": 9_000, "tokens_after": 3_000, "automatic": True})]
-    record = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=chunks)
+    record = analyse(_session(tmp_path), _stored(ASK, _answer(ReportedUsage(prompt_tokens=100, completion_tokens=10))), chunks=chunks)
     log.add_analytics(price_as_paid(record, ModelPrice(read=1.0, write=2.0)))
     document = log.document()
     extra = document["final_metrics"]["extra"]["harnassllm"]

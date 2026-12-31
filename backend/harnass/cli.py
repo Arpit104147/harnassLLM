@@ -27,7 +27,7 @@ from harnass.config import (
     RolloverMode,
     TerminalMode,
 )
-from harnass.engine.analytics import SessionAnalytics, build_analytics, comparison_csv
+from harnass.engine.analytics import SessionAnalytics, add_run, build_analytics, comparison_csv
 from harnass.engine.analytics import compare as compare_analytics
 from harnass.engine.analytics import from_file as analytics_from_file
 from harnass.engine.analytics import price_as_paid
@@ -284,12 +284,20 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     p_use.add_argument("session", help="The ID of a chat, or a JSON file: an export, or the --trajectory-out file of a run")
     p_use.add_argument("--compare", default="", metavar="OTHER", help="Put a second chat or file beside it")
+    p_use.add_argument(
+        "--run",
+        action="append",
+        default=[],
+        metavar="FILE",
+        help="The --trajectory-out or --atif file of the run that made SESSION. It adds what the chat does not keep: "
+        "whole token counts and test results of 0.9.3, and the memory. Can be given twice",
+    )
     p_use.add_argument("--csv", action="store_true", help="Write CSV, one metric on each line, instead of JSON")
     p_use.add_argument("--out", default="", metavar="FILE", help="Write to this file instead of the terminal")
     p_use.add_argument(
         "--strict",
         action="store_true",
-        help="With --compare: end with 1 when model, reasoning settings or task differ",
+        help="With --compare: end with 1 when model, reasoning settings or task differ, or the tokens were counted in another way",
     )
     p_use.add_argument(
         "--paid-price",
@@ -983,6 +991,12 @@ async def _cmd_analytics(args: argparse.Namespace, cfg: HarnessConfig) -> int:
 
     try:
         first = await record(args.session)
+        for name in args.run if first is not None else ():
+            try:
+                add_run(first, json.loads(Path(name).read_text(encoding="utf-8")))
+            except (OSError, ValueError, KeyError, TypeError, AttributeError):
+                print(f"harnassllm: {name} is no file that a run wrote with --trajectory-out or --atif.", file=sys.stderr)
+                return 1
         second = await record(args.compare) if args.compare and first is not None else None
     finally:
         if store is not None:
