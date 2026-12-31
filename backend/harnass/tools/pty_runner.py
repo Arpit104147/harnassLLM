@@ -210,6 +210,13 @@ class PtyTerminalRunner:
         self.permissions = permissions
         self._scratch_seq = self._scan_existing_scratch_seq()
 
+    def _prepare(self, argv: list[str], env: dict[str, str]) -> tuple[list[str], dict[str, str]]:
+        """What really starts. The runner of mutation testing changes both, see `engine.mutation_runner`."""
+        return argv, env
+
+    def _started(self, pid: int) -> None:
+        """Called with each program that was just started."""
+
     def _scan_existing_scratch_seq(self) -> int:
         if not self.layout.scratch_dir.exists():
             return 0
@@ -366,7 +373,7 @@ class PtyTerminalRunner:
             )
 
         own = None if uses_only_system_programs(command) else find_python_environment(cwd, ws_root)
-        env = build_command_env(cwd, session.terminal_mode, own)
+        argv, env = self._prepare(argv, build_command_env(cwd, session.terminal_mode, own))
         if sys.platform == "win32" or pty is None:
             return await self._exec_pipes(
                 tc,
@@ -429,6 +436,7 @@ class PtyTerminalRunner:
             finally:
                 os.close(slave_fd)
                 slave_open = False
+            self._started(proc.pid)
 
             os.set_blocking(master_fd, False)
             loop.add_reader(master_fd, _on_readable)
@@ -601,6 +609,8 @@ class PtyTerminalRunner:
                 error=f"Failed to execute `{argv[0]}`: {exc}",
                 is_mutating=True,
             )
+
+        self._started(proc.pid)
 
         async def _pump() -> None:
             nonlocal received

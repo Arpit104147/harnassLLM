@@ -7,7 +7,7 @@ import os
 import sys
 
 from harnass import build_map
-from harnass.tools import data_sandbox, documents
+from harnass.tools import data_sandbox, documents, walls
 
 
 def give_back_library_path() -> None:
@@ -40,6 +40,8 @@ def main() -> None:
         raise SystemExit(key_store.main())
     if sys.argv[1:2] == [data_sandbox.NAME]:
         raise SystemExit(data_sandbox.main(sys.argv[2:]))
+    if sys.argv[1:2] == [walls.NAME]:
+        raise SystemExit(walls.main(sys.argv[2:]))
     from harnass.cli import main as run_command_line
 
     run_command_line()
