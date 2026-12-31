@@ -56,6 +56,13 @@ describe("the Browser tab", () => {
     expect(readAttachment).toHaveBeenCalledWith("s", "abc123abc123");
   });
 
+  it("shows a check in red only when something is wrong, whatever a page prints", async () => {
+    const verdict = "Checked in the browser: nothing that is surely wrong\n- error: Warning: no problem";
+    const { h } = harness({ ...STATE, verdict });
+    render(<DetailsPanel h={h} tab="browser" onSelectTab={() => {}} onClose={() => {}} />);
+    expect(await screen.findByText(/nothing that is surely wrong/)).not.toHaveClass("browser-failed");
+  });
+
   it("closes the browser with a named button", async () => {
     const { h, closeBrowser } = harness(STATE);
     render(<DetailsPanel h={h} tab="browser" onSelectTab={() => {}} onClose={() => {}} />);
