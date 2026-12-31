@@ -494,6 +494,7 @@ export function useHarness() {
       reasoning_mode: thinkingMode(s.drafts.effort),
       preserve_thinking: s.drafts.keepThinking,
       rollover_mode: s.settings?.rollover_mode ?? "auto",
+      auto_rollover_strategy: s.settings?.auto_rollover_strategy ?? "archive",
       space_id: "",
       data_analysis_enabled: false,
       isolate_worktree: false,

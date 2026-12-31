@@ -162,6 +162,7 @@ export function App() {
           reasoning_level: "",
           preserve_thinking: h.keepThinking,
           rollover_mode: h.settings?.rollover_mode ?? "auto",
+          auto_rollover_strategy: h.settings?.auto_rollover_strategy ?? "archive",
         })
         .then((created) => {
           setPage(null);
@@ -532,6 +533,7 @@ export function App() {
                   reasoning_level: "",
                   preserve_thinking: h.keepThinking,
                   rollover_mode: h.settings?.rollover_mode ?? "auto",
+                  auto_rollover_strategy: h.settings?.auto_rollover_strategy ?? "archive",
                 })
                 .then((created) => {
                   setPage(null);

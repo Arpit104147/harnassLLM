@@ -233,6 +233,18 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         return note(turn, "This chat is getting long. Type /archive or /compress to shorten it.");
       }
       if (!ev.data.triggered) return turn;
+      if (ev.data.kind === "compress") {
+        return note(
+          turn,
+          `The model summarized older messages (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
+        );
+      }
+      if (ev.data.fallback_note) {
+        return note(
+          turn,
+          `Smart compress did not finish, so older messages were only archived (${ev.data.before_tokens} to ${ev.data.after_tokens} tokens).`,
+        );
+      }
       if (ev.data.kind === "fast_compress") {
         return note(
           turn,

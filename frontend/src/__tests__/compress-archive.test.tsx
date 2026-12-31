@@ -208,8 +208,20 @@ describe("v0.6.2 /archive, /fast-compress, and /compress UI", () => {
         onEnginePage={vi.fn()}
       />,
     );
-    expect(screen.getByText("Automatic shortening style")).toBeInTheDocument();
-    expect(screen.getByText("Archive only (0 LLM)")).toBeInTheDocument();
+    // One menu with all five choices; an old setting reads as Archive
+    expect(screen.queryByText("Automatic shortening style")).toBeNull();
+    const menu = screen.getByRole("combobox", { name: "When a chat gets long" });
+    expect(menu).toHaveTextContent("Automatically archive older messages");
+    fireEvent.click(menu);
+    expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual([
+      "Automatically archive older messages",
+      "Automatically fast compress",
+      "Automatically smart compress",
+      "Remind me first",
+      "Do nothing",
+    ]);
+    fireEvent.click(screen.getByRole("option", { name: "Automatically smart compress" }));
+    expect(set).toHaveBeenCalledWith({ rollover_mode: "auto", auto_rollover_strategy: "smart_compress" });
   });
 });
 
