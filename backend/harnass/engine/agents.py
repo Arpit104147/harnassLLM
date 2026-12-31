@@ -528,6 +528,8 @@ class MultiAgentRun:
             raise MultiAgentRefused("A parallel run needs at least one task.")
         if len(tasks) + len(self.agents) > self.limits.max_agents:
             raise MultiAgentRefused(f"A run has at most {self.limits.max_agents} agents, as set in Settings.")
+        if len({task.id for task in tasks}) < len(tasks):
+            raise MultiAgentRefused("A task is in the list twice.")
         by_name = {**{task.title: task.id for task in tasks}, **{task.id: task.id for task in tasks}}
         if unknown := [d for task in tasks for d in task.depends_on if d not in by_name]:
             raise MultiAgentRefused(f"These tasks are not in the list: {', '.join(unknown)}.")

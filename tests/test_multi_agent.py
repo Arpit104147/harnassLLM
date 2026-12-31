@@ -1224,6 +1224,45 @@ async def test_agents_take_the_ready_tasks_of_a_job_and_tick_them(repo: Path, tm
         assert all(t.result for t in saved.tasks[1:3]) and [t.title for t in saved.ready_tasks()] == ["three", "later"]
 
 
+async def test_the_user_chooses_from_the_ready_tasks_of_a_job(repo: Path, tmp_path: Path) -> None:
+    from harnass.engine.job import Job, JobTask, SavedJob
+
+    layout = WorkspaceLayout(repo, tmp_path / "home")
+    listed = [JobTask(title=title, details=f"About {title}") for title in ("one", "two", "three")]
+    later = JobTask(title="later", depends_on=[listed[0].id])
+    model = PricedModel(writes({"one": {"one.py": "ONE = 1\n"}, "three": {"three.py": "THREE = 3\n"}}))
+    async with App(repo, model, tmp_path / "home") as app:
+        chat = await app.chat()
+        SavedJob(job=Job(session_id=chat, goal="g", status="ready", tasks=[*listed, later])).save(layout)
+        assert (await app.status())["job_tasks"] == []  # the mode is off
+        await app.on("sequential")
+        ready = (await app.status())["job_tasks"]
+        assert [(t["id"], t["title"], t["details"], t["depends_on"]) for t in ready] == [(t.id, t.title, t.details, []) for t in listed]
+        one, _, three = ready
+        chosen = [three | {"title": "x", "details": "", "role": "tester", "files": ["three.py"], "depends_on": [one["id"]]}, one]
+        # A task that is not ready, or not there any more, starts nothing
+        for wrong in ({"id": later.id, "title": "later"}, {"title": "of nobody"}):
+            refused = await app.start(mode="parallel", from_job=True, tasks=[one, wrong])
+            assert refused.status_code == 409 and "The long job has changed" in refused.json()["detail"]
+        assert not model.requests
+        # Starting still needs the window's key, and a list that can work
+        assert (await app.start(mode="parallel", from_job=True, tasks=chosen, window_key="")).status_code == 403
+        circle = [one | {"depends_on": [three["id"]]}, three | {"depends_on": [one["id"]]}]
+        assert "twice" in (await app.start(mode="parallel", from_job=True, tasks=[one, one])).json()["detail"]
+        assert "circle" in (await app.start(mode="parallel", from_job=True, tasks=circle)).json()["detail"]
+
+        assert (await app.start(mode="parallel", from_job=True, tasks=chosen)).status_code == 200
+        assert (await app.status())["job_tasks"] == []  # nothing can be taken while they work
+        run = await app.end()
+        assert [(a["title"], a["role"], a["files"], a["status"]) for a in run["agents"]] == [
+            ("three", "tester", ["three.py"], "merged"), ("one", "developer", [], "merged"),
+        ]  # fmt: skip
+        assert run["agents"][0]["started_at"] >= run["agents"][1]["ended_at"]  # it waited
+        assert "About three" in seen(next(r for r in model.requests if task_of(r) == "three"))
+        assert [t.status for t in SavedJob.load(layout, chat).job.tasks] == ["done", "open", "done", "open"]
+        assert [t["title"] for t in (await app.status())["job_tasks"]] == ["two", "later"]
+
+
 # ------------------------------------------------ what came of the agents, in the chat
 
 

@@ -2814,6 +2814,8 @@ export interface components {
             price_note: string;
             /** Kept */
             kept?: components["schemas"]["AgentWork"][];
+            /** Job Tasks */
+            job_tasks?: components["schemas"]["AgentTask"][];
         };
         /**
          * AnswerSettings

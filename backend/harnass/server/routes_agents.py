@@ -98,7 +98,9 @@ class StartAgentsRequest(BaseModel):
     mode: Literal["sequential", "parallel"] | None = None
     roles: list[Role] = Field(default_factory=lambda: list(DEFAULT_SEQUENCE), max_length=12)
     tasks: list[AgentTask] = Field(default_factory=list, max_length=12)
-    from_job: bool = False  # parallel: the tasks of the chat's long job that are ready now
+    # Parallel: work on the tasks of the chat's long job that are ready now, and tick them there. With `tasks`, only on
+    # these of them, each with the role, files and order that the user gave it
+    from_job: bool = False
 
 
 class AgentsStatus(BaseModel):
@@ -110,6 +112,7 @@ class AgentsStatus(BaseModel):
     run: dict[str, Any] | None = None
     price_note: str = ""  # said before the start, when the service does not tell its prices
     kept: list[AgentWork] = Field(default_factory=list)  # work of earlier agents that was not merged
+    job_tasks: list[AgentTask] = Field(default_factory=list)  # of the chat's long job, those that `from_job` can take now
 
 
 class DecideRequest(BaseModel):
@@ -251,6 +254,7 @@ def build_agents_router(
             run=run.progress() if run else None,
             price_note=NO_PRICE if allowed and facts and not facts.price else "",
             kept=await work_of_agents(store, session_id, at_work=runs.running),
+            job_tasks=_job_tasks(cfg, session) if allowed and not session.chat_only and not turns.is_running(session_id) else [],
         )
 
     @router.get("/sessions/{session_id}/agents", response_model=AgentsStatus)
@@ -270,13 +274,12 @@ def build_agents_router(
             run.limits.mode = body.mode or cfg.multi_agent_mode
             tasks: list[AgentTask] = []
             at_the_end = [_put_result(cfg, store, run, body.goal)]
-            from_job = body.from_job and not body.tasks
             if run.limits.mode == "parallel":
-                tasks = _job_tasks(cfg, session, run.limits.max_agents) if from_job else body.tasks
+                tasks = _from_job(body.tasks, _job_tasks(cfg, session), run.limits.max_agents) if body.from_job else body.tasks
                 run.check_tasks(tasks)
                 run.check_roles([task.role for task in tasks])
                 await run.check_project()
-                if from_job:
+                if body.from_job:
                     at_the_end.insert(0, _tell_job(cfg, session, run, tasks))
             else:
                 if not body.roles:
@@ -421,9 +424,20 @@ def _each_of(steps: list[Callable[[], Any]]) -> Callable[[], Any]:
     return all_of_them
 
 
-def _job_tasks(cfg: HarnessConfig, session: SessionInfo, most: int) -> list[AgentTask]:
+def _job_tasks(cfg: HarnessConfig, session: SessionInfo) -> list[AgentTask]:
+    """The tasks of the chat's long job that are ready now."""
     saved = SavedJob.load(WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir), session.id)
-    return tasks_of_job(saved.job, most) if saved else []
+    return tasks_of_job(saved.job) if saved else []
+
+
+def _from_job(chosen: list[AgentTask], ready: list[AgentTask], most: int) -> list[AgentTask]:
+    """What the agents take from the job: the first ones that fit, or those the user chose. What to do comes from the job."""
+    if not chosen:
+        return ready[:most]
+    of_job = {task.id: task for task in ready}
+    if any(task.id not in of_job for task in chosen):
+        raise HTTPException(status_code=409, detail="The long job has changed meanwhile. Look at its tasks again.")
+    return [task.model_copy(update={"title": of_job[task.id].title, "details": of_job[task.id].details}) for task in chosen]
 
 
 def _tell_job(cfg: HarnessConfig, session: SessionInfo, run: MultiAgentRun, tasks: list[AgentTask]) -> Callable[[], Any]:

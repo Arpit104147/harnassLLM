@@ -137,6 +137,15 @@ Agents cannot ask you anything, so roles that change files need **Accept edits**
 need Git 2.38 or newer and a project without uncommitted changes. Work that was not merged, for example after
 **Cancel all**, stays on its branch until you press **Keep** or **Discard**.
 
+Tasks that run side by side can be typed, one per line, or taken from the long job of the chat: **Use the ready tasks of
+the long job** fills them in, and what the agents finish is ticked there. Before you press **Start agents** you see each
+task, can leave it out, and choose its role, its files and which other task it waits for. Filling in starts nothing and
+asks no model.
+
+When a run has ended, also after a cancel or an error, the chat shows what came of it: each agent, how it ended, its last
+words, the files it changed, where work waits that was not merged, and what the run took. The app writes this itself. The
+model of the chat reads it with your next question, marked as coming from agents and not from you.
+
 **Warning**: every agent sends its own requests, so a task can cost many times more than with one model. You
 set limits for the number of agents, how many run at once, tokens, time and the estimated spend. **The spend
 limit is an estimate from the service's published prices, not a cap that the service enforces: the bill can end
