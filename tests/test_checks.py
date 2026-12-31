@@ -4,12 +4,13 @@ import asyncio
 import shutil
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from harnass.config import TerminalMode
 from harnass.engine import answer_tests
-from harnass.engine.checks import CheckResult, Outcome, judge, patience, run_check
+from harnass.engine.checks import CheckResult, Outcome, TestStatus, _test_runs, judge, patience, run_check
 from tests.fakes.project import Project
 
 
@@ -359,3 +360,91 @@ async def test_vitest_and_jest_without_tests(shop: Project, output: str) -> None
     shop.write("output.txt", output + "\n")
     result = await check(shop, "cat output.txt; false")
     assert result.ok and result.note == "No tests were found."
+
+
+NODE = Path(__file__).parent / "node_projects"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="no node here")
+PASSED = CheckResult(command="node --test", ran=True, ok=True, passed=2)
+
+
+@pytest.mark.parametrize("reporter", ["tap", "spec"])
+async def test_outputs_of_node_test(shop: Project, reporter: str) -> None:
+    """TAP is what Node writes into a file, spec what it shows in a terminal."""
+    for name in ("passing", "failing", "skipped", "not_started"):
+        shop.write(f"{name}.txt", (NODE / "outputs" / f"{name}.{reporter}.txt").read_text())
+
+    passing = await check(shop, "cat passing.txt")
+    assert (passing.status, passing.passed, judge(None, passing).for_user) == (TestStatus.PASSED, 2, "All tests pass.")
+
+    failing = await check(shop, "cat failing.txt; false")
+    assert failing.status is TestStatus.FAILED and (failing.passed, failing.skipped) == (2, 2)
+    assert failing.failing == ["test/broken.test.js", "subs", "group > inner fails"]  # not the group itself
+    assert "SyntaxError: Unexpected token ';'" in failing.errors["test/broken.test.js"]
+    assert "1 !== 3" in failing.errors["subs"] and "math.test.js:4:29" in failing.errors["subs"]
+    verdict = judge(passing, failing)
+    assert verdict.outcome is Outcome.FAILED and verdict.for_user == "3 tests fail: test/broken.test.js, subs, inner fails."
+    for noise in ("node:internal", "Node.js v", "duration_ms", "ℹ", "# Subtest"):
+        assert noise not in verdict.for_model, noise
+
+    skipped = await check(shop, "cat skipped.txt")
+    assert (skipped.status, skipped.passed, skipped.skipped) == (TestStatus.SKIPPED, 0, 2)
+    verdict = judge(None, skipped)
+    assert (verdict.good, verdict.outcome) == (True, Outcome.NOT_CHECKED) and "skipped" in verdict.for_user
+    assert not judge(passing, skipped).good  # they ran before the change
+
+    unloaded = await check(shop, "cat not_started.txt; false")
+    assert (unloaded.ran, unloaded.status) == (False, TestStatus.COULD_NOT_START)
+    assert unloaded.note == "The tests could not start (test/broken.test.js): SyntaxError: Unexpected token ';'."
+    assert judge(None, unloaded).outcome is Outcome.NOT_CHECKED
+    verdict = judge(passing, unloaded)
+    assert not verdict.good and "They ran before" in verdict.for_model and "const x = ;" in verdict.for_model
+
+
+@needs_node
+async def test_node_test_in_the_terminal(shop: Project) -> None:
+    shutil.copytree(NODE / "commonjs", shop.root, dirs_exist_ok=True)
+    before = await check(shop, "node --test")
+    assert (before.ran, before.ok, before.status, before.passed) == (True, True, TestStatus.PASSED, 2)
+    shop.write("calc.js", "module.exports = { add: (a, b) => Math.abs(a + b) };\n")
+    after = await check(shop, "node --test")
+    assert after.status is TestStatus.FAILED and after.failing == ["adds a negative number"]
+    verdict = judge(before, after)
+    assert verdict.new_failures == ["adds a negative number"] and "-1" in verdict.for_model
+    shop.write("calc.js", "module.exports = { add: (a, b) => a + };\n")
+    broken = await check(shop, "node --test")
+    assert broken.status is TestStatus.COULD_NOT_START and "SyntaxError" in broken.note
+    assert not judge(before, broken).good
+
+    assert (await check(shop, "node --test nothing.test.js")).status is TestStatus.COULD_NOT_START
+    shutil.rmtree(shop.root / "test")
+    none = await check(shop, "node --test")
+    assert (none.status, none.note) == (TestStatus.NO_TESTS, "No tests were found.")
+
+
+@needs_node
+@pytest.mark.parametrize(("name", "status"), [("esm", TestStatus.PASSED), ("skipped", TestStatus.SKIPPED)])
+async def test_more_node_projects_in_the_terminal(shop: Project, name: str, status: TestStatus) -> None:
+    shutil.copytree(NODE / name, shop.root, dirs_exist_ok=True)
+    result = await check(shop, "node --test")
+    assert result.status is status
+    assert (judge(None, result).outcome is Outcome.PASSED) == (status is TestStatus.PASSED)
+
+
+async def test_a_status_for_every_run(shop: Project) -> None:
+    assert CheckResult(command="", ran=False, ok=False).status is TestStatus.NOT_SET
+    assert judge(None, CheckResult(command="", ran=True, ok=True)).outcome is Outcome.NOT_CHECKED
+    # Runs that were saved before there was a status get one
+    old = CheckResult.model_validate_json('{"command": "pytest", "ran": true, "ok": false, "failing": ["a"]}')
+    assert old.status is TestStatus.FAILED
+    assert CheckResult.model_validate_json(old.model_dump_json()) == old
+    assert CheckResult(command="pytest", ran=False, ok=False, too_slow=True).status is TestStatus.TIMED_OUT
+    shop.write("test_a.py", "def test_a():\n    pass\n")
+    assert (await check(shop)).status is TestStatus.PASSED
+    stop = asyncio.Event()
+    stop.set()
+    assert (await check(shop, cancel_event=stop)).status is TestStatus.STOPPED
+    # One part that did not run is no pass of the whole command
+    both = await check(shop, f"{PYTEST} && gradlew test")
+    assert both.ran and both.status is TestStatus.COULD_NOT_START
+    assert judge(None, both).outcome is not Outcome.PASSED
+    assert _test_runs(f"{PYTEST} && node --test") == [PYTEST, "node --test"]

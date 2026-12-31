@@ -1,6 +1,7 @@
 """The app finds the command that tests a project, and says nothing when it is not certain."""
 
 import json
+import shutil
 import subprocess
 import sys
 import venv
@@ -137,3 +138,69 @@ def test_nothing_of_the_project_is_started(tmp_path: Path, monkeypatch: pytest.M
     (tmp_path / "bin").rename(tmp_path / ".venv" / "bin")
     find_test_command(tmp_path)
     assert not (tmp_path / "started").exists()
+
+
+NODE = Path(__file__).parent / "node_projects"
+needs_node = pytest.mark.skipif(shutil.which("node") is None, reason="no node here")
+
+
+def _copy(name: str, to: Path) -> Path:
+    shutil.copytree(NODE / name, to, dirs_exist_ok=True)
+    return to
+
+
+@needs_node
+@pytest.mark.parametrize(
+    ("name", "command"),
+    [
+        ("commonjs", "node --test"),
+        ("esm", "node --test"),
+        # Neither `*.spec.js` nor a `tests` folder is where Node looks by itself
+        ("tests_folder", "node --test tests/calc.js tests/sub.spec.js"),
+    ],
+)
+def test_tests_written_with_node_itself(tmp_path: Path, name: str, command: str) -> None:
+    root = _copy(name, tmp_path / name)
+    assert find_test_command(root) == command
+    assert _runs(root, command)
+
+
+def test_node_tests_only_where_everything_they_load_is_there(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_facts.shutil, "which", lambda name: f"/usr/bin/{name}")
+    root = _copy("bare_import", tmp_path / "pad")
+    assert find_test_command(root) == ""  # nothing is installed for it
+    (root / "node_modules" / "left-pad").mkdir(parents=True)
+    assert find_test_command(root) == "node --test"
+
+    # Also what the tested code loads counts, and files that Node would run but are no tests of it
+    root = _copy("commonjs", tmp_path / "calc")
+    assert find_test_command(root) == "node --test"
+    _write(root, {"test/helper.js": "module.exports = 1;\n"})
+    assert find_test_command(root) == "node --test test/calc.test.js"
+    _write(root, {"calc.js": "const _ = require('lodash');\nmodule.exports = { add: (a, b) => a + b };\n"})
+    assert find_test_command(root) == ""
+    monkeypatch.setattr(project_facts.shutil, "which", lambda name: None if name == "node" else f"/usr/bin/{name}")
+    _write(root, {"calc.js": "module.exports = { add: (a, b) => a + b };\n"})
+    assert find_test_command(root) == ""
+
+
+def test_node_tests_that_are_written_later_are_found(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_facts.shutil, "which", lambda name: f"/usr/bin/{name}")
+    root = _copy("commonjs", tmp_path / "calc")
+    shutil.rmtree(root / "test")
+    assert find_test_command(root) == ""
+    _copy("commonjs", root)
+    assert find_test_command(root) == "node --test"
+
+
+def test_a_node_test_script_runs_through_npm(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(project_facts.shutil, "which", lambda name: f"/usr/bin/{name}")
+    root = _copy("npm_script", tmp_path / "calc")
+    assert find_test_command(root) == "npm test"
+    # A test script of another tool is not replaced by Node's
+    _write(root, {"package.json": json.dumps({"scripts": {"test": "jest --watch"}})})
+    assert find_test_command(root) == ""
+
+
+def test_the_node_projects_here_do_not_test_this_app() -> None:
+    assert "node" not in find_test_command(Path(__file__).parent.parent)

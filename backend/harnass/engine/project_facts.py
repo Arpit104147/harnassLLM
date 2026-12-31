@@ -30,6 +30,18 @@ _MAX_FILES = 20_000
 _PLAIN_NAME_RE = re.compile(r"\w[\w.-]{0,30}")
 _PYTHON_TEST_RE = re.compile(r"test_.*\.py|.*_test\.py")
 _JS_TEST_RE = re.compile(r".*\.(?:test|spec)\.\w+")
+# What `node --test` runs by itself when it is given no files
+_NODE_SUFFIXES = (".js", ".mjs", ".cjs")
+_NODE_DEFAULT_RE = re.compile(r"(?:.*[.\-_]test|test-.*|test)\.[mc]?js")
+_NODE_PATH_RE = re.compile(r"\w[\w./-]*")
+_IMPORT_RE = re.compile(
+    r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|^\s*import\s+)(['"])([^'"\n]+)\1""", re.MULTILINE
+)
+_NODE_BUILTINS = frozenset(
+    "assert async_hooks buffer child_process cluster console constants crypto dgram diagnostics_channel dns domain "
+    "events fs http http2 https inspector module net os path perf_hooks process punycode querystring readline repl "
+    "stream string_decoder sys timers tls trace_events tty url util v8 vm wasi worker_threads zlib".split()
+)
 
 
 def find_test_command(root: Path, *, allow_cold_cargo: bool = False) -> str:
@@ -93,6 +105,9 @@ def _command_for(
         elif language == "JavaScript":
             if not needs_tests or any(_JS_TEST_RE.fullmatch(f.name) or "__tests__" in f.parts for f in here):
                 command = _npm_tests(root, place)
+            # The tests folder of a project is not a project, and a test script of its own comes first
+            if not command and folder not in ("test", "tests") and not (_test_script(place) or _test_script(root)):
+                command = _node_tests(root, place, here)
         elif language == "Rust":
             # A `target` folder means that it was built here before, so nothing has to be downloaded.
             # In benchmark mode we also allow a cold `cargo test` when test files/annotations exist.
@@ -140,6 +155,64 @@ def _npm_tests(root: Path, place: Path) -> str:
     # Vitest waits for changes unless it is told to run once
     once = script.split()[0] == "vitest" and not {"run", "--run"} & set(script.split())
     return "npm test -- --run" if once else "npm test"
+
+
+def _test_script(place: Path) -> str:
+    """The test script of `package.json`, without the one that `npm init` writes."""
+    try:
+        script = str(json.loads((place / "package.json").read_text(encoding="utf-8"))["scripts"]["test"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return "" if "no test specified" in script else script.strip()
+
+
+def _node_tests(root: Path, place: Path, files: list[Path]) -> str:
+    """`node --test` for tests written with what comes with Node, when every package they load is there."""
+    scripts = [f for f in files if f.suffix.lower() in _NODE_SUFFIXES]
+    usual = [f for f in scripts if _NODE_DEFAULT_RE.fullmatch(f.name) or "test" in f.parts[:-1]]
+    named = [f for f in scripts if ".spec." in f.name.lower() or "tests" in f.parts[:-1]]
+    imports = {f: _imports(place / f) for f in dict.fromkeys([*usual, *named])}
+    tests = [f for f, names in imports.items() if any(_is_node_test(name) for name in names)]
+    if not tests or not shutil.which("node") or not _packages_there(root, place, tests):
+        return ""
+    if set(tests) == set(usual):
+        return "node --test"  # Node finds them itself, also the ones that are written later
+    paths = [f.as_posix() for f in tests if _NODE_PATH_RE.fullmatch(f.as_posix())]
+    return f"node --test {' '.join(sorted(paths))}" if paths else ""
+
+
+def _imports(path: Path) -> list[str]:
+    return [found[2] for found in _IMPORT_RE.finditer(_text(path))]
+
+
+def _is_node_test(name: str) -> bool:
+    return name == "node:test" or name.split("/")[0] in ("assert", "node:assert")
+
+
+def _packages_there(root: Path, place: Path, tests: list[Path]) -> bool:
+    """Whether every package that the tests load, also through the project's own files, is installed."""
+    todo, seen = [(place / f).resolve() for f in tests], set()
+    while todo and len(seen) < 300:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.add(path)
+        for name in _imports(path):
+            if name.startswith((".", "/")):
+                todo += [p for p in _local_file(path.parent / name) if p.is_relative_to(root)]
+            elif not name.startswith(("node:", "#")) and name.split("/")[0] not in _NODE_BUILTINS:
+                package = "/".join(name.split("/")[: 2 if name.startswith("@") else 1])
+                folders = [place, *place.parents]
+                folders = folders[: folders.index(root) + 1] if root in folders else [place]
+                if not any((folder / "node_modules" / package).is_dir() for folder in folders):
+                    return False
+    return True
+
+
+def _local_file(path: Path) -> list[Path]:
+    """The file that an import such as `./calc` means, as Node looks for it."""
+    tries = [path, *(path.with_name(path.name + s) for s in _NODE_SUFFIXES), path / "index.js"]
+    return [p.resolve() for p in tries if p.is_file()][:1]
 
 
 def _python_tests(root: Path, place: Path, files: list[Path]) -> str:
