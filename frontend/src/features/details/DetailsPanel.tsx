@@ -18,7 +18,7 @@ import {
   SquareTerminal,
   X,
 } from "lucide-react";
-import type { CloudSpending, CloudUse, LoadedModelInfo, RolloverMode, TextSliceResponse } from "../../api/client";
+import type { CloudSpending, CloudUse, LoadedModelInfo, TextSliceResponse } from "../../api/client";
 import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
@@ -29,6 +29,7 @@ import { contextUse, ownLimit } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { JobPanel } from "../job/JobPanel";
+import { SHORTENING_CHOICES, type Shortening, shorteningHint, shorteningOf, shorteningSettings } from "../settings/shortening";
 import { Requirements } from "../job/Requirements";
 import { BrowserTab } from "./BrowserTab";
 import { GitTab } from "./GitTab";
@@ -146,6 +147,11 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
   const own = h.settings ? ownLimit(h.settings, h.model, session) : longFrom;
   const busy = h.live !== null;
   const away = Boolean(h.model?.service); // how fast a service reads, and what it remembers, is not known here
+  // A chat without its own style shortens as the settings say
+  const shortening = shorteningOf(
+    session?.rollover_mode ?? h.settings?.rollover_mode ?? "auto",
+    session?.auto_rollover_strategy || h.settings?.auto_rollover_strategy,
+  );
   const timing = t?.timing;
   const speed = (tokens?: number, ms?: number | null) => {
     const value = formatSpeed(tokens ?? 0, ms);
@@ -215,15 +221,19 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
       <Field label="When a chat gets long">
         <select
           className="input-line ui-select"
-          value={session?.rollover_mode ?? h.settings?.rollover_mode ?? "auto"}
+          value={shortening}
           disabled={!session}
-          onChange={(e) => void h.updateSession({ rollover_mode: e.target.value as RolloverMode })}
+          aria-describedby="about-shortening"
+          onChange={(e) => void h.updateSession(shorteningSettings(e.target.value as Shortening))}
         >
-          <option value="auto">Archive older messages by itself</option>
-          <option value="ask">Remind me first</option>
-          <option value="off">Do nothing</option>
+          {SHORTENING_CHOICES.map(([value, words]) => (
+            <option key={value} value={value}>{words}</option>
+          ))}
         </select>
       </Field>
+      <p className={shortening === "smart_compress" ? "hint warn-text" : "hint"} id="about-shortening">
+        {shorteningHint(shortening, away)}
+      </p>
       {SHORTEN_ACTIONS.map(([kind, title, description]) =>
         kind === "checkpoint" && h.mode !== "code" ? null : (
           <div key={kind}>

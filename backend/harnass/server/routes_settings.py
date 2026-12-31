@@ -11,7 +11,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, field_validator
 
 from harnass import __version__
-from harnass.config import USER_SETTINGS, HarnessConfig, ProviderType, RolloverMode, TerminalMode, mask_key
+from harnass.config import USER_SETTINGS, AutoStrategy, HarnessConfig, ProviderType, RolloverMode, TerminalMode, mask_key
 from harnass.engine.prompt import estimate_tokens
 from harnass.engine.session_start import profile_text
 from harnass.runtime.downloads import DownloadError, usable_folder
@@ -53,7 +53,7 @@ class RuntimeSettingsResponse(BaseModel):
     rollover_floor_tokens: int
     checkpoint_floor_tokens: int
     rollover_mode: RolloverMode
-    auto_rollover_strategy: Literal["archive", "fast_compress"] = "archive"
+    auto_rollover_strategy: AutoStrategy = "archive"
     rollover_keep_recent_turns: int
     max_output_tokens: int
     max_steps_per_turn: int  # 0: no limit
@@ -116,7 +116,7 @@ class UpdateSettingsRequest(BaseModel):
     rollover_floor_tokens: int | None = Field(default=None, ge=500, le=1_000_000)
     checkpoint_floor_tokens: int | None = Field(default=None, ge=200, le=1_000_000)
     rollover_mode: RolloverMode | None = None
-    auto_rollover_strategy: Literal["archive", "fast_compress"] | None = None
+    auto_rollover_strategy: AutoStrategy | None = None
     rollover_keep_recent_turns: int | None = Field(default=None, ge=1, le=50)
     max_output_tokens: int | None = Field(default=None, ge=256, le=131_072)
     max_steps_per_turn: Literal[0] | Annotated[int, Field(ge=10, le=500)] | None = None  # 0: no limit

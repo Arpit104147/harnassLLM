@@ -6,10 +6,11 @@ was three quarters of the cost. So it gets the end of a long thought back, toget
 
 from __future__ import annotations
 
+from harnass.engine.context_budget import THOUGHT_LETTERS, split
 from harnass.models import ChatMessage, SessionInfo
 from harnass.providers.cloud_services import split_id
 
-MOST = 16_000  # letters of one thought, about 4,000 tokens
+MOST = THOUGHT_LETTERS  # letters of one thought, about 4,000 tokens
 _LONG = 2_000  # letters. What is shorter is quickly thought again
 _AT_ONCE = 3  # so many whole thoughts for each message of the user. Who still thinks for long then is not helped by it
 _NOTE = (
@@ -28,11 +29,15 @@ def end_of_thought(thinking: str, most: int) -> str:
     return next((part.strip() for part in whole if len(part) >= most * 0.9), end)
 
 
+def keeps_all_thoughts(session: SessionInfo) -> bool:
+    """Whether the model gets all of its thoughts back anyway."""
+    away = split_id(session.active_model_id)
+    return away[0].keeps_thoughts if away else session.preserve_thinking
+
+
 def letters_for(session: SessionInfo, long_from: int) -> int:
     """How much of a thought goes back: about a tenth of a long chat, or nothing when the model gets all of them anyway."""
-    away = split_id(session.active_model_id)
-    all_of_them = away[0].keeps_thoughts if away else session.preserve_thinking
-    return 0 if all_of_them else min(MOST, long_from // 3)
+    return split(long_from, 0, thoughts_kept=keeps_all_thoughts(session)).kept_thought_letters
 
 
 def with_thoughts(messages: list[ChatMessage], most: int) -> list[ChatMessage]:

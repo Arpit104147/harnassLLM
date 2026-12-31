@@ -3435,6 +3435,11 @@ export interface components {
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
             /**
+             * Auto Rollover Strategy
+             * @default 
+             */
+            auto_rollover_strategy: "" | "archive" | "fast_compress" | "smart_compress";
+            /**
              * Space Id
              * @default
              */
@@ -5993,6 +5998,11 @@ export interface components {
              * @default false
              */
             stopped: boolean;
+            /**
+             * Automatic
+             * @default false
+             */
+            automatic: boolean;
             context_breakdown?: components["schemas"]["ContextBreakdown"] | null;
         };
         /**
@@ -6066,7 +6076,7 @@ export interface components {
              * @default archive
              * @enum {string}
              */
-            auto_rollover_strategy: "archive" | "fast_compress";
+            auto_rollover_strategy: "archive" | "fast_compress" | "smart_compress";
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns: number;
             /** Max Output Tokens */
@@ -6536,6 +6546,11 @@ export interface components {
             preserve_thinking: boolean;
             /** @default auto */
             rollover_mode: components["schemas"]["RolloverMode"];
+            /**
+             * Auto Rollover Strategy
+             * @default 
+             */
+            auto_rollover_strategy: "" | "archive" | "fast_compress" | "smart_compress";
             /**
              * Active Handoff Note
              * @default
@@ -7264,6 +7279,8 @@ export interface components {
             /** Preserve Thinking */
             preserve_thinking?: boolean | null;
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
+            /** Auto Rollover Strategy */
+            auto_rollover_strategy?: ("" | "archive" | "fast_compress" | "smart_compress") | null;
         };
         /**
          * UpdateSettingsRequest
@@ -7291,7 +7308,7 @@ export interface components {
             checkpoint_floor_tokens?: number | null;
             rollover_mode?: components["schemas"]["RolloverMode"] | null;
             /** Auto Rollover Strategy */
-            auto_rollover_strategy?: ("archive" | "fast_compress") | null;
+            auto_rollover_strategy?: ("archive" | "fast_compress" | "smart_compress") | null;
             /** Rollover Keep Recent Turns */
             rollover_keep_recent_turns?: number | null;
             /** Max Output Tokens */

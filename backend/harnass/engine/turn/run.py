@@ -26,6 +26,7 @@ _STEP: tuple[Phase, ...] = (
     asking.shorten_chat,
     asking.assemble,
     asking.make_request,
+    asking.make_sure_it_fits,
     asking.ask_model,
     answer.read_answer,
     answer.save_answer,

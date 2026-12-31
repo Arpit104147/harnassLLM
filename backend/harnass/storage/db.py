@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS sessions (
     reasoning_level TEXT NOT NULL DEFAULT '',
     preserve_thinking INTEGER NOT NULL DEFAULT 0,
     rollover_mode TEXT NOT NULL DEFAULT 'auto',
+    auto_rollover_strategy TEXT NOT NULL DEFAULT '',
     active_handoff_note TEXT NOT NULL DEFAULT '',
     compressed_summary TEXT NOT NULL DEFAULT '',
     compressed_summary_mode TEXT NOT NULL DEFAULT '',
@@ -259,6 +260,14 @@ def _known[Member: StrEnum](kind: type[Member], value: str, otherwise: Member) -
     return kind(value) if value in kind else otherwise
 
 
+_STRATEGIES = ("archive", "fast_compress", "smart_compress")
+
+
+def _strategy(value: Any) -> Any:
+    """How a chat shortens itself. An unknown or empty value means: as in the settings."""
+    return value if value in _STRATEGIES else ""
+
+
 class SessionStore:
     """Manages async SQLite storage for sessions, active turns, and step history."""
 
@@ -294,6 +303,8 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN rollover_mode TEXT NOT NULL DEFAULT 'auto'"
             )
+        if "auto_rollover_strategy" not in cols:  # 0.9.4: empty means as in the settings, so old chats stay as they were
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN auto_rollover_strategy TEXT NOT NULL DEFAULT ''")
         if "active_handoff_note" not in cols:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN active_handoff_note TEXT NOT NULL DEFAULT ''"
@@ -445,6 +456,7 @@ class SessionStore:
         preserve_thinking: bool = False,
         rollover_mode: RolloverMode = RolloverMode.AUTO,
         session_id: str | None = None,
+        auto_rollover_strategy: str = "",
         research: bool = False,
         space_id: str = "",
         worktree_branch: str = "",
@@ -473,6 +485,7 @@ class SessionStore:
             reasoning_level=reasoning_level,
             preserve_thinking=preserve_thinking,
             rollover_mode=rollover_mode,
+            auto_rollover_strategy=_strategy(auto_rollover_strategy),
             created_at=now,
             updated_at=now,
         )
@@ -513,6 +526,10 @@ class SessionStore:
                     int(info.data_analysis_enabled),
                 ),
             )
+            if info.auto_rollover_strategy:
+                await conn.execute(
+                    "UPDATE sessions SET auto_rollover_strategy = ? WHERE id = ?", (info.auto_rollover_strategy, info.id)
+                )
         if provider == ProviderType.OPENAI_COMPAT:
             return await self.get_session(sid) or info
         return info
@@ -686,6 +703,7 @@ class SessionStore:
         reasoning_level: str | None = None,
         preserve_thinking: bool | None = None,
         rollover_mode: RolloverMode | None = None,
+        auto_rollover_strategy: str | None = None,
         active_handoff_note: str | None = None,
         compressed_summary: str | None = None,
         compressed_summary_mode: str | None = None,
@@ -712,6 +730,7 @@ class SessionStore:
             "reasoning_level": reasoning_level,
             "preserve_thinking": preserve_thinking,
             "rollover_mode": rollover_mode,
+            "auto_rollover_strategy": None if auto_rollover_strategy is None else _strategy(auto_rollover_strategy),
             "active_handoff_note": active_handoff_note,
             "compressed_summary": compressed_summary,
             "compressed_summary_mode": compressed_summary_mode,
@@ -963,6 +982,8 @@ class SessionStore:
                     now,
                 ),
             )
+            if strategy := _strategy(parent["auto_rollover_strategy"] if "auto_rollover_strategy" in parent.keys() else ""):
+                await conn.execute("UPDATE sessions SET auto_rollover_strategy = ? WHERE id = ?", (strategy, new_id))
             max_turn = 0
             for row in rows:
                 turn_index = int(row["turn_index"])
@@ -1109,6 +1130,22 @@ class SessionStore:
                 ),
             )
         return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
+
+    async def note_compression(self, session_id: str, chunk_name: str, compression: dict[str, Any]) -> None:
+        """Say on a saved chunk how the chat was shortened, and how large it was before and after."""
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT metadata_json FROM archive_chunks WHERE session_id = ? AND chunk_name = ?", (session_id, chunk_name)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return
+            meta = json.loads(row["metadata_json"] or "{}")
+            meta["compression"] = compression
+            await conn.execute(
+                "UPDATE archive_chunks SET metadata_json = ? WHERE session_id = ? AND chunk_name = ?",
+                (json.dumps(meta, ensure_ascii=False), session_id, chunk_name),
+            )
 
     async def list_archive_chunks(
         self, session_id: str
@@ -1397,6 +1434,7 @@ class SessionStore:
                 else 0
             ),
             rollover_mode=_known(RolloverMode, row["rollover_mode"] if "rollover_mode" in row.keys() else "", RolloverMode.AUTO),
+            auto_rollover_strategy=_strategy(row["auto_rollover_strategy"] if "auto_rollover_strategy" in row.keys() else ""),
             active_handoff_note=(
                 row["active_handoff_note"]
                 if "active_handoff_note" in row.keys() and row["active_handoff_note"]

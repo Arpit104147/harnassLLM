@@ -10,6 +10,7 @@ from typing import Any
 
 from harnass.config import ProviderType, RolloverMode
 from harnass.engine import token_scale
+from harnass.engine.context_budget import split
 from harnass.engine.archive import (
     apply_pruned_tool_stubs,
     build_archive_manifest,
@@ -57,6 +58,9 @@ async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
         protect_turn_index=0 if turn.in_job else turn.index,
         preserve_handoff_note=turn.model_switched,
         context_length=turn.context_length,
+        # Only for Smart Compress, which has the model of this chat sum up what was put away
+        adapter=turn.adapter,
+        cancel_event=turn.cancel,
     )
     if turn.rollover.triggered:
         turn.forget_prefix()
@@ -237,8 +241,8 @@ async def make_request(turn: Turn) -> None:
             turn.session.id, turn.session.active_model_id, turn.assembled.estimated_tokens, exact_size
         )
     turn.prompt_size = exact_size or _size(turn, turn.assembled)
-    if isinstance(turn.context_length, int) and turn.context_length > 512:
-        headroom = max(512, turn.context_length - turn.prompt_size - 128)
+    headroom = split(turn.long_from, turn.shorten_to, turn.context_length).room_for_answer(turn.prompt_size)
+    if headroom is not None:
         turn.request.max_tokens = min(turn.request.max_tokens, headroom)
         turn.request.room = headroom
 
@@ -254,6 +258,21 @@ def _keep_calls_to_schema(turn: Turn) -> None:
     ):
         request.tools = constrained(request.tools)
         request.extra_body |= adapter.constrained_fields
+
+
+async def make_sure_it_fits(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """A chat that is not shortened by itself can outgrow the model. Then say so, instead of asking in vain."""
+    if turn.session.rollover_mode == RolloverMode.AUTO:
+        return
+    budget = split(turn.long_from, turn.shorten_to, turn.context_length)
+    if budget.fits(turn.prompt_size):
+        return
+    choice = "Do nothing" if turn.session.rollover_mode == RolloverMode.OFF else "Remind me first"
+    yield await turn.end_with_error(
+        f"The chat no longer fits into what the model can hold: about {turn.prompt_size:,} of {budget.window:,} tokens,"
+        f" and the answer needs room too. 'When a chat gets long' is set to {choice}, so nothing was shortened."
+        " Archive or compress the chat, or start the next task fresh."
+    )
 
 
 def _keeps_to_something(turn: Turn) -> bool:

@@ -1,4 +1,4 @@
-import type { CloudSpending, LoadedModelInfo, RolloverMode } from "../../api/client";
+import type { CloudSpending, LoadedModelInfo } from "../../api/client";
 import { Select } from "../../components/Select";
 import type { Harness } from "../../state/useHarness";
 import { costWords } from "../../utils/cloudKeys";
@@ -7,6 +7,7 @@ import { doubling, SliderSetting } from "../models/load/controls";
 import type { Draft, PageProps } from "./draft";
 import { ReadChatsSettings } from "./ReadChatsSettings";
 import { SettingRow } from "./SettingRow";
+import { SHORTENING_CHOICES, type Shortening, shorteningHint, shorteningOf, shorteningSettings } from "./shortening";
 
 /** What the app starts with, and how far the sliders go: some models at online services hold a million tokens */
 const LONG_CHAT = { soft_token_cap: 10_000, rollover_floor_tokens: 2_800 };
@@ -55,37 +56,23 @@ export function LengthPage({
   const own = ownLimit(draft, model, h.activeSession);
   const longFrom = chatLimit(own, context);
   const floor = shortenTo(draft.soft_token_cap, draft.rollover_floor_tokens);
+  const choice = shorteningOf(draft.rollover_mode, draft.auto_rollover_strategy);
   return (
     <>
       <SettingRow
         name="When a chat gets long"
         hint="For new chats. An open one has its own choice under Details, Context. Archived messages stay searchable."
       >
-        <Select<RolloverMode>
+        <Select<Shortening>
           label="When a chat gets long"
-          value={draft.rollover_mode}
-          options={[
-            ["auto", "Archive older messages by itself"],
-            ["ask", "Remind me first"],
-            ["off", "Do nothing"],
-          ]}
-          onChange={(rollover_mode) => set({ rollover_mode })}
+          value={choice}
+          options={SHORTENING_CHOICES}
+          onChange={(next) => set(shorteningSettings(next))}
         />
       </SettingRow>
-      <SettingRow
-        name="Automatic shortening style"
-        hint="Both options run on your computer, without calling the model."
-      >
-        <Select<"archive" | "fast_compress">
-          label="Automatic shortening style"
-          value={draft.auto_rollover_strategy}
-          options={[
-            ["archive", "Archive only (0 LLM)"],
-            ["fast_compress", "Fast compress summary + archive (0 LLM)"],
-          ]}
-          onChange={(auto_rollover_strategy) => set({ auto_rollover_strategy })}
-        />
-      </SettingRow>
+      <p className={choice === "smart_compress" ? "hint warn-text" : "hint"} role={choice === "smart_compress" ? "note" : undefined}>
+        {shorteningHint(choice, Boolean(model?.service))}
+      </p>
       <div className="load-rows narrow">
         <SliderSetting
           label="Long means more than, in tokens"
