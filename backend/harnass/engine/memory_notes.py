@@ -80,8 +80,8 @@ def _why(files: dict[str, str]) -> str:
 async def changed_pins(store: SessionStore, scopes: list[str], files_root: Path) -> list[MemoryNote]:
     """The pinned memories about code whose code changed, each only once for the same change.
 
-    They are still given to the model, because the user pinned them. `files_root` is where the chat works: what is
-    changed only in its worktree says nothing about the project.
+    They are still given to the model, because the user pinned them. `files_root` is where the chat works. One in a
+    worktree says nothing: its files and those of the project differ until they are merged.
     """
     notes: list[MemoryNote] = []
     told: dict[int, str] = {}

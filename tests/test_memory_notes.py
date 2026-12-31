@@ -270,7 +270,7 @@ async def test_a_pinned_note_is_named_once_for_each_change(chat: JobServer) -> N
     assert await _say(chat, "Hello") == []
 
 
-async def test_a_change_only_in_the_worktree_says_nothing_about_a_pin(store: SessionStore, tmp_path: Path) -> None:
+async def test_a_chat_in_a_worktree_says_nothing_about_a_pin(store: SessionStore, tmp_path: Path) -> None:
     root, tree = tmp_path / "project", tmp_path / "tree"
     for folder, code in ((root, CHECK), (tree, "")):
         folder.mkdir()
@@ -279,6 +279,7 @@ async def test_a_change_only_in_the_worktree_says_nothing_about_a_pin(store: Ses
     scopes = [f"project:{root}"]
     assert await memory_notes.changed_pins(store, scopes, tree) == []
     (root / "auth.py").write_text("", encoding="utf-8")
+    assert await memory_notes.changed_pins(store, scopes, tree) == []  # said in the chats that work in the project itself
     assert len(await memory_notes.changed_pins(store, scopes, root)) == 1
     (root / "auth.py").unlink()
     root.rename(tmp_path / "away")  # a folder that is away says nothing about its files
