@@ -8,8 +8,8 @@ from collections.abc import AsyncIterator, Iterator
 from contextlib import aclosing
 from typing import Any
 
-from harnass.config import ProviderType, RolloverMode
-from harnass.engine import token_scale
+from harnass.config import ProviderType, ReasoningMode, RolloverMode
+from harnass.engine import reasoning_budget, token_scale
 from harnass.engine.archive import (
     apply_pruned_tool_stubs,
     build_archive_manifest,
@@ -186,9 +186,37 @@ async def _shorten_this_turn(
             yield StreamEvent(type="rollover", data=fewer.model_dump())
 
 
+async def _advise(turn: Turn) -> reasoning_budget.Advice:
+    """How much the app suggests the model thinks for this message. Asks no model."""
+    from harnass.engine import verification  # not on import: it would import the tools too early
+
+    session, config = turn.session, turn.config
+    model, task = session.active_model_id, turn.about or turn.user_text
+    online = turn.adapter.is_away(model)
+    if online and config.repair_max_cost and turn.budget_left is None:  # read once in a message
+        spent = sum((await turn.store.cloud_spending(session_id=session.id)).costs.values())
+        turn.budget_left = max(0.0, config.repair_max_cost - spent)
+    checks = verification.decide(config.verification_level, task, context_length=turn.context_length, online=online)
+    facts = reasoning_budget.Facts(
+        task=task,
+        levels=tuple(ModelDialectRegistry.get_profile(model).reasoning_levels),
+        context_length=turn.context_length,
+        write_speed=None if online else reasoning_budget.speed_of(model),
+        errors=sum(turn.failures.values()) + int(turn.repair_asked),
+        checks=checks.level.value,
+        online=online,
+        budget_left=turn.budget_left,
+        plain_server=config.plain_server,
+        max_output_tokens=config.max_output_tokens,
+    )
+    return reasoning_budget.advise(facts)
+
+
 def _how_much_to_think(turn: Turn) -> dict[str, Any]:
     """The fields that say how much the model may think in this step."""
     session, level = turn.session, turn.session.reasoning_level or None
+    if turn.reasoning_auto and turn.advice is not None:
+        level = turn.advice.effort or None  # empty: the model has no choice, so its usual one
     if turn.thinks_shortly and session.provider != ProviderType.LLAMA_CPP:
         level = "off"
     turn.effective_level = ModelDialectRegistry.resolve_reasoning_level(session.active_model_id, session.reasoning_mode, level)
@@ -212,11 +240,20 @@ async def make_request(turn: Turn) -> None:
     else:
         turn.kv_status = "Re-prefilled"
 
+    session = turn.session
+    turn.advice = await _advise(turn)
+    # Only where the user picked Auto, or left it unset and allowed it. A picked effort always counts
+    turn.reasoning_auto = reasoning_budget.is_auto(
+        session.reasoning_level,
+        thinking_mode=session.reasoning_mode == ReasoningMode.THINK,
+        adaptive_unset=turn.config.adaptive_reasoning,
+    ) or reasoning_budget.is_auto(turn.config.reasoning_effort)  # `--effort auto` of a headless run
+    most = turn.advice.max_tokens if turn.reasoning_auto else turn.config.max_output_tokens
     turn.request = ProviderRequest(
         model_id=turn.session.active_model_id,
         messages=turn.assembled.messages,
         tools=turn.assembled.tools,
-        max_tokens=turn.config.max_output_tokens,
+        max_tokens=most,
         reasoning_mode=turn.session.reasoning_mode,
         dialect=turn.dialect,
         use_anthropic_endpoint=turn.config.prefer_anthropic_endpoint,

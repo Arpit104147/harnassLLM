@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from harnass.engine.attempts import Attempts
 from harnass.engine.parser import parse_model_output
 from harnass.engine.progress import TurnProgress
+from harnass.engine.reasoning_budget import Advice
 from harnass.engine.prompt import AssembledPrompt, estimate_tokens
 from harnass.engine.skills import RoutedSkill
 from harnass.engine.worklog import WorklogManager
@@ -215,6 +216,9 @@ class Turn:
     assembled: AssembledPrompt = field(init=False)
     kv_status: str = ""
     effective_level: str = ""
+    advice: Advice | None = None  # how much the app suggests the model thinks, see engine/reasoning_budget.py
+    reasoning_auto: bool = False  # the app chose the effort by itself
+    budget_left: float | None = None  # what may still be spent at a service in this chat, read once in a message
     request: ProviderRequest = field(init=False)
     prompt_size: int = 0
     reply: Reply = field(init=False)

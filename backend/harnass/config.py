@@ -134,6 +134,8 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 07: adaptive reasoning
+    "adaptive_reasoning",
 )
 
 
@@ -368,6 +370,9 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 07: adaptive reasoning. Where no effort is picked, the app may choose one for each message.
+    # Off: an unset effort stays the model's usual one, and the app only suggests. Auto in the composer always lets it choose
+    adaptive_reasoning: bool = False
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

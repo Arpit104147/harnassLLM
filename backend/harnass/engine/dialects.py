@@ -183,6 +183,8 @@ class ModelDialectRegistry:
         if not levels:
             return ""
         raw = (reasoning_level or "").strip().lower()
+        if raw == "auto":  # the app picks for each message, see engine/reasoning_budget.py
+            return raw
         if not raw:
             if reasoning_mode == ReasoningMode.FAST:
                 return profile.default_reasoning_level
@@ -208,7 +210,7 @@ class ModelDialectRegistry:
         clean = (level or "").strip().lower()
         return (
             ReasoningMode.FAST
-            if clean in ("", "off", "none", "low")
+            if clean in ("", "off", "none", "low", "auto")
             else ReasoningMode.THINK
         )
 
@@ -223,6 +225,8 @@ class ModelDialectRegistry:
     ) -> dict[str, Any]:
         """Build the request fields that tell the chat template how much to think."""
         effective = cls.resolve_reasoning_level(model_id, reasoning_mode, reasoning_level)
+        if effective == "auto":  # never sent as it is: without an effort worked out, the usual one
+            effective = cls.resolve_reasoning_level(model_id, ReasoningMode.FAST)
         exact = cls.get_profile(model_id).level_variables.get(effective)
         if exact is not None:
             variables = dict(exact)
