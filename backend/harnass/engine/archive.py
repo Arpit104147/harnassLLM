@@ -624,7 +624,7 @@ class ChunkArchiver:
             fallback_note=fallback, stopped=fallback == STOPPED, context_breakdown=breakdown,
         )
         kind = {"llm": "smart_compress", "fast": "fast_compress", "": "archive"}[used]
-        return await self._note(session, done, kind, automatic=False), moved
+        return await self.note(session, done, kind, automatic=False), moved
 
     def _estimate_active_tokens(
         self,
@@ -1106,7 +1106,7 @@ class ChunkArchiver:
             manifest=self._manifest(session, chunks, long_from),
             context_breakdown=breakdown,
         )
-        return await self._note(session, done, "archive", automatic=True)
+        return await self.note(session, done, "archive", automatic=True)
 
     @staticmethod
     def _manifest(session: SessionInfo, chunks: list[ArchiveChunkRecord], long_from: int) -> str:
@@ -1196,7 +1196,7 @@ class ChunkArchiver:
             return arch_out  # a summary of what is still in the chat would only make it longer
         if not arch_out.archived_messages and session.compressed_summary and not focus.strip():
             # Only long messages were shortened, and their whole text is on the disk. The summary would say the same again
-            return await self._note(session, arch_out, "archive", automatic=True)
+            return await self.note(session, arch_out, "archive", automatic=True)
         turns_to_summarize = affected_turns or raw_before
         summary = build_fast_summary(
             turns_to_summarize,
@@ -1245,7 +1245,7 @@ class ChunkArchiver:
             summary_mode="fast",
             context_breakdown=breakdown,
         )
-        return await self._note(session, done, "fast_compress", automatic=True)
+        return await self.note(session, done, "fast_compress", automatic=True)
 
     async def llm_compress(
         self,
@@ -1321,7 +1321,7 @@ class ChunkArchiver:
             preserve_handoff_note=preserve_handoff_note,
             context_length=context_length,
         )
-        return outcome if force else await self._note(session, outcome, "archive", automatic=True)
+        return outcome if force else await self.note(session, outcome, "archive", automatic=True)
 
     async def _sum_up_by_itself(
         self,
@@ -1352,7 +1352,7 @@ class ChunkArchiver:
                 context_length=context_length,
             )
             if not arch_out.archived_messages:  # nothing new to sum up
-                return await self._note(session, arch_out, "archive", automatic=True)
+                return await self.note(session, arch_out, "archive", automatic=True)
             summary, used, fallback = await synthesize_summary_llm(
                 adapter, model_id=session.active_model_id, turns=moved, previous_summary=session.compressed_summary,
                 chat_only=session.chat_only, timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
@@ -1367,7 +1367,7 @@ class ChunkArchiver:
             why = fallback.removeprefix("Used fast 0-LLM summary").strip(" .()") or "no summary"
             arch_out.reason = f"{arch_out.reason} Smart compress did not finish ({why}), so the messages were only archived."
             arch_out.fallback_note, arch_out.stopped = fallback, fallback == STOPPED
-            return await self._note(session, arch_out, "archive", automatic=True)
+            return await self.note(session, arch_out, "archive", automatic=True)
         summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
         updated = await self.store.update_session_settings(
             session.id, compressed_summary=summary, compressed_summary_mode="llm",
@@ -1389,15 +1389,16 @@ class ChunkArchiver:
                 "manifest": self._manifest(session, chunks, long_from),
             }
         )
-        return await self._note(session, outcome, "smart_compress", automatic=True)
+        return await self.note(session, outcome, "smart_compress", automatic=True)
 
-    async def _note(self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool) -> RolloverOutcome:
-        """Record on the saved chunk how the chat was shortened, and its size before and after, for the usage numbers."""
+    async def note(self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool) -> RolloverOutcome:
+        """Record how the chat was shortened, and its size before and after, for the usage numbers."""
         outcome.automatic = automatic
-        if outcome.triggered and outcome.chunk is not None:
-            info = {"kind": kind, "tokens_before": outcome.before_tokens, "tokens_after": outcome.after_tokens, "automatic": automatic}
-            await self.store.note_compression(session.id, outcome.chunk.chunk_name, info)
-            outcome.chunk.metadata["compression"] = info
+        if outcome.triggered:
+            await self.store.add_shortening(
+                session.id, kind=kind, tokens_before=outcome.before_tokens, tokens_after=outcome.after_tokens,
+                automatic=automatic, chunk_name=outcome.chunk.chunk_name if outcome.chunk else "",
+            )
         return outcome
 
     async def checkpoint(

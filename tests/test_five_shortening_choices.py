@@ -15,11 +15,13 @@ import pytest
 
 from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine import archive as archive_module
+from harnass.engine.analytics import build_analytics
 from harnass.engine.archive import ChunkArchiver, chat_limits, context_budget, strategy_of
 from harnass.engine.context_budget import split
 from harnass.engine.kept_thoughts import letters_for
+from harnass.engine.loop import AgentLoop
 from harnass.engine.turn.asking import make_sure_it_fits
-from harnass.models import ChatMessage, LoadedModelInfo, RolloverOutcome, ToolCall
+from harnass.models import ChatMessage, LoadedModelInfo, RolloverOutcome, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -60,6 +62,30 @@ class Scripted(BaseProviderAdapter):
         if self.fail:
             raise ProviderError("The service is busy")
         yield ProviderStreamChunk(content_delta=self.reply)
+
+
+class Working(Scripted):
+    """A model that calls a tool in each of its first steps. It writes a large file with each `run`, and little else."""
+
+    def __init__(self, steps: int, *, name: str = "run", **more: Any) -> None:
+        super().__init__(**more)
+        self.steps, self.name = steps, name
+        self.questions: list[ProviderRequest] = []
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event: Any = None) -> AsyncIterator[ProviderStreamChunk]:
+        if "Compress this session" in str(request.messages[0]["content"]):
+            async for chunk in super().stream_chat(request, cancel_event):
+                yield chunk
+            return
+        self.questions.append(request)
+        n = len(self.questions)
+        if n > self.steps:
+            yield ProviderStreamChunk(content_delta="All of it is done.")
+            return
+        code = "".join(f"const part_{n}_{i} = {i};\n" for i in range(90))
+        given = {"command": f"cat > part{n}.js <<'X'\n{code}X"} if self.name == "run" else {"path": f"file{n}.py"}
+        call = {"name": self.name, "arguments": json.dumps(given)}
+        yield ProviderStreamChunk(tool_call_deltas=[{"index": 0, "id": f"c{n}", "type": "function", "function": call}])
 
 
 class Chat:
@@ -109,6 +135,21 @@ class Chat:
         await self.turn(turns, "What about my last order?")
         return 0 if in_job else turns
 
+    async def ask(
+        self, model: Scripted, text: str, *, output: str = "written", context: int | None = None, cancel: asyncio.Event | None = None, **more: Any
+    ) -> list[StreamEvent]:
+        """A whole message through the loop, with a tool that says `output`."""
+
+        async def tool(call: ToolCall) -> ToolExecutionResult:
+            return ToolExecutionResult(tool_call_id=call.id, tool_name=call.name, ok=True, output=output.replace("{id}", call.id))
+
+        loop = AgentLoop(
+            config=self.cfg, layout=self.layout, store=self.store, adapter=model, tool_handlers={"run": tool, "read": tool}
+        )
+        self.session = await self.store.get_session(self.session.id) or self.session
+        turn = loop.run_turn(session=self.session, user_text=text, engine_context_length=context, cancel_event=cancel, **more)
+        return [event async for event in turn]
+
     async def shorten(self, protect: int, model: Scripted, cancel: asyncio.Event | None = None, context: int | None = None) -> RolloverOutcome:
         self.session = await self.store.get_session(self.session.id) or self.session
         return await self.archiver.compress_turns(
@@ -117,7 +158,8 @@ class Chat:
         )  # fmt: skip
 
     async def compression(self) -> list[dict[str, Any]]:
-        return [c.metadata["compression"] for c in await self.store.list_archive_chunks(self.session.id) if "compression" in c.metadata]
+        names = ("kind", "tokens_before", "tokens_after", "automatic")
+        return [{name: row[name] for name in names} for row in await self.store.shortenings(self.session.id)]
 
 
 @pytest.fixture(autouse=True)
@@ -325,6 +367,38 @@ async def test_buttons_and_commands_are_recorded_as_not_automatic(tmp_path: Path
         assert (await chat.compression())[-1] == {
             "kind": "smart_compress", "tokens_before": out.before_tokens, "tokens_after": out.after_tokens, "automatic": False,
         }
+    finally:
+        await chat.store.close()
+
+
+async def test_a_shortening_without_an_archive_record_counts_too(tmp_path: Path) -> None:
+    """A Smart Compress with only a wish for the summary puts nothing away, and long results of tools go to a file."""
+    chat = await Chat(tmp_path, 6_000, cloud=False).start()
+    try:
+        await chat.turn(1, "What is port 8443 for?", answer="It is for payments, as we decided.")
+        out = await chat.archiver.llm_compress(session=chat.session, layout=chat.layout, adapter=Scripted(), focus="ports")
+        assert out.triggered and out.chunk is None
+        assert await chat.compression() == [
+            {"kind": "smart_compress", "tokens_before": out.before_tokens, "tokens_after": out.after_tokens, "automatic": False}
+        ]
+        record = await build_analytics(chat.store, chat.session)
+        assert record.context_compressions.value == 1 and record.compressions.by_kind["smart_compress"] == 1
+    finally:
+        await chat.store.close()
+
+
+async def test_long_results_shortened_inside_one_message_are_recorded(tmp_path: Path) -> None:
+    chat = await Chat(tmp_path, 6_000, cloud=False).start()
+    try:
+        events = await chat.ask(Working(steps=9, name="read"), "Read the nine files.", output="a line of {id} with a value\n" * 110)
+        told = [e.data for e in events if e.type == "rollover"]
+        assert told and all(d["automatic"] and d["kind"] == "rollover" for d in told)
+        assert await chat.compression() == [
+            {"kind": "archive", "tokens_before": d["before_tokens"], "tokens_after": d["after_tokens"], "automatic": True} for d in told
+        ]
+        found = (await build_analytics(chat.store, chat.session)).compressions
+        assert (len(found.events), found.automatic, found.by_kind["archive"]) == (len(told), len(told), len(told))
+        assert found.tokens_before.value == sum(d["before_tokens"] for d in told)
     finally:
         await chat.store.close()
 

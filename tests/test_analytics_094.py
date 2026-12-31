@@ -14,7 +14,8 @@ import pytest
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.analytics import analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.analytics import COMPRESSION_KINDS, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.models import (
     JOB_TASK,
@@ -25,8 +26,9 @@ from harnass.models import (
     ModelPrice,
     ReportedUsage,
 )
+from harnass.providers.base import ProviderRequest, ProviderStreamChunk
 from harnass.runtime.ram_use import RamSampler, RamUse, peak_bytes
-from harnass.storage import SessionStore
+from harnass.storage import SessionStore, WorkspaceLayout
 from tests.test_session_analytics import ASK, _answer, _session, _stored, _Thinker
 
 
@@ -36,6 +38,13 @@ async def store(tmp_path: Path) -> AsyncIterator[SessionStore]:
     await store.initialize()
     yield store
     await store.close()
+
+
+class _Summary(_Thinker):
+    """Sums a chat up for Smart Compress."""
+
+    async def stream_chat(self, request: ProviderRequest, cancel_event: Any = None) -> AsyncIterator[ProviderStreamChunk]:
+        yield ProviderStreamChunk(content_delta="Goal:\n- keep the shop orders right\n\nOpen / Next:\n- the refunds")
 
 
 def _chunk(n: int, record_kind: str = "rollover", **metadata: Any) -> ArchiveChunkRecord:
@@ -63,6 +72,48 @@ def test_each_shortening_keeps_its_kind_its_size_and_who_started_it(tmp_path: Pa
     assert (found.tokens_before.value, found.tokens_after.value) == (24_000, 7_500)
     assert found.tokens_before.source == "estimated" and "3 of 3" in found.tokens_before.note
     assert [e.kind for e in found.events] == ["archive", "smart_compress", "fast_compress"]
+
+
+async def test_the_real_archiver_and_the_analytics_mean_the_same(tmp_path: Path, store: SessionStore) -> None:
+    """Each way to shorten, by itself and by hand, comes out of the analytics as the app told it."""
+    cfg = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "cfg", soft_token_cap=6_000)
+    layout = WorkspaceLayout(tmp_path, cfg.global_config_dir)
+    layout.ensure_initialized()
+    archiver, told = ChunkArchiver(config=cfg, store=store), []
+    for kind, by_itself in [(kind, by_itself) for kind in COMPRESSION_KINDS for by_itself in (True, False)]:
+        session = await store.create_session(
+            workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="m", auto_rollover_strategy=kind
+        )
+        for n in range(1, 9):
+            await store.append_message(session.id, ChatMessage(role="user", content=f"Check order {n}."), n)
+            await store.append_message(session.id, ChatMessage(role="assistant", content="An answer about the orders. " * 150), n)
+        if by_itself:
+            out = await archiver.compress_turns(session=session, layout=layout, protect_turn_index=8, adapter=_Summary())
+        elif kind == "archive":
+            out, _ = await archiver.archive_turns(session=session, layout=layout, force=True)
+        elif kind == "fast_compress":
+            out = await archiver.fast_compress(session=session, layout=layout)
+        else:
+            out = await archiver.llm_compress(session=session, layout=layout, adapter=_Summary())
+        found = (await build_analytics(store, session)).compressions
+        told.append(kind)
+        assert [(e.kind, e.automatic, e.tokens_before, e.tokens_after) for e in found.events] == [
+            (kind, by_itself, out.before_tokens, out.after_tokens)
+        ]
+    assert len(told) == 6
+
+
+def test_a_record_kept_in_the_archive_counts_once(tmp_path: Path) -> None:
+    """The first versions of 0.9.4 wrote it there, also for messages of which only the start stayed."""
+    inside = {"kind": "archive", "tokens_before": 9_000, "tokens_after": 3_000, "automatic": True}
+    chunks = [_chunk(1, compression=inside), _chunk(2, record_kind="offload", compression=inside), _chunk(3, record_kind="offload"), _chunk(4)]
+    row = {"kind": "smart_compress", "tokens_before": 8_000, "tokens_after": 2_000, "automatic": False, "created_at": "9"}
+    found = analyse(
+        _session(tmp_path), _stored(ASK, _answer()), chunks=chunks,
+        shortenings=[{**row, "chunk_name": "chunk_004.md"}, {**row, "chunk_name": ""}],
+    ).compressions
+    assert found.by_kind == {"archive": 2, "fast_compress": 0, "smart_compress": 2, "unknown": 0}
+    assert (found.automatic, found.manual, found.tokens_before.value) == (2, 2, 34_000)
 
 
 def test_older_shortenings_say_unknown_and_never_guess(tmp_path: Path) -> None:

@@ -345,8 +345,8 @@ def _tests(checks: list[dict[str, Any]]) -> TestResults:
 
 
 def _said(chunk: ArchiveChunkRecord, name: str) -> Any:
-    """A fact of one shortening, from the record's metadata or a field of its own. None when it was not kept."""
-    nested = chunk.metadata.get("compression")  # where every shortening writes it, see engine/archive.py
+    """A fact of an older shortening, from the record's metadata or a field of its own. None when it was not kept."""
+    nested = chunk.metadata.get("compression")
     if isinstance(nested, dict) and name in nested:
         return nested[name]
     if name in chunk.metadata:
@@ -360,22 +360,32 @@ def _size(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def _compressions(chunks: list[ArchiveChunkRecord]) -> Compressions:
-    """Read every shortening from the records that count as one. Older chats kept neither kind nor sizes."""
+def _event(kind: Any, before: Any, after: Any, automatic: Any, chunk: str, at: str) -> CompressionEvent:
+    return CompressionEvent(
+        kind=kind if kind in COMPRESSION_KINDS else "unknown",
+        tokens_before=_size(before),
+        tokens_after=_size(after),
+        automatic=automatic if isinstance(automatic, bool) else None,
+        chunk=chunk,
+        at=at,
+    )
+
+
+def _compressions(chunks: list[ArchiveChunkRecord], shortenings: list[dict[str, Any]]) -> Compressions:
+    """Read every shortening from its own record, and older ones from the archive, which kept neither kind nor sizes."""
     found = Compressions(by_kind=dict.fromkeys((*COMPRESSION_KINDS, "unknown"), 0))
-    before = after = sized = 0
+    events = [
+        _event(row["kind"], row["tokens_before"], row["tokens_after"], row["automatic"], row["chunk_name"], row["created_at"])
+        for row in shortenings
+    ]
+    counted = {event.chunk for event in events}
     for chunk in chunks:
-        if chunk.kind not in _SHORTENED:
-            continue
-        kind, automatic = _said(chunk, "kind"), _said(chunk, "automatic")
-        event = CompressionEvent(
-            kind=kind if kind in COMPRESSION_KINDS else "unknown",
-            tokens_before=_size(_said(chunk, "tokens_before")),
-            tokens_after=_size(_said(chunk, "tokens_after")),
-            automatic=automatic if isinstance(automatic, bool) else None,
-            chunk=chunk.chunk_name,
-            at=chunk.created_at,
-        )
+        # An archive record of a long message counts when it says that it stands for a shortening
+        if chunk.chunk_name not in counted and (chunk.kind in _SHORTENED or "compression" in chunk.metadata):
+            facts = (_said(chunk, name) for name in ("kind", "tokens_before", "tokens_after", "automatic"))
+            events.append(_event(*facts, chunk.chunk_name, chunk.created_at))
+    before = after = sized = 0
+    for event in sorted(events, key=lambda e: e.at):
         found.events.append(event)
         found.by_kind[event.kind] += 1
         if event.automatic is None:
@@ -567,6 +577,7 @@ def analyse(
     *,
     steps: Sequence[StepRecord] = (),
     chunks: Sequence[ArchiveChunkRecord] = (),
+    shortenings: Sequence[dict[str, Any]] = (),
     checks: Sequence[dict[str, Any]] = (),
     cloud_rows: Sequence[dict[str, Any]] = (),
     agent_rows: Sequence[dict[str, Any]] = (),
@@ -599,9 +610,9 @@ def analyse(
     )
     _tokens(record, answers)
     _tools(record, list(steps))
-    record.compressions = _compressions(list(chunks))
+    record.compressions = _compressions(list(chunks), list(shortenings))
     record.context_compressions = Figure(
-        value=len(record.compressions.events), source="counted", note="Older messages put away to the archive."
+        value=len(record.compressions.events), source="counted", note="Older messages, steps or long results put away."
     )
     names = [m.message.name for m in messages if m.message.role == "user"]
     record.repair_requests = Figure(
@@ -639,6 +650,7 @@ async def build_analytics(
         await store.get_all_messages(session.id, include_archived=True),
         steps=await store.get_all_steps(session.id),
         chunks=await store.list_archive_chunks(session.id),
+        shortenings=await store.shortenings(session.id),
         checks=await store.check_results(session.id),
         cloud_rows=await store.session_cloud_use(session.id),
         agent_rows=await store.session_agent_use(session.id),

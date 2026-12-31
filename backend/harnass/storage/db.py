@@ -231,6 +231,20 @@ CREATE TABLE IF NOT EXISTS cloud_use (
     PRIMARY KEY (day, session_id, model_id, currency)
 );
 
+-- Every time a chat was shortened, with its size before and after. Chats from before it have no rows
+CREATE TABLE IF NOT EXISTS shortenings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    tokens_before INTEGER NOT NULL,
+    tokens_after INTEGER NOT NULL,
+    automatic INTEGER NOT NULL,
+    -- The archive record that belongs to it. Empty when only results of tools were shortened
+    chunk_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
 -- What the project's tests said after the work of a message. Chats from before it have no rows
 CREATE TABLE IF NOT EXISTS check_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1161,21 +1175,25 @@ class SessionStore:
             )
         return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
 
-    async def note_compression(self, session_id: str, chunk_name: str, compression: dict[str, Any]) -> None:
-        """Say on a saved chunk how the chat was shortened, and how large it was before and after."""
+    async def add_shortening(
+        self, session_id: str, *, kind: str, tokens_before: int, tokens_after: int, automatic: bool, chunk_name: str = ""
+    ) -> None:
+        """Keep how a chat was shortened, and how large it was before and after."""
         async with self._tx() as conn:
-            async with conn.execute(
-                "SELECT metadata_json FROM archive_chunks WHERE session_id = ? AND chunk_name = ?", (session_id, chunk_name)
-            ) as cur:
-                row = await cur.fetchone()
-            if row is None:
-                return
-            meta = json.loads(row["metadata_json"] or "{}")
-            meta["compression"] = compression
             await conn.execute(
-                "UPDATE archive_chunks SET metadata_json = ? WHERE session_id = ? AND chunk_name = ?",
-                (json.dumps(meta, ensure_ascii=False), session_id, chunk_name),
+                "INSERT INTO shortenings (session_id, kind, tokens_before, tokens_after, automatic, chunk_name, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?)",
+                (session_id, kind, tokens_before, tokens_after, int(automatic), chunk_name, utc_now_iso()),
             )
+
+    async def shortenings(self, session_id: str) -> list[dict[str, Any]]:
+        """Return every time a chat was shortened, the oldest first."""
+        async with self._require_conn().execute(
+            "SELECT kind, tokens_before, tokens_after, automatic, chunk_name, created_at FROM shortenings"
+            " WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ) as cur:
+            return [{**dict(row), "automatic": bool(row["automatic"])} for row in await cur.fetchall()]
 
     async def list_archive_chunks(
         self, session_id: str

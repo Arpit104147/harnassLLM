@@ -178,6 +178,7 @@ async def _shorten_this_turn(
                 "after_tokens": prune_outcome.after_tokens,
             },
         )
+        await turn.archiver.note(turn.session, prune_outcome, "archive", automatic=True)
         yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
     if _size(turn, turn.assembled) > turn.long_from:  # what the model wrote itself can be the largest part
         fewer = await turn.archiver.put_away_steps(
