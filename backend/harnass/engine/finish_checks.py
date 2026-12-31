@@ -47,6 +47,7 @@ _MAX_OPEN = 12
 _MOST_UNUSED = 15  # in one note
 _MAX_LSP_FILES = 20
 _LSP_SECONDS = 5  # a language server that starts now answers at the next look
+_NOT_CAUGHT = "Not caught by a test: "
 NO_BROWSER = "Browser check skipped: no Chrome, Chromium, Edge or Brave was found on this computer"
 
 
@@ -436,6 +437,7 @@ class FinishChecks:
         if self._mutated or os.environ.get(OFF_ENV) or self.cancel.is_set() or (why_not and self._said_no_mutation):
             return
         changed = self.mutation_targets()
+        self._forget_mutants(changed)
         if not changed:
             return
         if why_not:
@@ -445,25 +447,28 @@ class FinishChecks:
             return
         self._mutated = True
         yield StreamEvent(type="status", data={"stage": "tests", "label": "Mutation testing: copying the project"})
-        linked = await asyncio.to_thread(mutation.linked_files, self.root, self.config, sorted(changed))
         report: mutation.Report | None = None
-        steps = mutation.run(
-            self.root, changed, command, run_tests, max_mutants=self.config.mutation_max_mutants,
-            max_seconds=self.config.mutation_max_seconds, cancel=self.cancel, linked=linked,
-        )  # fmt: skip
-        async with aclosing(steps) as seen:
-            async for step in seen:
-                if isinstance(step, mutation.Progress):
-                    label = f"Mutation testing: {step.done} of {step.total}"
-                    yield StreamEvent(type="status", data={"stage": "tests", "label": label})
-                else:
-                    report = step
+        try:
+            linked = await asyncio.to_thread(mutation.linked_files, self.root, self.config, sorted(changed))
+            steps = mutation.run(
+                self.root, changed, command, run_tests, max_mutants=self.config.mutation_max_mutants,
+                max_seconds=self.config.mutation_max_seconds, cancel=self.cancel, linked=linked,
+            )  # fmt: skip
+            async with aclosing(steps) as seen:
+                async for step in seen:
+                    if isinstance(step, mutation.Progress):
+                        label = f"Mutation testing: {step.done} of {step.total}"
+                        yield StreamEvent(type="status", data={"stage": "tests", "label": label})
+                    else:
+                        report = step
+        except Exception as error:  # the check must never get in the way of the work
+            report = mutation.Report(False, f"something went wrong in it ({type(error).__name__}).")
         if report is None or (report.stopped and not report.tried):
             return
         self._note_mutants(report)
         data: dict[str, Any] = {
             "good": True,  # a mistake that went unnoticed says something about the tests, not that the work is wrong
-            "outcome": "passed" if report.good else "not_checked",
+            "outcome": "passed" if report.good and not report.not_loaded else "not_checked",
             "for_user": report.for_user,
             "mutation": {
                 "ran": report.ran, "killed": report.killed, "survived": len(report.survived),
@@ -474,13 +479,25 @@ class FinishChecks:
             data["detail"] = _as_points(report.evidence)
         yield StreamEvent(type="test_check", data=data)
 
+    def _forget_mutants(self, changed: Iterable[str]) -> None:
+        """What an earlier run said is old when the tests are other ones now, or the code itself."""
+        new_tests = any(mutation.is_test(name) for name in self.changed)
+        old = _NOT_CAUGHT if new_tests else tuple(f"{_NOT_CAUGHT}{name} line " for name in changed)
+        forgotten = False
+        for rule in self.book.rules:
+            kept = [concern for concern in rule.concerns if not concern.startswith(old)]
+            forgotten = forgotten or len(kept) < len(rule.concerns)
+            rule.concerns = kept
+        if forgotten:
+            self.book.save()
+
     def _note_mutants(self, report: mutation.Report) -> None:
         """Let the requirements of a file show which mistakes in it no test noticed."""
         if not report.survived or not self.book.rules:
             return
         changed = False
         for rule in self.book.rules:
-            lines = [f"Not caught by a test: {m}" for m in report.survived if m.file in rule.files]
+            lines = [f"{_NOT_CAUGHT}{m}" for m in report.survived if m.file in rule.files]
             if lines:
                 rule.concerns = list(dict.fromkeys([*rule.concerns, *lines]))[-4:]
                 changed = True
