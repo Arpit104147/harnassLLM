@@ -17,7 +17,7 @@ from harnass.config import HarnessConfig, TerminalMode
 from harnass.engine import second_look, verification
 from harnass.engine.attempts import SameFixes, failure_of
 from harnass.engine.archive import ChunkArchiver
-from harnass.engine.checks import CheckResult, Verdict, judge, patience, run_check
+from harnass.engine.checks import CheckResult, TestStatus, Verdict, judge, patience, run_check
 from harnass.engine.job import MAX_TASKS, JobTask, SavedJob
 from harnass.engine.job_texts import (
     LIST_PROMPT,
@@ -443,8 +443,10 @@ class JobRunner:
                 return
             yield self._doing("tests", "Running the tests")
             after = await self._run_tests()
-            if self.cancel.is_set() or not self._judge(after).good or not (after.ran and after.ok):
+            if self.cancel.is_set() or not self._judge(after).good or after.status is not TestStatus.PASSED:
                 return
+            if verification.weakened_tests(changes.changed(), f"{task.title}\n{task.details}"):
+                return  # passing because the tests were made weaker is no repair
             session, reviewer = await self._session(), self._reviewer()
             for proof in proofs:
                 if not (await reviewer.run_one(session, proof.placed, proof.mistake.test, self.cancel)).ok:
@@ -459,6 +461,7 @@ class JobRunner:
             end = "and it is repaired." if repaired else "which is not repaired."
             if len(proofs) > 1:
                 end = "and they are repaired." if repaired else "which are not repaired."
+            # Without the repair, the work from before it is back, and its tests passed
             task.check = f"All tests pass. {said}, {end}"
         yield self._changed()
 

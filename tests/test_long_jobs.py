@@ -905,3 +905,16 @@ async def test_a_node_test_that_does_not_load_or_checks_nothing_proves_nothing(n
     doubts = only("test_check", stream)[-1]
     assert doubts["for_user"] == "A second look has 2 doubts that no test proves"
     assert "its test did not load" in doubts["detail"] and "its test checks nothing" in doubts["detail"]
+
+
+@needs_node
+async def test_a_repair_that_takes_out_a_test_does_not_count(node_job: JobServer) -> None:
+    """Tests that pass because a repair took one out prove no repair, so the work from before comes back."""
+    stream = await node_job.run(edit("calc.mjs", NODE_SUB_WRONG), "Added sub.", json.dumps({"mistakes": [NODE_FOUND]}),
+                                edit("calc.mjs", NODE_SUB), call("read", path="test/calc.test.mjs"),
+                                edit("test/calc.test.mjs", "", old="test('add', () => { assert.equal(add(1, 2), 3); });\n"),
+                                "Turned it round.")  # fmt: skip
+    job = await node_job.job()
+    assert job["tasks"][0]["check"].endswith("which is not repaired.")
+    assert node_job.files()["test/calc.test.mjs"] == NODE_TESTS and node_job.files()["calc.mjs"] == NODE_SUB_WRONG
+    assert only("job_check", stream)
