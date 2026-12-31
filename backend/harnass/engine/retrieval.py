@@ -22,7 +22,9 @@ import os
 import re
 import shutil
 import sqlite3
+import stat
 import subprocess
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
@@ -34,12 +36,11 @@ from typing import Any
 from harnass.config import HarnessConfig
 from harnass.engine.prompt import _IGNORED_SCAN_DIRS, _blocked_non_code_roots, estimate_tokens, workspace_has_code
 from harnass.engine.recall import _COMMON
-from harnass.permissions.protected import is_sensitive_path
 
 
 INDEX_NAME = "code_index.sqlite"
 CODE_HEAD = "[Places in the code that may fit, found by the app. Read the ones you need]"
-_INDEX_VERSION = "1"
+_INDEX_VERSION = "2"  # another number: what older versions kept is read again
 _MAX_FILE_BYTES = 400_000
 _WINDOW_LINES = 60  # code outside of functions and classes, and very long ones, in parts of this size
 _MAX_SYMBOL_LINES = 120
@@ -50,7 +51,11 @@ _MIN_SHARE = 0.2  # places with less than this share of the best score are left 
 _MOST_HITS = 8
 _NOTE_REFS = 4
 _NOTE_TOKENS = 1_500  # what the model would read if it opened every place named behind a question
-_WEIGHTS = {"bm25": 1.0, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "embedding": 0.5, "changed": 0.3}
+_SERVER_SECONDS = 5.0  # a language server that needs longer is left out
+_USES_NAMED = 12
+_LONG_WORD = 7  # letters of an ordinary word that may be the name of a function too, if only one has it
+_MOST_COMMENT_LINES = 10  # above a function, that count as a part of it
+_WEIGHTS = {"bm25": 1.0, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "changed": 0.3}
 _EXTRA_WEIGHT = 0.5
 _USES = frozenset({"calls", "indirect_call", "inherits", "imports", "imports_from", "references", "uses"})
 _SKIPPED_NAMES = frozenset({"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "Cargo.lock"})
@@ -64,8 +69,15 @@ _CODE_WORDS = frozenset(
 _IDENT_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|\d{2,}")
 _PART_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _PATH_IN_TEXT_RE = re.compile(r"[\w./-]+\.[A-Za-z]{1,6}")
+_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*(?:[./][A-Za-z_$][\w$]*)*")  # also Cart.total and app/cart.py
+_QUOTED_RE = re.compile(r"`([A-Za-z_$][\w$./-]*(?:\(\))?)`")
+_KIND_RE = re.compile(
+    r"\b(?:function|method|class|component|hook|struct|interface)\s+([A-Za-z_$][\w$]*)"
+    r"|\b([A-Za-z_$][\w$]*)\s+(?:function|method|class|component|hook|struct|interface)\b"
+)
 _LINE_RE = re.compile(r"\d+")
 _TEST_NAME_RE = re.compile(r"(?:test_.*|.*_test|.*\.(?:test|spec)|.*Test|.*Tests)\.\w+")
+_HASH_COMMENTS = frozenset({".py", ".pyi", ".rb", ".sh", ".bash", ".jl", ".ex", ".exs", ".ps1", ".toml", ".yaml", ".yml"})
 # The files that a script or a web page loads from the project itself
 _JS_IMPORT_RE = re.compile(r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|^\s*import\s+)(['"])([^'"\n]+)\1""", re.MULTILINE)
 _JS_TRIES = ("", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", "/index.js", "/index.ts")
@@ -74,7 +86,6 @@ _BODY_TYPES = ("class", "impl", "interface", "trait", "struct", "object", "modul
 _DEF_WORDS = ("function", "class", "method", "interface", "struct", "impl", "enum", "trait", "type_alias", "module")
 
 Source = Callable[[str, int], "list[RetrievalHit] | Awaitable[list[RetrievalHit]]"]
-Embedder = Callable[[list[str]], list[list[float]]]
 
 
 @dataclass
@@ -104,6 +115,8 @@ class IndexUpdate:
     removed: list[str] = field(default_factory=list)
     unchanged: int = 0
     complete: bool = True  # False when the time ran out; the rest comes the next time
+    left_out: int = 0  # code files that the search does not know, because there are too many, or not yet
+    total: int = 0
 
 
 @dataclass
@@ -250,7 +263,28 @@ def _chunks(path: PurePosixPath, text: str) -> list[tuple[int, int, str]]:
         if any(line.strip() for line in lines[number - 1 : end]):
             found.append((number, end, name or ""))
         number = end + 1
-    return found
+    return _with_their_comments(found, lines, path.suffix.lower())
+
+
+def _with_their_comments(places: list[tuple[int, int, str]], lines: list[str], suffix: str) -> list[tuple[int, int, str]]:
+    """Give the comments between two functions to the one that follows, so that they are no places of their own."""
+    marks = ("#",) if suffix in _HASH_COMMENTS else ("//", "/*", "*", "<!--")
+    kept: list[tuple[int, int, str]] = []
+    above: tuple[int, int] | None = None  # comments that wait for what they are about
+    for start, end, name in places:
+        if above is not None:
+            first, last = above
+            begin = max(first, start - _MOST_COMMENT_LINES) if name and last + 1 == start else start
+            while not lines[begin - 1].strip():
+                begin += 1
+            if first < begin and any(line.strip() for line in lines[first - 1 : min(last, begin - 1)]):
+                kept.append((first, min(last, begin - 1), ""))
+            start, above = begin, None
+        if all(not line.strip() or line.lstrip().startswith(marks) for line in lines[start - 1 : end]):
+            above = (start, end)
+        else:
+            kept.append((start, end, name))
+    return [*kept, (*above, "")] if above is not None else kept
 
 
 def _imports(path: PurePosixPath, text: str) -> list[str]:
@@ -341,16 +375,63 @@ def _walked_files(root: Path, most_seen: int) -> list[str]:
     return found
 
 
-def list_code_files(root: Path, most: int, most_seen: int = 12_000) -> list[str]:
-    """The code files of a project as paths with /, without generated, ignored and secret ones."""
+def _all_code_files(root: Path, most_seen: int) -> tuple[list[str], bool]:
+    """The code files of a project as paths with /, without generated, ignored and secret ones and links that lead out
+    of it, and whether that is all of them."""
+    from harnass.tools.fs import _may_search  # here, because the tools load this module themselves
+
     names = _git_files(root)
-    if names is None:
-        names = _walked_files(root, most_seen)
-    kept = sorted({n for n in names if not _skipped(n) and not is_sensitive_path(root / n)})
-    return kept[:most]
+    every = names is not None or len(names := _walked_files(root, most_seen)) <= most_seen
+    kept = {n for n in names or () if not _skipped(n) and _is_text(n) and _may_search(root / n, root)}
+    return sorted(kept), every
 
 
-def _resolve_import(module: str, source: str, files: set[str]) -> list[str]:
+def _is_text(name: str) -> bool:
+    """A name with bytes that are no UTF-8, which Linux allows, fits into no index and no message."""
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _fair_share(root: Path, names: list[str], most: int) -> list[str]:
+    """The files to read where there are too many: some of every folder, in each the ones that changed last.
+
+    By their names alone, a folder full of generated pages would push out the code behind it in the alphabet."""
+    if len(names) <= most:
+        return names
+    when: dict[str, int] = {}
+    for name in names:
+        try:
+            when[name] = (root / name).stat().st_mtime_ns
+        except OSError:
+            when[name] = 0
+    place: dict[str, int] = {}
+    seen: dict[str, int] = {}
+    for name in sorted(names, key=lambda n: (-when[n], n)):
+        folder = name.rpartition("/")[0]
+        place[name] = seen[folder] = seen.get(folder, 0) + 1
+    return sorted(sorted(names, key=lambda n: (place[n], -when[n], n))[:most])
+
+
+def list_code_files(root: Path, most: int, most_seen: int = 12_000) -> list[str]:
+    """The code files of a project that the search reads, at most `most`."""
+    return _fair_share(root, _all_code_files(root, most_seen)[0], most)
+
+
+def _by_tail(files: Iterable[str]) -> dict[str, list[str]]:
+    """The Python files by every end of their path, such as `app/cart.py` and `cart.py`."""
+    found: dict[str, list[str]] = {}
+    for name in files:
+        if name.endswith(".py"):
+            parts = name.split("/")
+            for i in range(len(parts)):
+                found.setdefault("/".join(parts[i:]), []).append(name)
+    return found
+
+
+def _resolve_import(module: str, source: str, files: set[str], by_tail: dict[str, list[str]]) -> list[str]:
     """The files of the project that an import names, if any."""
     folder = PurePosixPath(source).parent
     if module.startswith("./") or module.startswith("../"):
@@ -365,11 +446,25 @@ def _resolve_import(module: str, source: str, files: set[str]) -> list[str]:
             here = here.parent
         prefix = "" if str(here) == "." else f"{here.as_posix()}/"
         return [f"{prefix}{tail}" for tail in tails if f"{prefix}{tail}" in files][:1]
+    if dotted in sys.stdlib_module_names:  # `import json` means Python's own, not some json.py of the project
+        return []
     for tail in tails:
-        exact = [f for f in files if f == tail or f.endswith(f"/{tail}")]
+        # What is in front of it has to be a folder that Python starts from, and no package itself
+        exact = [f for f in by_tail.get(tail, ()) if f == tail or f"{f.removesuffix(tail)}__init__.py" not in files]
         if exact:
-            return sorted(exact, key=len)[:1]
+            near = source.split("/")
+            return sorted(exact, key=lambda f: (-len(os.path.commonprefix([f.split("/"), near])), len(f), f))[:1]
     return []
+
+
+def _words_of_name(name: str) -> list[str]:
+    return [part.lower() for part in _PART_RE.findall(name)]
+
+
+def _is_test_of(test: str, stems: list[list[str]]) -> bool:
+    """Whether the name of a test holds the name of a file as whole words: test_cart.py that of cart.py, not of car.py."""
+    words = _words_of_name(test)
+    return any(stem and any(words[i : i + len(stem)] == stem for i in range(len(words))) for stem in stems)
 
 
 # ---------------------------------------------------------------------------------------------- the index
@@ -399,9 +494,9 @@ class CodeIndex:
         self._sources: dict[str, Source] = {}
         for name, fn in _SHARED_SOURCES.items():
             self._sources[name] = functools.partial(fn, workspace_root=self.root) if name in _ROOTED else fn
-        self.embedder: Embedder | None = None  # set only by code that already has a local embedding model
         self._lock = threading.RLock()
         self._last_update = 0.0
+        self.partial = ""  # says so when the search does not know all code files
         self._depth = 0
         self._target = self._where()
         self._db: sqlite3.Connection | None = None
@@ -473,24 +568,34 @@ class CodeIndex:
         with self._session():
             result = IndexUpdate()
             known = {row[0]: (row[1], row[2], row[3]) for row in self._db.execute("SELECT path, hash, mtime_ns, size FROM files")}
-            listed = list_code_files(self.root, self.config.graph_max_code_files, self.config.graph_max_total_files) if self.root.is_dir() else []
+            files, every = _all_code_files(self.root, self.config.graph_max_total_files) if self.root.is_dir() else ([], True)
+            listed = _fair_share(self.root, files, self.config.graph_max_code_files)
             gone = set(known) - set(listed)
             for rel in sorted(gone):
                 self._forget(rel)
                 self._db.execute("DELETE FROM files WHERE path = ?", (rel,))
             result.removed = sorted(gone)
+            result.total, result.left_out = len(files), len(files) - len(listed)
             started = time.monotonic()
-            for rel in listed:
+            for number, rel in enumerate(listed):
                 if time.monotonic() - started > _UPDATE_SECONDS:
                     result.complete = False
+                    result.left_out += sum(later not in known for later in listed[number:])
                     break
-                state = self._update_one(rel, known.get(rel))
+                try:
+                    state = self._update_one(rel, known.get(rel))
+                except Exception:  # one odd file must not take the search away from the whole project
+                    continue
                 if state == "indexed":
                     result.indexed.append(rel)
                 elif state == "unchanged":
                     result.unchanged += 1
             self._db.commit()
             self._last_update = time.monotonic()
+            self.partial = ""
+            if result.left_out or not every:
+                some, whole = f"{result.total - result.left_out:,}", f"{result.total:,}" if every else f"more than {result.total:,}"
+                self.partial = f"Only {some} of {whole} code files were looked at, so something can be missing here. `search` looks at all"
             return result
 
     def _update_one(self, rel: str, known: tuple[str, int, int] | None) -> str:
@@ -498,6 +603,8 @@ class CodeIndex:
         try:
             facts = path.stat()
         except OSError:
+            return "skipped"
+        if not stat.S_ISREG(facts.st_mode):  # reading a pipe would never end
             return "skipped"
         if known is not None and known[1] == facts.st_mtime_ns and known[2] == facts.st_size:
             return "unchanged"
@@ -534,9 +641,12 @@ class CodeIndex:
         pure = PurePosixPath(rel)
         lines = text.splitlines()
         path_terms = " ".join(terms(rel.replace("/", " ")))
+        named: set[str] = set()
         for start, end, symbol in _chunks(pure, text):
             body = "\n".join(lines[start - 1 : end])
-            key = symbol.rpartition(".")[2].lower()
+            # A long function or a class with methods is several places. Asked for by its name, the first one is meant
+            key = "" if symbol in named else symbol.rpartition(".")[2].lower()
+            named.add(symbol)
             cur = self._db.execute(
                 "INSERT INTO chunks(path, start_line, end_line, symbol, name_key, tokens) VALUES (?, ?, ?, ?, ?, ?)",
                 (rel, start, end, symbol, key, estimate_tokens(body)),
@@ -678,27 +788,6 @@ class CodeIndex:
             if first:
                 _put(found, _Candidate(*first)).add("changed", 1.0 if path in mine else 0.5)
 
-    def _from_embeddings(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
-        """Compare meanings, only when the user turned it on and a local model was handed over. Nothing is loaded here."""
-        if not self.config.retrieval_embeddings or self.embedder is None or not found:
-            return
-        best = sorted(found.values(), key=lambda c: -c.total())[:30]
-        texts = [query, *(self._text_of(c.path, c.start, c.end) for c in best)]
-        try:
-            vectors = self.embedder(texts)
-        except Exception:
-            return
-        first = vectors[0]
-        for cand, vector in zip(best, vectors[1:], strict=False):
-            cand.add("embedding", max(0.0, _cosine(first, vector)))
-
-    def _text_of(self, path: str, start: int, end: int) -> str:
-        try:
-            lines = (self.root / path).read_text("utf-8", "replace").splitlines()
-        except OSError:
-            return ""
-        return "\n".join(lines[start - 1 : end])
-
     def _candidates(self, query: str, changed: list[str] | None) -> dict[tuple[str, int], _Candidate]:
         with self._session():
             self._refresh()
@@ -709,13 +798,16 @@ class CodeIndex:
             self._from_graph(query, found)
             if changed:
                 self._from_changes(changed, found)
-            self._from_embeddings(query, found)
             return found
 
     # ------------------------------------------------------------------ searching
 
-    def retrieve(self, query: str, *, max_tokens: int, changed: list[str] | None = None) -> list[RetrievalHit]:
-        """Return the fewest places that fit the question best and can all be read within `max_tokens`."""
+    def retrieve(
+        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0
+    ) -> list[RetrievalHit]:
+        """Return the fewest places that fit the question best and can all be read within `max_tokens`.
+
+        With `shown_lines` only that many lines of a place count, and the best one is never left out."""
         found = self._candidates(query, changed)
         extra = []
         for name, fn in self._sources.items():
@@ -725,10 +817,13 @@ class CodeIndex:
                     got.close()  # only `aretrieve` can wait for it
                 continue
             extra.append((name, got))
-        return self._finish(found, extra, max_tokens)
+        return self._finish(found, extra, max_tokens, shown_lines)
 
-    async def aretrieve(self, query: str, *, max_tokens: int, changed: list[str] | None = None) -> list[RetrievalHit]:
-        """The same as `retrieve`, for code that runs in the event loop. It also asks a language server and async sources."""
+    async def aretrieve(
+        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, servers: bool = True
+    ) -> list[RetrievalHit]:
+        """The same as `retrieve`, for code that runs in the event loop. It also asks async sources and, unless
+        `servers` is off, a language server."""
         found = await asyncio.to_thread(self._candidates, query, changed)
         extra = []
         for name, fn in self._sources.items():
@@ -739,62 +834,178 @@ class CodeIndex:
                 except Exception:
                     continue
             extra.append((name, got))
-        await self._from_lsp(found)
-        return self._finish(found, extra, max_tokens)
+        if servers:
+            await self._from_lsp(found)
+        return await asyncio.to_thread(self._finish, found, extra, max_tokens, shown_lines)
 
     async def _from_lsp(self, found: dict[tuple[str, int], _Candidate]) -> None:
         """The places that use the best function or class, as a language server sees them, if one is installed."""
-        lsp = await asyncio.to_thread(lsp_for, self.root, self.config)
         best = next((c for c in sorted(found.values(), key=lambda c: -c.total()) if c.symbol), None)
+        lsp = lsp_for(self.root, self.config)  # not in a thread: the servers belong to the event loop
         if lsp is None or best is None:
             return
-        name = best.symbol.rpartition(".")[2]
-        line_text = self._text_of(best.path, best.start, best.start)
-        col = line_text.find(name)
-        if col < 0:
-            return
         try:
-            places = await asyncio.wait_for(lsp.references(self.root / best.path, best.start, col), timeout=5.0)
+            async with asyncio.timeout(_SERVER_SECONDS):
+                at = await self._name_at(lsp, best)
+                places = await lsp.references(self.root / best.path, *at) if at else []
         except Exception:
             return
-        for path, line in lsp_places(places, self.root)[:10]:
-            cand = await asyncio.to_thread(self._locked_chunk_at, path, line)
+        for cand in await asyncio.to_thread(self._chunks_at, lsp_places(places, self.root)[:10]):
             if cand is not None:
                 _put(found, cand).add("lsp", 0.8)
 
-    def _locked_chunk_at(self, path: str, line: int) -> _Candidate | None:
+    async def _name_at(self, lsp: Any, place: _Candidate) -> tuple[int, int] | None:
+        """Line and column, both from 1, where a function or class has its name. A decorator or comment can come first."""
+        name = place.symbol.rpartition(".")[2]
+        for symbol in await lsp.symbols(self.root / place.path):
+            if symbol.name == name and place.start <= symbol.name_line <= place.end:
+                return symbol.name_line, symbol.name_col
+        text = await asyncio.to_thread(self._lines, place.path)
+        marks = ("@", "#", "//", "/*", "*")
+        return next(
+            (
+                (number, found.start() + 1)
+                for number, line in enumerate(text[place.start - 1 : place.end], start=place.start)
+                if not line.lstrip().startswith(marks) and (found := _word(name).search(line))
+            ),
+            None,
+        )
+
+    async def about_name(self, asked: str) -> str:
+        """What a language server knows about one name: where it is defined, what it is, and who uses it.
+
+        Nothing without a server, for a question of several words, or when it takes too long."""
+        whole = asked.strip().removesuffix("()").rpartition(":")[2]  # also cart.py:Cart.total()
+        name = whole.rpartition(".")[2]
+        lsp = lsp_for(self.root, self.config) if _IDENT_RE.fullmatch(name) else None
+        if lsp is None:
+            return ""
+        try:
+            async with asyncio.timeout(_SERVER_SECONDS):
+                return await self._about(lsp, name, whole)
+        except Exception:  # the map answers alone
+            return ""
+
+    async def _about(self, lsp: Any, name: str, whole: str) -> str:
+        place, use = await asyncio.to_thread(self._places_of, name, whole)
+        if place is not None and (at := await self._name_at(lsp, place)):
+            path, defined = place.path, [(place.path, at[0])]
+        elif use is not None:  # nothing here has this name: a use of it leads to the place, often in a library
+            path, at = use[0], use[1:]
+            defined = lsp_places(await lsp.definition(self.root / path, *at), self.root)[:1]
+        else:
+            return ""
+        what = await lsp.hover(self.root / path, *at)
+        found = lsp_places(await lsp.references(self.root / path, *at), self.root)
+        uses = [use for use in dict.fromkeys(found) if use not in defined and not Path(use[0]).is_absolute()]
+        if not what and uses:  # some only explain a call
+            lines = await asyncio.to_thread(self._lines, uses[0][0])
+            call = re.search(rf"{_word(name).pattern}\s*\(", lines[uses[0][1] - 1]) if uses[0][1] <= len(lines) else None
+            what = await lsp.signature(self.root / uses[0][0], uses[0][1], call.end() + 1) if call else ""
+        if not what and not uses:
+            return ""
+        said = [f"Language server: `{name}`"]
+        if defined:
+            file, line = defined[0]
+            outside = f"{'/'.join(PurePosixPath(file).parts[-2:])}, outside the project" if Path(file).is_absolute() else ""
+            said[0] += f" is defined in {outside or f'{file}:{line}'}"
+        if what:  # the type, which can go over several lines, up to the documentation
+            first = re.sub(r"```\w*", "", what).strip().split("\n\n")[0]
+            said.append(" ".join(first.split()).replace("( ", "(")[:300])
+        if uses:
+            inside = await asyncio.to_thread(self._chunks_at, uses[:_USES_NAMED])
+            shown = [f"{p}:{n}" + (f" ({c.symbol})" if c and c.symbol else "") for (p, n), c in zip(uses, inside, strict=False)]
+            more = f" and {len(uses) - len(shown)} more" if len(uses) > len(shown) else ""
+            said.append(f"Used at {', '.join(shown)}{more}")
+        return "\n".join(said)
+
+    def _places_of(self, name: str, whole: str) -> tuple[_Candidate | None, tuple[str, int, int] | None]:
+        """Where the code defines a name, and if it does not, one place that uses it: path, line and column."""
         with self._session():
-            return self._chunk_at(path, line)
+            self._refresh()
+            rows = self._db.execute(
+                "SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key = ? LIMIT 30", (name.lower(),)
+            ).fetchall()
+            exact = [row for row in rows if row[3].rpartition(".")[2] == name] or rows
+            if exact:
+                return _Candidate(*min(exact, key=lambda row: row[3] != whole)), None
+            found: dict[tuple[str, int], _Candidate] = {}
+            self._from_words(name, found)
+        for cand in sorted(found.values(), key=lambda c: -c.total())[:5]:
+            for number, line in enumerate(self._lines(cand.path)[cand.start - 1 : cand.end], start=cand.start):
+                if match := _word(name).search(line):
+                    return None, (cand.path, number, match.start() + 1)
+        return None, None
+
+    def rare_names(self, words: set[str]) -> set[str]:
+        """Those of these words that are exactly the name of one function or class. `publish` in five places means none."""
+        found = set()
+        with self._session():
+            for word in words:
+                rows = self._db.execute("SELECT symbol FROM chunks WHERE name_key = ? LIMIT 2", (word.lower(),)).fetchall()
+                if len(rows) == 1 and rows[0][0].rpartition(".")[2] == word:
+                    found.add(word)
+        return found
+
+    def _lines(self, path: str) -> list[str]:
+        try:
+            return (self.root / path).read_text("utf-8", "replace").splitlines()
+        except OSError:
+            return []
+
+    def _chunks_at(self, places: list[tuple[str, int]]) -> list[_Candidate | None]:
+        with self._session():
+            return [self._chunk_at(path, line) for path, line in places]
 
     def _finish(
-        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int
+        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int, shown_lines: int = 0
     ) -> list[RetrievalHit]:
         hits = [
             RetrievalHit(c.path, c.start, c.end, c.symbol, round(c.total(), 4), sorted(c.scores), c.tokens)
             for c in found.values()
         ]
-        for name, got in extra:
-            for hit in got if isinstance(got, list) else []:
-                if isinstance(hit, RetrievalHit):
-                    hits.append(
-                        RetrievalHit(hit.path, hit.start_line, hit.end_line, hit.symbol, hit.score * _EXTRA_WEIGHT,
-                                     sorted({*hit.sources, name}), hit.tokens)
-                    )  # fmt: skip
-        return choose(hits, max_tokens)
+        others = [(name, hit) for name, got in extra if isinstance(got, list) for hit in got if isinstance(hit, RetrievalHit)]
+        if others:
+            with self._session():
+                hits += [self._located(name, hit) for name, hit in others]
+        return choose(hits, max_tokens, shown_lines=shown_lines)
+
+    def _located(self, source: str, hit: RetrievalHit) -> RetrievalHit:
+        """A hit of another source. One that knows only the file, or a name in it, gets the lines from the index."""
+        place = None
+        if hit.symbol:
+            row = self._db.execute(
+                "SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE path = ? AND name_key = ? LIMIT 1",
+                (hit.path, hit.symbol.rpartition(".")[2].lower()),
+            ).fetchone()
+            place = _Candidate(*row) if row else None
+        if place is None and hit.start_line == hit.end_line:
+            place = self._chunk_at(hit.path, hit.start_line)
+        where = (place.start, place.end, place.symbol) if place else (hit.start_line, hit.end_line, hit.symbol)
+        return RetrievalHit(
+            hit.path, *where, hit.score * _EXTRA_WEIGHT, sorted({*hit.sources, source}), place.tokens if place else hit.tokens
+        )
 
     # ------------------------------------------------------------------ links
 
-    def affected_by(self, paths: list[str]) -> list[str]:
-        """Files and tests that use these files, through the map or their imports, up to two steps away."""
+    def affected_by(self, paths: list[str], *, seconds: float = 0.0) -> list[str]:
+        """Files and tests that use these files, through the map or their imports, up to two steps away.
+
+        With `seconds`, only what was found by then. Other chats can use the index meanwhile."""
+        until = time.monotonic() + seconds if seconds else float("inf")
         with self._session():
             self._refresh()
             files = {row[0] for row in self._db.execute("SELECT path FROM files")}
-            users: dict[str, set[str]] = {}
-            for path, module in self._db.execute("SELECT path, module FROM imports"):
-                for target in _resolve_import(module, path, files):
-                    if target != path:
-                        users.setdefault(target, set()).add(path)
-        for user, used in self._graph_links():
+            imports = self._db.execute("SELECT path, module FROM imports").fetchall()
+        users: dict[str, set[str]] = {}
+        by_tail = _by_tail(files)
+        for number, (path, module) in enumerate(imports):
+            if number % 500 == 0 and time.monotonic() > until:
+                break
+            for target in _resolve_import(module, path, files, by_tail):
+                if target != path:
+                    users.setdefault(target, set()).add(path)
+        for user, used in self._graph_links() if time.monotonic() < until else ():
             users.setdefault(used, set()).add(user)
         start = {_rel(self.root, p) for p in paths}
         found: set[str] = set()
@@ -802,10 +1013,10 @@ class CodeIndex:
         for _ in range(2):
             todo = {u for p in todo for u in users.get(p, ())} - found - start
             found |= todo
-        stems = {PurePosixPath(p).stem.lower() for p in start}
+        stems = [_words_of_name(stem) for p in start if (stem := PurePosixPath(p).stem) != "__init__"]
         for path in files - start:
             name = PurePosixPath(path).name
-            if _TEST_NAME_RE.fullmatch(name) and any(s and s in name.lower() for s in stems):
+            if _TEST_NAME_RE.fullmatch(name) and _is_test_of(PurePosixPath(path).stem, stems):
                 found.add(path)
         return sorted(found)
 
@@ -842,6 +1053,11 @@ def _rel(root: Path, path: str) -> str:
     return PurePosixPath(path.replace("\\", "/")).as_posix().removeprefix("./")
 
 
+def _word(name: str) -> re.Pattern[str]:
+    """Finds a name that stands alone, and not as a part of a longer one."""
+    return re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
+
+
 def _safe_call(fn: Source, query: str) -> Any:
     try:
         return fn(query, _MOST_HITS)
@@ -849,14 +1065,12 @@ def _safe_call(fn: Source, query: str) -> Any:
         return []
 
 
-def _cosine(a: list[float], b: list[float]) -> float:
-    top = sum(x * y for x, y in zip(a, b, strict=False))
-    size = (sum(x * x for x in a) ** 0.5) * (sum(y * y for y in b) ** 0.5)
-    return top / size if size else 0.0
+def choose(
+    hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS, shown_lines: int = 0
+) -> list[RetrievalHit]:
+    """Merge places that are the same or overlap, then keep the best ones that fit the budget.
 
-
-def choose(hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS) -> list[RetrievalHit]:
-    """Merge places that are the same or overlap, then keep the best ones that fit the budget."""
+    With `shown_lines`, only that many lines of a place are shown and count, and the best place always stays."""
     hits = sorted(hits, key=lambda h: (-h.score, h.path, h.start_line))
     kept: list[RetrievalHit] = []
     for hit in hits:
@@ -876,10 +1090,12 @@ def choose(hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS)
         if hit.score < floor or len(chosen) >= most:
             break
         cost = hit.tokens or estimate_tokens(hit.ref)
-        if cost > room:
+        if 0 < shown_lines < (lines := hit.end_line - hit.start_line + 1):
+            cost = cost * shown_lines // lines
+        if cost > room and (chosen or not shown_lines):
             continue
         chosen.append(hit)
-        room -= cost
+        room = max(0, room - cost)
     return chosen
 
 
@@ -949,17 +1165,50 @@ def code_index(workspace_root: Path | str, config: HarnessConfig, *, graph_manag
         return index
 
 
+def _named_in(question: str) -> tuple[set[str], set[str]]:
+    """The words of a question that can only be names in code, and the long ordinary words that may be one too."""
+    sure: set[str] = {part.removesuffix("()") for part in _QUOTED_RE.findall(question)}
+    sure |= {word for pair in _KIND_RE.findall(question) for word in pair if word}
+    maybe: set[str] = set()
+    for match in _NAME_RE.finditer(question):
+        word = match[0]
+        starts_a_sentence = not re.search(r"[\w,;:)'\"-]\s+$", question[: match.start()])
+        looks_like_code = "_" in word.strip("_") or "." in word or re.search(r"[a-z0-9][A-Z]", word)
+        if looks_like_code or question[match.end() :].startswith("()") or (word[0].isupper() and not starts_a_sentence):
+            sure.add(word)
+        elif len(word) >= _LONG_WORD and word.lower() not in _COMMON | _CODE_WORDS:
+            maybe.add(word)
+    return sure, maybe
+
+
+def _is_named(hit: RetrievalHit, names: set[str]) -> bool:
+    """Whether one of the names is that of the place: `total`, `Cart.total`, or `cart.total` for total in cart.py."""
+    owner, _, last = hit.symbol.rpartition(".")
+    owners = {owner.rpartition(".")[2], PurePosixPath(hit.path).stem} if last else set()
+    for name in names:
+        front, _, end = name.rpartition(".")
+        if end and end == last and (not front or front.rpartition(".")[2] in owners):
+            return True
+        if name == hit.path or hit.path.endswith(f"/{name.removeprefix('./')}"):
+            return True
+    return False
+
+
 async def code_note(workspace_root: Path | str, config: HarnessConfig, question: str) -> str:
     """Name the few places in the code that a question is about, behind it. Nothing when it names none."""
     root = Path(workspace_root)
-    if not config.retrieval_context or not _names_in(question):
+    sure, maybe = _named_in(question) if config.retrieval_context else (set(), set())
+    if not sure and not maybe:
         return ""
     try:
         if not await asyncio.to_thread(workspace_has_code, root):
             return ""
-        hits = await code_index(root, config).aretrieve(question, max_tokens=_NOTE_TOKENS)
+        index = code_index(root, config)
+        # Without the language server: it would only add places that are not named, and seconds before every answer
+        hits = await index.aretrieve(question, max_tokens=_NOTE_TOKENS, shown_lines=_MAX_SYMBOL_LINES, servers=False)
+        rare = await asyncio.to_thread(index.rare_names, maybe) if maybe and len(question.split()) > 3 else set()
     except Exception:  # the question is answered without it
         return ""
     # Only places whose name or file the question names: words alone would bring too much that does not fit
-    named = [h for h in hits if {"symbol", "file"} & set(h.sources)][:_NOTE_REFS]
+    named = [h for h in hits if _is_named(h, sure | rare)][:_NOTE_REFS]
     return f"{CODE_HEAD}\n{format_refs(named)}" if named else ""
