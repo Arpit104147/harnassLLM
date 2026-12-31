@@ -17,7 +17,6 @@ from harnass.engine.tool_schemas import BROWSER_ACTIONS, build_tool_schemas
 from harnass.models import Attachment, ChatMessage, LoadedModelInfo, SessionInfo, ToolCall
 from harnass.providers._streaming import build_anthropic_payload
 from harnass.providers.base import ProviderRequest
-from harnass.runtime.devtools import find_browser
 from harnass.storage import WorkspaceLayout
 from harnass.tools.browser import (
     DATA_NOTE,
@@ -31,6 +30,7 @@ from harnass.tools.browser import (
     project_file,
     report,
 )
+from tests.real_browser import missing
 
 FAKE = Path(__file__).parent / "fakes" / "cdp_browser.py"
 
@@ -429,21 +429,14 @@ let x = 0;
 </script>"""
 
 
-@pytest.fixture
-def real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HARNASS_BROWSER")
-    if os.environ.get("HARNASS_NO_PAGE_CHECK") or find_browser() is None:
-        pytest.skip("no browser here that can be started hidden")
-
-
-async def test_with_the_real_browser(project: Path, real_browser: None) -> None:
+async def test_with_the_real_browser(project: Path, real_browser: str) -> None:
     (project / "page.html").write_text(_PAGE)
     tools = BrowserTools()
     session = _session(project)
     try:
         opened = await tools.run(session, _call("open", url="page.html"))
         if not opened.ok and "did not start" in (opened.error or ""):
-            pytest.skip("this browser cannot be started hidden here")
+            missing(f"{real_browser} cannot be started hidden here")
         assert opened.ok, opened.error
         assert opened.output.startswith('Page: "Test page" page.html') and "1 new console error" in opened.output
         console = await tools.run(session, _call("console"))

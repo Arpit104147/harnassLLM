@@ -62,13 +62,29 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       # The browser tests start the real backend with a scripted model
-      - run: uv sync --locked
+      - run: uv sync --locked --extra dev
         working-directory: .
       - run: npm ci
       - run: npm run build
       - run: npm test
       - run: npx playwright install --with-deps chromium
+        id: chromium
       - run: npm run test:e2e
+      # What the model's browser and the checks of a page do in a real Chromium. Without a browser these tests are left
+      # out, which here is a failure. Ubuntu lets only programs that it knows build the walls that Chromium puts around
+      # its pages, and the app never starts it without them
+      - name: The app's own browser tests in a real Chromium
+        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
+        working-directory: .
+        timeout-minutes: 6
+        env:
+          HARNASS_BROWSER_TESTS: required
+        run: |
+          sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
+          HARNASS_BROWSER=$(cd frontend && node -p "require('@playwright/test').chromium.executablePath()")
+          export HARNASS_BROWSER
+          "$HARNASS_BROWSER" --version
+          uv run --no-sync pytest -q --tb=short -rsP -o faulthandler_timeout=60 tests/test_in_a_real_browser.py tests/test_browser_tool.py tests/test_page_check.py
 
   desktop:
     runs-on: ubuntu-24.04
