@@ -791,6 +791,76 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/multi-agent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Multi Agent */
+        get: operations["get_multi_agent_settings_multi_agent_get"];
+        /** Change Multi Agent */
+        put: operations["change_multi_agent_settings_multi_agent_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/agents": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Agents Status */
+        get: operations["agents_status_sessions__session_id__agents_get"];
+        put?: never;
+        /** Start Agents */
+        post: operations["start_agents_sessions__session_id__agents_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/agents/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel All */
+        post: operations["cancel_all_sessions__session_id__agents_cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/agents/{agent_id}/cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancel One */
+        post: operations["cancel_one_sessions__session_id__agents__agent_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/requirements": {
         parameters: {
             query?: never;
@@ -2574,6 +2644,91 @@ export interface components {
             text: string;
         };
         /**
+         * AgentTask
+         * @description What one agent of a parallel run does, and which files are its own.
+         */
+        AgentTask: {
+            /** Title */
+            title: string;
+            /**
+             * Details
+             * @default
+             */
+            details: string;
+            /**
+             * Role
+             * @default developer
+             * @enum {string}
+             */
+            role: "architect" | "developer" | "reviewer" | "tester" | "debugger" | "researcher";
+            /** Files */
+            files?: string[];
+            /** Depends On */
+            depends_on?: string[];
+            /** Id */
+            id?: string;
+        };
+        /**
+         * AgentUse
+         * @description What one role of Multi-Agent Mode used. A part of the chat's numbers, never added to them again.
+         */
+        AgentUse: {
+            /** Role */
+            role: string;
+            /**
+             * Requests
+             * @default 0
+             */
+            requests: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            input_tokens: number;
+            /**
+             * Cached Input Tokens
+             * @default 0
+             */
+            cached_input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            output_tokens: number;
+            /** Cost */
+            cost?: {
+                [key: string]: number;
+            };
+            /**
+             * Source
+             * @default provider
+             * @enum {string}
+             */
+            source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+        };
+        /**
+         * AgentsStatus
+         * @description Whether this chat may use agents, and how its last run goes.
+         */
+        AgentsStatus: {
+            /** Allowed */
+            allowed: boolean;
+            /**
+             * Reason
+             * @default
+             */
+            reason: string;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /** Run */
+            run?: {
+                [key: string]: unknown;
+            } | null;
+        };
+        /**
          * AnswerSettings
          * @description How a model picks its words. `None` leaves it to the model.
          */
@@ -2928,6 +3083,31 @@ export interface components {
             check_command: string;
         };
         /**
+         * ChangeMultiAgentRequest
+         * @description A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word.
+         */
+        ChangeMultiAgentRequest: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /**
+             * Confirmation
+             * @default
+             */
+            confirmation: string;
+            /** Multi Agent Mode */
+            multi_agent_mode?: ("sequential" | "parallel") | null;
+            /** Multi Agent Max Agents */
+            multi_agent_max_agents?: number | null;
+            /** Multi Agent Max Parallel */
+            multi_agent_max_parallel?: number | null;
+            /** Multi Agent Max Tokens */
+            multi_agent_max_tokens?: number | null;
+            /** Multi Agent Max Cost */
+            multi_agent_max_cost?: number | null;
+            /** Multi Agent Max Minutes */
+            multi_agent_max_minutes?: number | null;
+        };
+        /**
          * ChangeServerRequest
          * @description A command line or an address, and the values it gets. An empty value keeps the saved one.
          */
@@ -3279,6 +3459,62 @@ export interface components {
             context_length?: number | null;
         };
         /**
+         * CompressionEvent
+         * @description One time the context was shortened. None or "unknown" where an older chat did not keep it.
+         */
+        CompressionEvent: {
+            /**
+             * Kind
+             * @default unknown
+             */
+            kind: string;
+            /** Tokens Before */
+            tokens_before?: number | null;
+            /** Tokens After */
+            tokens_after?: number | null;
+            /** Automatic */
+            automatic?: boolean | null;
+            /**
+             * Chunk
+             * @default
+             */
+            chunk: string;
+            /**
+             * At
+             * @default
+             */
+            at: string;
+        };
+        /**
+         * Compressions
+         * @description Every shortening of the context, with its kind and the size before and after.
+         */
+        Compressions: {
+            /** Events */
+            events?: components["schemas"]["CompressionEvent"][];
+            /** By Kind */
+            by_kind?: {
+                [key: string]: number;
+            };
+            /**
+             * Automatic
+             * @default 0
+             */
+            automatic: number;
+            /**
+             * Manual
+             * @default 0
+             */
+            manual: number;
+            /**
+             * Trigger Unknown
+             * @default 0
+             */
+            trigger_unknown: number;
+            tokens_before?: components["schemas"]["Figure"];
+            tokens_after?: components["schemas"]["Figure"];
+        };
+        /**
          * ConstitutionResponse
          * @description The rules that are always on, and what they cost.
          */
@@ -3359,6 +3595,11 @@ export interface components {
              * @default 0
              */
             estimated_requests: number;
+            /**
+             * Free Requests
+             * @default 0
+             */
+            free_requests: number;
         };
         /**
          * CreateMemoryRequest
@@ -3377,7 +3618,7 @@ export interface components {
              * @default fact
              * @enum {string}
              */
-            category: "preference" | "fact" | "setup" | "decision";
+            category: "preference" | "fact" | "setup" | "decision" | "architecture" | "convention" | "dependency" | "symbol" | "api" | "schema" | "bug";
             /**
              * Pinned
              * @default false
@@ -3388,6 +3629,10 @@ export interface components {
              * @default
              */
             source_session_id: string;
+            /** Files */
+            files?: string[];
+            /** Symbols */
+            symbols?: string[];
         };
         /**
          * CreateSessionRequest
@@ -3443,7 +3688,8 @@ export interface components {
             rollover_mode: components["schemas"]["RolloverMode"];
             /**
              * Auto Rollover Strategy
-             * @default 
+             * @default
+             * @enum {string}
              */
             auto_rollover_strategy: "" | "archive" | "fast_compress" | "smart_compress";
             /**
@@ -5063,7 +5309,7 @@ export interface components {
              * @default fact
              * @enum {string}
              */
-            category: "preference" | "fact" | "setup" | "decision";
+            category: "preference" | "fact" | "setup" | "decision" | "architecture" | "convention" | "dependency" | "symbol" | "api" | "schema" | "bug";
             /** Content */
             content: string;
             /**
@@ -5080,6 +5326,19 @@ export interface components {
             created_at?: string;
             /** Updated At */
             updated_at?: string;
+            /** Files */
+            files?: string[];
+            /** Symbols */
+            symbols?: string[];
+            /** File Hashes */
+            file_hashes?: {
+                [key: string]: string;
+            };
+            /**
+             * Stale
+             * @default false
+             */
+            stale: boolean;
         };
         /**
          * MemoryEstimate
@@ -5308,6 +5567,46 @@ export interface components {
              * @default 1
              */
             threads: number;
+        };
+        /**
+         * MultiAgentSettings
+         * @description The settings of Multi-Agent Mode, with the warning the user has to accept to turn it on.
+         */
+        MultiAgentSettings: {
+            /** Multi Agent Enabled */
+            multi_agent_enabled: boolean;
+            /** Multi Agent Confirmed */
+            multi_agent_confirmed: string;
+            /**
+             * Multi Agent Mode
+             * @enum {string}
+             */
+            multi_agent_mode: "sequential" | "parallel";
+            /** Multi Agent Max Agents */
+            multi_agent_max_agents: number;
+            /** Multi Agent Max Parallel */
+            multi_agent_max_parallel: number;
+            /** Multi Agent Max Tokens */
+            multi_agent_max_tokens: number;
+            /** Multi Agent Max Cost */
+            multi_agent_max_cost: number;
+            /** Multi Agent Max Minutes */
+            multi_agent_max_minutes: number;
+            /**
+             * Warning Title
+             * @default WARNING — HIGH API CREDIT CONSUMPTION
+             */
+            warning_title: string;
+            /**
+             * Warning Text
+             * @default Multi-Agent Mode may significantly increase API credit usage, token consumption and execution costs by running multiple independent AI agents. Enable this feature only if you understand and accept the additional costs.
+             */
+            warning_text: string;
+            /**
+             * Spend Note
+             * @default estimated; the provider may bill slightly more
+             */
+            spend_note: string;
         };
         /**
          * NewJobRequest
@@ -6219,6 +6518,43 @@ export interface components {
              */
             repair_max_cost: number;
             /**
+             * Constrained Tool Calls
+             * @default off
+             * @enum {string}
+             */
+            constrained_tool_calls: "off" | "auto";
+            /**
+             * Adaptive Reasoning
+             * @default false
+             */
+            adaptive_reasoning: boolean;
+            /**
+             * Mutation Testing
+             * @default off
+             * @enum {string}
+             */
+            mutation_testing: "off" | "deep" | "extreme";
+            /**
+             * Mutation Max Mutants
+             * @default 20
+             */
+            mutation_max_mutants: number;
+            /**
+             * Mutation Max Seconds
+             * @default 300
+             */
+            mutation_max_seconds: number;
+            /**
+             * Lsp Enabled
+             * @default true
+             */
+            lsp_enabled: boolean;
+            /**
+             * Retrieval Context
+             * @default true
+             */
+            retrieval_context: boolean;
+            /**
              * Memory Enabled
              * @default true
              */
@@ -6490,6 +6826,15 @@ export interface components {
             tests?: components["schemas"]["TestResults"];
             files?: components["schemas"]["FileChanges"];
             cost?: components["schemas"]["CostFigure"];
+            compressions?: components["schemas"]["Compressions"];
+            correction_rounds?: components["schemas"]["Figure"];
+            most_correction_rounds?: components["schemas"]["Figure"];
+            verification?: components["schemas"]["Verification"];
+            ram_peak_mb?: components["schemas"]["Figure"];
+            ram_average_mb?: components["schemas"]["Figure"];
+            /** Agents */
+            agents?: components["schemas"]["AgentUse"][];
+            paid_equivalent?: components["schemas"]["CostFigure"];
             /** Notes */
             notes?: string[];
         };
@@ -6567,7 +6912,8 @@ export interface components {
             rollover_mode: components["schemas"]["RolloverMode"];
             /**
              * Auto Rollover Strategy
-             * @default 
+             * @default
+             * @enum {string}
              */
             auto_rollover_strategy: "" | "archive" | "fast_compress" | "smart_compress";
             /**
@@ -6881,6 +7227,25 @@ export interface components {
              * @default
              */
             problem: string;
+        };
+        /**
+         * StartAgentsRequest
+         * @description What the agents of one run do. Without a mode, the one in Settings counts.
+         */
+        StartAgentsRequest: {
+            /** Goal */
+            goal: string;
+            /** Mode */
+            mode?: ("sequential" | "parallel") | null;
+            /** Roles */
+            roles?: ("architect" | "developer" | "reviewer" | "tester" | "debugger" | "researcher")[];
+            /** Tasks */
+            tasks?: components["schemas"]["AgentTask"][];
+            /**
+             * From Job
+             * @default false
+             */
+            from_job: boolean;
         };
         /** StartServerRequest */
         StartServerRequest: {
@@ -7255,9 +7620,11 @@ export interface components {
             /** Scope */
             scope?: string | null;
             /** Category */
-            category?: ("preference" | "fact" | "setup" | "decision") | null;
+            category?: ("preference" | "fact" | "setup" | "decision" | "architecture" | "convention" | "dependency" | "symbol" | "api" | "schema" | "bug") | null;
             /** Pinned */
             pinned?: boolean | null;
+            /** Confirm */
+            confirm?: boolean | null;
         };
         /**
          * UpdateProjectPromptsRequest
@@ -7393,6 +7760,20 @@ export interface components {
             repair_max_tokens?: number | null;
             /** Repair Max Cost */
             repair_max_cost?: number | null;
+            /** Constrained Tool Calls */
+            constrained_tool_calls?: ("off" | "auto") | null;
+            /** Adaptive Reasoning */
+            adaptive_reasoning?: boolean | null;
+            /** Mutation Testing */
+            mutation_testing?: ("off" | "deep" | "extreme") | null;
+            /** Mutation Max Mutants */
+            mutation_max_mutants?: number | null;
+            /** Mutation Max Seconds */
+            mutation_max_seconds?: number | null;
+            /** Lsp Enabled */
+            lsp_enabled?: boolean | null;
+            /** Retrieval Context */
+            retrieval_context?: boolean | null;
             /** Memory Enabled */
             memory_enabled?: boolean | null;
             /** Data Analysis Enabled */
@@ -7463,6 +7844,48 @@ export interface components {
             input?: unknown;
             /** Context */
             ctx?: Record<string, never>;
+        };
+        /**
+         * Verification
+         * @description What every check of the work said, in five words.
+         */
+        Verification: {
+            /**
+             * Passed
+             * @default 0
+             */
+            passed: number;
+            /**
+             * Failed
+             * @default 0
+             */
+            failed: number;
+            /**
+             * Skipped
+             * @default 0
+             */
+            skipped: number;
+            /**
+             * Unavailable
+             * @default 0
+             */
+            unavailable: number;
+            /**
+             * Unverified
+             * @default 0
+             */
+            unverified: number;
+            /**
+             * Source
+             * @default unknown
+             * @enum {string}
+             */
+            source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /** VersionsRequest */
         VersionsRequest: {
@@ -9326,6 +9749,188 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WentBackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_multi_agent_settings_multi_agent_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultiAgentSettings"];
+                };
+            };
+        };
+    };
+    change_multi_agent_settings_multi_agent_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChangeMultiAgentRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MultiAgentSettings"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agents_status_sessions__session_id__agents_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    start_agents_sessions__session_id__agents_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StartAgentsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_all_sessions__session_id__agents_cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    cancel_one_sessions__session_id__agents__agent_id__cancel_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentsStatus"];
                 };
             };
             /** @description Validation Error */
@@ -11556,6 +12161,7 @@ export interface operations {
         parameters: {
             query?: {
                 match?: string;
+                stale_only?: boolean;
             };
             header?: never;
             path?: never;

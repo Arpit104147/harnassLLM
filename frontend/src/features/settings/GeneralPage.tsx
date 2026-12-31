@@ -34,7 +34,10 @@ const CHECKS = [
   ["second_look", "Look over finished work again", "After each task of a long job, and once after a Code answer that changed code. Only a mistake that a small test proves goes back to the model. You see the other doubts."],
   ["test_after_answer", "Run the project's tests after an answer that changed files", "Baselines tests before editing and re-runs once after; on by default in --benchmark-mode."],
   ["verify_after_edit", "Prompt to verify code edits with a command", "Reminds the model once to run a check when no auto-detected test suite ran."],
-  ["explore_tool", "Allow read-only Explore sub-agent", "Lets Code mode search large repos in an isolated context without bloating the main chat."],
+  ["explore_tool", "Let the model explore the project", "In Code. A search of the project that keeps the main chat short. It asks no extra model, except for an online model with Multi-Agent Mode on."],
+  ["lsp_enabled", "Use language servers that are installed", "Such as pyright or gopls, for exact names, types and mistakes. The app downloads none, and without one everything works as before."],
+  ["retrieval_context", "Point the model to code that fits a question", "In Code. A few places in the project, about 60 tokens, found with no model call."],
+  ["adaptive_reasoning", "Suggest how long the model thinks", "Only when you left the effort on Auto. A level that you chose stays as it is."],
   ["code_craft_review", "Run a one-pass code craft review on larger edits", "Optional self-review after editing 2+ files or 40+ lines."],
 ] as const;
 
@@ -114,6 +117,28 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
           )}
         </SettingRow>
       ))}
+      <SettingRow
+        name="Exact tool calls"
+        hint="Auto asks LM Studio and the built-in engine to keep calls to their form. It can make a small model slower."
+      >
+        <Choice
+          label="Exact tool calls"
+          options={[["off", "Off"], ["auto", "Auto"]]}
+          value={draft.constrained_tool_calls}
+          onChange={(value) => set({ constrained_tool_calls: value })}
+        />
+      </SettingRow>
+      <SettingRow
+        name="Test the tests with small mistakes"
+        hint="Mutation testing: the app changes the code in a copy and checks that the tests notice. Your files stay as they are. It runs the tests up to 20 times, so it is slow on a laptop."
+      >
+        <Choice
+          label="Test the tests with small mistakes"
+          options={[["off", "Off"], ["deep", "From Deep checks"], ["extreme", "Only with Extreme"]]}
+          value={draft.mutation_testing}
+          onChange={(value) => set({ mutation_testing: value })}
+        />
+      </SettingRow>
       {CHECKS.map(([key, name, hint]) => (
         <SettingRow key={key} name={name} hint={hint}>
           <Switch label={name} on={draft[key]} onChange={(on) => set({ [key]: on })} />

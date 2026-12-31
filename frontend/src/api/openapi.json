@@ -2382,6 +2382,233 @@
         }
       }
     },
+    "/settings/multi-agent": {
+      "get": {
+        "summary": "Get Multi Agent",
+        "operationId": "get_multi_agent_settings_multi_agent_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiAgentSettings"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Change Multi Agent",
+        "operationId": "change_multi_agent_settings_multi_agent_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ChangeMultiAgentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MultiAgentSettings"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/agents": {
+      "get": {
+        "summary": "Agents Status",
+        "operationId": "agents_status_sessions__session_id__agents_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Start Agents",
+        "operationId": "start_agents_sessions__session_id__agents_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StartAgentsRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/agents/cancel": {
+      "post": {
+        "summary": "Cancel All",
+        "operationId": "cancel_all_sessions__session_id__agents_cancel_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/agents/{agent_id}/cancel": {
+      "post": {
+        "summary": "Cancel One",
+        "operationId": "cancel_one_sessions__session_id__agents__agent_id__cancel_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "agent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Agent Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/requirements": {
       "get": {
         "summary": "Get Requirements",
@@ -5374,6 +5601,16 @@
               "default": "",
               "title": "Match"
             }
+          },
+          {
+            "name": "stale_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Stale Only"
+            }
           }
         ],
         "responses": {
@@ -6958,6 +7195,151 @@
         "title": "AddServersRequest",
         "description": "Servers as guides show them: {\"mcpServers\": {\"name\": {\"command\", \"args\", \"env\"} or {\"url\", \"headers\"}}}."
       },
+      "AgentTask": {
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Title"
+          },
+          "details": {
+            "type": "string",
+            "maxLength": 2000,
+            "title": "Details",
+            "default": ""
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "architect",
+              "developer",
+              "reviewer",
+              "tester",
+              "debugger",
+              "researcher"
+            ],
+            "title": "Role",
+            "default": "developer"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 50,
+            "title": "Files"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          },
+          "id": {
+            "type": "string",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "title"
+        ],
+        "title": "AgentTask",
+        "description": "What one agent of a parallel run does, and which files are its own."
+      },
+      "AgentUse": {
+        "properties": {
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "requests": {
+            "type": "integer",
+            "title": "Requests",
+            "default": 0
+          },
+          "input_tokens": {
+            "type": "integer",
+            "title": "Input Tokens",
+            "default": 0
+          },
+          "cached_input_tokens": {
+            "type": "integer",
+            "title": "Cached Input Tokens",
+            "default": 0
+          },
+          "output_tokens": {
+            "type": "integer",
+            "title": "Output Tokens",
+            "default": 0
+          },
+          "cost": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Cost"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Source",
+            "default": "provider"
+          }
+        },
+        "type": "object",
+        "required": [
+          "role"
+        ],
+        "title": "AgentUse",
+        "description": "What one role of Multi-Agent Mode used. A part of the chat's numbers, never added to them again."
+      },
+      "AgentsStatus": {
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "title": "Allowed"
+          },
+          "reason": {
+            "type": "string",
+            "title": "Reason",
+            "default": ""
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
+          },
+          "run": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run"
+          }
+        },
+        "type": "object",
+        "required": [
+          "allowed"
+        ],
+        "title": "AgentsStatus",
+        "description": "Whether this chat may use agents, and how its last run goes."
+      },
       "AnswerSettings": {
         "properties": {
           "temperature": {
@@ -7501,6 +7883,18 @@
             },
             "type": "array",
             "title": "Checks"
+          },
+          "network": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Network"
+          },
+          "verdict": {
+            "type": "string",
+            "title": "Verdict",
+            "default": ""
           }
         },
         "type": "object",
@@ -7602,6 +7996,110 @@
         ],
         "title": "ChangeJobRequest",
         "description": "The list as the user edited it."
+      },
+      "ChangeMultiAgentRequest": {
+        "properties": {
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "confirmation": {
+            "type": "string",
+            "maxLength": 1000,
+            "title": "Confirmation",
+            "default": ""
+          },
+          "multi_agent_mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sequential",
+                  "parallel"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Mode"
+          },
+          "multi_agent_max_agents": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 12.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Max Agents"
+          },
+          "multi_agent_max_parallel": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 6.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Max Parallel"
+          },
+          "multi_agent_max_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "minimum": 1000.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Max Tokens"
+          },
+          "multi_agent_max_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": 0.01
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Max Cost"
+          },
+          "multi_agent_max_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Multi Agent Max Minutes"
+          }
+        },
+        "type": "object",
+        "title": "ChangeMultiAgentRequest",
+        "description": "A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word."
       },
       "ChangeServerRequest": {
         "properties": {
@@ -8271,6 +8769,103 @@
         "title": "CompressRequest",
         "description": "Parameters for manual `/compress` or `/fast-compress` summarization + archive."
       },
+      "CompressionEvent": {
+        "properties": {
+          "kind": {
+            "type": "string",
+            "title": "Kind",
+            "default": "unknown"
+          },
+          "tokens_before": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens Before"
+          },
+          "tokens_after": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tokens After"
+          },
+          "automatic": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Automatic"
+          },
+          "chunk": {
+            "type": "string",
+            "title": "Chunk",
+            "default": ""
+          },
+          "at": {
+            "type": "string",
+            "title": "At",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "CompressionEvent",
+        "description": "One time the context was shortened. None or \"unknown\" where an older chat did not keep it."
+      },
+      "Compressions": {
+        "properties": {
+          "events": {
+            "items": {
+              "$ref": "#/components/schemas/CompressionEvent"
+            },
+            "type": "array",
+            "title": "Events"
+          },
+          "by_kind": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "By Kind"
+          },
+          "automatic": {
+            "type": "integer",
+            "title": "Automatic",
+            "default": 0
+          },
+          "manual": {
+            "type": "integer",
+            "title": "Manual",
+            "default": 0
+          },
+          "trigger_unknown": {
+            "type": "integer",
+            "title": "Trigger Unknown",
+            "default": 0
+          },
+          "tokens_before": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "tokens_after": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "type": "object",
+        "title": "Compressions",
+        "description": "Every shortening of the context, with its kind and the size before and after."
+      },
       "ConstitutionResponse": {
         "properties": {
           "text": {
@@ -8369,6 +8964,11 @@
             "type": "integer",
             "title": "Estimated Requests",
             "default": 0
+          },
+          "free_requests": {
+            "type": "integer",
+            "title": "Free Requests",
+            "default": 0
           }
         },
         "type": "object",
@@ -8395,7 +8995,14 @@
               "preference",
               "fact",
               "setup",
-              "decision"
+              "decision",
+              "architecture",
+              "convention",
+              "dependency",
+              "symbol",
+              "api",
+              "schema",
+              "bug"
             ],
             "title": "Category",
             "default": "fact"
@@ -8409,6 +9016,22 @@
             "type": "string",
             "title": "Source Session Id",
             "default": ""
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Files"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 20,
+            "title": "Symbols"
           }
         },
         "type": "object",
@@ -8485,6 +9108,17 @@
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode",
             "default": "auto"
+          },
+          "auto_rollover_strategy": {
+            "type": "string",
+            "enum": [
+              "",
+              "archive",
+              "fast_compress",
+              "smart_compress"
+            ],
+            "title": "Auto Rollover Strategy",
+            "default": ""
           },
           "space_id": {
             "type": "string",
@@ -10462,10 +11096,23 @@
               "running",
               "done",
               "failed",
-              "skipped"
+              "skipped",
+              "blocked"
             ],
             "title": "Status",
             "default": "open"
+          },
+          "depends_on": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends On"
+          },
+          "blocked_reason": {
+            "type": "string",
+            "title": "Blocked Reason",
+            "default": ""
           },
           "result": {
             "type": "string",
@@ -11569,7 +12216,14 @@
               "preference",
               "fact",
               "setup",
-              "decision"
+              "decision",
+              "architecture",
+              "convention",
+              "dependency",
+              "symbol",
+              "api",
+              "schema",
+              "bug"
             ],
             "title": "Category",
             "default": "fact"
@@ -11595,6 +12249,32 @@
           "updated_at": {
             "type": "string",
             "title": "Updated At"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "file_hashes": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "type": "object",
+            "title": "File Hashes"
+          },
+          "stale": {
+            "type": "boolean",
+            "title": "Stale",
+            "default": false
           }
         },
         "type": "object",
@@ -12050,6 +12730,74 @@
         ],
         "title": "ModelSettingsResponse",
         "description": "The settings of a model and what they mean for the engine."
+      },
+      "MultiAgentSettings": {
+        "properties": {
+          "multi_agent_enabled": {
+            "type": "boolean",
+            "title": "Multi Agent Enabled"
+          },
+          "multi_agent_confirmed": {
+            "type": "string",
+            "title": "Multi Agent Confirmed"
+          },
+          "multi_agent_mode": {
+            "type": "string",
+            "enum": [
+              "sequential",
+              "parallel"
+            ],
+            "title": "Multi Agent Mode"
+          },
+          "multi_agent_max_agents": {
+            "type": "integer",
+            "title": "Multi Agent Max Agents"
+          },
+          "multi_agent_max_parallel": {
+            "type": "integer",
+            "title": "Multi Agent Max Parallel"
+          },
+          "multi_agent_max_tokens": {
+            "type": "integer",
+            "title": "Multi Agent Max Tokens"
+          },
+          "multi_agent_max_cost": {
+            "type": "number",
+            "title": "Multi Agent Max Cost"
+          },
+          "multi_agent_max_minutes": {
+            "type": "integer",
+            "title": "Multi Agent Max Minutes"
+          },
+          "warning_title": {
+            "type": "string",
+            "title": "Warning Title",
+            "default": "WARNING \u2014 HIGH API CREDIT CONSUMPTION"
+          },
+          "warning_text": {
+            "type": "string",
+            "title": "Warning Text",
+            "default": "Multi-Agent Mode may significantly increase API credit usage, token consumption and execution costs by running multiple independent AI agents. Enable this feature only if you understand and accept the additional costs."
+          },
+          "spend_note": {
+            "type": "string",
+            "title": "Spend Note",
+            "default": "estimated; the provider may bill slightly more"
+          }
+        },
+        "type": "object",
+        "required": [
+          "multi_agent_enabled",
+          "multi_agent_confirmed",
+          "multi_agent_mode",
+          "multi_agent_max_agents",
+          "multi_agent_max_parallel",
+          "multi_agent_max_tokens",
+          "multi_agent_max_cost",
+          "multi_agent_max_minutes"
+        ],
+        "title": "MultiAgentSettings",
+        "description": "The settings of Multi-Agent Mode, with the warning the user has to accept to turn it on."
       },
       "NewJobRequest": {
         "properties": {
@@ -13334,6 +14082,11 @@
             "title": "Stopped",
             "default": false
           },
+          "automatic": {
+            "type": "boolean",
+            "title": "Automatic",
+            "default": false
+          },
           "context_breakdown": {
             "anyOf": [
               {
@@ -13485,7 +14238,8 @@
             "type": "string",
             "enum": [
               "archive",
-              "fast_compress"
+              "fast_compress",
+              "smart_compress"
             ],
             "title": "Auto Rollover Strategy",
             "default": "archive"
@@ -13606,6 +14360,11 @@
             "title": "Browser Tool",
             "default": false
           },
+          "browser_gpu": {
+            "type": "boolean",
+            "title": "Browser Gpu",
+            "default": false
+          },
           "rule_check": {
             "type": "boolean",
             "title": "Rule Check",
@@ -13642,6 +14401,50 @@
             "type": "number",
             "title": "Repair Max Cost",
             "default": 0.0
+          },
+          "constrained_tool_calls": {
+            "type": "string",
+            "enum": [
+              "off",
+              "auto"
+            ],
+            "title": "Constrained Tool Calls",
+            "default": "off"
+          },
+          "adaptive_reasoning": {
+            "type": "boolean",
+            "title": "Adaptive Reasoning",
+            "default": false
+          },
+          "mutation_testing": {
+            "type": "string",
+            "enum": [
+              "off",
+              "deep",
+              "extreme"
+            ],
+            "title": "Mutation Testing",
+            "default": "off"
+          },
+          "mutation_max_mutants": {
+            "type": "integer",
+            "title": "Mutation Max Mutants",
+            "default": 20
+          },
+          "mutation_max_seconds": {
+            "type": "integer",
+            "title": "Mutation Max Seconds",
+            "default": 300
+          },
+          "lsp_enabled": {
+            "type": "boolean",
+            "title": "Lsp Enabled",
+            "default": true
+          },
+          "retrieval_context": {
+            "type": "boolean",
+            "title": "Retrieval Context",
+            "default": true
           },
           "memory_enabled": {
             "type": "boolean",
@@ -14131,6 +14934,34 @@
           "cost": {
             "$ref": "#/components/schemas/CostFigure"
           },
+          "compressions": {
+            "$ref": "#/components/schemas/Compressions"
+          },
+          "correction_rounds": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "most_correction_rounds": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "verification": {
+            "$ref": "#/components/schemas/Verification"
+          },
+          "ram_peak_mb": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "ram_average_mb": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentUse"
+            },
+            "type": "array",
+            "title": "Agents"
+          },
+          "paid_equivalent": {
+            "$ref": "#/components/schemas/CostFigure"
+          },
           "notes": {
             "items": {
               "type": "string"
@@ -14239,6 +15070,17 @@
           "rollover_mode": {
             "$ref": "#/components/schemas/RolloverMode",
             "default": "auto"
+          },
+          "auto_rollover_strategy": {
+            "type": "string",
+            "enum": [
+              "",
+              "archive",
+              "fast_compress",
+              "smart_compress"
+            ],
+            "title": "Auto Rollover Strategy",
+            "default": ""
           },
           "active_handoff_note": {
             "type": "string",
@@ -14771,6 +15613,66 @@
         "title": "SpeedTrial",
         "description": "One way to run the model, and how fast it was."
       },
+      "StartAgentsRequest": {
+        "properties": {
+          "goal": {
+            "type": "string",
+            "maxLength": 20000,
+            "minLength": 1,
+            "title": "Goal"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "sequential",
+                  "parallel"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "roles": {
+            "items": {
+              "type": "string",
+              "enum": [
+                "architect",
+                "developer",
+                "reviewer",
+                "tester",
+                "debugger",
+                "researcher"
+              ]
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Roles"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTask"
+            },
+            "type": "array",
+            "maxItems": 12,
+            "title": "Tasks"
+          },
+          "from_job": {
+            "type": "boolean",
+            "title": "From Job",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "goal"
+        ],
+        "title": "StartAgentsRequest",
+        "description": "What the agents of one run do. Without a mode, the one in Settings counts."
+      },
       "StartServerRequest": {
         "properties": {
           "command": {
@@ -14957,6 +15859,20 @@
             "type": "string",
             "title": "Details",
             "default": ""
+          },
+          "depends_on": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Depends On"
           }
         },
         "type": "object",
@@ -15465,7 +16381,14 @@
                   "preference",
                   "fact",
                   "setup",
-                  "decision"
+                  "decision",
+                  "architecture",
+                  "convention",
+                  "dependency",
+                  "symbol",
+                  "api",
+                  "schema",
+                  "bug"
                 ]
               },
               {
@@ -15484,6 +16407,17 @@
               }
             ],
             "title": "Pinned"
+          },
+          "confirm": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Confirm"
           }
         },
         "type": "object",
@@ -15683,6 +16617,23 @@
                 "type": "null"
               }
             ]
+          },
+          "auto_rollover_strategy": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "",
+                  "archive",
+                  "fast_compress",
+                  "smart_compress"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auto Rollover Strategy"
           }
         },
         "type": "object",
@@ -15828,7 +16779,8 @@
                 "type": "string",
                 "enum": [
                   "archive",
-                  "fast_compress"
+                  "fast_compress",
+                  "smart_compress"
                 ]
               },
               {
@@ -16140,6 +17092,17 @@
             ],
             "title": "Browser Tool"
           },
+          "browser_gpu": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Browser Gpu"
+          },
           "rule_check": {
             "anyOf": [
               {
@@ -16220,6 +17183,96 @@
               }
             ],
             "title": "Repair Max Cost"
+          },
+          "constrained_tool_calls": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "auto"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Constrained Tool Calls"
+          },
+          "adaptive_reasoning": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Adaptive Reasoning"
+          },
+          "mutation_testing": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "off",
+                  "deep",
+                  "extreme"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mutation Testing"
+          },
+          "mutation_max_mutants": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 500.0,
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mutation Max Mutants"
+          },
+          "mutation_max_seconds": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 3600.0,
+                "minimum": 10.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mutation Max Seconds"
+          },
+          "lsp_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lsp Enabled"
+          },
+          "retrieval_context": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retrieval Context"
           },
           "memory_enabled": {
             "anyOf": [
@@ -16590,6 +17643,57 @@
           "type"
         ],
         "title": "ValidationError"
+      },
+      "Verification": {
+        "properties": {
+          "passed": {
+            "type": "integer",
+            "title": "Passed",
+            "default": 0
+          },
+          "failed": {
+            "type": "integer",
+            "title": "Failed",
+            "default": 0
+          },
+          "skipped": {
+            "type": "integer",
+            "title": "Skipped",
+            "default": 0
+          },
+          "unavailable": {
+            "type": "integer",
+            "title": "Unavailable",
+            "default": 0
+          },
+          "unverified": {
+            "type": "integer",
+            "title": "Unverified",
+            "default": 0
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Source",
+            "default": "unknown"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "Verification",
+        "description": "What every check of the work said, in five words."
       },
       "VersionsRequest": {
         "properties": {

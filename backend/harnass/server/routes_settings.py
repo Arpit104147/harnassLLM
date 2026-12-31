@@ -92,6 +92,9 @@ class RuntimeSettingsResponse(BaseModel):
     mutation_testing: Literal["off", "deep", "extreme"] = "off"
     mutation_max_mutants: int = 20
     mutation_max_seconds: int = 300
+    # 0.9.4 phases 02 and 03: language servers and the search over the code
+    lsp_enabled: bool = True
+    retrieval_context: bool = True
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
     voice_speaker: str = "kokoro"
@@ -161,6 +164,8 @@ class UpdateSettingsRequest(BaseModel):
     mutation_testing: Literal["off", "deep", "extreme"] | None = None
     mutation_max_mutants: int | None = Field(default=None, ge=1, le=500)
     mutation_max_seconds: int | None = Field(default=None, ge=10, le=3_600)
+    lsp_enabled: bool | None = None
+    retrieval_context: bool | None = None
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
     voice_speaker: str | None = Field(default=None, max_length=60)
