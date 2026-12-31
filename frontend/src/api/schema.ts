@@ -2865,6 +2865,13 @@ export interface components {
             console?: string[];
             /** Checks */
             checks?: string[];
+            /** Network */
+            network?: string[];
+            /**
+             * Verdict
+             * @default
+             */
+            verdict: string;
         };
         /**
          * BrowserStep
@@ -6159,6 +6166,11 @@ export interface components {
              */
             browser_tool: boolean;
             /**
+             * Browser Gpu
+             * @default false
+             */
+            browser_gpu: boolean;
+            /**
              * Rule Check
              * @default true
              */
@@ -7341,6 +7353,8 @@ export interface components {
             page_check?: boolean | null;
             /** Browser Tool */
             browser_tool?: boolean | null;
+            /** Browser Gpu */
+            browser_gpu?: boolean | null;
             /** Rule Check */
             rule_check?: boolean | null;
             /** Verification Level */
