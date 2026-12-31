@@ -938,6 +938,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/small-mistakes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Last Small Mistakes
+         * @description What the last run in this chat found, if there was one.
+         */
+        get: operations["last_small_mistakes_sessions__session_id__small_mistakes_get"];
+        put?: never;
+        /**
+         * Try Small Mistakes
+         * @description Try them now, whatever the settings say. It takes the place of a message, so Stop and questions work the same way.
+         */
+        post: operations["try_small_mistakes_sessions__session_id__small_mistakes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/research": {
         parameters: {
             query?: never;
@@ -7216,6 +7240,25 @@ export interface components {
             tokens: number;
         };
         /**
+         * SmallMistakes
+         * @description What the last run in a chat found.
+         */
+        SmallMistakes: {
+            /** At */
+            at: string;
+            /** Ran */
+            ran: boolean;
+            /** Said */
+            said: string;
+            /** Unnoticed */
+            unnoticed?: components["schemas"]["Unnoticed"][];
+            /**
+             * Outdated
+             * @default false
+             */
+            outdated: boolean;
+        };
+        /**
          * SnapshotEntry
          * @description Metadata describing a reversible file edit snapshot.
          */
@@ -7738,6 +7781,20 @@ export interface components {
              * @default
              */
             error: string;
+        };
+        /**
+         * Unnoticed
+         * @description A small mistake that no test noticed.
+         */
+        Unnoticed: {
+            /** File */
+            file: string;
+            /** Line */
+            line: number;
+            /** Old */
+            old: string;
+            /** New */
+            new: string;
         };
         /**
          * UpdateMemoryRequest
@@ -10174,6 +10231,68 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Requirements"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    last_small_mistakes_sessions__session_id__small_mistakes_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SmallMistakes"] | null;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    try_small_mistakes_sessions__session_id__small_mistakes_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Validation Error */

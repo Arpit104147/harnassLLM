@@ -75,10 +75,10 @@ class Mutant(NamedTuple):
         return text[: self.start] + self.new + text[self.end :]
 
     def __str__(self) -> str:
-        return f"{self.file} line {self.line}: {_short(self.old)} became {_short(self.new)} ({self.kind})"
+        return f"{self.file} line {self.line}: {short(self.old)} became {short(self.new)} ({self.kind})"
 
 
-def _short(text: str, most: int = 40) -> str:
+def short(text: str, most: int = 40) -> str:
     text = " ".join(text.split())
     return text if len(text) <= most else text[: most - 1] + "…"
 

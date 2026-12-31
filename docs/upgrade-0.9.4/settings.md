@@ -106,7 +106,9 @@ as before.
   after the release of 0.9.3, before the parts listed above.
 - **Mutation testing** (**added in 0.9.4 phase 9**, off, see `mutation_testing`): the app changes the code on purpose
   in a copy (a flipped condition, another operator) and looks whether the tests notice. The real files are never
-  touched. It is slow on a laptop.
+  touched. It is slow on a laptop, so it runs once in an answer and last, when no other check sends the model back to
+  work. **Try small mistakes now** under **Details, Changes** starts it by hand for all code the chat has changed,
+  whatever the setting says. It asks before it runs where a run of the tests would ask, and its result stays with the chat.
 - **Browser checks** (**added in 0.9.4 phase 10**): at Deep, what the browser finds becomes a step of the checks.
   Frame numbers say whether they come from a real graphics card or from software drawing. `page_check` (on) is from
   0.9.3. `browser_tool` (off) came after it.

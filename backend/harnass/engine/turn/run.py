@@ -39,6 +39,7 @@ _WITHOUT_CALLS: tuple[Phase, ...] = (
     ending.ask_for_review,
     ending.compare_with_task,
     ending.look_again,
+    ending.try_small_mistakes,
     ending.finish,
 )
 

@@ -36,6 +36,7 @@ import { BrowserTab } from "./BrowserTab";
 import { GitTab } from "./GitTab";
 import { ProjectMap } from "./ProjectMap";
 import { ServersTab } from "./ServersTab";
+import { SmallMistakes } from "./SmallMistakes";
 import { Terminal } from "./Terminal";
 
 /** What the work needs first, then what the app keeps about the conversation */
@@ -354,6 +355,7 @@ function ChangesTab({ h, onOpenFile }: { h: Harness; onOpenFile?: (path: string)
           </button>
         </div>
       </div>
+      <SmallMistakes key={h.activeSession?.id} h={h} onOpenFile={onOpenFile} />
       {view === "file" ? (
         <ul className="plain-list">
           {[...byFile.values()].map((group) => {
