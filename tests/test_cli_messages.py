@@ -41,6 +41,14 @@ def test_a_mistyped_mode_does_not_end_the_chat(tmp_path: Path) -> None:
     assert "Terminal mode: basic" in done.stdout
 
 
+def test_the_three_ways_to_shorten_by_itself_can_be_typed(tmp_path: Path) -> None:
+    typed = "/rollover smart\n/rollover fast\n/rollover off\n/quit\n"
+    done = _run(tmp_path, "chat", "--model", "m", "--workspace", str(tmp_path), typed=typed)
+    assert done.returncode == 0, done.stderr
+    assert "Rollover mode: auto, smart compress" in done.stdout and "Rollover mode: auto, fast compress" in done.stdout
+    assert "Rollover mode: off" in done.stdout
+
+
 def test_a_missing_model_server_is_explained(tmp_path: Path) -> None:
     for args in (["models"], ["chat", "-m", "hi", "--workspace", str(tmp_path)]):
         done = _run(tmp_path, *args, "--provider", "lmstudio")

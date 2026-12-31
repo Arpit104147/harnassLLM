@@ -54,6 +54,8 @@ _LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 _NO_MODEL = "There is no model yet. Get one in the app under Models."
 _STOP_LIMIT_S = 20  # stopping the engine takes up to 10
 NOT_FINISHED = 3  # how a headless run ends when the app stopped it, or when tests fail that passed before
+# `/rollover archive|fast|smart`: how a chat shortens itself
+_STYLES = {"archive": "archive", "fast": "fast_compress", "smart": "smart_compress"}
 
 
 def _choice(kind: type[_E], raw: str) -> _E | None:
@@ -553,7 +555,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         )
         print(
             f"Commands: /chat, /web, /fast, /think, /model <id>, /mode {'|'.join(TerminalMode)}, "
-            "/rollover auto|ask|off, /checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
+            "/rollover auto|ask|off|archive|fast|smart, /checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
             "/plan <task>, /skills, /skill <name> <prompt>, "
             "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
         )
@@ -570,7 +572,7 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             if line == "/help":
                 print(
                     "Commands: /chat, /web, /fast, /think, /model <id>, "
-                    f"/mode {'|'.join(TerminalMode)}, /rollover auto|ask|off, "
+                    f"/mode {'|'.join(TerminalMode)}, /rollover auto|ask|off|archive|fast|smart, "
                     "/checkpoint [note], /archive [all], /fast-compress [focus], /compress [focus], /archives, "
                     "/plan <task>, /skills, /skill <name> <prompt>, "
                     "/graph [rebuild], /snapshots, /undo <step_id>, /rules, /quit"
@@ -652,6 +654,13 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     print(
                         f"- {ch.chunk_name} ({ch.kind}, turns {ch.turn_start}-{ch.turn_end}, {ch.line_count}L): {ch.summary}"
                     )
+                continue
+            if line.startswith("/rollover ") and (style := _STYLES.get(line[10:].strip())):
+                # One of the three ways to shorten by itself. Smart asks the model each time, which costs time or credits
+                session = await store.update_session_settings(
+                    session.id, rollover_mode=RolloverMode.AUTO, auto_rollover_strategy=style
+                )
+                print(f"Rollover mode: auto, {style.replace('_', ' ')}")
                 continue
             if line.startswith("/rollover "):
                 rollover_mode = _choice(RolloverMode, line[10:])
