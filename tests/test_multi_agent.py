@@ -482,9 +482,6 @@ def test_a_parallel_run_takes_the_ready_tasks_of_a_long_job() -> None:
     job = Job(session_id="s", goal="g", tasks=[JobTask(title="done", status="done"), JobTask(title="next"), JobTask(title="later")])
     assert [t.title for t in tasks_of_job(job)] == ["next"]  # without an order of tasks, only the next one
 
-    class Ordered(Job):
-        def ready_tasks(self) -> list[JobTask]:
-            return self.tasks[1:]
-
-    ordered = Ordered(session_id="s", goal="g", tasks=job.tasks)
+    first = job.tasks[0]
+    ordered = Job(session_id="s", goal="g", tasks=[first, JobTask(title="next"), JobTask(title="later", depends_on=[first.id])])
     assert [t.title for t in tasks_of_job(ordered)] == ["next", "later"]

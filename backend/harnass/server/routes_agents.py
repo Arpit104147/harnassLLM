@@ -105,7 +105,7 @@ class LoopAgentRunner:
             worktree_branch=agent.branch,
             worktree_base_root=parent.workspace_root if agent.branch else "",
         )
-        await self.store.set_parent_session(child.id, parent.id)  # its usage counts for the chat as well
+        await self.store.set_parent_session(child.id, parent.id, agent_role=agent.role)  # its usage counts for the chat as well
         agent.session_id = child.id
         loop = AgentLoop(
             config=self.cfg,

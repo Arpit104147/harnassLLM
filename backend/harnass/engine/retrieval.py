@@ -397,6 +397,8 @@ class CodeIndex:
         self.config = config
         self._graph_manager = graph_manager
         self._sources: dict[str, Source] = {}
+        for name, fn in _SHARED_SOURCES.items():
+            self._sources[name] = functools.partial(fn, workspace_root=self.root) if name in _ROOTED else fn
         self.embedder: Embedder | None = None  # set only by code that already has a local embedding model
         self._lock = threading.RLock()
         self._last_update = 0.0
@@ -916,6 +918,19 @@ def lsp_for(root: Path, config: HarnessConfig) -> Any | None:
 
 
 _INDEXES: dict[Path, CodeIndex] = {}
+# Sources that every project's index asks, such as the memories (engine/memory.py). Those in `_ROOTED` also get
+# `workspace_root=` the project, so that they answer for it alone
+_SHARED_SOURCES: dict[str, Source] = {}
+_ROOTED: set[str] = set()
+
+
+def register_source(name: str, fn: Callable[..., Any], *, rooted: bool = True) -> None:
+    """Add a source to every index, now and later. `fn(query, limit, workspace_root=...)` when `rooted`."""
+    _SHARED_SOURCES[name] = fn
+    (_ROOTED.add if rooted else _ROOTED.discard)(name)
+    with _INDEXES_LOCK:
+        for index in _INDEXES.values():
+            index.register_source(name, functools.partial(fn, workspace_root=index.root) if rooted else fn)
 _INDEXES_LOCK = threading.Lock()
 
 

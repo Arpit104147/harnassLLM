@@ -162,23 +162,21 @@ def test_agents_split_the_numbers_and_are_never_added_again(tmp_path: Path) -> N
     assert without.agents == [] and "agent_developer_requests" not in to_csv(without)
 
 
-async def test_the_store_reads_roles_only_when_usage_records_have_them(store: SessionStore, tmp_path: Path) -> None:
+async def test_the_store_counts_agent_sessions_for_their_chat_by_role(store: SessionStore, tmp_path: Path) -> None:
     session = await store.create_session(workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="m")
     await store.add_cloud_use(CloudUse(session_id=session.id, model_id="m", currency="USD", read_tokens=10, cost=0.1))
-    assert await store.session_agent_use(session.id) == []  # 0.9.3 and today: no role in the records
-    conn = store._require_conn()
-    await conn.execute("ALTER TABLE cloud_use ADD COLUMN agent_role TEXT NOT NULL DEFAULT ''")
-    await conn.execute(
-        "INSERT INTO cloud_use (day, session_id, model_id, currency, requests, read_tokens, cached_tokens,"
-        " written_tokens, cost, estimated_requests, agent_role) VALUES ('2027-01-01', ?, 'm', 'USD', 2, 40, 0, 4, 0.4, 0, 'tester')",
-        (session.id,),
-    )
-    await conn.commit()
+    assert await store.session_agent_use(session.id) == []  # a chat without agents
+    branch = await store.create_session(workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="m")
+    await store.set_parent_session(branch.id, session.id)  # a branch of the chat: its use stays its own
+    await store.add_cloud_use(CloudUse(session_id=branch.id, model_id="m", currency="USD", read_tokens=5, cost=0.7))
+    agent = await store.create_session(workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="m")
+    await store.set_parent_session(agent.id, session.id, agent_role="tester")
+    await store.add_cloud_use(CloudUse(session_id=agent.id, model_id="m", currency="USD", read_tokens=40, cost=0.4))
     rows = await store.session_agent_use(session.id)
-    assert [(r["role"], r["requests"], r["cost"]) for r in rows] == [("tester", 2, 0.4)]
+    assert [(r["role"], r["requests"], r["cost"]) for r in rows] == [("tester", 1, 0.4)]
     record = await build_analytics(store, session)
     assert [a.role for a in record.agents] == ["tester"]
-    assert record.cost.amounts == {"USD": 0.5}  # every record once, with or without a role
+    assert record.cost.amounts == {"USD": 0.5}  # the chat and its agent, each once, and not the branch
 
 
 def test_a_free_model_costs_nothing_and_its_paid_equivalent_stays_apart(tmp_path: Path) -> None:

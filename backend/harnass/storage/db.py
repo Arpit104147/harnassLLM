@@ -333,6 +333,8 @@ class SessionStore:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN parent_session_id TEXT NOT NULL DEFAULT ''"
             )
+        if "agent_role" not in cols:  # 0.9.4: the role of an agent of Multi-Agent Mode, empty for every other chat
+            await self._conn.execute("ALTER TABLE sessions ADD COLUMN agent_role TEXT NOT NULL DEFAULT ''")
         if "forked_from_message_id" not in cols:
             await self._conn.execute(
                 "ALTER TABLE sessions ADD COLUMN forked_from_message_id INTEGER"
@@ -586,10 +588,15 @@ class SessionStore:
             rows = await cur.fetchall()
         return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
 
-    async def set_parent_session(self, session_id: str, parent_id: str) -> None:
-        """Tie a session to the chat it works for, such as an agent of Multi-Agent Mode (0.9.4 phase 11)."""
+    async def set_parent_session(self, session_id: str, parent_id: str, *, agent_role: str = "") -> None:
+        """Tie a session to the chat it works for, such as an agent of Multi-Agent Mode (0.9.4 phase 11).
+
+        With `agent_role`, what the session takes at services also counts for the chat, see `session_cloud_use`.
+        A branch of a chat has a parent too, but no role, so its use stays its own."""
         async with self._tx() as conn:
-            await conn.execute("UPDATE sessions SET parent_session_id = ? WHERE id = ?", (parent_id, session_id))
+            await conn.execute(
+                "UPDATE sessions SET parent_session_id = ?, agent_role = ? WHERE id = ?", (parent_id, agent_role, session_id)
+            )
 
     async def add_cloud_use(self, use: CloudUse) -> None:
         """Add what one question to a service on the internet took to the sums of today."""
@@ -632,27 +639,25 @@ class SessionStore:
             "SELECT model_id, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
             " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
             " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
-            " FROM cloud_use WHERE session_id = ? GROUP BY model_id, currency ORDER BY model_id, currency",
-            (session_id,),
+            " FROM cloud_use WHERE session_id = ? OR session_id IN"
+            " (SELECT id FROM sessions WHERE parent_session_id = ? AND agent_role != '')"
+            " GROUP BY model_id, currency ORDER BY model_id, currency",
+            (session_id, session_id),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
 
     async def session_agent_use(self, session_id: str) -> list[dict[str, Any]]:
-        """Return what each role of Multi-Agent Mode took in one chat, by currency. Empty while no record names one.
+        """Return what each role of Multi-Agent Mode took for one chat, by currency. Empty when it had no agents.
 
-        The rows are a part of `session_cloud_use`, split by the role that the usage record names.
+        The rows are a part of `session_cloud_use`: the use of the chat's agent sessions, split by their role.
         """
-        async with self._require_conn().execute("PRAGMA table_info(cloud_use)") as cur:
-            columns = {row["name"] for row in await cur.fetchall()}
-        role = next((c for c in ("agent_role", "agent", "role") if c in columns), None)
-        if role is None:
-            return []
         async with self._require_conn().execute(
-            f"SELECT {role} AS role, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
-            " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
-            " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
-            f" FROM cloud_use WHERE session_id = ? AND COALESCE({role}, '') != '' GROUP BY {role}, currency"
-            f" ORDER BY {role}, currency",
+            "SELECT s.agent_role AS role, u.currency AS currency, SUM(u.requests) AS requests,"
+            " SUM(u.estimated_requests) AS estimated_requests, SUM(u.read_tokens) AS read_tokens,"
+            " SUM(u.cached_tokens) AS cached_tokens, SUM(u.written_tokens) AS written_tokens, SUM(u.cost) AS cost"
+            " FROM cloud_use u JOIN sessions s ON s.id = u.session_id"
+            " WHERE s.parent_session_id = ? AND s.agent_role != ''"
+            " GROUP BY s.agent_role, u.currency ORDER BY s.agent_role, u.currency",
             (session_id,),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]

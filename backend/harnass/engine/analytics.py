@@ -346,6 +346,9 @@ def _tests(checks: list[dict[str, Any]]) -> TestResults:
 
 def _said(chunk: ArchiveChunkRecord, name: str) -> Any:
     """A fact of one shortening, from the record's metadata or a field of its own. None when it was not kept."""
+    nested = chunk.metadata.get("compression")  # where every shortening writes it, see engine/archive.py
+    if isinstance(nested, dict) and name in nested:
+        return nested[name]
     if name in chunk.metadata:
         return chunk.metadata[name]
     if name == "kind":  # the record's own kind says only that it was put away, unless it names the shortening

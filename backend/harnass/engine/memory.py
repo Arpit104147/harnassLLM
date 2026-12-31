@@ -443,7 +443,7 @@ async def relevant_memories(
     return found[:limit]
 
 
-def memory_hits(query: str, workspace_root: Path | str = "", **_: object) -> list[Any]:
+def memory_hits(query: str, limit: int = 10, *, workspace_root: Path | str = "", **_: object) -> list[Any]:
     """For the code search of the app: the files that current memories of this project link to the query."""
     try:
         from harnass.engine.retrieval import RetrievalHit  # type: ignore[import-not-found,unused-ignore]
@@ -466,7 +466,7 @@ def memory_hits(query: str, workspace_root: Path | str = "", **_: object) -> lis
                 )
             except Exception:  # another version of the code search; the memory hits are only extra
                 return []
-    return sorted(hits, key=lambda h: -h.score)[:10]
+    return sorted(hits, key=lambda h: -h.score)[: max(1, limit)]
 
 
 _REGISTERED: list[bool] = []

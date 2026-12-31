@@ -203,8 +203,10 @@ async def test_multi_edit_parses_json_string_and_rejects_mixed_old(tmp_path: Pat
         await store.close()
 
 
-async def test_explore_is_isolated_readonly_and_synthesizes_at_cap(tmp_path: Path) -> None:
+async def test_explore_is_isolated_readonly_and_synthesizes_at_cap(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     ws, cfg, _, store, perms, fs, session = await _make_env(tmp_path, benchmark_mode=False, custom_url="https://api.example.com/v1")
+    # 0.9.4: a helper model runs only where Multi-Agent Mode allows it, see engine/agent_policy.py
+    monkeypatch.setattr("harnass.engine.agent_policy.may_use_llm_agents", lambda *_: (True, ""))
     # A model at a service explores with calls of its own. One on this computer does not, see test_retrieval.py
     try:
         (ws / "calc.py").write_text("def compute(x):\n    return x * 2\n", encoding="utf-8")

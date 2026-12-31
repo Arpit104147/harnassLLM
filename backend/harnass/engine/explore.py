@@ -251,7 +251,12 @@ def _describe_action(calls: list[ToolCall]) -> str:
 
 
 def explores_with_model(config: HarnessConfig, session: SessionInfo) -> bool:
-    """Whether `explore` asks the model of a service. A model on this computer or in the same network never does."""
+    """Whether `explore` asks the model of a service. A model on this computer or in the same network never does,
+    and a service only when the user has turned on Multi-Agent Mode, see engine/agent_policy.py."""
+    from harnass.engine.agent_policy import may_use_llm_agents
+
+    if not may_use_llm_agents(config, session)[0]:
+        return False
     if session.provider != ProviderType.OPENAI_COMPAT:
         return False  # LM Studio, Unsloth Studio and the built-in engine run here
     if session.active_model_id.startswith(PREFIX):

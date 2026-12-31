@@ -283,8 +283,13 @@ def test_which_models_explore_with_a_model(tmp_path: Path) -> None:
     assert not explores_with_model(config, _session(tmp_path, ProviderType.UNSLOTH_STUDIO))
     assert not explores_with_model(config, _session(tmp_path, ProviderType.OPENAI_COMPAT))  # 127.0.0.1
     assert not explores_with_model(_config(tmp_path, custom_url="http://192.168.1.20:1234/v1"), _session(tmp_path, ProviderType.OPENAI_COMPAT))
-    assert explores_with_model(_config(tmp_path, custom_url="https://api.example.com/v1"), _session(tmp_path, ProviderType.OPENAI_COMPAT))
-    assert explores_with_model(config, _session(tmp_path, ProviderType.OPENAI_COMPAT, "cloud/openrouter/some-model"))
+    # 0.9.4 phase 11: a model asks a helper model only at a cloud service, with Multi-Agent Mode on and confirmed
+    assert not explores_with_model(_config(tmp_path, custom_url="https://api.example.com/v1"), _session(tmp_path, ProviderType.OPENAI_COMPAT))
+    cloud = _session(tmp_path, ProviderType.OPENAI_COMPAT, "cloud/openrouter/some-model")
+    assert not explores_with_model(config, cloud)
+    on = _config(tmp_path, multi_agent_enabled=True, multi_agent_confirmed="2026-12-31T15:00:00+00:00")
+    assert explores_with_model(on, cloud)
+    assert not explores_with_model(on, _session(tmp_path, ProviderType.LM_STUDIO))
 
 
 @pytest.mark.parametrize("provider", [ProviderType.LM_STUDIO, ProviderType.OPENAI_COMPAT])

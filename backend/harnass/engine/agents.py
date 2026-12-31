@@ -574,7 +574,9 @@ class AgentRuns:
 def tasks_of_job(job: Any) -> list[AgentTask]:
     """The tasks of a long job that are ready now, for a parallel run. Uses the order of phase 8 where it is there."""
     ready = getattr(job, "ready_tasks", None)
-    chosen = ready() if callable(ready) else [t for t in job.tasks if not t.finished][:1]
+    # A job whose tasks name no order goes one task after the other, so only its next task is free to start
+    ordered = callable(ready) and bool(getattr(job, "has_dependencies", False))
+    chosen = ready() if ordered else [t for t in job.tasks if not t.finished][:1]
     return [
         AgentTask(id=t.id, title=t.title[:200], details=t.details[:2_000], depends_on=list(getattr(t, "depends_on", []) or []))
         for t in chosen
