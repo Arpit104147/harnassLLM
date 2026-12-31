@@ -160,8 +160,11 @@ async def test_every_choice_on_every_kind_of_chat(tmp_path: Path, choice: str, c
             assert session is not None and session.compressed_summary_mode == "llm" and "port 8443" in session.compressed_summary
         # Nothing is lost: what left the chat is in the archive
         assert len(await chat.store.get_all_messages(chat.session.id, include_archived=True)) == everything
-        last = "The last task of the job." if in_job else "What about my last order?"
-        assert (await chat.store.get_active_messages(chat.session.id))[-1].content == last
+        active = await chat.store.get_active_messages(chat.session.id)
+        assert active[-1].content == ("The last task of the job." if in_job else "What about my last order?")
+        # Every call that stays has its result right behind it
+        calls = [c.id for m in active for c in m.tool_calls]
+        assert calls == [m.tool_call_id for m in active if m.role == "tool"]
     finally:
         await chat.store.close()
 
