@@ -119,6 +119,8 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
         yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the tests"})
         verdict = await turn.checking.after()
         turn.unverified_code_files.clear()
+        if turn.finishing:
+            turn.finishing.note_tests(turn.checking.last)
         if turn.stop_wanted:
             yield turn.end_stopped()
             return

@@ -17,6 +17,7 @@ from typing import Any, NamedTuple, TypeVar
 
 from harnass.config import HarnessConfig
 from harnass.engine import name_check, page_check
+from harnass.engine.checks import CheckResult
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
 from harnass.engine.rule_check import Note, RuleBook
@@ -65,7 +66,7 @@ class FinishChecks:
         self.cancel = cancel or asyncio.Event()
         self.root = layout.workspace_root.resolve()
         self._chat_began = session.created_at
-        self.book = RuleBook.load(layout.session_paths(session.id).session_dir / "rules.json")
+        self.book = RuleBook.load(RuleBook.path_of(layout, session.id))
         self._start()
 
     def _start(self) -> None:
@@ -287,6 +288,11 @@ class FinishChecks:
             return []
 
     # ------------------------------------------------------------------ the rules
+
+    def note_tests(self, result: CheckResult | None) -> None:
+        """Let a run of the project's tests verify the requirements its tests are about, or make them fail."""
+        if result is not None and self.config.rule_check and not os.environ.get(OFF_ENV):
+            self.book.attach_test_run(self.root, result, self.changed)
 
     @property
     def compares(self) -> bool:

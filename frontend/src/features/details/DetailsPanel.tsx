@@ -27,6 +27,7 @@ import { contextUse, ownLimit } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
 import { JobPanel } from "../job/JobPanel";
+import { Requirements } from "../job/Requirements";
 import { GitTab } from "./GitTab";
 import { ProjectMap } from "./ProjectMap";
 import { ServersTab } from "./ServersTab";
@@ -620,7 +621,12 @@ export function DetailsPanel({
   }, [shown, sessionId, refreshInspector]);
 
   const body = shown && {
-    tasks: <JobPanel key={sessionId ?? "new"} h={h} />,
+    tasks: (
+      <>
+        <JobPanel key={sessionId ?? "new"} h={h} />
+        <Requirements key={`req-${sessionId ?? "new"}`} h={h} />
+      </>
+    ),
     context: <ContextTab h={h} onChatLimit={onChatLimit} onModelContext={onModelContext} />,
     changes: <ChangesTab h={h} onOpenFile={onOpenFile} />,
     git: <GitTab key={sessionId ?? h.project} h={h} />,

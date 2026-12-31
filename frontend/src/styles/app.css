@@ -2041,6 +2041,87 @@ div.task-title {
   flex-direction: column;
   gap: 14px;
 }
+/* What the user asked for: one line each, a badge with the status, and what showed it below */
+.requirements {
+  margin-top: 18px;
+  font-size: 13px;
+}
+.req-list {
+  margin: 6px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.req-list > li {
+  border-bottom: 1px solid var(--border-hairline);
+}
+.req-list summary {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 2px;
+  cursor: pointer;
+  list-style: none;
+  border-radius: var(--r-control);
+}
+.req-list summary::-webkit-details-marker {
+  display: none;
+}
+.req-list summary:hover {
+  background: var(--bg-hover);
+}
+.req-list summary:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+}
+.req-id {
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.req-text {
+  overflow-wrap: anywhere;
+}
+.req-badge {
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  background: var(--bg-surface);
+}
+.req-badge.implemented {
+  color: var(--accent-text);
+  background: var(--accent-subtle);
+}
+.req-badge.verified {
+  color: var(--ok);
+  background: var(--ok-subtle);
+}
+.req-badge.failed {
+  color: var(--err);
+  background: var(--err-subtle);
+}
+.req-badge.blocked,
+.req-badge.unverified {
+  color: var(--warn);
+  background: var(--warn-subtle);
+}
+.req-details {
+  padding: 0 2px 8px 26px;
+  color: var(--text-secondary);
+}
+.req-details p,
+.req-details ul {
+  margin: 4px 0 0;
+}
+.req-details ul {
+  padding-left: 16px;
+}
+.req-details .mono {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
 .add-task,
 .remove-list {
   align-self: flex-start;

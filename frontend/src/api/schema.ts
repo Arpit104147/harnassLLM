@@ -791,6 +791,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/requirements": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Requirements
+         * @description Return the checklist of a session. A session that never had one has none.
+         */
+        get: operations["get_requirements_sessions__session_id__requirements_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/research": {
         parameters: {
             query?: never;
@@ -5378,6 +5398,21 @@ export interface components {
             notes_tokens: number;
         };
         /**
+         * Proof
+         * @description One piece of evidence: a test and its result, a line of code, a look at the page or a measurement.
+         */
+        Proof: {
+            /**
+             * Method
+             * @enum {string}
+             */
+            method: "test" | "browser" | "measurement" | "code" | "none";
+            /** Text */
+            text: string;
+            /** Passed */
+            passed: boolean;
+        };
+        /**
          * ProviderType
          * @description Supported local inference backends.
          * @enum {string}
@@ -5425,6 +5460,47 @@ export interface components {
              * @default []
              */
             in_window: string[];
+        };
+        /**
+         * Requirement
+         * @description One sentence of the task. Only a test, a look at the page or a measurement makes it verified.
+         */
+        Requirement: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /**
+             * About
+             * @default
+             */
+            about: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "pending" | "implemented" | "verified" | "failed" | "unverified" | "blocked";
+            /**
+             * Method
+             * @default none
+             * @enum {string}
+             */
+            method: "test" | "browser" | "measurement" | "code" | "none";
+            /** Files */
+            files?: string[];
+            /** Symbols */
+            symbols?: string[];
+            /** Evidence */
+            evidence?: components["schemas"]["Proof"][];
+            /** Depends */
+            depends?: string[];
+            /** Concerns */
+            concerns?: string[];
+        };
+        /** Requirements */
+        Requirements: {
+            /** Items */
+            items?: components["schemas"]["Requirement"][];
         };
         /** Research */
         Research: {
@@ -8752,6 +8828,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["WentBackResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_requirements_sessions__session_id__requirements_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Requirements"];
                 };
             };
             /** @description Validation Error */

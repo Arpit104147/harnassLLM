@@ -2382,6 +2382,46 @@
         }
       }
     },
+    "/sessions/{session_id}/requirements": {
+      "get": {
+        "summary": "Get Requirements",
+        "description": "Return the checklist of a session. A session that never had one has none.",
+        "operationId": "get_requirements_sessions__session_id__requirements_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Requirements"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/research": {
       "get": {
         "summary": "Get Research",
@@ -12054,6 +12094,37 @@
         "title": "ProjectPromptsResponse",
         "description": "Per-project agent rules prompt and project brief stored in `<ws>/.harness/`."
       },
+      "Proof": {
+        "properties": {
+          "method": {
+            "type": "string",
+            "enum": [
+              "test",
+              "browser",
+              "measurement",
+              "code",
+              "none"
+            ],
+            "title": "Method"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "passed": {
+            "type": "boolean",
+            "title": "Passed"
+          }
+        },
+        "type": "object",
+        "required": [
+          "method",
+          "text",
+          "passed"
+        ],
+        "title": "Proof",
+        "description": "One piece of evidence: a test and its result, a line of code, a look at the page or a measurement."
+      },
       "ProviderType": {
         "type": "string",
         "enum": [
@@ -12141,6 +12212,103 @@
         "type": "object",
         "title": "ReportRequest",
         "description": "The mistakes that the interface noticed itself."
+      },
+      "Requirement": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "about": {
+            "type": "string",
+            "title": "About",
+            "default": ""
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "implemented",
+              "verified",
+              "failed",
+              "unverified",
+              "blocked"
+            ],
+            "title": "Status"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "test",
+              "browser",
+              "measurement",
+              "code",
+              "none"
+            ],
+            "title": "Method",
+            "default": "none"
+          },
+          "files": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Files"
+          },
+          "symbols": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Symbols"
+          },
+          "evidence": {
+            "items": {
+              "$ref": "#/components/schemas/Proof"
+            },
+            "type": "array",
+            "title": "Evidence"
+          },
+          "depends": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Depends"
+          },
+          "concerns": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Concerns"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "text",
+          "status"
+        ],
+        "title": "Requirement",
+        "description": "One sentence of the task. Only a test, a look at the page or a measurement makes it verified."
+      },
+      "Requirements": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Requirement"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "type": "object",
+        "title": "Requirements"
       },
       "Research": {
         "properties": {

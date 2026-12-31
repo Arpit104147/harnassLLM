@@ -87,6 +87,22 @@ _SUMMARY_SECTIONS = (
 )
 
 
+#: Begins the requirements below a summary, as `RuleBook.card` writes them
+REQUIREMENTS_HEAD = "Requirements of the user (their words, with status):"
+
+
+def drop_requirements(summary: str) -> str:
+    """A summary without its requirements, which are added again fresh after each compression."""
+    at = summary.find(REQUIREMENTS_HEAD)
+    return summary if at < 0 else summary[:at].rstrip()
+
+
+def keep_requirements(summary: str, card: str) -> str:
+    """Put the requirements, word for word with their status, below a summary. A model writing it could drop some."""
+    summary = drop_requirements(summary)
+    return f"{summary}\n\n{card}".strip() if card.strip() else summary
+
+
 def compact_oversized_text(
     raw_text: str,
     *,
@@ -485,7 +501,7 @@ def build_fast_summary(
     token_budget: int = 500,
 ) -> str:
     """Option A (`/fast-compress`): build a deterministic 0-LLM 4-section State Card (<20 ms)."""
-    prev = _parse_previous_summary(previous_summary)
+    prev = _parse_previous_summary(drop_requirements(previous_summary))
     sig = _collect_turn_signals(turns, chat_only=chat_only) if turns else {
         "first_goal": "",
         "latest_goal": "",
@@ -682,6 +698,7 @@ async def synthesize_summary_llm(
         return fast_card, "fast", ""
 
     user_parts: list[str] = []
+    previous_summary = drop_requirements(previous_summary)  # they come again below the new card
     if previous_summary.strip():
         user_parts.append(f"[PREVIOUS SUMMARY]\n{SecretScrubber.scrub(previous_summary.strip())}")
     if digest.strip():

@@ -62,6 +62,8 @@ export type WebChoice = Research["web"];
 export type Depth = Research["depth"];
 export type Job = Complete<Schema["Job"]>;
 export type JobTask = Job["tasks"][number];
+/** One sentence of the user's task, with its status and what showed it */
+export type Requirement = Complete<Schema["Requirement"]>;
 /** What going back to before a task would do */
 export type BackPreview = Schema["GoBackPreview"];
 export type WentBack = Complete<Schema["WentBackResponse"]>;
@@ -1107,6 +1109,10 @@ export class HarnassClient {
 
   getJob(sessionId: string) {
     return this.req<Job | null>(`/sessions/${sessionId}/job`);
+  }
+
+  getRequirements(sessionId: string) {
+    return this.req<{ items: Requirement[] }>(`/sessions/${sessionId}/requirements`);
   }
 
   /** Let the model look at the project and write the task list. */

@@ -34,6 +34,7 @@ class AnswerTests:
         self.allow_cold_cargo = allow_cold_cargo
         self.command: str | None = None  # None until it was looked for
         self._before: CheckResult | None = None
+        self.last: CheckResult | None = None  # the run after the answer, for the requirements
 
     @property
     def ready(self) -> bool:
@@ -53,7 +54,7 @@ class AnswerTests:
 
     async def after(self) -> Verdict:
         """Run them again and compare. Only what fails since the first run counts."""
-        after = await self._run()
+        after = self.last = await self._run()
         verdict = judge(self._before, after)
         if not verdict.good:
             verdict.for_model += "\n\nFind the cause and fix it. Do not weaken the tests."

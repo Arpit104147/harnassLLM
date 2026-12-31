@@ -4,6 +4,10 @@ A weak model plans every rule, builds half of them and then ticks off its files.
 list. When the model says that it is finished, a fresh question shows it only the code and a few
 rules, and asks for the line that does each of them. The app looks whether that line is really there.
 What is still open goes back to the model in small portions.
+
+Each rule is also a requirement with an id (R1, R2 ...), a status and evidence. A code line, or the model
+saying "done", makes it at most implemented. Only something the app ran makes it verified or failed: a
+test whose name fits it, a look at the page or a measurement. Other parts give that with `attach_evidence`.
 """
 
 from __future__ import annotations
@@ -12,12 +16,17 @@ import json
 import re
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from contextlib import suppress
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
-from typing import NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple
 
+from harnass.engine.compress import REQUIREMENTS_HEAD
 from harnass.engine.unused_code import Unused
 from harnass.scrubber import SecretScrubber
+
+if TYPE_CHECKING:
+    from harnass.engine.checks import CheckResult
+    from harnass.storage import WorkspaceLayout
 
 #: A message with fewer rules than this needs no list. Without any points it can also be a story
 MIN_RULES = 3
@@ -72,10 +81,35 @@ _STRICTLY = (
 
 Ask = Callable[[str], Awaitable[str]]
 
+#: What a requirement can be. Only `verified` and `failed` come from something the app ran
+STATUSES = ("pending", "implemented", "verified", "failed", "unverified", "blocked")
+METHODS = ("test", "browser", "measurement", "code", "none")
+RUN = frozenset({"test", "browser", "measurement"})  # what counts as proof
+_MOST_EVIDENCE = 6
+_EVIDENCE_LETTERS = 200
+_MOST_TESTS = 2  # named in one piece of evidence
+_TASK_RULES = 6  # requirements given along with one task of a long job
+_FILLER = frozenset(
+    """the and for are but not you your all any can has have had was were with that this these those from into
+    then than when what which who will would should shall must also only just each every some more most very
+    its it's our out own one two use used uses using via per test tests spec should does doing done make makes
+    there here them they their about after before while where how why page app code file""".split()
+)
+
+
+@dataclass
+class Evidence:
+    """What showed that a requirement works, or that it does not."""
+
+    method: str  # one of METHODS
+    text: str  # a test name and its result, a quoted line, a measured value
+    passed: bool
+    stale: bool = False  # the code it was about is gone
+
 
 @dataclass
 class Rule:
-    """One sentence of the task."""
+    """One sentence of the task, and as a requirement what is known about it."""
 
     text: str
     about: str = ""  # the heading above it
@@ -87,6 +121,50 @@ class Rule:
     given: bool = False  # it is with the model right now
     seen: bool = False  # it was compared at least once
     turn: int = 0  # the message it came with
+    id: str = ""  # R1, R2 ...
+    files: list[str] = field(default_factory=list)
+    symbols: list[str] = field(default_factory=list)
+    evidence: list[Evidence] = field(default_factory=list)
+    depends: list[str] = field(default_factory=list)  # ids of other requirements
+    concerns: list[str] = field(default_factory=list)
+    blocked: str = ""  # why nothing can be done for it now
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Rule:
+        """Read a saved rule. Older files lack the newer fields, and newer ones may have more."""
+        known = {f.name for f in fields(cls)}
+        rule = cls(**{k: v for k, v in data.items() if k in known and k != "evidence"})
+        rule.evidence = [Evidence(**{k: v for k, v in e.items() if k in Evidence.__dataclass_fields__}) for e in data.get("evidence", [])]
+        return rule
+
+    @property
+    def live_evidence(self) -> list[Evidence]:
+        return [e for e in self.evidence if not e.stale]
+
+    @property
+    def own_status(self) -> str:
+        """The status from this rule alone: what ran counts most, the newest of it first."""
+        ran = [e for e in self.live_evidence if e.method in RUN]
+        if ran:
+            return "verified" if ran[-1].passed else "failed"
+        if self.blocked:
+            return "blocked"
+        if self.state == "unclear":
+            return "unverified"
+        if self.state in ("done", "doubt") or any(e.passed for e in self.live_evidence):
+            return "implemented"
+        return "pending"
+
+    @property
+    def method(self) -> str:
+        """How it is known: the newest proof, else the code line, else what was said."""
+        live = self.live_evidence
+        ran = [e for e in live if e.method in RUN]
+        if ran:
+            return ran[-1].method
+        if self.state == "done" and self.line:
+            return "code"
+        return live[-1].method if live else "none"
 
 
 class Note(NamedTuple):
@@ -115,6 +193,12 @@ def split_rules(text: str) -> list[Rule]:
             if enough and len(sentence) <= 420 and not is_small_talk(sentence):
                 rules.append(Rule(sentence, about))
     return rules[:_MAX_RULES]
+
+
+def _is_list(message: str, found: list[Rule]) -> bool:
+    """Whether the rules of a message are worth a list: some points, or enough sentences that are no story."""
+    points = sum(bool(_BULLET_RE.match(line)) for line in message.splitlines())
+    return len(found) >= MIN_RULES if points >= 2 else MIN_SENTENCES <= len(found) <= _MAX_SENTENCES
 
 
 def _blocks(text: str) -> list[str]:
@@ -165,9 +249,24 @@ class RuleBook:
     def load(cls, path: Path) -> RuleBook:
         with suppress(OSError, ValueError, TypeError, KeyError):
             data = json.loads(path.read_text("utf-8"))
-            rules = [Rule(**rule) for rule in data["rules"]]
-            return cls(path, rules, data["files"], data["later"], data.get("made", data["files"]), data.get("page", []))
+            rules = [Rule.from_dict(rule) for rule in data["rules"]]
+            book = cls(path, rules, data["files"], data["later"], data.get("made", data["files"]), data.get("page", []))
+            book._give_ids()
+            return book
         return cls(path)
+
+    @staticmethod
+    def path_of(layout: WorkspaceLayout, session_id: str) -> Path:
+        """Where the rules of a session are kept, next to its messages."""
+        return layout.sessions_dir / session_id / "rules.json"
+
+    def _give_ids(self) -> None:
+        """Give every rule without one the next id."""
+        last = max((int(r.id[1:]) for r in self.rules if re.fullmatch(r"R\d+", r.id)), default=0)
+        for rule in self.rules:
+            if not rule.id:
+                last += 1
+                rule.id = f"R{last}"
 
     def save(self) -> None:
         with suppress(OSError):
@@ -181,14 +280,14 @@ class RuleBook:
             self.rules = [rule for rule in self.rules if rule.turn < turn]
         found = split_rules(message)
         known = {rule.text for rule in self.rules}
-        points = sum(bool(_BULLET_RE.match(line)) for line in message.splitlines())
-        if len(found) >= MIN_RULES if points >= 2 else MIN_SENTENCES <= len(found) <= _MAX_SENTENCES:
+        if _is_list(message, found):
             if not self.open:  # the task before is finished, so this one stands for itself
                 self.rules, self.files, self.later, self.made, self.page = [], [], [], [], []
                 known = set()
             for rule in found:
                 rule.turn = turn
             self.rules += [rule for rule in found if rule.text not in known]
+            self._give_ids()
         elif self.rules:
             if self.goes_on(message):
                 for rule in self.open:
@@ -245,6 +344,8 @@ class RuleBook:
         for rule in self.rules:
             if rule.state == "done" and _squeeze(rule.line)[:60] not in texts:
                 rule.state, rule.seen = "open", False
+                for proof in rule.evidence:  # it was about code that is not there any more
+                    proof.stale = True
         return [rule for rule in self.rules if rule.state in ("open", "doubt") and (rule.given or not rule.seen)]
 
     async def compare(
@@ -343,6 +444,8 @@ class RuleBook:
                 rule.state, rule.why = "open", f"the code is there, but {dead}"
                 return True
             rule.state, rule.why, rule.file, rule.line = "done", "", home, line[:300]
+            rule.files = list(dict.fromkeys([*rule.files, home]))[-8:]
+            rule.symbols = list(dict.fromkeys([*rule.symbols, *_NAME_RE.findall(line)]))[-8:]
         return said is not None
 
     def _question(self, code: str, group: list[Rule], again: bool = False, strict: bool = False) -> str:
@@ -414,6 +517,141 @@ class RuleBook:
             ),
         )
 
+    # ------------------------------------------------------------------ the requirements, for others
+
+    def find(self, rule_id: str) -> Rule | None:
+        return next((rule for rule in self.rules if rule.id == rule_id), None)
+
+    def status_of(self, rule: Rule) -> str:
+        """The status of a requirement. One that waits for another that failed or is blocked is blocked too."""
+        own = rule.own_status
+        if own in ("verified", "failed", "blocked"):
+            return own
+        for other in filter(None, map(self.find, rule.depends)):
+            if other is not rule and other.own_status in ("failed", "blocked"):
+                return "blocked"
+        return own
+
+    def attach_evidence(self, rule_id: str, method: str, evidence: str, passed: bool) -> bool:
+        """Note what showed whether a requirement works. Returns whether there is such a requirement.
+
+        Only `test`, `browser` and `measurement` can verify one, or make it fail. `code` and `none`, such as
+        the model saying that it is done, make it at most implemented.
+        """
+        rule = self.find(rule_id)
+        if rule is None:
+            return False
+        proof = Evidence(method if method in METHODS else "none", _one_line(evidence, _EVIDENCE_LETTERS), bool(passed))
+        rule.evidence = [*rule.evidence, proof][-_MOST_EVIDENCE:]
+        self.save()
+        return True
+
+    def block(self, rule_id: str, why: str) -> bool:
+        """Say that nothing can be done for a requirement now, and why. An empty reason takes it back."""
+        rule = self.find(rule_id)
+        if rule is not None:
+            rule.blocked = _one_line(why, _EVIDENCE_LETTERS)
+            self.save()
+        return rule is not None
+
+    def attach_test_run(self, root: Path, result: CheckResult, files: Iterable[str] = ()) -> list[str]:
+        """Link a run of the tests to the requirements whose words a test name has. Returns the ids it changed.
+
+        A linked test that fails makes a requirement fail. One that passed verifies it. Which tests passed is
+        only known for the test files of the task, and only when the run named all failures.
+        """
+        if not result.ran or not self.rules:
+            return []
+        failing = list(result.failing)
+        known_failures = result.ok or bool(failing)
+        found = [] if not known_failures else _tests_in(root, [n for n in dict.fromkeys([*self.files, *files]) if _is_test(n)])
+        passed = [(file, name) for file, name in found if not any(_same_test(name, f) for f in failing)]
+        failed = [(f.split("::")[0] if "::" in f else "", f) for f in failing]
+        changed: list[str] = []
+        for rule in self.rules:
+            bad = [(file, name) for file, name in failed if _fits(rule, name)]
+            good = [] if bad else [(file, name) for file, name in passed if _fits(rule, name)]
+            if not (bad or good):
+                continue
+            if bad:
+                error = next((result.errors[name] for _, name in bad if name in result.errors), result.first_error)
+                last = error.strip().rsplit("\n", 1)[-1] if error.strip() else ""
+                text = f"{_names(bad)} failed" + (f": {last}" if last else "")
+            else:
+                text = f"{_names(good)} passed"
+            rule.evidence = [*rule.evidence, Evidence("test", _one_line(text, _EVIDENCE_LETTERS), not bad)][-_MOST_EVIDENCE:]
+            rule.files = list(dict.fromkeys([*rule.files, *(file for file, _ in bad or good if file)]))[-8:]
+            changed.append(rule.id)
+        if changed:
+            self.save()
+        return changed
+
+    def checklist(self) -> list[dict[str, Any]]:
+        """Every requirement as the interface shows it."""
+        items = []
+        for rule in self.rules:
+            proofs = [{"method": e.method, "text": e.text, "passed": e.passed} for e in rule.live_evidence]
+            if rule.state == "done" and rule.line and not any(e.method == "code" for e in rule.live_evidence):
+                proofs.insert(0, {"method": "code", "text": _one_line(f"{rule.file}: {rule.line}", _EVIDENCE_LETTERS), "passed": True})
+            concerns = [c for c in dict.fromkeys([*rule.concerns, rule.why, rule.blocked]) if c]
+            items.append(
+                {
+                    "id": rule.id,
+                    "text": rule.text,
+                    "about": rule.about,
+                    "status": self.status_of(rule),
+                    "method": rule.method,
+                    "files": rule.files or ([rule.file] if rule.file else []),
+                    "symbols": rule.symbols,
+                    "evidence": proofs,
+                    "depends": rule.depends,
+                    "concerns": concerns,
+                }
+            )
+        return items
+
+    def card(self) -> str:
+        """The requirements in a few lines, for a summary of the chat: the user's words of all that is not verified."""
+        if not self.rules:
+            return ""
+        lines, verified = [], []
+        for rule in self.rules:
+            status = self.status_of(rule)
+            if status == "verified":
+                verified.append(rule.id)
+            else:
+                lines.append(f"- {rule.id} [{status}] {rule.text}")
+        if verified:
+            lines.append(f"- Verified: {', '.join(verified)}")
+        return f"{REQUIREMENTS_HEAD}\n" + "\n".join(lines)
+
+    def relevant(self, about: str, last: bool = False) -> list[Rule]:
+        """The requirements that one task of a long job is about, which are not verified. The last task gets all."""
+        words = _words(about)
+        left = [rule for rule in self.rules if self.status_of(rule) != "verified"]
+        fit = [rule for rule in left if len(_words(rule.text) & words) >= max(1, min(2, len(_words(rule.text))))]
+        return (fit + [rule for rule in left if rule not in fit]) if last else fit
+
+    def for_task(self, about: str, last: bool = False, shown: str = "") -> str:
+        """Those requirements in the user's words. What is in `shown` already, such as the job's description, is left out."""
+        seen = _squeeze(shown)
+        chosen = [rule for rule in self.relevant(about, last) if _squeeze(rule.text) not in seen]
+        if not chosen:
+            return ""
+        lines = [f"- {rule.id}: {rule.text}" for rule in chosen[:_TASK_RULES]]
+        return "Requirements of the user that belong to this, in their words:\n" + "\n".join(lines)
+
+    def take_goal(self, goal: str) -> None:
+        """Keep the rules of a long job's description. What was known about the same sentence stays."""
+        found = split_rules(goal)
+        if not _is_list(goal, found) or {r.text for r in found} <= {r.text for r in self.rules}:
+            return
+        old = {rule.text: rule for rule in self.rules}
+        self.rules = [old.get(rule.text, rule) for rule in found]
+        for at, rule in enumerate(self.rules, 1):
+            rule.id = f"R{at}"
+        self.save()
+
     @property
     def for_user(self) -> str:
         done, open_ones, doubtful = sum(r.state == "done" for r in self.rules), len(self.open), len(self.doubtful)
@@ -431,6 +669,66 @@ class RuleBook:
         names = [rule.text if len(rule.text) <= 90 else rule.text[:88].rsplit(" ", 1)[0] + " …" for rule in self.open]
         more = f" And {len(names) - 5} more." if len(names) > 5 else ""
         return f"{len(names)} of {len(self.rules)} rules of your task are still open: {' '.join(names[:5])}{more}"
+
+
+_TEST_NAME_RES = (
+    re.compile(r"^\s*(?:async\s+)?def\s+(test\w*)\s*\(", re.M),  # Python
+    re.compile(r"\b(?:it|test)(?:\.\w+)?\(\s*(['\"`])(.+?)\1"),  # JavaScript
+    re.compile(r"^func\s+(Test\w+)\s*\(", re.M),  # Go
+    re.compile(r"#\[test\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s+)?(?:async\s+)?fn\s+(\w+)"),  # Rust
+)
+
+
+def _one_line(text: str, most: int) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= most else text[: most - 2].rsplit(" ", 1)[0] + " …"
+
+
+def _words(text: str) -> set[str]:
+    """The words that say what something is about: `saveBest` and `save_best` both give save and best."""
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", text)
+    found = set()
+    for word in re.findall(r"[^\W\d_]{3,}", spaced.lower()):
+        if word.endswith("ies") and len(word) > 4:
+            word = word[:-3] + "y"
+        elif word.endswith("s") and not word.endswith("ss") and len(word) > 3:
+            word = word[:-1]
+        if word not in _FILLER:
+            found.add(word)
+    return found
+
+
+def _short_test(name: str) -> str:
+    return re.split(r"::| > ", name)[-1].strip()
+
+
+def _same_test(found: str, failing: str) -> bool:
+    short = _short_test(found)
+    return short == _short_test(failing) or (len(short) > 4 and short in failing)
+
+
+def _fits(rule: Rule, test: str) -> bool:
+    """Whether a test is about this requirement: it names its id, or has two of its words."""
+    name = _short_test(test)
+    if rule.id and re.search(rf"(?<![A-Za-z0-9]){re.escape(rule.id)}(?![0-9])", name, re.I):
+        return True
+    return len(_words(name) & _words(rule.text)) >= 2
+
+
+def _names(tests: list[tuple[str, str]]) -> str:
+    names = [_short_test(name) for _, name in tests[:_MOST_TESTS]]
+    more = f" and {len(tests) - _MOST_TESTS} more" if len(tests) > _MOST_TESTS else ""
+    return "Test " + ", ".join(names) + more if len(tests) == 1 else "Tests " + ", ".join(names) + more
+
+
+def _tests_in(root: Path, names: list[str]) -> list[tuple[str, str]]:
+    """The tests in these files: their file and name."""
+    found = []
+    for name in names:
+        text = _read(root / name)
+        for pattern in _TEST_NAME_RES:
+            found += [(name, match[match.lastindex or 0]) for match in pattern.finditer(text)]
+    return found
 
 
 def _home_of(line: str, texts: dict[str, str], file: str = "") -> str:

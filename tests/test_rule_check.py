@@ -331,3 +331,13 @@ async def test_code_that_nothing_uses_proves_nothing(tmp_path: Path) -> None:
     assert "it does nothing:\n- game.js line 2: nothing calls `saveBest()`\n- game.js line 1: `GAME` is set" in first
     assert (book.rules[5].state, book.rules[5].why) == ("open", "the code is there, but nothing calls `saveBest()`")
     assert book.rules[4].state == "done"
+
+
+def test_rules_are_numbered_and_a_new_list_counts_from_one(tmp_path: Path) -> None:
+    book = _book(tmp_path)
+    assert [r.id for r in book.rules] == [f"R{n}" for n in range(1, 9)]
+    for rule in book.rules:
+        rule.state = "done"
+    book.take("Now the shop:\n- It has a cart with prices\n- It shows the total sum\n- It sends an email")
+    assert [(r.id, r.text) for r in book.rules][:1] == [("R1", "It has a cart with prices")]
+    assert book._number(book.rules[2]) == 3  # the numbers in the questions stay as they were

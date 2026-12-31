@@ -28,6 +28,7 @@ from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
 from harnass.server.routes_git import build_git_router
 from harnass.server.routes_job import build_job_router
+from harnass.server.routes_requirements import build_requirements_router
 from harnass.server.routes_mcp import build_mcp_router
 from harnass.server.routes_memory import build_memory_router
 from harnass.server.routes_messages import Beginnings, build_messages_router
@@ -128,6 +129,7 @@ def create_app(
         build_messages_router(cfg, store, turns, beginnings),
         build_chat_router(cfg, store, turns.is_running),
         build_job_router(cfg, store, bundle, beginnings.start_job, turns.busy_with),
+        build_requirements_router(cfg, store),
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),
         build_engine_router(engine_manager),
         build_cloud_router(cfg, store, adapters.forget),

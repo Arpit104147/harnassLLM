@@ -17,6 +17,7 @@ from harnass.engine.compress import (
     OVERSIZED_MSG_TOKENS,
     build_fast_summary,
     compact_oversized_text,
+    keep_requirements,
     steps_done,
     synthesize_summary_llm,
 )
@@ -24,6 +25,7 @@ from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.old_animations import without_animations
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, scale_context_breakdown
 from harnass.engine.repeats import same_results
+from harnass.engine.rule_check import RuleBook
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
     ACT_NOW,
@@ -539,6 +541,8 @@ class ChunkArchiver:
                 session_id=session.id, cancel_event=cancel_event,
             )
 
+        if used:  # the requirements of the task, word for word, survive every compression
+            summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
         handoff = session.active_handoff_note if preserve_handoff_note else ""
         # Project the largest possible file listing once. Re-scanning every tool output at
         # every binary search step is expensive, especially with a long run of file reads.
@@ -1165,6 +1169,7 @@ class ChunkArchiver:
             focus=focus,
             chat_only=session.chat_only,
         )
+        summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(
             session.id,

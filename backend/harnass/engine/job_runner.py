@@ -31,6 +31,7 @@ from harnass.engine.job_texts import (
 )
 from harnass.engine.loop import AgentLoop
 from harnass.engine.project_facts import find_test_command
+from harnass.engine.rule_check import RuleBook
 from harnass.engine.task_changes import TaskChanges
 from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
 from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
@@ -89,6 +90,8 @@ class JobRunner:
         self.engine_context_length = engine_context_length
         self.archiver = ChunkArchiver(config=config, store=store)
         self.points = SavePoints(layout, self.job.session_id)
+        # The user's own words, which a fresh context for each task would otherwise lose
+        self.book = RuleBook.load(RuleBook.path_of(layout, self.job.session_id))
         self._answer = _Answer()
         self._changes: TaskChanges | None = None  # of the task that is worked on
         self._calls: dict[str, str | None] = {}  # calls that may change files: the edited one
@@ -179,6 +182,7 @@ class JobRunner:
 
     async def _do_tasks(self) -> AsyncIterator[StreamEvent]:
         job, saved = self.job, self.saved
+        self.book.take_goal(job.goal)
         await self._put_away()  # the plan, and what was said since
         first = job.next_task
         # What a half done task broke stays its own fault. Everything else that fails now was there before
@@ -221,7 +225,10 @@ class JobRunner:
                 return
         self._changes = changes = TaskChanges(self.layout, job.session_id)
         changes.start(f"{task.id}:{task.save_point.id}")
+        about = f"{task.title}\n{task.details}"
         text, closing = task_text(job, task)
+        wanted = self.book.for_task(about, last=task is job.tasks[-1], shown=text)
+        text = f"{text}\n\n{wanted}".strip()
         name = JOB_TASK
         task.started_at = task.started_at or utc_now_iso()
         task.status, task.result, task.check, task.ended_at = "running", "", "", None
@@ -241,9 +248,9 @@ class JobRunner:
                 started_over = True
                 said = f"{task.check} {error}".strip()
                 text, closing = task_text(job, task, again=again_text(first_sentence(self._answer.text), said))
+                text = f"{text}\n\n{wanted}".strip()
                 name = JOB_CHECK  # nothing from the failed tries is looked up again
                 await self._put_away(f"{task.title}: two tries did not work")
-            about = f"{task.title}\n{task.details}"
             async for event in self._ask(text, name=name, about=about, closing=closing):
                 yield event
             if self.cancel.is_set():
@@ -257,6 +264,7 @@ class JobRunner:
                     after = await self._run_tests()
                     if self.cancel.is_set():
                         return
+                    self._note_tests(after, changes)
             verdict = self._judge(after)
             # After a clean start, only what the model does from then on counts: the user may have typed
             if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task)):
@@ -274,6 +282,7 @@ class JobRunner:
             if verdict.good:
                 task.status, task.ended_at = "done", utc_now_iso()
                 task.result = first_sentence(self._answer.text)
+                self._note_done(number, task)
                 if after is not None and after.ran:
                     saved.before = _to_compare(after)  # later tasks must not break this one
                 yield self._changed()
@@ -302,6 +311,17 @@ class JobRunner:
         task.status, task.ended_at = "failed", utc_now_iso()
         job.settle()
         job.note = f"Task {number} did not work out after {MAX_TRIES} tries. {task.check}"
+
+    def _note_tests(self, after: CheckResult, changes: TaskChanges) -> None:
+        """The tests of the task can verify requirements, or show that one fails."""
+        names = [name for name, _, now in changes.changed() if now is not None]
+        self.book.note_files(names)
+        self.book.attach_test_run(self.layout.workspace_root, after, names)
+
+    def _note_done(self, number: int, task: JobTask) -> None:
+        """The model says that it did a task. That makes its requirements at most implemented, never verified."""
+        for rule in self.book.relevant(f"{task.title}\n{task.details}"):
+            self.book.attach_evidence(rule.id, "none", f"Task {number} is done, says the model: {task.result}", True)
 
     # ------------------------------------------------------------------------- the second look
 
