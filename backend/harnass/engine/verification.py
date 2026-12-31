@@ -188,7 +188,21 @@ _BIG_RE = re.compile(
 _FILE_RE = re.compile(r"\b[\w./-]+\.(?:py|[cm]?[jt]sx?|go|rs|java|kt|cs|cpp|cc|c|h|hpp|rb|php|swift|html|css|sql|toml|ya?ml|json)\b")
 _LONG_TASK = 1_500
 _MANY_FILES = 3
-_CHAT = 60
+_GREETING_RE = re.compile(r"^\W*(?:(?:hi|hello|hey|thanks?|thank you|ok(?:ay)?|great|good|nice|cool|perfect|no|bye|very much|so much)\W*)+$", re.IGNORECASE)
+_TELL_RE = re.compile(r"^\s*(?:tell me|show me|describe|summari[sz]e|list|compare)\b", re.IGNORECASE)
+# Work that a polite question asks for. In "what does the update do?", the same words ask for nothing
+_POLITE_RE = re.compile(r"^\s*(?:can|could|would|will)\b", re.IGNORECASE)
+_WORK_RE = re.compile(
+    r"\b(?:rewrite|redesign|migrate|update|debug|optimi[sz]e|convert|port|solve|rename|replace|move|split|merge|upgrade|"
+    r"improve|install|clean up|set up|finish|test)\b",
+    re.IGNORECASE,
+)
+_WORDS_ONLY_RE = re.compile(r"\b(?:rewrite|rephrase|reword)\b.{0,30}\b(?:sentence|paragraph|text|title|heading|e?-?mail|message)\b", re.IGNORECASE)
+_SMALL_RE = re.compile(
+    r"\b(?:typo|rename|spelling|wording|docstring|bump|version number|one line|small change|tiny (?:change|fix|edit|tweak))\b"
+    r"|\bcomments?\b(?=\W*$|[.,;:]|\s+(?:in|on|to|at|about|above|below|for|that|of|from|and)\b)",  # not "the comment system"
+    re.IGNORECASE,
+)
 
 
 class Size(StrEnum):
@@ -203,19 +217,23 @@ class Size(StrEnum):
 def size_of(task: str) -> tuple[Size, str]:
     """How big a request is, and why, for the user without a full stop. Asks no model."""
     text = task.strip()
-    changes = _CHANGE_RE.search(text)
-    if len(text) <= _SHORT and not changes and (_QUESTION_RE.match(text) or len(text) <= _CHAT):
+    if not text or _GREETING_RE.match(text):
+        return Size.QUESTION, "it asks for no work"
+    asks = _QUESTION_RE.match(text) or _TELL_RE.match(text) or text.endswith("?")
+    changes = _CHANGE_RE.search(text) or (_POLITE_RE.match(text) and _WORK_RE.search(text))
+    if len(text) <= _SHORT and asks and not changes:
         return Size.QUESTION, "it is a question"
-    if len(text) <= _TINY and _TINY_RE.search(text):
-        return Size.SMALL, "it is a small change"
     points = max(len(_POINT_RE.findall(text)), len(_MUST_RE.findall(text)))
     files = len(set(_FILE_RE.findall(text)))
     if points >= _MANY_POINTS:
         return Size.BIG, f"the task has {points} requirements"
     if files >= _MANY_FILES:
         return Size.BIG, f"it names {files} files"
-    if _BIG_RE.search(text):
+    words_only = len(text) <= _TINY and _WORDS_ONLY_RE.search(text)
+    if not words_only and _BIG_RE.search(text):
         return Size.BIG, "it is a large change"
+    if words_only or (len(text) <= _TINY and _SMALL_RE.search(text)):
+        return Size.SMALL, "it is a small change"
     if len(text) > _LONG_TASK:
         return Size.BIG, "the task is long"
     if found := _RISKY_RE.search(text):
