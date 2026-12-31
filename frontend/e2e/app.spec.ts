@@ -691,6 +691,8 @@ test.describe("loading models", () => {
     await expect(context).toHaveValue("16384");
     await dialog.getByRole("switch", { name: "Show advanced settings" }).click();
     await expect(dialog.getByRole("slider", { name: "Number of Experts slider" })).toBeVisible();
+    // The file is bigger than most memories. The line that says so moves the rows down, so it has to be there first
+    await expect(dialog.getByTestId("memory-total")).not.toHaveText("…");
 
     // Dragging stays smooth: no task may hold up the screen
     const slider = dialog.getByRole("slider", { name: "Context Length slider" });
