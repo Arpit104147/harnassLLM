@@ -17,7 +17,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from pathlib import Path
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from harnass.engine.js_names import KNOWN
 from harnass.engine.js_scopes import Import, ScriptNames, Use, read_names
@@ -565,3 +565,23 @@ def missing_names(
         found = [m for m in found if (m.file, m.what) not in known]
     said = [str(m) for m in sorted(found, key=lambda m: (m.file, m.line))]
     return said[:_MAX_SAID] + ([f"and {len(said) - _MAX_SAID} more of this kind"] if len(said) > _MAX_SAID else [])
+
+
+def lsp_missing(found: Iterable[Any], changed: Mapping[str, set[int] | None], said: Iterable[str] = ()) -> list[str]:
+    """One line for each place where an installed language server found a name that exists nowhere or a call with
+    the wrong number of arguments (see tools/lsp.py `is_semantic`).
+
+    `changed` holds the lines that changed in each file, or None for a file that is new. Mistakes on other lines
+    were there before. A place that `said` names already is not named twice.
+    """
+    told = {match[1] for line in said if (match := re.match(r"(.+? line \d+)(?!\d)", line))}
+    lines = []
+    for item in sorted(found, key=lambda d: (d.path, d.line)):
+        if item.path not in changed or (changed[item.path] is not None and item.line not in changed[item.path]):
+            continue
+        place = f"{item.path} line {item.line}"
+        if place in told:
+            continue
+        told.add(place)
+        lines.append(str(Missing(item.path, item.line, f"has a mistake ({item.source}: {item.message.splitlines()[0][:200]})")))
+    return lines[:_MAX_SAID]

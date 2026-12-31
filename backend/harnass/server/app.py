@@ -51,7 +51,7 @@ from harnass.server.routes_spaces import build_spaces_router
 from harnass.server.routes_voice import build_voice_router
 from harnass.server.routes_workspaces import all_known_workspaces, build_workspaces_router
 from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
-from harnass.tools import build_phase2_bundle
+from harnass.tools import build_phase2_bundle, lsp
 from harnass.voice.host import Voice
 
 
@@ -96,6 +96,7 @@ def create_app(
             yield
         finally:
             await turns.stop_all("Server shutting down.")
+            await lsp.shutdown_all()
             await app_installer.close()
             await first_setup.close()
             await voice.close()

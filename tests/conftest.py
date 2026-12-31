@@ -43,6 +43,12 @@ def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture(autouse=True)
+def no_language_servers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The language servers installed on the machine change no test, unless it says so."""
+    monkeypatch.setenv("HARNASS_LSP", "off")
+
+
+@pytest.fixture(autouse=True)
 def the_code_of_this_folder(monkeypatch: pytest.MonkeyPatch) -> None:
     """A program that a test starts uses the code that the test belongs to, also when another copy is installed."""
     backend = str(Path(harnass.__file__).resolve().parents[1])

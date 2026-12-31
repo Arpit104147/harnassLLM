@@ -29,6 +29,7 @@ _MAX_PLACES = 2
 _LINE_CHARS = 120
 _RUFF_SECONDS = 5
 _TSC_SECONDS = 10
+_LSP_SECONDS = 3  # a server that starts now answers at the next edit
 _SKIP_TSC: set[str] = set()  # sessions where tsc once took too long
 _TSC_SEEN: dict[tuple[str, Path], tuple[str, Counter[str]]] = {}  # what it said about a text
 
@@ -84,6 +85,30 @@ def note_for(path: Path, root: Path, old: str | None, new: str, session_id: str 
         if found is None:  # the syntax is fine, so the project's own tools may look
             found = _by_tools(path, root, old, new, session_id)
         return _say(found)
+    except Exception:  # the check must never get in the way of the work
+        return ""
+
+
+async def lsp_note(path: Path, root: Path, config: object, old: str | None, new: str) -> str:
+    """What an installed language server finds that the syntax cannot show: a name that exists nowhere, a call
+    with the wrong number of arguments. Only on the lines that just changed. Nothing without such a server."""
+    if os.environ.get(OFF_ENV) or len(new) > _MAX_BYTES:
+        return ""
+    try:
+        from harnass.tools import lsp  # here, because the tools import this module
+
+        manager = lsp.get_lsp(root, config)
+        if manager is None or not manager.handles(path):
+            return ""
+        found = await manager.diagnostics([path], wait_s=_LSP_SECONDS)
+        changed = None if old is None else _changed_lines(old, new)
+        lines = new.splitlines()
+        problems = [
+            Problem(d.line, f"has a mistake ({d.source}: {d.message.splitlines()[0][:_LINE_CHARS]})", _line_of(lines, d.line))
+            for d in found
+            if lsp.is_semantic(d) and (changed is None or d.line in changed)
+        ]
+        return _say(sorted(problems, key=lambda p: p.line))
     except Exception:  # the check must never get in the way of the work
         return ""
 
