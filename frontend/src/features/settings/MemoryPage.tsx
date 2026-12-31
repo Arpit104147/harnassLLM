@@ -21,6 +21,19 @@ const STARTERS: { text: string; category: MemoryCategory }[] = [
   { text: "Prefer explaining trade-offs briefly before major refactors.", category: "decision" },
 ];
 
+/** The folder of the project a memory belongs to, or nothing when it is for every chat. */
+const projectOf = (item: MemoryEntry) => (item.scope?.startsWith("project:") ? item.scope.slice("project:".length) : "");
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+
+/** What "Clear stale" asks first: how many memories go, and of which projects. */
+function staleQuestion(stale: MemoryEntry[]): string {
+  const counts = new Map<string, number>();
+  for (const item of stale) counts.set(projectOf(item), (counts.get(projectOf(item)) ?? 0) + 1);
+  const projects = [...counts].map(([path, count]) => `${folderName(path)} (${count})`).join(", ");
+  const what = stale.length === 1 ? "1 memory whose code" : `${stale.length} memories whose code`;
+  return `Remove ${what} changed since, of ${projects}? On another Git branch they may be right again. This cannot be undone.`;
+}
+
 export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [items, setItems] = useState<MemoryEntry[]>([]);
   const [query, setQuery] = useState("");
@@ -29,6 +42,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [newPinned, setNewPinned] = useState(false);
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [stale, setStale] = useState<MemoryEntry[]>([]); // what "Clear stale" would remove, while it asks
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
 
@@ -101,8 +115,20 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
     }
   };
 
+  const askClearStale = async () => {
+    if (!h.client) return;
+    try {
+      const found = await h.client.listStaleMemories(); // of all projects, also those the filter hides
+      setStale(found);
+      if (found.length === 0) await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const clearStale = async () => {
     if (!h.client) return;
+    setStale([]);
     try {
       await h.client.clearStaleMemories();
       await load();
@@ -231,8 +257,8 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
             <button
               type="button"
               className="btn small plain mem-clear-btn"
-              title="Remove the memories whose files changed since"
-              onClick={() => void clearStale()}
+              title="Remove the memories whose code changed since"
+              onClick={() => void askClearStale()}
             >
               <Trash2 size={13} />
               <span>Clear stale</span>
@@ -306,11 +332,17 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
               ) : (
                 <span className="mem-text">
                   {item.content}
-                  {(item.files?.length ?? 0) > 0 && <span className="mem-files muted">{item.files!.join(", ")}</span>}
+                  {(projectOf(item) || (item.files?.length ?? 0) > 0) && (
+                    <span className="mem-files muted">
+                      {projectOf(item) && <span title={projectOf(item)}>{folderName(projectOf(item))}</span>}
+                      {projectOf(item) && (item.files?.length ?? 0) > 0 && ": "}
+                      {(item.files?.length ?? 0) > 0 && <span>{item.files!.join(", ")}</span>}
+                    </span>
+                  )}
                 </span>
               )}
               {item.stale && (
-                <span className="mem-badge mem-stale" title="A linked file changed since. Not used until you keep it.">
+                <span className="mem-badge mem-stale" title="Its code changed since. Used only when it fits well, marked as maybe out of date.">
                   stale
                 </span>
               )}
@@ -370,6 +402,16 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
             </li>
           ))}
         </ul>
+      )}
+      {stale.length > 0 && (
+        <ConfirmDialog
+          title="Clear stale memories"
+          message={staleQuestion(stale)}
+          confirmLabel={`Remove ${stale.length}`}
+          danger
+          onConfirm={() => void clearStale()}
+          onCancel={() => setStale([])}
+        />
       )}
       {confirmClear && (
         <ConfirmDialog

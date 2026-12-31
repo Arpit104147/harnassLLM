@@ -28,8 +28,10 @@ export interface MemoryEntry {
   files?: string[];
   symbols?: string[];
   file_hashes?: Record<string, string>;
-  /** A linked file changed or is gone: not given to the model until the user says it is still true */
+  /** The code it is about changed or is gone: given to the model only when it fits well, with a mark */
   stale?: boolean;
+  /** "model" when a model wrote the text */
+  author?: string;
 }
 
 export interface ChatSpace {
@@ -126,6 +128,7 @@ export type VoiceTry = Partial<components["schemas"]["TryVoice"]>;
 export interface V049Methods {
   // Memory
   listMemories: (q?: string) => Promise<MemoryEntry[]>;
+  listStaleMemories: () => Promise<MemoryEntry[]>;
   createMemory: (body: { content: string; category?: MemoryCategory; scope?: string; pinned?: boolean }) => Promise<MemoryEntry>;
   updateMemory: (
     id: number,
@@ -177,6 +180,7 @@ export function buildV049Methods(
   const qWs = (ws?: string) => (ws ? `?workspace_root=${encodeURIComponent(ws)}` : "");
   return {
     listMemories: (q = "") => req(`/memories${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+    listStaleMemories: () => req("/memories?stale_only=true&limit=500"),
     createMemory: (body) => req("/memories", { method: "POST", body: JSON.stringify(body) }),
     updateMemory: (id, body) => req(`/memories/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     deleteMemory: (id) => req(`/memories/${id}`, { method: "DELETE" }),
