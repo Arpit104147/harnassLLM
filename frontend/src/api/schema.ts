@@ -756,13 +756,13 @@ export interface paths {
         };
         /**
          * Preview Going Back
-         * @description Say which files going back to before a task would change. Nothing changes yet.
+         * @description Say which files and tasks going back to before a task would change. Nothing changes yet.
          */
         get: operations["preview_going_back_sessions__session_id__job_tasks__task_id__back_get"];
         put?: never;
         /**
          * Go Back
-         * @description Bring the project back to before a task. It and all later ones are open again.
+         * @description Bring the project back to before a task. It and all that was done since are open again.
          */
         post: operations["go_back_sessions__session_id__job_tasks__task_id__back_post"];
         delete?: never;
@@ -785,6 +785,23 @@ export interface paths {
          * @description Bring back the files and the list as they were before going back.
          */
         post: operations["undo_going_back_sessions__session_id__job_undo_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/settings/multi-agent/window": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Window Key */
+        post: operations["window_key_settings_multi_agent_window_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -855,6 +872,46 @@ export interface paths {
         put?: never;
         /** Cancel One */
         post: operations["cancel_one_sessions__session_id__agents__agent_id__cancel_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/kept": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Kept Work
+         * @description What agents of all chats left on their branches, also those that a crash of the app ended.
+         */
+        get: operations["kept_work_agents_kept_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agents/kept/{agent_session_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide
+         * @description Keep the branch and forget about it, or throw the work away.
+         */
+        post: operations["decide_agents_kept__agent_session_id__post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2707,6 +2764,29 @@ export interface components {
             source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
         };
         /**
+         * AgentWork
+         * @description Work of an agent that was not merged. It is on a branch of the project.
+         */
+        AgentWork: {
+            /** Session Id */
+            session_id: string;
+            /** Chat Id */
+            chat_id: string;
+            /** Title */
+            title: string;
+            /** Role */
+            role: string;
+            /** Branch */
+            branch: string;
+            /** Project */
+            project: string;
+            /**
+             * Folder
+             * @default
+             */
+            folder: string;
+        };
+        /**
          * AgentsStatus
          * @description Whether this chat may use agents, and how its last run goes.
          */
@@ -2727,6 +2807,13 @@ export interface components {
             run?: {
                 [key: string]: unknown;
             } | null;
+            /**
+             * Price Note
+             * @default
+             */
+            price_note: string;
+            /** Kept */
+            kept?: components["schemas"]["AgentWork"][];
         };
         /**
          * AnswerSettings
@@ -2778,6 +2865,10 @@ export interface components {
             /** Prompt Estimate */
             prompt_estimate?: number | null;
             usage?: components["schemas"]["ReportedUsage"] | null;
+            /** Effort */
+            effort?: string | null;
+            /** Ram Mb */
+            ram_mb?: number | null;
         };
         /**
          * AppInstall
@@ -3085,8 +3176,15 @@ export interface components {
         /**
          * ChangeMultiAgentRequest
          * @description A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word.
+         *
+         *     Everything apart from turning it off needs the key of the window.
          */
         ChangeMultiAgentRequest: {
+            /**
+             * Window Key
+             * @default
+             */
+            window_key: string;
             /** Enabled */
             enabled?: boolean | null;
             /**
@@ -3513,6 +3611,10 @@ export interface components {
             trigger_unknown: number;
             tokens_before?: components["schemas"]["Figure"];
             tokens_after?: components["schemas"]["Figure"];
+            summary_requests?: components["schemas"]["Figure"];
+            summary_input_tokens?: components["schemas"]["Figure"];
+            summary_output_tokens?: components["schemas"]["Figure"];
+            summary_time_ms?: components["schemas"]["Figure"];
         };
         /**
          * ConstitutionResponse
@@ -3722,6 +3824,14 @@ export interface components {
              * @default
              */
             instructions: string;
+        };
+        /**
+         * DecideRequest
+         * @description What becomes of the work of an agent that was not merged. `keep` leaves its branch in the project.
+         */
+        DecideRequest: {
+            /** Keep */
+            keep: boolean;
         };
         /** DeleteInfoResponse */
         DeleteInfoResponse: {
@@ -4577,18 +4687,6 @@ export interface components {
              */
             unit: string;
         };
-        /**
-         * GoBackPreview
-         * @description What going back would do right now.
-         */
-        GoBackPreview: {
-            /** Restores */
-            restores: string[];
-            /** Deletes */
-            deletes: string[];
-            /** Note */
-            note: string;
-        };
         /** GoOnRequest */
         GoOnRequest: {
             /** Engine Context Length */
@@ -4747,20 +4845,6 @@ export interface components {
             error: string;
         };
         /**
-         * JobBackPreview
-         * @description What going back to before a task would do to the files and to the list.
-         */
-        JobBackPreview: {
-            /** Restores */
-            restores: string[];
-            /** Deletes */
-            deletes: string[];
-            /** Note */
-            note: string;
-            /** Opens */
-            opens?: string[];
-        };
-        /**
          * Job
          * @description A big task that the app works through in small steps.
          */
@@ -4808,6 +4892,20 @@ export interface components {
             created_at?: string;
             /** Updated At */
             updated_at?: string;
+        };
+        /**
+         * JobBackPreview
+         * @description What going back to before a task would do to the files and to the list.
+         */
+        JobBackPreview: {
+            /** Restores */
+            restores: string[];
+            /** Deletes */
+            deletes: string[];
+            /** Note */
+            note: string;
+            /** Opens */
+            opens?: string[];
         };
         /**
          * JobTask
@@ -5626,6 +5724,11 @@ export interface components {
              * @default estimated; the provider may bill slightly more
              */
             spend_note: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /**
          * NewJobRequest
@@ -6085,6 +6188,8 @@ export interface components {
              * @default
              */
             effort: string;
+            /** Efforts */
+            efforts?: string[];
         };
         /** RenameRequest */
         RenameRequest: {
@@ -7252,6 +7357,11 @@ export interface components {
          * @description What the agents of one run do. Without a mode, the one in Settings counts.
          */
         StartAgentsRequest: {
+            /**
+             * Window Key
+             * @default
+             */
+            window_key: string;
             /** Goal */
             goal: string;
             /** Mode */
@@ -8009,6 +8119,14 @@ export interface components {
             deleted: string[];
             /** Note */
             note: string;
+        };
+        /**
+         * WindowKey
+         * @description What a window shows later, so that the app knows who asks. Empty when none is given any more.
+         */
+        WindowKey: {
+            /** Key */
+            key: string;
         };
         /**
          * WorklogResponse
@@ -9781,6 +9899,26 @@ export interface operations {
             };
         };
     };
+    window_key_settings_multi_agent_window_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WindowKey"];
+                };
+            };
+        };
+    };
     get_multi_agent_settings_multi_agent_get: {
         parameters: {
             query?: never;
@@ -9950,6 +10088,61 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentsStatus"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    kept_work_agents_kept_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWork"][];
+                };
+            };
+        };
+    };
+    decide_agents_kept__agent_session_id__post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                agent_session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DecideRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentWork"][];
                 };
             };
             /** @description Validation Error */
@@ -12115,6 +12308,7 @@ export interface operations {
                 scope?: string | null;
                 q?: string;
                 pinned_only?: boolean;
+                stale_only?: boolean;
                 limit?: number;
             };
             header?: never;

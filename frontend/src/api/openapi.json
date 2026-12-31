@@ -2249,7 +2249,7 @@
     "/sessions/{session_id}/job/tasks/{task_id}/back": {
       "get": {
         "summary": "Preview Going Back",
-        "description": "Say which files going back to before a task would change. Nothing changes yet.",
+        "description": "Say which files and tasks going back to before a task would change. Nothing changes yet.",
         "operationId": "preview_going_back_sessions__session_id__job_tasks__task_id__back_get",
         "parameters": [
           {
@@ -2277,7 +2277,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/GoBackPreview"
+                  "$ref": "#/components/schemas/JobBackPreview"
                 }
               }
             }
@@ -2296,7 +2296,7 @@
       },
       "post": {
         "summary": "Go Back",
-        "description": "Bring the project back to before a task. It and all later ones are open again.",
+        "description": "Bring the project back to before a task. It and all that was done since are open again.",
         "operationId": "go_back_sessions__session_id__job_tasks__task_id__back_post",
         "parameters": [
           {
@@ -2375,6 +2375,24 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/settings/multi-agent/window": {
+      "post": {
+        "summary": "Window Key",
+        "operationId": "window_key_settings_multi_agent_window_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WindowKey"
                 }
               }
             }
@@ -2592,6 +2610,83 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/AgentsStatus"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/kept": {
+      "get": {
+        "summary": "Kept Work",
+        "description": "What agents of all chats left on their branches, also those that a crash of the app ended.",
+        "operationId": "kept_work_agents_kept_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/AgentWork"
+                  },
+                  "type": "array",
+                  "title": "Response Kept Work Agents Kept Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/agents/kept/{agent_session_id}": {
+      "post": {
+        "summary": "Decide",
+        "description": "Keep the branch and forget about it, or throw the work away.",
+        "operationId": "decide_agents_kept__agent_session_id__post",
+        "parameters": [
+          {
+            "name": "agent_session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Agent Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DecideRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgentWork"
+                  },
+                  "title": "Response Decide Agents Kept  Agent Session Id  Post"
                 }
               }
             }
@@ -5512,6 +5607,16 @@
             }
           },
           {
+            "name": "stale_only",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Stale Only"
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -7304,6 +7409,50 @@
         "title": "AgentUse",
         "description": "What one role of Multi-Agent Mode used. A part of the chat's numbers, never added to them again."
       },
+      "AgentWork": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "chat_id": {
+            "type": "string",
+            "title": "Chat Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title"
+          },
+          "role": {
+            "type": "string",
+            "title": "Role"
+          },
+          "branch": {
+            "type": "string",
+            "title": "Branch"
+          },
+          "project": {
+            "type": "string",
+            "title": "Project"
+          },
+          "folder": {
+            "type": "string",
+            "title": "Folder",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "chat_id",
+          "title",
+          "role",
+          "branch",
+          "project"
+        ],
+        "title": "AgentWork",
+        "description": "Work of an agent that was not merged. It is on a branch of the project."
+      },
       "AgentsStatus": {
         "properties": {
           "allowed": {
@@ -7331,6 +7480,18 @@
               }
             ],
             "title": "Run"
+          },
+          "price_note": {
+            "type": "string",
+            "title": "Price Note",
+            "default": ""
+          },
+          "kept": {
+            "items": {
+              "$ref": "#/components/schemas/AgentWork"
+            },
+            "type": "array",
+            "title": "Kept"
           }
         },
         "type": "object",
@@ -7487,6 +7648,28 @@
                 "type": "null"
               }
             ]
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "ram_mb": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ram Mb"
           }
         },
         "type": "object",
@@ -7999,6 +8182,12 @@
       },
       "ChangeMultiAgentRequest": {
         "properties": {
+          "window_key": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Window Key",
+            "default": ""
+          },
           "enabled": {
             "anyOf": [
               {
@@ -8099,7 +8288,7 @@
         },
         "type": "object",
         "title": "ChangeMultiAgentRequest",
-        "description": "A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word."
+        "description": "A change by the user in Settings. Turning the mode on needs `confirmation`: the warning, word for word.\n\nEverything apart from turning it off needs the key of the window."
       },
       "ChangeServerRequest": {
         "properties": {
@@ -8860,6 +9049,18 @@
           },
           "tokens_after": {
             "$ref": "#/components/schemas/Figure"
+          },
+          "summary_requests": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "summary_input_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "summary_output_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "summary_time_ms": {
+            "$ref": "#/components/schemas/Figure"
           }
         },
         "type": "object",
@@ -9169,6 +9370,20 @@
           "name"
         ],
         "title": "CreateSpaceRequest"
+      },
+      "DecideRequest": {
+        "properties": {
+          "keep": {
+            "type": "boolean",
+            "title": "Keep"
+          }
+        },
+        "type": "object",
+        "required": [
+          "keep"
+        ],
+        "title": "DecideRequest",
+        "description": "What becomes of the work of an agent that was not merged. `keep` leaves its branch in the project."
       },
       "DeleteInfoResponse": {
         "properties": {
@@ -10678,36 +10893,6 @@
         ],
         "title": "Given"
       },
-      "GoBackPreview": {
-        "properties": {
-          "restores": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Restores"
-          },
-          "deletes": {
-            "items": {
-              "type": "string"
-            },
-            "type": "array",
-            "title": "Deletes"
-          },
-          "note": {
-            "type": "string",
-            "title": "Note"
-          }
-        },
-        "type": "object",
-        "required": [
-          "restores",
-          "deletes",
-          "note"
-        ],
-        "title": "GoBackPreview",
-        "description": "What going back would do right now."
-      },
       "GoOnRequest": {
         "properties": {
           "engine_context_length": {
@@ -11073,6 +11258,43 @@
         ],
         "title": "Job",
         "description": "A big task that the app works through in small steps."
+      },
+      "JobBackPreview": {
+        "properties": {
+          "restores": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Restores"
+          },
+          "deletes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Deletes"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note"
+          },
+          "opens": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Opens"
+          }
+        },
+        "type": "object",
+        "required": [
+          "restores",
+          "deletes",
+          "note"
+        ],
+        "title": "JobBackPreview",
+        "description": "What going back to before a task would do to the files and to the list."
       },
       "JobTask": {
         "properties": {
@@ -12275,6 +12497,11 @@
             "type": "boolean",
             "title": "Stale",
             "default": false
+          },
+          "author": {
+            "type": "string",
+            "title": "Author",
+            "default": ""
           }
         },
         "type": "object",
@@ -12783,6 +13010,11 @@
             "type": "string",
             "title": "Spend Note",
             "default": "estimated; the provider may bill slightly more"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
           }
         },
         "type": "object",
@@ -13598,6 +13830,13 @@
             "type": "string",
             "title": "Effort",
             "default": ""
+          },
+          "efforts": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Efforts"
           }
         },
         "type": "object",
@@ -15615,6 +15854,12 @@
       },
       "StartAgentsRequest": {
         "properties": {
+          "window_key": {
+            "type": "string",
+            "maxLength": 200,
+            "title": "Window Key",
+            "default": ""
+          },
           "goal": {
             "type": "string",
             "maxLength": 20000,
@@ -17900,6 +18145,20 @@
         ],
         "title": "WentBackResponse",
         "description": "The job after going back, and what happened to the files."
+      },
+      "WindowKey": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          }
+        },
+        "type": "object",
+        "required": [
+          "key"
+        ],
+        "title": "WindowKey",
+        "description": "What a window shows later, so that the app knows who asks. Empty when none is given any more."
       },
       "WorklogResponse": {
         "properties": {
