@@ -75,7 +75,8 @@ def _about(agent: AgentState, most_words: int) -> str:
     role = agent.role.capitalize()
     title = _cut(agent.title, _TITLE_CHARS)
     name = f"**{role}**" if agent.title.startswith(f"{role}: ") else f"**{role}**, {title}"  # in turn, it is the goal
-    said = f"{agent.number}. {name}: {_ENDED.get(agent.status, 'did not finish')}."
+    ended = "done, not merged" if agent.status == "done" and agent.branch else _ENDED.get(agent.status, "did not finish")
+    said = f"{agent.number}. {name}: {ended}."
     if agent.changed:
         said += f" Changed {_files(agent.changed)}."
     if agent.status not in ("done", "merged"):

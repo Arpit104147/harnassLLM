@@ -73,6 +73,9 @@ export function AgentsPanel({ h }: { h: Harness }) {
   const [ofJob, setOfJob] = useState<TaskDraft[] | null>(null);
   const [error, setError] = useState("");
 
+  /** Changes with the list of the long job, but not all the time while the job runs */
+  const jobAsOf = h.live ? "" : (h.job?.current?.updated_at ?? "");
+
   const refresh = useCallback(async () => {
     if (!client || !sessionId) return;
     try {
@@ -89,7 +92,7 @@ export function AgentsPanel({ h }: { h: Harness }) {
     look();
     window.addEventListener(AGENTS_CHANGED, look);
     return () => window.removeEventListener(AGENTS_CHANGED, look);
-  }, [refresh, client, h.job?.current?.updated_at]);
+  }, [refresh, client, jobAsOf]);
   useEffect(() => {
     if (!status?.running) return;
     const timer = window.setInterval(() => void refresh(), 2000);

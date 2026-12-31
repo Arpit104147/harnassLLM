@@ -808,6 +808,7 @@ async def test_after_cancel_all_nothing_is_merged_and_the_work_stays(repo: Path,
         run = await app.end()
         assert run["status"] == "cancelled" and "Nothing was merged" in run["note"]
         assert git(repo, "log", "--format=%s").split() == ["first"]
+        assert "**Developer**, one: done, not merged. Changed `one.py`." in (await said(app))[-1][3]
         held = [git(repo, "ls-tree", "--name-only", agent["branch"]) for agent in run["agents"]]
         assert "one.py" in held[0] and "two.py" in held[1]  # also what the cancelled one had not committed
 
@@ -1167,6 +1168,14 @@ async def test_closing_the_app_ends_the_agents_and_keeps_their_work(repo: Path, 
         await app.until(lambda: len(model.requests) == 2)
     assert model.live == 0
     assert "one.py" in git(repo, "ls-tree", "--name-only", app.branches()[0])
+    # The chat says so at the next start
+    store = SessionStore(WorkspaceLayout(repo, tmp_path / "home").sessions_db_path)
+    await store.initialize()
+    try:
+        told = (await store.get_all_messages(app.id))[-1].message
+        assert told.name == AGENTS_RESULT and "The agents were cancelled." in told.content and app.branches()[0] in told.content
+    finally:
+        await store.close()
 
 
 async def test_the_chat_and_its_folder_belong_to_the_agents_while_they_work(repo: Path, tmp_path: Path) -> None:
