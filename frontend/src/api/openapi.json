@@ -2704,6 +2704,44 @@
         }
       }
     },
+    "/effort/suggest": {
+      "post": {
+        "summary": "Suggest Effort",
+        "operationId": "suggest_effort_effort_suggest_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SuggestEffortRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EffortSuggestion"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/requirements": {
       "get": {
         "summary": "Get Requirements",
@@ -2728,6 +2766,90 @@
                 "schema": {
                   "$ref": "#/components/schemas/Requirements"
                 }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/small-mistakes": {
+      "get": {
+        "summary": "Last Small Mistakes",
+        "description": "What the last run in this chat found, if there was one.",
+        "operationId": "last_small_mistakes_sessions__session_id__small_mistakes_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/SmallMistakes"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ],
+                  "title": "Response Last Small Mistakes Sessions  Session Id  Small Mistakes Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Try Small Mistakes",
+        "description": "Try them now, whatever the settings say. It takes the place of a message, so Stop and questions work the same way.",
+        "operationId": "try_small_mistakes_sessions__session_id__small_mistakes_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
               }
             }
           },
@@ -3784,7 +3906,7 @@
     "/sessions/{session_id}/analytics": {
       "get": {
         "summary": "Analytics",
-        "description": "Return what one chat used and cost. Every number says where it comes from.",
+        "description": "Return what one chat used and cost. Every number says where it comes from.\n\nWith `paid_read` and `paid_write`, `paid_equivalent` says what the same tokens would cost at that price.",
         "operationId": "analytics_sessions__session_id__analytics_get",
         "parameters": [
           {
@@ -3808,6 +3930,74 @@
               "type": "string",
               "default": "json",
               "title": "Format"
+            }
+          },
+          {
+            "name": "paid_read",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a million tokens",
+              "title": "Paid Read"
+            },
+            "description": "For a million tokens"
+          },
+          {
+            "name": "paid_write",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a million tokens",
+              "title": "Paid Write"
+            },
+            "description": "For a million tokens"
+          },
+          {
+            "name": "paid_cached",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "For a million tokens",
+              "title": "Paid Cached"
+            },
+            "description": "For a million tokens"
+          },
+          {
+            "name": "paid_currency",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "pattern": "^[A-Z]{3}$",
+              "default": "USD",
+              "title": "Paid Currency"
             }
           }
         ],
@@ -5828,6 +6018,56 @@
         }
       }
     },
+    "/memories/{memory_id}/answer": {
+      "post": {
+        "summary": "Answer Memory Note",
+        "description": "Undo what was kept from a message, or say about a pinned memory whether it is still true.",
+        "operationId": "answer_memory_note_memories__memory_id__answer_post",
+        "parameters": [
+          {
+            "name": "memory_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Memory Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MemoryNoteAnswer"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryAnswer"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/spaces": {
       "get": {
         "summary": "List Spaces",
@@ -7492,6 +7732,13 @@
             },
             "type": "array",
             "title": "Kept"
+          },
+          "job_tasks": {
+            "items": {
+              "$ref": "#/components/schemas/AgentTask"
+            },
+            "type": "array",
+            "title": "Job Tasks"
           }
         },
         "type": "object",
@@ -8512,6 +8759,13 @@
             "type": "string",
             "title": "Routed Skill",
             "default": ""
+          },
+          "memory_notes": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryNote"
+            },
+            "type": "array",
+            "title": "Memory Notes"
           },
           "created_at": {
             "type": "string",
@@ -9932,6 +10186,23 @@
         "title": "DownloadsResponse",
         "description": "All downloads, and the disk they go to."
       },
+      "EffortSuggestion": {
+        "properties": {
+          "level": {
+            "type": "string",
+            "title": "Level",
+            "default": ""
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "EffortSuggestion",
+        "description": "An effort of this model that fits the text. All empty when there is nothing to suggest."
+      },
       "EngineChange": {
         "properties": {
           "engine": {
@@ -11237,6 +11508,11 @@
             "title": "Can Undo",
             "default": false
           },
+          "free_order": {
+            "type": "boolean",
+            "title": "Free Order",
+            "default": false
+          },
           "worked_seconds": {
             "type": "integer",
             "title": "Worked Seconds",
@@ -12421,6 +12697,25 @@
         "title": "McpToolInfo",
         "description": "A tool, what the model reads about it, and what that costs."
       },
+      "MemoryAnswer": {
+        "properties": {
+          "done": {
+            "type": "boolean",
+            "title": "Done"
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          }
+        },
+        "type": "object",
+        "required": [
+          "done",
+          "text"
+        ],
+        "title": "MemoryAnswer",
+        "description": "What came of the button on a line about a memory."
+      },
       "MemoryEntry": {
         "properties": {
           "id": {
@@ -12550,6 +12845,68 @@
         ],
         "title": "MemoryEstimate",
         "description": "How much memory a model will need, in bytes, as worked out by the engine."
+      },
+      "MemoryNote": {
+        "properties": {
+          "memory_id": {
+            "type": "integer",
+            "title": "Memory Id"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "kept",
+              "changed"
+            ],
+            "title": "Kind",
+            "default": "kept"
+          },
+          "project": {
+            "type": "boolean",
+            "title": "Project",
+            "default": false
+          },
+          "text": {
+            "type": "string",
+            "title": "Text"
+          },
+          "why": {
+            "type": "string",
+            "title": "Why",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "memory_id",
+          "text"
+        ],
+        "title": "MemoryNote",
+        "description": "One thing that the chat says about the app's memory, under the message that it belongs to."
+      },
+      "MemoryNoteAnswer": {
+        "properties": {
+          "message_id": {
+            "type": "integer",
+            "title": "Message Id"
+          },
+          "do": {
+            "type": "string",
+            "enum": [
+              "undo",
+              "still_true",
+              "remove"
+            ],
+            "title": "Do"
+          }
+        },
+        "type": "object",
+        "required": [
+          "message_id",
+          "do"
+        ],
+        "title": "MemoryNoteAnswer",
+        "description": "The button that the user pressed on a line about a memory in the chat."
       },
       "ModelCard": {
         "properties": {
@@ -15134,6 +15491,9 @@
           "cached_input_tokens": {
             "$ref": "#/components/schemas/Figure"
           },
+          "new_input_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
           "reasoning_tokens": {
             "$ref": "#/components/schemas/Figure"
           },
@@ -15592,6 +15952,42 @@
         "title": "SkillMatch",
         "description": "A skill that fits a message, and which words made it fit."
       },
+      "SmallMistakes": {
+        "properties": {
+          "at": {
+            "type": "string",
+            "title": "At"
+          },
+          "ran": {
+            "type": "boolean",
+            "title": "Ran"
+          },
+          "said": {
+            "type": "string",
+            "title": "Said"
+          },
+          "unnoticed": {
+            "items": {
+              "$ref": "#/components/schemas/Unnoticed"
+            },
+            "type": "array",
+            "title": "Unnoticed"
+          },
+          "outdated": {
+            "type": "boolean",
+            "title": "Outdated",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "at",
+          "ran",
+          "said"
+        ],
+        "title": "SmallMistakes",
+        "description": "What the last run in a chat found."
+      },
       "SnapshotEntry": {
         "properties": {
           "step_id": {
@@ -16015,6 +16411,53 @@
         ],
         "title": "StoredPermissionRule",
         "description": "Persisted `always` permission rule stored in SQLite."
+      },
+      "SuggestEffortRequest": {
+        "properties": {
+          "text": {
+            "type": "string",
+            "maxLength": 20000,
+            "title": "Text"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/ProviderType"
+          },
+          "model_id": {
+            "type": "string",
+            "maxLength": 500,
+            "title": "Model Id"
+          },
+          "session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session Id"
+          },
+          "context_length": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Context Length"
+          }
+        },
+        "type": "object",
+        "required": [
+          "text",
+          "provider",
+          "model_id"
+        ],
+        "title": "SuggestEffortRequest",
+        "description": "What is being written, and the model that would answer it."
       },
       "SwitchServerRequest": {
         "properties": {
@@ -16590,6 +17033,35 @@
         "type": "object",
         "title": "TuningStatus",
         "description": "Progress of the search for the fastest settings."
+      },
+      "Unnoticed": {
+        "properties": {
+          "file": {
+            "type": "string",
+            "title": "File"
+          },
+          "line": {
+            "type": "integer",
+            "title": "Line"
+          },
+          "old": {
+            "type": "string",
+            "title": "Old"
+          },
+          "new": {
+            "type": "string",
+            "title": "New"
+          }
+        },
+        "type": "object",
+        "required": [
+          "file",
+          "line",
+          "old",
+          "new"
+        ],
+        "title": "Unnoticed",
+        "description": "A small mistake that no test noticed."
       },
       "UpdateMemoryRequest": {
         "properties": {

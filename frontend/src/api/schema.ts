@@ -918,6 +918,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/effort/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Suggest Effort */
+        post: operations["suggest_effort_effort_suggest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/requirements": {
         parameters: {
             query?: never;
@@ -7562,6 +7579,21 @@ export interface components {
             created_at?: string;
         };
         /**
+         * SuggestEffortRequest
+         * @description What is being written, and the model that would answer it.
+         */
+        SuggestEffortRequest: {
+            /** Text */
+            text: string;
+            provider: components["schemas"]["ProviderType"];
+            /** Model Id */
+            model_id: string;
+            /** Session Id */
+            session_id?: string | null;
+            /** Context Length */
+            context_length?: number | null;
+        };
+        /**
          * SwitchServerRequest
          * @description Whether the server may run.
          */
@@ -10297,6 +10329,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentWork"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_effort_effort_suggest_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SuggestEffortRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EffortSuggestion"];
                 };
             };
             /** @description Validation Error */
