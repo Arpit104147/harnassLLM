@@ -2977,6 +2977,8 @@ export interface components {
             preserve_thinking?: boolean | null;
             /** Chat Only */
             chat_only?: boolean | null;
+            /** Verification Level */
+            verification_level?: ("auto" | "fast" | "balanced" | "deep" | "extreme") | null;
         };
         /**
          * CheckpointRequest
@@ -4263,6 +4265,11 @@ export interface components {
              * @default
              */
             note: string;
+            /**
+             * Most Tries
+             * @default 3
+             */
+            most_tries: number;
             /**
              * Can Undo
              * @default false
@@ -5837,6 +5844,32 @@ export interface components {
              */
             rule_check: boolean;
             /**
+             * Verification Level
+             * @default balanced
+             * @enum {string}
+             */
+            verification_level: "auto" | "fast" | "balanced" | "deep" | "extreme";
+            /**
+             * Repair Max Tries
+             * @default 0
+             */
+            repair_max_tries: number;
+            /**
+             * Repair Max Minutes
+             * @default 0
+             */
+            repair_max_minutes: number;
+            /**
+             * Repair Max Tokens
+             * @default 0
+             */
+            repair_max_tokens: number;
+            /**
+             * Repair Max Cost
+             * @default 0
+             */
+            repair_max_cost: number;
+            /**
              * Memory Enabled
              * @default true
              */
@@ -6895,6 +6928,16 @@ export interface components {
             page_check?: boolean | null;
             /** Rule Check */
             rule_check?: boolean | null;
+            /** Verification Level */
+            verification_level?: ("auto" | "fast" | "balanced" | "deep" | "extreme") | null;
+            /** Repair Max Tries */
+            repair_max_tries?: number | null;
+            /** Repair Max Minutes */
+            repair_max_minutes?: number | null;
+            /** Repair Max Tokens */
+            repair_max_tokens?: number | null;
+            /** Repair Max Cost */
+            repair_max_cost?: number | null;
             /** Memory Enabled */
             memory_enabled?: boolean | null;
             /** Data Analysis Enabled */

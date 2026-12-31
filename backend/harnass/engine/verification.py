@@ -1,0 +1,279 @@
+"""How carefully the app checks finished work: four levels, apart from how long the model thinks.
+
+Each level is a set of knobs that the app already has. Balanced keeps the settings as they are, so nothing changes for
+somebody who never picks a level. The app can recommend a level without asking a model, but it never raises the cost
+at a service by itself: there a higher level is only suggested.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from enum import StrEnum
+
+from harnass.config import HarnessConfig
+from harnass.engine.job import MAX_TRIES
+
+
+class Level(StrEnum):
+    FAST = "fast"  # syntax and build checks, the tests that fit, no review
+    BALANCED = "balanced"  # tests, the rules of the task, a review of what passed, a few repairs
+    DEEP = "deep"  # also tests that try to break it, the page in a browser, a review of the structure, speed
+    EXTREME = "extreme"  # several reviews and repairs, many edge cases, tests with generated inputs
+
+
+AUTO = "auto"
+_ORDER = tuple(Level)
+
+
+def rank(level: Level) -> int:
+    return _ORDER.index(level)
+
+
+@dataclass(frozen=True)
+class Knobs:
+    """What one level turns on and off. None keeps what the user has set."""
+
+    run_tests: bool | None  # `test_after_answer`
+    review: bool | None  # `second_look`
+    review_rounds: int  # looks over a task that passed
+    repair_tries: int  # tries of one task of a long job, see `job.MAX_TRIES`
+    rule_check: bool | None
+    page_check: bool | None  # a browser, where a page was built and the user allows it
+    structure_review: bool | None  # `code_craft_review`
+    edge_case_tests: bool  # ask for tests that try to break the work
+    generated_inputs: bool  # ask for tests with many generated inputs
+    measure_speed: bool  # ask to measure where speed matters
+    extra_calls: int  # most questions to the model beside the work, for one task. -1: no limit of its own
+    repair_minutes: int  # 0: no limit
+    repair_tokens: int  # 0: no limit
+
+
+KNOBS: dict[Level, Knobs] = {
+    Level.FAST: Knobs(
+        run_tests=None, review=False, review_rounds=0, repair_tries=2, rule_check=False, page_check=False,
+        structure_review=False, edge_case_tests=False, generated_inputs=False, measure_speed=False,
+        extra_calls=0, repair_minutes=10, repair_tokens=0,
+    ),
+    Level.BALANCED: Knobs(
+        run_tests=None, review=None, review_rounds=1, repair_tries=MAX_TRIES, rule_check=None, page_check=None,
+        structure_review=None, edge_case_tests=False, generated_inputs=False, measure_speed=False,
+        extra_calls=-1, repair_minutes=0, repair_tokens=0,
+    ),
+    Level.DEEP: Knobs(
+        run_tests=True, review=True, review_rounds=1, repair_tries=MAX_TRIES, rule_check=True, page_check=None,
+        structure_review=True, edge_case_tests=True, generated_inputs=False, measure_speed=True,
+        extra_calls=6, repair_minutes=0, repair_tokens=0,
+    ),
+    Level.EXTREME: Knobs(
+        run_tests=True, review=True, review_rounds=3, repair_tries=5, rule_check=True, page_check=None,
+        structure_review=True, edge_case_tests=True, generated_inputs=True, measure_speed=True,
+        extra_calls=12, repair_minutes=0, repair_tokens=0,
+    ),
+}  # fmt: skip
+
+# The settings that a level can change, by the knob that changes them
+_SETTINGS = {
+    "run_tests": "test_after_answer",
+    "review": "second_look",
+    "rule_check": "rule_check",
+    "page_check": "page_check",
+    "structure_review": "code_craft_review",
+}
+
+
+def level_of(value: str | None) -> Level:
+    """The level for a value from the settings or a message. What is not known counts as Balanced."""
+    try:
+        return Level(value or "")
+    except ValueError:
+        return Level.BALANCED
+
+
+def applied(config: HarnessConfig, level: Level) -> HarnessConfig:
+    """The settings for one message or job at this level. Nothing is saved, and Balanced gives back `config` itself."""
+    knobs = KNOBS[level]
+    updates = {name: value for knob, name in _SETTINGS.items() if (value := getattr(knobs, knob)) is not None}
+    updates = {name: value for name, value in updates.items() if getattr(config, name) != value}
+    if not updates:
+        return config
+    copy = config.model_copy(update=updates)
+    copy._saved = copy._settings_now()  # only for this run
+    return copy
+
+
+def asks(level: Level) -> str:
+    """What the task text asks for besides the work, at this level. Short, because small models read it."""
+    knobs = KNOBS[level]
+    if knobs.generated_inputs:
+        return "Add tests for edge cases and with many generated inputs. If speed matters, measure it. Say how you checked each point."
+    if knobs.edge_case_tests:
+        return "Add tests for edge cases. If speed matters, measure it."
+    return ""
+
+
+# ------------------------------------------------------------------ the limits of repairs
+
+
+@dataclass(frozen=True)
+class RepairLimits:
+    """How far the app goes to repair one task. 0 means no limit."""
+
+    tries: int
+    minutes: int = 0
+    tokens: int = 0
+    cost: float = 0.0
+
+    def reached(self, *, seconds: float, tokens: int, cost: float) -> str:
+        """Say which limit is reached, for the user, or nothing."""
+        if self.minutes and seconds >= self.minutes * 60:
+            return f"The repairs reached their limit of {self.minutes} minutes."
+        if self.tokens and tokens >= self.tokens:
+            return f"The repairs reached their limit of {self.tokens:,} tokens."
+        if self.cost and cost >= self.cost:
+            return f"The repairs reached their limit of {self.cost:g} in cost."
+        return ""
+
+
+def limits(config: HarnessConfig, level: Level) -> RepairLimits:
+    """The limits for repairs: what the user has set, otherwise what the level says."""
+    knobs = KNOBS[level]
+    return RepairLimits(
+        tries=config.repair_max_tries or knobs.repair_tries,
+        minutes=config.repair_max_minutes or knobs.repair_minutes,
+        tokens=config.repair_max_tokens or knobs.repair_tokens,
+        cost=config.repair_max_cost,
+    )
+
+
+# ------------------------------------------------------------------ which level fits a task
+
+_RISKY_RE = re.compile(
+    r"\b(?:secur\w*|vulnerab\w*|authenticat\w*|authoriz\w*|login|log in|sign in|passwords?|secrets?|encrypt\w*|"
+    r"permissions?|migrat\w*|schema|drop table|delete (?:all|the data|data|users?|records?|old)|data loss|wipe|"
+    r"rm -rf|payments?|billing|production|deploy\w*|backups?)\b",
+    re.IGNORECASE,
+)
+_GAME_RE = re.compile(r"\b(?:games?|physics|multiplayer|platformer|shooter|tetris|snake|chess|sprites?)\b", re.IGNORECASE)
+_POINT_RE = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+\S", re.MULTILINE)
+_MUST_RE = re.compile(r"\b(?:must|should|needs? to|has to|have to)\b", re.IGNORECASE)
+_QUESTION_RE = re.compile(r"^\s*(?:what|why|how|where|which|when|who|explain|is|are|does|do|can|could)\b", re.IGNORECASE)
+_CHANGE_RE = re.compile(r"\b(?:add|build|make|create|write|implement|change|fix|refactor|remove|delete)\b", re.IGNORECASE)
+_TINY_RE = re.compile(
+    r"\b(?:typo|rename|spelling|wording|comment|docstring|bump|version number|one line|small change|tiny)\b", re.IGNORECASE
+)
+_MANY_POINTS = 5
+_SHORT, _TINY = 200, 160
+_SMALL_CONTEXT = 16_384
+_LOW_BUDGET = 0.5  # what is left to spend at a service, in its currency
+
+
+@dataclass(frozen=True)
+class Recommendation:
+    level: Level
+    why: str  # for the user, without a full stop
+
+
+def recommend_level(
+    task: str,
+    *,
+    context_length: int | None = None,
+    online: bool = False,
+    budget: float | None = None,
+) -> Recommendation:
+    """Which level fits a task. Asks no model, and never says Extreme: that is for the user to pick."""
+    text = task.strip()
+    points = max(len(_POINT_RE.findall(text)), len(_MUST_RE.findall(text)))
+    if found := _RISKY_RE.search(text):
+        wanted = Recommendation(Level.DEEP, f"it touches {found[0].lower()}")
+    elif _GAME_RE.search(text):
+        wanted = Recommendation(Level.DEEP, "games have many parts that must work together")
+    elif points >= _MANY_POINTS:
+        wanted = Recommendation(Level.DEEP, f"the task has {points} requirements")
+    elif len(text) <= _SHORT and _QUESTION_RE.match(text) and not _CHANGE_RE.search(text):
+        return Recommendation(Level.FAST, "it is a question")
+    elif len(text) <= _TINY and _TINY_RE.search(text):
+        return Recommendation(Level.FAST, "it is a small change")
+    else:
+        return Recommendation(Level.BALANCED, "it is a normal task")
+    if context_length is not None and context_length < _SMALL_CONTEXT:
+        return Recommendation(Level.BALANCED, f"{wanted.why}, but the model has little room for more checks")
+    if online and budget is not None and budget < _LOW_BUDGET:
+        return Recommendation(Level.BALANCED, f"{wanted.why}, but little is left of the budget")
+    return wanted
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The level that is used, and one that is only suggested."""
+
+    level: Level
+    suggested: Level | None = None
+    why: str = ""
+
+    @property
+    def note(self) -> str:
+        """For the user, when a higher level is suggested and not used."""
+        if self.suggested is None:
+            return ""
+        name = self.suggested.value.capitalize()
+        return (
+            f"{name} checks could help here, because {self.why}. They are not used by themselves, because they cost "
+            f"more with an online model. Pick {name} under Checks to use them."
+        )
+
+
+def decide(chosen: str | None, task: str, **facts: object) -> Decision:
+    """The level for a message or a job. What the user picked counts; only "auto" lets the app pick.
+
+    With a model at a service, the app never picks more than Balanced by itself, and only suggests more.
+    """
+    if (chosen or "") != AUTO:
+        return Decision(level_of(chosen))
+    found = recommend_level(task, **facts)  # type: ignore[arg-type]
+    if facts.get("online") and rank(found.level) > rank(Level.BALANCED):
+        return Decision(Level.BALANCED, found.level, found.why)
+    return Decision(found.level, why=found.why)
+
+
+# ------------------------------------------------------------------ tests that a repair made weaker
+
+_TEST_FILE_RE = re.compile(
+    r"(?:^|/)(?:tests?|__tests__|spec)/|(?:^|/)test_[^/]*\.py$|_test\.(?:py|go)$|\.(?:test|spec)\.[cm]?[jt]sx?$"
+)
+_TEST_RE = re.compile(r"^\s*(?:async\s+)?def test\w*|\b(?:it|test)(?:\.skip|\.only)?\(\s*['\"`]|\bfunc Test\w+|#\[test\]", re.MULTILINE)
+_SKIP_RE = re.compile(
+    r"@pytest\.mark\.(?:skip|xfail)|pytest\.skip\(|@unittest\.skip|\b(?:it|test|describe)\.skip\(|\bx(?:it|describe)\(|"
+    r"#\[ignore\]|\bt\.Skip\("
+)
+_ASSERT_RE = re.compile(r"\bassert\w*\b|\bexpect\(|\.should\b|\bt\.(?:Error|Fatal)")
+_ASKS_TO_REMOVE_RE = re.compile(r"\b(?:remove|delete|drop|skip)\b[^.\n]*\btests?\b", re.IGNORECASE)
+
+
+def is_test_file(name: str) -> bool:
+    return _TEST_FILE_RE.search(name.replace("\\", "/")) is not None
+
+
+def weakened_tests(changed: list[tuple[str, bytes | None, bytes | None]], task: str = "") -> list[str]:
+    """What a change did to tests that were there before: deleted, skipped or with fewer checks. One line each.
+
+    Nothing when the task itself asks to remove or skip tests.
+    """
+    if _ASKS_TO_REMOVE_RE.search(task):
+        return []
+    found = []
+    for name, before, after in changed:
+        if before is None or not is_test_file(name):
+            continue  # a new test is never weaker
+        if after is None:
+            found.append(f"{name} was deleted")
+            continue
+        old, new = before.decode("utf-8", "replace"), after.decode("utf-8", "replace")
+        tests = len(_TEST_RE.findall(old)) - len(_TEST_RE.findall(new))
+        if tests > 0:
+            found.append(f"{tests} test{'s' if tests > 1 else ''} removed from {name}")
+        elif len(_SKIP_RE.findall(new)) > len(_SKIP_RE.findall(old)):
+            found.append(f"tests in {name} are skipped now")
+        elif len(_ASSERT_RE.findall(new)) < len(_ASSERT_RE.findall(old)):
+            found.append(f"{name} checks less than before")
+    return found

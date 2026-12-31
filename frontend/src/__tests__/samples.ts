@@ -32,7 +32,7 @@ export function aTask(id: string, extra: Partial<JobTask> = {}): JobTask {
 
 export function aJob(extra: Partial<Job> = {}): Job {
   return {
-    id: "j1", session_id: "s1", goal: "Better notes", status: "ready", tasks: [], check_command: "", note: "",
+    id: "j1", session_id: "s1", goal: "Better notes", status: "ready", tasks: [], check_command: "", note: "", most_tries: 3,
     can_undo: false, worked_seconds: 0, created_at: "2026-12-23T09:00:00Z", updated_at: "2026-12-23T10:00:00Z", ...extra,
   };
 }

@@ -44,11 +44,14 @@ function InPlace({ value, className = "", ...props }: ComponentProps<"textarea">
  */
 export function TaskList({
   tasks,
+  mostTries = MAX_TRIES,
   waitsForUser,
   onChange,
   onGoBack,
 }: {
   tasks: ListedTask[];
+  /** As the level of checks allows */
+  mostTries?: number;
   /** The running task has asked for a permission */
   waitsForUser: boolean;
   onChange?: (tasks: ListedTask[]) => void;
@@ -133,7 +136,7 @@ export function TaskList({
                   />
                 )}
                 {task.status === "running" && (waitsForUser || task.tries > 1) && (
-                  <p>{waitsForUser ? "Waiting for your approval" : `Try ${task.tries} of ${MAX_TRIES}`}</p>
+                  <p>{waitsForUser ? "Waiting for your approval" : `Try ${task.tries} of ${mostTries}`}</p>
                 )}
                 {task.result && <p>{task.result}</p>}
                 {task.check && <p>{task.check}</p>}

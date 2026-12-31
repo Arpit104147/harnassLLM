@@ -5,6 +5,7 @@ import { UpdateSettings } from "../updates/UpdateSettings";
 import type { AppUpdates } from "../updates/useAppUpdate";
 import type { PageProps } from "./draft";
 import { SettingRow } from "./SettingRow";
+import { AUTO_HINT, CHECK_LEVELS } from "./checkLevels";
 
 const NUMBERS = [
   ["max_output_tokens", "Longest answer, in tokens", "One token is about three quarters of a word.", 256, undefined, 256],
@@ -15,6 +16,13 @@ const NUMBERS = [
 const STEPS = [
   ["max_steps_per_turn", "Most steps for one message", "With a model on this computer. A step reads, changes or runs something. When the app finds mistakes in finished work, it counts again, up to four times.", [30, 60, 150, 0]],
   ["online_max_steps", "Most steps with an online model", "Every step costs money there, so there is always a limit.", [30, 60, 150, 500]],
+] as const;
+
+/** For one task of a long job. 0: as the level says, or no limit */
+const REPAIRS = [
+  ["repair_max_tries", "Most tries for a task of a long job", "0 lets the level decide: 2 for Fast, 3 as a rule, 5 for Extreme.", 10, 1],
+  ["repair_max_minutes", "Most minutes to repair a task", "0 for no limit. When it is reached, the best state so far stays.", 1440, 1],
+  ["repair_max_cost", "Most cost to repair a task online", "In the currency of the service. 0 for no limit.", 1000, 0.1],
 ] as const;
 
 const CHECKS = [
@@ -72,6 +80,38 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
         );
       })}
       <div className="settings-group-title">Code verification &amp; accuracy</div>
+      <SettingRow
+        name="How carefully finished work is checked"
+        hint={
+          draft.verification_level === "auto"
+            ? AUTO_HINT
+            : CHECK_LEVELS.find((l) => l.id === draft.verification_level)?.hint
+        }
+      >
+        <Choice
+          label="How carefully finished work is checked"
+          options={[["auto", "Auto"], ...CHECK_LEVELS.map((l): [typeof l.id, string] => [l.id, l.label])]}
+          value={draft.verification_level}
+          onChange={(level) => set({ verification_level: level })}
+        />
+      </SettingRow>
+      {REPAIRS.map(([key, name, hint, max, step]) => (
+        <SettingRow key={key} name={name} hint={hint}>
+          {(id, hintId) => (
+            <input
+              id={id}
+              aria-describedby={hintId}
+              type="number"
+              className="input-line number"
+              min={0}
+              max={max}
+              step={step}
+              value={draft[key]}
+              onChange={(e) => set({ [key]: Math.max(0, Number(e.target.value)) })}
+            />
+          )}
+        </SettingRow>
+      ))}
       {CHECKS.map(([key, name, hint]) => (
         <SettingRow key={key} name={name} hint={hint}>
           <Switch label={name} on={draft[key]} onChange={(on) => set({ [key]: on })} />

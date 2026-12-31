@@ -79,6 +79,11 @@ class RuntimeSettingsResponse(BaseModel):
     code_craft_review: bool = False
     page_check: bool = True
     rule_check: bool = True
+    verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] = "balanced"
+    repair_max_tries: int = 0  # 0: the level decides
+    repair_max_minutes: int = 0  # 0: no limit
+    repair_max_tokens: int = 0
+    repair_max_cost: float = 0.0
     memory_enabled: bool = True
     data_analysis_enabled: bool = False
     voice_speaker: str = "kokoro"
@@ -135,6 +140,11 @@ class UpdateSettingsRequest(BaseModel):
     code_craft_review: bool | None = None
     page_check: bool | None = None
     rule_check: bool | None = None
+    verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] | None = None
+    repair_max_tries: int | None = Field(default=None, ge=0, le=10)
+    repair_max_minutes: int | None = Field(default=None, ge=0, le=1_440)
+    repair_max_tokens: int | None = Field(default=None, ge=0, le=100_000_000)
+    repair_max_cost: float | None = Field(default=None, ge=0.0, le=1_000.0)
     memory_enabled: bool | None = None
     data_analysis_enabled: bool | None = None
     voice_speaker: str | None = Field(default=None, max_length=60)

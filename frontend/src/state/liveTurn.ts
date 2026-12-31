@@ -44,6 +44,8 @@ export interface LiveTurn {
   permissionPrompt: PermissionPrompt | null;
   /** Works on a long job. The server pauses it and says how far it came, so the stream stays open */
   job?: boolean;
+  /** How many tries each task of the job has, as its level of checks allows */
+  tries?: number;
   /** Works on a research, which the research screen shows. The server pauses it in the same way */
   research?: boolean;
   /** The chat gets shorter. The server ends that itself after a stop, so its answer is waited for */
@@ -244,7 +246,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
     case "research":
       return turn.research ? turn : { ...turn, research: true };
     case "job": {
-      const next = turn.job ? turn : { ...turn, job: true };
+      const next = turn.job && turn.tries === ev.data.most_tries ? turn : { ...turn, job: true, tries: ev.data.most_tries };
       // Paused in the middle of an answer, which the server saves as stopped
       return ev.data.status === "paused" && answer.parts.length > 0 && turn.stage !== "app"
         ? note(next, "Stopped")
@@ -255,7 +257,7 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
       const start = { startedAt: now, stage: "preparing", stageStartedAt: now } as const;
       const last = turn.timeline[turn.timeline.length - 1];
       if (attempt > 1 && last?.kind === "divider" && last.failedCheck) {
-        const line = { ...last, text: `${last.text} Try ${attempt} of ${MAX_TRIES}` };
+        const line = { ...last, text: `${last.text} Try ${attempt} of ${turn.tries ?? MAX_TRIES}` };
         return { ...turn, ...start, timeline: [...turn.timeline.slice(0, -1), line], reads: "the results" };
       }
       return { ...nextAnswer(turn, { text: `Task ${index} of ${count}: ${title}` }), ...start, reads: "the task" };

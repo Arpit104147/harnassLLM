@@ -181,6 +181,7 @@ export function JobPanel({ h }: { h: Harness }) {
       <div className="job-list" onBlur={() => void save(job.session_id)}>
         <TaskList
           tasks={job.tasks}
+          mostTries={job.most_tries}
           waitsForUser={Boolean(h.live?.permissionPrompt)}
           onChange={changeable ? (next) => change({ tasks: next }) : undefined}
           onGoBack={running || answering ? undefined : setBack}

@@ -14,10 +14,11 @@ from contextlib import aclosing, suppress
 from dataclasses import dataclass
 
 from harnass.config import HarnessConfig, TerminalMode
-from harnass.engine import second_look
+from harnass.engine import second_look, verification
+from harnass.engine.attempts import SameFixes, failure_of
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.checks import CheckResult, Verdict, judge, patience, run_check
-from harnass.engine.job import MAX_TASKS, MAX_TRIES, JobTask, SavedJob
+from harnass.engine.job import MAX_TASKS, JobTask, SavedJob
 from harnass.engine.job_texts import (
     LIST_PROMPT,
     LIST_SHAPE,
@@ -32,7 +33,7 @@ from harnass.engine.job_texts import (
 from harnass.engine.loop import AgentLoop
 from harnass.engine.project_facts import find_test_command
 from harnass.engine.rule_check import RuleBook
-from harnass.engine.task_changes import TaskChanges
+from harnass.engine.task_changes import TaskChanges, digest
 from harnass.engine.tool_schemas import COMMAND_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS
 from harnass.models import JOB_CHECK, JOB_GOAL, JOB_TASK, SessionInfo, StreamEvent, utc_now_iso
 from harnass.permissions.policy import TerminalPolicyEngine
@@ -42,8 +43,9 @@ from harnass.tools.fs import FileSystemTools
 from harnass.tools.pty_runner import PtyTerminalRunner
 from harnass.tools.save_points import SavePoint, SavePointError, SavePoints
 
-#: Makes the loop for one message. A mode given here counts in place of what the session allows
-NewLoop = Callable[[SessionInfo, TerminalMode | None], AgentLoop]
+#: Makes the loop for one message. A mode given here counts in place of what the session allows. It also takes
+#: `config=`, the settings at the level of checks of the job, see `engine/verification.py`
+NewLoop = Callable[..., AgentLoop]
 
 _LIST_TOKENS = 3_000
 _CHECK_TIMEOUT_S = 600
@@ -83,7 +85,11 @@ class JobRunner:
         self.job = saved.job
         self.layout = layout
         self.store = store
-        self.config = config
+        self.config = self._given = config
+        # How carefully the work is checked, chosen when the tasks begin
+        self.level = verification.Level.BALANCED
+        self.limits = verification.limits(config, self.level)
+        self._tokens = 0  # that the model has read and written in this run
         self.terminal = terminal
         self.new_loop = new_loop
         self.cancel = cancel
@@ -175,7 +181,7 @@ class JobRunner:
     async def _ask_plain(self, prompt: str, shape: dict, tokens: int) -> str:
         """One request with nothing but `prompt`, without tools. Empty means that it did not work."""
         session = await self._session()
-        adapter = self.new_loop(session, None).adapter
+        adapter = self._loop(session, None).adapter
         return await second_look.ask_plain(adapter, session, prompt, shape, tokens, self.cancel, self.engine_context_length)
 
     # ------------------------------------------------------------------------- the tasks
@@ -183,6 +189,8 @@ class JobRunner:
     async def _do_tasks(self) -> AsyncIterator[StreamEvent]:
         job, saved = self.job, self.saved
         self.book.take_goal(job.goal)
+        if suggested := await self._choose_level():
+            yield suggested
         await self._put_away()  # the plan, and what was said since
         first = job.next_task
         # What a half done task broke stays its own fault. Everything else that fails now was there before
@@ -207,8 +215,25 @@ class JobRunner:
         skipped = len(job.tasks) - done
         job.note = f"{done} of {len(job.tasks)} tasks are done, {skipped} skipped." if skipped else "All tasks are done."
 
+    async def _choose_level(self) -> StreamEvent | None:
+        """Take the level of checks from the settings. Only "auto" lets the app pick, and never more cost online."""
+        chosen, online = self._given.verification_level, False
+        if chosen == verification.AUTO:
+            session = await self._session()
+            online = self._loop(session, None).adapter.is_away(session.active_model_id)
+        decision = verification.decide(
+            chosen, self.job.goal, context_length=self.engine_context_length, online=online
+        )
+        self.level = decision.level
+        self.config = verification.applied(self._given, decision.level)
+        self.limits = verification.limits(self._given, decision.level)
+        self.job.most_tries = self.limits.tries
+        if not decision.note:
+            return None
+        return StreamEvent(type="test_check", data={"good": True, "outcome": "not_checked", "for_user": decision.note})
+
     async def _do(self, task: JobTask) -> AsyncIterator[StreamEvent]:
-        """Work on one task, in up to three tries."""
+        """Work on one task, in as many tries as the level of checks allows, three as a rule."""
         job, saved = self.job, self.saved
         number = job.number_of(task.id)
         if task.save_point is None:
@@ -229,23 +254,37 @@ class JobRunner:
         text, closing = task_text(job, task)
         wanted = self.book.for_task(about, last=task is job.tasks[-1], shown=text)
         text = f"{text}\n\n{wanted}".strip()
+        if extra := verification.asks(self.level):
+            closing = f"{closing} {extra}"
         name = JOB_TASK
         task.started_at = task.started_at or utc_now_iso()
         task.status, task.result, task.check, task.ended_at = "running", "", "", None
         asked_to_act = False
         started_over = False
         error = ""  # the first line of the last failing test
+        most, same, jump, stopped = self.limits.tries, SameFixes(), False, ""
+        began, tokens, cost = time.monotonic(), self._tokens, await self._cost()
+        failing = _UNKNOWN
 
-        for attempt in range(1, MAX_TRIES + 1):
+        for attempt in range(1, most + 1):
+            if attempt > 1 and (
+                stopped := self.limits.reached(
+                    seconds=time.monotonic() - began, tokens=self._tokens - tokens, cost=await self._cost() - cost
+                )
+            ):
+                task.check = changes.back_to_best(failing) or task.check
+                break
             task.tries = attempt
             yield self._changed()
             place = {"index": number, "count": len(job.tasks), "title": task.title}
             yield StreamEvent(type="job_task", data={**place, "attempt": attempt})
-            fresh = attempt == MAX_TRIES and not os.environ.get(_NO_CLEAN_START_ENV)
-            if fresh and not self._answer.error and changes.changed():
+            # The last of three or more tries starts over, and so does the one after a repair that repeated itself
+            fresh = (jump or (attempt == most and most >= 3)) and not started_over
+            if fresh and not os.environ.get(_NO_CLEAN_START_ENV) and not self._answer.error and changes.changed():
                 yield self._doing("save_point", "Starting over from the state before this task")
                 changes.bring_back()
                 started_over = True
+                same.forget()
                 said = f"{task.check} {error}".strip()
                 text, closing = task_text(job, task, again=again_text(first_sentence(self._answer.text), said))
                 text = f"{text}\n\n{wanted}".strip()
@@ -266,6 +305,15 @@ class JobRunner:
                         return
                     self._note_tests(after, changes)
             verdict = self._judge(after)
+            # Tests that pass only because they were made weaker do not count
+            weaker = verification.weakened_tests(changes.changed(), about) if verdict.good else []
+            if weaker:
+                verdict = Verdict(
+                    good=False,
+                    for_user=f"The tests were made weaker: {'; '.join(weaker)}.",
+                    for_model="Do not delete, skip or weaken tests to make them pass. Bring back what was there, "
+                    "and fix the code instead:\n" + "\n".join(f"- {line}" for line in weaker),
+                )
             # After a clean start, only what the model does from then on counts: the user may have typed
             if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task)):
                 verdict = Verdict(
@@ -294,23 +342,34 @@ class JobRunner:
                 return
             error = after.first_error.strip().rsplit("\n", 1)[-1] if after is not None else ""
             # A try that left nothing behind is no better than one that did some of the work
-            failing = _failing(after) if changes.changed() else _UNKNOWN
-            if attempt < MAX_TRIES:
+            failing = _failing(after) if changes.changed() and not weaker else _UNKNOWN
+            if attempt < most:
                 changes.keep_if_best(attempt, failing, task.check)
             else:
                 task.check = changes.back_to_best(failing) or task.check
+            failure = failure_of(after.failing, error) if after is not None and after.ran else ""
+            repeated = same.again(_files_now(changes), failure)
+            if repeated and started_over and attempt < most:
+                stopped = "The same repair was tried twice in a row, and it failed the same way."
+                task.check = changes.back_to_best(failing) or task.check
+                yield self._changed()
+                break
+            jump = repeated
             yield self._changed()
             text, closing = check_text(job, task, verdict.for_user, verdict.for_model)
             name = JOB_CHECK
-            if self._answer.error and attempt < MAX_TRIES:
+            if self._answer.error and attempt < most:
                 with suppress(TimeoutError):
-                    await asyncio.wait_for(self.cancel.wait(), _ERROR_WAITS_S[attempt - 1])
+                    await asyncio.wait_for(self.cancel.wait(), _ERROR_WAITS_S[min(attempt, len(_ERROR_WAITS_S)) - 1])
                 if self.cancel.is_set():
                     return
 
         task.status, task.ended_at = "failed", utc_now_iso()
         job.settle()
-        job.note = f"Task {number} did not work out after {MAX_TRIES} tries. {task.check}"
+        if stopped:
+            job.note = f"Task {number} stopped after {_tries(task.tries)}. {stopped} {task.check}".strip()
+        else:
+            job.note = f"Task {number} did not work out after {_tries(most)}. {task.check}"
 
     def _note_tests(self, after: CheckResult, changes: TaskChanges) -> None:
         """The tests of the task can verify requirements, or show that one fails."""
@@ -489,7 +548,7 @@ class JobRunner:
         """Send one message to the model and pass on what happens. How it ended is in `_answer`."""
         self._answer = _Answer()
         session = await self._session()
-        turn = self.new_loop(session, mode).run_turn(
+        turn = self._loop(session, mode).run_turn(
             session=session,
             user_text=text,
             name=name,
@@ -506,6 +565,9 @@ class JobRunner:
                 # The tool runs only when the next event is asked for, so this comes before it
                 if self._changes is not None and event.type in ("tool_call", "tool_result"):
                     await self._note_changes(event)
+                if event.type == "telemetry":
+                    self._tokens += max(0, (data.get("prompt_tokens") or 0) - (data.get("cached_tokens") or 0))
+                    self._tokens += data.get("completion_tokens") or 0
                 if event.type == "done":
                     self._answer = _Answer(
                         text=data.get("content", ""),
@@ -553,6 +615,18 @@ class JobRunner:
                         changes.before(path, held, given=True)
                         changes.after(path)
 
+    def _loop(self, session: SessionInfo, mode: TerminalMode | None) -> AgentLoop:
+        """A loop for one message, with the settings of the level of checks."""
+        if self.config is self._given:
+            return self.new_loop(session, mode)
+        return self.new_loop(session, mode, config=self.config)
+
+    async def _cost(self) -> float:
+        """What this chat has cost at services so far. Only asked for when there is a limit."""
+        if not self.limits.cost:
+            return 0.0
+        return sum((await self.store.cloud_spending(session_id=self.job.session_id)).costs.values())
+
     async def _put_away(self, note: str = "") -> None:
         """Let the next message start light. What was said can still be found."""
         await self.archiver.checkpoint(
@@ -583,6 +657,16 @@ def _failing(after: CheckResult | None) -> int:
     if after is None or not after.ran:
         return _UNKNOWN
     return 0 if after.ok else len(after.failing) or _UNKNOWN
+
+
+def _tries(count: int) -> str:
+    return "1 try" if count == 1 else f"{count} tries"
+
+
+def _files_now(changes: TaskChanges) -> str:
+    """The state of the files a task changed, short. Empty when it changed nothing."""
+    changed = sorted(changes.changed(), key=lambda one: one[0])
+    return digest("\n".join(f"{name}:{digest(now)}" for name, _, now in changed).encode()) if changed else ""
 
 
 def _to_compare(result: CheckResult) -> CheckResult:

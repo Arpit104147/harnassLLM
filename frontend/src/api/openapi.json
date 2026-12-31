@@ -7640,6 +7640,24 @@
               }
             ],
             "title": "Chat Only"
+          },
+          "verification_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "fast",
+                  "balanced",
+                  "deep",
+                  "extreme"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Level"
           }
         },
         "type": "object",
@@ -9804,6 +9822,11 @@
             "type": "string",
             "title": "Note",
             "default": ""
+          },
+          "most_tries": {
+            "type": "integer",
+            "title": "Most Tries",
+            "default": 3
           },
           "can_undo": {
             "type": "boolean",
@@ -12873,6 +12896,38 @@
             "title": "Rule Check",
             "default": true
           },
+          "verification_level": {
+            "type": "string",
+            "enum": [
+              "auto",
+              "fast",
+              "balanced",
+              "deep",
+              "extreme"
+            ],
+            "title": "Verification Level",
+            "default": "balanced"
+          },
+          "repair_max_tries": {
+            "type": "integer",
+            "title": "Repair Max Tries",
+            "default": 0
+          },
+          "repair_max_minutes": {
+            "type": "integer",
+            "title": "Repair Max Minutes",
+            "default": 0
+          },
+          "repair_max_tokens": {
+            "type": "integer",
+            "title": "Repair Max Tokens",
+            "default": 0
+          },
+          "repair_max_cost": {
+            "type": "number",
+            "title": "Repair Max Cost",
+            "default": 0.0
+          },
           "memory_enabled": {
             "type": "boolean",
             "title": "Memory Enabled",
@@ -15203,6 +15258,76 @@
               }
             ],
             "title": "Rule Check"
+          },
+          "verification_level": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "auto",
+                  "fast",
+                  "balanced",
+                  "deep",
+                  "extreme"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verification Level"
+          },
+          "repair_max_tries": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 10.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Max Tries"
+          },
+          "repair_max_minutes": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1440.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Max Minutes"
+          },
+          "repair_max_tokens": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 100000000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Max Tokens"
+          },
+          "repair_max_cost": {
+            "anyOf": [
+              {
+                "type": "number",
+                "maximum": 1000.0,
+                "minimum": 0.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Repair Max Cost"
           },
           "memory_enabled": {
             "anyOf": [

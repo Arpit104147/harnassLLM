@@ -1,7 +1,7 @@
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { HarnassClient, Job, JobTask, SessionInfo, SseEvent, WentBack } from "../api/client";
 import { Refused } from "../api/client";
-import { newQuestion } from "./timeline";
+import { MAX_TRIES, newQuestion } from "./timeline";
 import type { RunTurn } from "./useTurns";
 
 /** A task in the list. `key` stays the same when a task that was just added gets its ID. */
@@ -183,7 +183,7 @@ export function useJob({
       const problem = await runTurn(newQuestion(goal), ({ api, session, contextLength, signal, onEvent }) => {
         const now = new Date().toISOString();
         const begun: ListedJob = {
-          id: "", session_id: session.id, goal, status: "planning", tasks: [], check_command: "", note: "",
+          id: "", session_id: session.id, goal, status: "planning", tasks: [], check_command: "", note: "", most_tries: MAX_TRIES,
           can_undo: false, worked_seconds: 0, created_at: now, updated_at: now,
         };
         const body = { goal, engine_context_length: contextLength };

@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Callable
+from contextlib import aclosing
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode, TerminalMode
+from harnass.engine import verification
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.loop import AgentLoop
 from harnass.models import Attachment, SessionInfo, StreamEvent
@@ -37,6 +39,8 @@ class ChatTurnRequest(BaseModel):
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
     chat_only: bool | None = None
+    # How carefully the work is checked, for this message. Nothing: as in the settings
+    verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] | None = None
 
 
 class Beginnings:
@@ -61,10 +65,11 @@ class Beginnings:
         terminal_mode: TerminalMode | None = None,
         *,
         attach_tests: bool = False,
+        config: HarnessConfig | None = None,
     ) -> AgentLoop:
-        """Create the loop for a message, with all tools. A mode given here overrides the session's."""
+        """Create the loop for a message, with all tools. A mode or settings given here override the usual ones."""
         loop = AgentLoop(
-            config=self._cfg,
+            config=config or self._cfg,
             layout=WorkspaceLayout(Path(session.workspace_root), self._cfg.global_config_dir),
             store=self._store,
             adapter=self._get_adapter(session.provider),
@@ -130,8 +135,19 @@ class Beginnings:
 
         # A plan waits for the user's OK, also where edits are allowed
         mode = TerminalMode.BASIC if body.plan_mode and not session.chat_only else None
-        loop = self.new_loop(turn, session, mode, attach_tests=True)
-        return loop.run_turn(
+        adapter = self._get_adapter(session.provider)
+        context = body.engine_context_length or (
+            self._engine_manager.context_of(session.active_model_id) if session.provider == ProviderType.LLAMA_CPP else None
+        )
+        decision = verification.decide(
+            body.verification_level or self._cfg.verification_level,
+            body.message,
+            context_length=context,
+            online=adapter.is_away(session.active_model_id),
+        )
+        config = verification.applied(self._cfg, decision.level)
+        loop = self.new_loop(turn, session, mode, attach_tests=True, config=config)
+        events = loop.run_turn(
             session=session,
             attachments=attachments,
             user_text=body.message,
@@ -139,13 +155,9 @@ class Beginnings:
             forced_skill=body.skill,
             plan_mode=body.plan_mode,
             # The app does not know it yet if this message is what loads the model
-            engine_context_length=body.engine_context_length
-            or (
-                self._engine_manager.context_of(session.active_model_id)
-                if session.provider == ProviderType.LLAMA_CPP
-                else None
-            ),
+            engine_context_length=context,
         )
+        return _after(decision.note, events) if decision.note and not session.chat_only else events
 
     async def start_research(self, session_id: str, work: ResearchWork) -> StreamingResponse:
         """Let a research take the place of a message, so that Stop works the same way."""
@@ -159,9 +171,20 @@ class Beginnings:
         """Let a job take the place of a message, so that Stop and questions work the same way."""
 
         async def begin(turn: LiveTurn) -> AsyncIterator[StreamEvent]:
-            return work(lambda session, mode: self.new_loop(turn, session, mode), turn.cancel)
+            def new_loop(session: SessionInfo, mode: TerminalMode | None, config: HarnessConfig | None = None) -> AgentLoop:
+                return self.new_loop(turn, session, mode, config=config)
+
+            return work(new_loop, turn.cancel)
 
         return self._turns.stream(await self._turns.start(session_id, begin, job="The job is running. Pause it first."))
+
+
+async def _after(note: str, events: AsyncIterator[StreamEvent]) -> AsyncIterator[StreamEvent]:
+    """Say first that more checks could help, then pass on the answer."""
+    yield StreamEvent(type="test_check", data={"good": True, "outcome": "not_checked", "for_user": note})
+    async with aclosing(events) as answer:
+        async for event in answer:
+            yield event
 
 
 def build_messages_router(cfg: HarnessConfig, store: SessionStore, turns: LiveTurns, beginnings: Beginnings) -> APIRouter:

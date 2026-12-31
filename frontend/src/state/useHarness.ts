@@ -698,6 +698,7 @@ export function useHarness() {
             attachments: attachments.map((a) => a.id),
             plan_mode: opts.planMode ?? false,
             skill: opts.skill,
+            verification_level: opts.checks,
             engine_context_length: contextLength,
           },
           onEvent,

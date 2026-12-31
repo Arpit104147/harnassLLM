@@ -117,3 +117,29 @@ def _tell(what: str, tries: Sequence[_Try]) -> str:
         "Then read the code that this line uses, and change something else: what is needed here may have to come "
         "from another place, for example as an argument.]"
     )
+
+
+class SameFixes:
+    """Notices a repair that repeats the one before: the same files, or the same failing test with the same error.
+
+    A long job gives a task several tries. Two tries in a row that end the same way show that going on like this
+    only costs time, so the app starts over or stops, and keeps the best state.
+    """
+
+    def __init__(self) -> None:
+        self._last: tuple[str, str] | None = None
+
+    def again(self, files: str, failure: str) -> bool:
+        """Tell whether a failed try ended like the one before it. Empty values never count as the same."""
+        last, self._last = self._last, (files, failure)
+        return last is not None and ((bool(files) and files == last[0]) or (bool(failure) and failure == last[1]))
+
+    def forget(self) -> None:
+        """After a fresh start, only what comes from then on counts."""
+        self._last = None
+
+
+def failure_of(failing: Sequence[str], error: str) -> str:
+    """The failing tests and their first error, without what differs in every run, such as times and addresses."""
+    error = ALWAYS_DIFFERENT.sub("", error).strip()
+    return f"{','.join(sorted(failing))}|{error}" if failing or error else ""

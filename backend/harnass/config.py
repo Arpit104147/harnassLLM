@@ -116,6 +116,11 @@ USER_SETTINGS = (
     "code_craft_review",
     "page_check",
     "rule_check",
+    "verification_level",
+    "repair_max_tries",
+    "repair_max_minutes",
+    "repair_max_tokens",
+    "repair_max_cost",
     "terminal_mode",
     "saved_workspaces",
     "memory_enabled",
@@ -353,6 +358,14 @@ class HarnessConfig(BaseModel):
     code_craft_review: bool = False  # opt-in one-pass craft self-review on multi-file/large edits
     page_check: bool = True  # open a web page the model has built once, in a hidden browser without internet
     rule_check: bool = True  # compare finished work with the rules of the task
+    # How carefully finished work is checked, apart from how long the model thinks. See engine/verification.py.
+    # "auto" lets the app pick, but it never picks more than "balanced" by itself for a model at a service
+    verification_level: Literal["auto", "fast", "balanced", "deep", "extreme"] = "balanced"
+    # Limits for repairs of one task of a long job. 0: the level decides, or there is no limit
+    repair_max_tries: int = Field(default=0, ge=0, le=10)
+    repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
+    repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
+    repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

@@ -60,6 +60,7 @@ class Job(BaseModel):
     tasks: list[JobTask] = Field(default_factory=list)
     check_command: str = ""  # nothing means that there are no tests
     note: str = ""  # one sentence for the user, such as why it stopped
+    most_tries: int = MAX_TRIES  # for each task, as the level of checks allows, see `engine/verification.py`
     can_undo: bool = False
     worked_seconds: int = 0
     created_at: str = Field(default_factory=utc_now_iso)

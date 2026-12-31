@@ -8,6 +8,8 @@ import { PictureChip } from "./PictureChip";
 import { SkillChips, type SkillMatch } from "./SkillChips";
 import { pastedFiles, pictureType, ready } from "../../utils/outsideFiles";
 import { PermissionMenu } from "./PermissionMenu";
+import { CheckMenu } from "./CheckMenu";
+import type { CheckLevel } from "../settings/checkLevels";
 import { type Choices, ResearchChoices } from "../research/ResearchChoices";
 
 export interface SendOptions {
@@ -19,6 +21,8 @@ export interface SendOptions {
   job?: boolean;
   /** For each file, how the user wants the model to get it; empty where the app decides */
   uses?: (FileUse | "")[];
+  /** How carefully the work is checked, for this message. Missing: as in the settings */
+  checks?: CheckLevel;
 }
 
 /** What stands in the message box, with everything that was chosen for it */
@@ -178,6 +182,7 @@ export function Composer({
   const [picked, setPicked] = useState(chosenBefore?.picked ?? []);
   const [leftOut, setLeftOut] = useState(chosenBefore?.leftOut ?? []);
   const [wantsJob, setWantsJob] = useState(() => unsent.current.longJob);
+  const [checks, setChecks] = useState<CheckLevel | "">("");
   const fits = useFittingSkills(text, onFindSkill);
   const areaRef = useRef<HTMLTextAreaElement | null>(null);
   const pickerRef = useRef<HTMLInputElement | null>(null);
@@ -326,7 +331,11 @@ export function Composer({
 
   const send = () => {
     if (!canSend) return;
-    const sent = { files, ...(uses.size > 0 && { uses: files.map((f) => uses.get(f) ?? "") }) };
+    const sent = {
+      files,
+      ...(uses.size > 0 && { uses: files.map((f) => uses.get(f) ?? "") }),
+      ...(mode === "code" && checks && { checks }),
+    };
     const value = text.trim().replace(/^\/skill\s+(?=\S)/i, "/");
     const [, cmd, rest = ""] = value.match(/^(\/[a-z0-9_-]+)(?:\s+([\s\S]*))?$/i) ?? [];
     const known = SLASH_COMMANDS.find((c) => c.cmd === cmd?.toLowerCase() && c.modes.includes(mode));
@@ -570,6 +579,7 @@ export function Composer({
           <Plus size={16} />
         </button>
         {mode === "code" && <PermissionMenu mode={terminalMode} onChange={onChangeTerminalMode} />}
+        {mode === "code" && <CheckMenu level={checks} onChange={setChecks} />}
         {mode === "code" && (
           <button
             type="button"
