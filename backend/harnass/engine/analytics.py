@@ -19,7 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from harnass.config import ProviderType
+from harnass.config import ProviderType, ReasoningMode
+from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.tool_schemas import EDIT_TOOLS
 from harnass.models import (
     JOB_GOAL,
@@ -30,6 +31,7 @@ from harnass.models import (
     SessionInfo,
     StepRecord,
     StoredMessage,
+    SummaryUse,
 )
 from harnass.runtime.ram_use import RamUse
 from harnass.storage import SessionStore
@@ -52,6 +54,8 @@ _SHORTENED = frozenset({"rollover", *COMPRESSION_KINDS})  # archive records that
 #: What the checks after the work said, in five words. `failed_before` counts as failed, `not_checked` as unverified
 VERIFICATION_OUTCOMES = ("passed", "failed", "skipped", "unavailable", "unverified")
 _AS_VERIFICATION = {"failed_before": "failed", "not_checked": "unverified", "not_run": "unverified"}
+#: How a run of the tests ended says more than "not checked". What did not start or did not end gave no result
+_ENDED_AS = {"skipped": "skipped", "could_not_start": "unavailable", "timed_out": "unavailable"}
 _TASK_STARTS = frozenset({None, JOB_GOAL, JOB_TASK})  # a message of the user, or a new task of a long job
 
 
@@ -70,6 +74,8 @@ class ReasoningSettings(BaseModel):
     level: str = ""
     preserve_thinking: bool = False
     effort: str = ""  # `--effort` of a headless run, sent as reasoning_effort
+    # Every effort that went along with a question. Empty text: nothing was said. Empty list: not known, as in older chats
+    efforts: list[str] = Field(default_factory=list)
 
 
 class TestResults(BaseModel):
@@ -123,6 +129,11 @@ class Compressions(BaseModel):
     trigger_unknown: int = 0
     tokens_before: Figure = Field(default_factory=Figure)  # added up over the shortenings that kept both sizes
     tokens_after: Figure = Field(default_factory=Figure)
+    # What the model took to write the summaries. Apart from the numbers of the answers, which do not hold it
+    summary_requests: Figure = Field(default_factory=Figure)
+    summary_input_tokens: Figure = Field(default_factory=Figure)
+    summary_output_tokens: Figure = Field(default_factory=Figure)
+    summary_time_ms: Figure = Field(default_factory=Figure)
 
 
 class Verification(BaseModel):
@@ -282,7 +293,7 @@ def _span_ms(messages: list[StoredMessage]) -> Figure:
 def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
     """Add up what the answers read and wrote, as the server told it where it did."""
     read, cached, written, thought = _Tally(), _Tally(), _Tally(), _Tally()
-    rate_read = rate_cached = 0
+    rate_read = rate_cached = part_only = 0
     model_ms, timed = 0.0, 0
     for message in answers:
         timing = message.timing
@@ -291,8 +302,10 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
             read.add(usage.prompt_tokens, told=True)
             if usage.cached_tokens is not None:
                 rate_read, rate_cached = rate_read + usage.prompt_tokens, rate_cached + usage.cached_tokens
+        elif timing is not None and timing.prompt_estimate is not None:
+            read.add(timing.prompt_estimate, told=False)
         elif timing is not None:
-            read.add(timing.prompt_estimate or timing.read_tokens, told=False)
+            part_only += 1  # `read_tokens` is only what was not in the cache, and no part of the same sum
         if usage and usage.cached_tokens is not None:
             cached.add(usage.cached_tokens, told=True)
         if usage and usage.completion_tokens is not None:
@@ -306,7 +319,10 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
         if timing is not None and (timing.first_token_ms is not None or timing.write_ms is not None):
             model_ms += (timing.first_token_ms or 0) + (timing.write_ms or 0)
             timed += 1
-    record.input_tokens = read.figure("Older answers keep only the app's own count, some only the unread part.")
+    record.input_tokens = read.figure("Counted by the app itself.")
+    if part_only:
+        note = f"{part_only} of {len(answers)} answers are from before 0.9.4, which kept only what was not in the cache."
+        record.input_tokens = Figure(note=f"{note} The files of a headless run have the whole count, see `--run`.")
     record.output_tokens = written.figure("Counted from the length of the text.")
     record.output_tokens.note = f"{record.output_tokens.note} Includes the thinking.".strip()
     record.cached_input_tokens = cached.figure()
@@ -345,8 +361,8 @@ def _tests(checks: list[dict[str, Any]]) -> TestResults:
 
 
 def _said(chunk: ArchiveChunkRecord, name: str) -> Any:
-    """A fact of one shortening, from the record's metadata or a field of its own. None when it was not kept."""
-    nested = chunk.metadata.get("compression")  # where every shortening writes it, see engine/archive.py
+    """A fact of an older shortening, from the record's metadata or a field of its own. None when it was not kept."""
+    nested = chunk.metadata.get("compression")
     if isinstance(nested, dict) and name in nested:
         return nested[name]
     if name in chunk.metadata:
@@ -360,22 +376,32 @@ def _size(value: Any) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
-def _compressions(chunks: list[ArchiveChunkRecord]) -> Compressions:
-    """Read every shortening from the records that count as one. Older chats kept neither kind nor sizes."""
+def _event(kind: Any, before: Any, after: Any, automatic: Any, chunk: str, at: str) -> CompressionEvent:
+    return CompressionEvent(
+        kind=kind if kind in COMPRESSION_KINDS else "unknown",
+        tokens_before=_size(before),
+        tokens_after=_size(after),
+        automatic=automatic if isinstance(automatic, bool) else None,
+        chunk=chunk,
+        at=at,
+    )
+
+
+def _compressions(chunks: list[ArchiveChunkRecord], shortenings: list[dict[str, Any]]) -> Compressions:
+    """Read every shortening from its own record, and older ones from the archive, which kept neither kind nor sizes."""
     found = Compressions(by_kind=dict.fromkeys((*COMPRESSION_KINDS, "unknown"), 0))
-    before = after = sized = 0
+    events = [
+        _event(row["kind"], row["tokens_before"], row["tokens_after"], row["automatic"], row["chunk_name"], row["created_at"])
+        for row in shortenings
+    ]
+    counted = {event.chunk for event in events}
     for chunk in chunks:
-        if chunk.kind not in _SHORTENED:
-            continue
-        kind, automatic = _said(chunk, "kind"), _said(chunk, "automatic")
-        event = CompressionEvent(
-            kind=kind if kind in COMPRESSION_KINDS else "unknown",
-            tokens_before=_size(_said(chunk, "tokens_before")),
-            tokens_after=_size(_said(chunk, "tokens_after")),
-            automatic=automatic if isinstance(automatic, bool) else None,
-            chunk=chunk.chunk_name,
-            at=chunk.created_at,
-        )
+        # An archive record of a long message counts when it says that it stands for a shortening
+        if chunk.chunk_name not in counted and (chunk.kind in _SHORTENED or "compression" in chunk.metadata):
+            facts = (_said(chunk, name) for name in ("kind", "tokens_before", "tokens_after", "automatic"))
+            events.append(_event(*facts, chunk.chunk_name, chunk.created_at))
+    before = after = sized = 0
+    for event in sorted(events, key=lambda e: e.at):
         found.events.append(event)
         found.by_kind[event.kind] += 1
         if event.automatic is None:
@@ -393,7 +419,23 @@ def _compressions(chunks: list[ArchiveChunkRecord]) -> Compressions:
     elif found.events:
         note = "Not kept for these shortenings. Chats from before 0.9.4 do not keep it."
         found.tokens_before, found.tokens_after = Figure(note=note), Figure(note=note)
+    _summaries(found, [row["summary_use"] for row in shortenings if row.get("summary_use")])
     return found
+
+
+def _summaries(found: Compressions, uses: list[SummaryUse]) -> None:
+    """Add up what the model took for the summaries of Smart Compress, also for those that did not work out."""
+    note = "For shortening the chat. Not in the numbers of the answers; at a service, the price is in the cost."
+    found.summary_requests = Figure(value=len(uses), source="counted", note=note)
+    if uses:
+        read, written = _Tally(), _Tally()
+        for use in uses:
+            read.add(use.read_tokens, told=not use.estimated)
+            written.add(use.written_tokens, told=not use.estimated)
+        found.summary_input_tokens, found.summary_output_tokens = read.figure(), written.figure()
+        for figure in (found.summary_input_tokens, found.summary_output_tokens):
+            figure.note = f"{figure.note} {note}".strip()
+        found.summary_time_ms = Figure(value=round(sum(use.ms for use in uses)), source="measured", note=note)
 
 
 def _corrections(messages: list[StoredMessage]) -> tuple[Figure, Figure]:
@@ -423,15 +465,24 @@ def _verification(checks: list[dict[str, Any]]) -> Verification:
     found = Verification(source="counted", note="From every test run after the work. failed_before counts as failed.")
     for check in checks:
         outcome = str(check.get("outcome") or "")
+        if outcome == "not_checked":
+            outcome = _ENDED_AS.get(str(check.get("status") or ""), outcome)
         outcome = _AS_VERIFICATION.get(outcome, outcome)
         name = outcome if outcome in VERIFICATION_OUTCOMES else "unverified"
         setattr(found, name, getattr(found, name) + 1)
     return found
 
 
-def _ram(use: RamUse | None) -> tuple[Figure, Figure]:
+def _ram(use: RamUse | None, answers: Sequence[ChatMessage] = ()) -> tuple[Figure, Figure]:
+    """What a headless run measured the whole time, or else what the app saw after each answer."""
+    seen = [a.timing.ram_mb for a in answers if a.timing is not None and a.timing.ram_mb is not None]
+    if use is None and seen:
+        use = RamUse(
+            peak_mb=max(seen), average_mb=round(sum(seen) / len(seen), 1), samples=len(seen),
+            note="The app's own process only, not the model server, as it was after each answer.",
+        )
     if use is None:
-        note = "Measured only in a headless run (`harnassllm run`)."
+        note = "Not measured. Chats from before 0.9.4 do not keep it, and not every system says it."
         return Figure(note=note), Figure(note=note)
     peak = Figure(value=use.peak_mb, source="measured" if use.peak_mb is not None else "unknown", note=use.note)
     average = Figure(value=use.average_mb, source="measured" if use.average_mb is not None else "unknown", note=use.note)
@@ -494,8 +545,11 @@ def _changed(diff: str) -> bool:
     return any(ln.startswith(("+", "-")) and not ln.startswith(("+++", "---")) for ln in lines)
 
 
-def _files(messages: list[StoredMessage], root: Path | None) -> FileChanges:
-    """Read which files the edits created or changed. Files that commands wrote are not known here."""
+def _files(messages: list[StoredMessage], root: Path | None, folders: dict[str, Path] | None = None) -> FileChanges:
+    """Read which files the edits created or changed. Files that commands wrote are not known here.
+
+    `folders` are those of the agents by their session, because one can work in a copy of the project.
+    """
     calls = {tc.id: tc for m in messages for tc in m.message.tool_calls}
     created: dict[str, None] = {}
     modified: dict[str, None] = {}
@@ -507,7 +561,7 @@ def _files(messages: list[StoredMessage], root: Path | None) -> FileChanges:
         raw = str(call.argument("path", "file_path") or "").strip() if call else ""
         if not raw or root is None:
             continue
-        name = _relative(raw, root)
+        name = _relative(raw, (folders or {}).get(m.session_id, root))
         if "--- /dev/null" in message.diff.splitlines() and name not in modified:
             created[name] = None
         elif name not in created:
@@ -567,18 +621,28 @@ def analyse(
     *,
     steps: Sequence[StepRecord] = (),
     chunks: Sequence[ArchiveChunkRecord] = (),
+    shortenings: Sequence[dict[str, Any]] = (),
     checks: Sequence[dict[str, Any]] = (),
     cloud_rows: Sequence[dict[str, Any]] = (),
     agent_rows: Sequence[dict[str, Any]] = (),
+    agent_messages: Sequence[StoredMessage] = (),
+    agent_folders: dict[str, Path] | None = None,
     ram: RamUse | None = None,
     reasoning_effort: str = "",
 ) -> SessionAnalytics:
     """Put the record together from what the store keeps. It reads the changed files on disk, nothing else.
 
     `agent_rows` are usage records that name a role of Multi-Agent Mode; they are a part of `cloud_rows` and only
-    split them up. `ram` is what a headless run measured of its own process.
+    split them up. `agent_messages` are what the agents said in sessions of their own, and count as work of the chat.
+    `ram` is what a headless run measured of its own process.
     """
-    answers = [m.message for m in messages if _is_model_answer(m.message)]
+    task = _task_digest(messages)
+    is_branch = session.forked_from_message_id is not None
+    if is_branch:  # the messages it began with are copies, and count for the chat they came from
+        messages = [m for m in messages if m.message.created_at >= session.created_at]
+    everyone = [*messages, *agent_messages]
+    answers = [m.message for m in everyone if _is_model_answer(m.message)]
+    times = sorted(m.message.created_at for m in everyone)
     record = SessionAnalytics(
         session_id=session.id,
         title=session.title,
@@ -590,18 +654,19 @@ def analyse(
             level=session.reasoning_level,
             preserve_thinking=session.preserve_thinking,
             effort=reasoning_effort,
+            efforts=sorted({a.timing.effort for a in answers if a.timing is not None and a.timing.effort is not None}),
         ),
-        task_sha256=_task_digest(messages),
-        started_at=messages[0].message.created_at if messages else session.created_at,
-        ended_at=messages[-1].message.created_at if messages else session.updated_at,
+        task_sha256=task,
+        started_at=times[0] if times else session.created_at,
+        ended_at=times[-1] if times else session.updated_at,
         api_requests=Figure(value=len(answers), source="counted", note="Answers of the model that were saved."),
-        wall_time_ms=_span_ms(messages),
+        wall_time_ms=_span_ms(everyone),
     )
     _tokens(record, answers)
     _tools(record, list(steps))
-    record.compressions = _compressions(list(chunks))
+    record.compressions = _compressions(list(chunks), list(shortenings))
     record.context_compressions = Figure(
-        value=len(record.compressions.events), source="counted", note="Older messages put away to the archive."
+        value=len(record.compressions.events), source="counted", note="Older messages, steps or long results put away."
     )
     names = [m.message.name for m in messages if m.message.role == "user"]
     record.repair_requests = Figure(
@@ -613,15 +678,17 @@ def analyse(
     record.correction_rounds, record.most_correction_rounds = _corrections(messages)
     record.tests = _tests(list(checks))
     record.verification = _verification(list(checks))
-    record.ram_peak_mb, record.ram_average_mb = _ram(ram)
+    record.ram_peak_mb, record.ram_average_mb = _ram(ram, answers)
     record.agents = _agents(list(agent_rows))
     root = None if session.chat_only else Path(session.workspace_root)
-    record.files = _files(messages, root)
+    record.files = _files(everyone, root, agent_folders)
     record.cost = _cost(record, session, list(cloud_rows))
+    if is_branch:
+        record.notes.append("A branch of another chat. What it began with counts there, and not here.")
     if session.reasoning_level or reasoning_effort:
         record.notes.append("Reasoning settings are those of the chat now. They may have changed during it.")
     if record.agents:
-        record.notes.append("The numbers of the agents are a part of those of the chat, and are not added to them.")
+        record.notes.append("The numbers of the agents are a part of those of the chat, and are not added to them again.")
     record.paid_equivalent.note = "Give a paid price (`--paid-price`) to see what the same tokens would cost."
     if record.cost.service_requests and record.cost.service_requests != len(answers):
         record.notes.append(
@@ -633,15 +700,20 @@ def analyse(
 async def build_analytics(
     store: SessionStore, session: SessionInfo, *, reasoning_effort: str = "", ram: RamUse | None = None
 ) -> SessionAnalytics:
-    """Read everything the store keeps about one chat, and put the record together."""
+    """Read everything the store keeps about one chat and its agents, and put the record together."""
+    agents = [agent for agent, _ in await store.agent_sessions(session.id)]
+    ids = [session.id, *(agent.id for agent in agents)]
     return analyse(
         session,
         await store.get_all_messages(session.id, include_archived=True),
-        steps=await store.get_all_steps(session.id),
+        steps=[step for one in ids for step in await store.get_all_steps(one)],
         chunks=await store.list_archive_chunks(session.id),
+        shortenings=[row for one in ids for row in await store.shortenings(one)],
         checks=await store.check_results(session.id),
         cloud_rows=await store.session_cloud_use(session.id),
         agent_rows=await store.session_agent_use(session.id),
+        agent_messages=[m for one in ids[1:] for m in await store.get_all_messages(one, include_archived=True)],
+        agent_folders={agent.id: Path(agent.workspace_root) for agent in agents},
         ram=ram,
         reasoning_effort=reasoning_effort,
     )
@@ -669,6 +741,7 @@ def rows(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
         ("reasoning_mode", record.reasoning.mode, "counted", ""),
         ("reasoning_level", record.reasoning.level, "counted", ""),
         ("reasoning_effort", record.reasoning.effort, "counted", ""),
+        ("reasoning_efforts", " ".join(e or "none" for e in record.reasoning.efforts), "counted", "As sent with the questions."),
         ("preserve_thinking", record.reasoning.preserve_thinking, "counted", ""),
         ("task_sha256", record.task_sha256, "counted", ""),
         ("started_at", record.started_at, "counted", ""),
@@ -706,6 +779,9 @@ def _rows_094(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
     out.append(("compressions_trigger_unknown", found.trigger_unknown, "counted", "Older chats do not keep it."))
     for name, figure in (("compression_tokens_before", found.tokens_before), ("compression_tokens_after", found.tokens_after)):
         out.append((name, figure.value, figure.source, figure.note))
+    for name in ("summary_requests", "summary_input_tokens", "summary_output_tokens", "summary_time_ms"):
+        figure = getattr(found, name)
+        out.append((f"compression_{name}", figure.value, figure.source, figure.note))
     check = record.verification
     for outcome in VERIFICATION_OUTCOMES:
         out.append((f"verification_{outcome}", getattr(check, outcome), check.source, check.note if outcome == "passed" else ""))
@@ -723,11 +799,18 @@ def _rows_094(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
     return out
 
 
+def _cell(value: Any) -> Any:
+    """A cell of the sheet. A text such as `=HYPERLINK(...)`, which a file can be called, must not become a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return "" if value is None else value
+
+
 def _csv(header: tuple[str, ...], lines: list[tuple[Any, ...]]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(header)
-    writer.writerows(tuple("" if v is None else v for v in line) for line in lines)
+    writer.writerows(tuple(_cell(v) for v in line) for line in lines)
     return buffer.getvalue()
 
 
@@ -739,19 +822,40 @@ def to_csv(record: SessionAnalytics) -> str:
 # ---------------------------------------------------------------------------------------------- compare
 
 
+def _not_alike(a: SessionAnalytics, b: SessionAnalytics) -> dict[str, str]:
+    """The token counts that were not made in the same way on both sides, and why."""
+    found = {}
+    for name in ("input_tokens", "cached_input_tokens", "output_tokens", "reasoning_tokens"):
+        mine, theirs = getattr(a, name), getattr(b, name)
+        if (mine.value is None) != (theirs.value is None):
+            found[name] = "only one side knows it"
+        elif (mine.source == "estimated") != (theirs.source == "estimated"):
+            found[name] = "one side is estimated, the other as the server said"
+    if "input_tokens" in found or "cached_input_tokens" in found:
+        found["cache_hit_rate"] = "it follows from the counts above"
+    return found
+
+
 def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     """Put two records side by side, and say what makes them not comparable."""
     warnings: list[str] = []
     if a.model_id != b.model_id or a.models_used != b.models_used:
         warnings.append(f"Different models: {a.model_id} and {b.model_id}.")
     mine, theirs = a.reasoning.model_dump(), b.reasoning.model_dump()
+    if mine["efforts"] and theirs["efforts"]:  # what was really sent says more than what was asked for
+        del mine["effort"], theirs["effort"]
+    for side in (mine, theirs):
+        side["efforts"] = " ".join(e or "none" for e in side["efforts"]) or "not known"
     if mine != theirs:
         changed = ", ".join(f"{k} {mine[k] or '-'} and {theirs[k] or '-'}" for k in mine if mine[k] != theirs[k])
         warnings.append(f"Different reasoning settings: {changed}.")
     same_task = bool(a.task_sha256) and a.task_sha256 == b.task_sha256
     if not same_task:
         warnings.append("Different tasks, or a task that is not known." if a.task_sha256 or b.task_sha256 else "The tasks are not known.")
-    equivalent = not warnings
+    unlike = _not_alike(a, b)
+    warnings += [f"{name}: not comparable, because {why}." for name, why in unlike.items() if name != "cache_hit_rate"]
+    # A run without thinking has no number for it, which says nothing about how the others were counted
+    equivalent = len(warnings) == ("reasoning_tokens" in unlike)
     if a.provider != b.provider:
         warnings.append(f"Different engines: {a.provider} and {b.provider}.")
     rows_a, rows_b = rows(a), rows(b)
@@ -759,7 +863,7 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     differences: list[Difference] = []
     for name, value, source, _ in rows_a:
         other, other_source = by_name.pop(name, (None, ""))
-        numbers = all(isinstance(v, int | float) and not isinstance(v, bool) for v in (value, other))
+        numbers = name not in unlike and all(isinstance(v, int | float) and not isinstance(v, bool) for v in (value, other))
         differences.append(
             Difference(
                 metric=name, a=_plain(value), a_source=source, b=_plain(other), b_source=other_source,
@@ -769,8 +873,8 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     differences += [Difference(metric=n, b=_plain(v), b_source=s) for n, (v, s) in by_name.items()]
     for name in ("input_tokens", "output_tokens", "cost"):
         sources = {_source(a, name), _source(b, name)}
-        if sources & {"estimated", "mixed"} and sources & {"provider"}:
-            warnings.append(f"{name}: one side is estimated, the other as the server said.")
+        if name not in unlike and sources & {"estimated", "mixed"} and sources & {"provider"}:
+            warnings.append(f"{name}: a part of one side is estimated, the other is as the server said.")
     if (a.ram_peak_mb.source == "measured") != (b.ram_peak_mb.source == "measured"):
         warnings.append("ram_peak_mb: only one side measured the memory.")
     if bool(a.agents) != bool(b.agents):
@@ -808,6 +912,73 @@ def comparison_csv(comparison: Comparison) -> str:
     return _csv(("metric", "a", "a_source", "b", "b_source", "change"), lines)
 
 
+def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
+    """Fill in what only the run itself knew, from its `--trajectory-out` or `--atif` file. What is known stays.
+
+    A chat of 0.9.3 keeps neither whole token counts nor test results. Both versions write them into these files in the
+    same way, so two runs can be compared.
+    """
+    if str(data.get("schema_version") or "").startswith("ATIF"):
+        replies = [s["metrics"] for s in data.get("steps") or [] if s.get("metrics")]
+        cached = [int(m["cached_tokens"]) for m in replies if m.get("cached_tokens") is not None]
+        if replies and not record.reasoning.efforts:
+            record.reasoning.efforts = _efforts_sent(record, data)
+        if replies:
+            read, written = (sum(int(m.get(name) or 0) for m in replies) for name in ("prompt_tokens", "completion_tokens"))
+            _take_counts(record, read, written, sum(cached) if cached else None)
+        return record
+    # The numbers of the run hold those of the search helper too, which are no answers of the chat
+    alone = not data.get("explore_calls")
+    if data.get("prompt_tokens"):
+        read, written = (int(data[name]) - int(data.get(f"explore_{name}") or 0) for name in ("prompt_tokens", "completion_tokens"))
+        thought = int(data.get("thinking_tokens") or 0) if alone else 0
+        if thought and record.input_tokens.source in ("unknown", "counted"):
+            record.reasoning_tokens = Figure(value=thought, source="counted", note="Part of output_tokens, not added to it.")
+        _take_counts(record, read, written, int(data.get("cached_tokens") or 0) or None if alone else None)
+    outcomes = [{"outcome": e["outcome"]} for e in data.get("events") or [] if e.get("type") == "test_check" and e.get("outcome")]
+    if outcomes and not record.tests.runs:
+        record.tests, record.verification = _tests(outcomes), _verification(outcomes)
+    if (use := RamUse.model_validate(data.get("process_ram") or {})).peak_mb is not None:  # it looked all the time
+        record.ram_peak_mb, record.ram_average_mb = _ram(use)
+    return record
+
+
+def _efforts_sent(record: SessionAnalytics, data: dict[str, Any]) -> list[str]:
+    """What an ATIF file says about the effort. 0.9.3 wrote `--effort` there, which only goes along without `--think`."""
+    settings = record.reasoning
+    if settings.mode and (settings.mode == ReasoningMode.THINK or record.provider != ProviderType.OPENAI_COMPAT):
+        level = settings.level or None  # the same for every message there, worked out as it was then
+        return [ModelDialectRegistry.resolve_reasoning_level(record.model_id, ReasoningMode(settings.mode), level)]
+    return sorted({str(s.get("reasoning_effort") or "") for s in data["steps"] if s.get("metrics")})
+
+
+def _take_counts(record: SessionAnalytics, read: int, written: int, cached: int | None) -> None:
+    if record.input_tokens.value is not None:
+        return
+    note = "Added up by the run after each answer, without the search helper."
+    record.input_tokens = Figure(value=read, source="counted", note=note)
+    record.output_tokens = Figure(value=written, source="counted", note=f"{note} Includes the thinking.")
+    if cached is not None:
+        record.cached_input_tokens = Figure(value=cached, source="counted", note=note)
+        record.cache_hit_rate = Figure(value=round(cached / read, 4) if read else None, source="counted", note=note)
+
+
+def _of_run(data: dict[str, Any], name: str) -> SessionAnalytics:
+    """A record from the file of a run alone, as 0.9.3 wrote it. Time, files and cost are not in it."""
+    model, results = str(data.get("model") or ""), [e for e in data.get("events") or [] if e.get("type") == "tool_result"]
+    record = SessionAnalytics(
+        session_id=name,
+        provider=str(data.get("provider") or ""),
+        model_id=model,
+        models_used=[model] if model else [],
+        task_sha256=hashlib.sha256(str(data["prompt"]).strip().encode("utf-8")).hexdigest(),
+        tool_calls=Figure(value=int(data.get("steps") or 0), source="counted"),
+        failed_tool_calls=Figure(value=sum(not e.get("ok") for e in results), source="counted", note="Failed or not allowed."),
+        notes=["From the file of the run alone. Time, files and cost are not in it, and neither are the reasoning settings."],
+    )
+    return add_run(record, data)
+
+
 def from_file(path: Path) -> SessionAnalytics:
     """Read a record from an export, or from the `--trajectory-out` file of a headless run."""
     data = json.loads(path.read_text(encoding="utf-8"))
@@ -816,4 +987,6 @@ def from_file(path: Path) -> SessionAnalytics:
     for found in (data, data.get("analytics")):
         if isinstance(found, dict) and found.get("schema_version") == SCHEMA:
             return SessionAnalytics.model_validate(found)
-    raise ValueError(f"{path} holds no analytics record. Runs from before harnassLLM kept one have none.")
+    if "prompt" in data and "prompt_tokens" in data:  # a run of 0.9.3, or one that ended before its record was made
+        return _of_run(data, path.stem)
+    raise ValueError(f"{path} holds no analytics record, and is no file of a headless run.")

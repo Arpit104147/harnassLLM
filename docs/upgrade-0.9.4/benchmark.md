@@ -13,7 +13,7 @@ A comparison says something about the app only when everything else is the same:
 - three runs or more of each, because a model does not answer the same way twice.
 
 The analytics check the first three themselves: `--compare` says `equivalent: false` and why, when model,
-reasoning settings or task differ.
+reasoning settings or task differ. It says the same when the tokens of both sides were not counted in the same way.
 
 ## 1. Both versions side by side
 
@@ -49,12 +49,13 @@ EOF
 
 ## 3. One run
 
-The same settings for both versions. Fill in your server and model:
+The same settings for both versions. Fill in your server and model. `--effort` only goes along without `--think`: with
+`--think`, the app switches the thinking on in its own way, which not every server understands.
 
 ```bash
 export OPENAI_BASE_URL="http://127.0.0.1:1234/v1" OPENAI_API_KEY="..."   # LM Studio, or your service
 MODEL="<model id>"
-SAME=(--full-access --benchmark-mode --model "$MODEL" --think --effort high --temperature 0
+SAME=(--full-access --benchmark-mode --model "$MODEL" --effort high --temperature 0
       --context-window 32768 --max-output 16000)
 
 bench_run() {  # bench_run <program> <name> <task> <run number>
@@ -84,8 +85,7 @@ EOF
 bench_run "$NEW" 0.9.4-full chess 1
 ```
 
-`smart_compress` and `lsp_enabled` exist from phases 6 and 2 on; the other new settings are listed in
-[settings.md](settings.md). Keep the reasoning settings the same: a deeper check level is part of what you are
+All new settings with their defaults are listed in [settings.md](settings.md); `lsp_enabled` is on anyway. Keep the reasoning settings the same: a deeper check level is part of what you are
 testing, a different `--effort` is not.
 
 ## 4. The numbers of each run
@@ -97,13 +97,16 @@ that config folder's database; nothing old is changed.) Each run has one chat in
 bench_record() {  # bench_record <run folder>
   local id
   id=$(python3 -c "import sqlite3,sys; print(sqlite3.connect(sys.argv[1]).execute('SELECT id FROM sessions ORDER BY created_at DESC').fetchone()[0])" "$1/config/sessions.db")
-  HARNASS_CONFIG_DIR="$1/config" "$NEW" analytics "$id" --out "$1/analytics.json"
+  HARNASS_CONFIG_DIR="$1/config" "$NEW" analytics "$id" --run "$1/atif.json" --run "$1/trajectory.json" \
+    --out "$1/analytics.json"
 }
 for dir in bench/runs/*/; do bench_record "${dir%/}"; done
 ```
 
-Both sides come from the same kind of record this way. The `--trajectory-out` file of a 0.9.4 run holds a record
-as well, with the memory it measured, but 0.9.3 wrote none.
+Do not leave out `--run`. A chat of 0.9.3 keeps only the tokens that were not in the cache, which would make 0.9.4 look
+far more expensive for the same traffic, and it keeps no test results. Both versions write the whole counts, the effort
+and the results of the tests into these two files in the same way, and `--run` takes them from there. Without them, the
+input tokens of 0.9.3 are unknown and `--compare` says that the two are not comparable.
 
 ## 5. Side by side
 
@@ -113,8 +116,9 @@ as well, with the memory it measured, but 0.9.3 wrote none.
   --out bench/chess-1.csv
 ```
 
-`--strict` ends with 1 when the two runs are not equivalent. For a model on this computer, or a free one at a
-service, the real cost is 0. To see what the same tokens would cost at a paid model, give its price for a million
+`--strict` ends with 1 when the two runs are not equivalent. For a free model at a service, the real cost is 0. For LM
+Studio through `OPENAI_BASE_URL`, as above, it is "unknown": the app cannot tell that this server is on your computer, so
+quality and cost are not set side by side there. To see what the same tokens would cost at a paid model, give its price for a million
 tokens (reading, writing and, if it has one, reading again from the cache); it shows as `paid_equivalent` and is
 never added to the cost:
 
@@ -126,13 +130,15 @@ never added to the cost:
 
 | Metric | Source | Meaning |
 |---|---|---|
-| `tests_final`, `verification_*` | counted | What the project's tests said after the work: passed, failed, skipped, unavailable, unverified |
+| `tests_final`, `verification_*` | counted | What the project's tests said after the work: passed, failed, skipped, unavailable (they did not start or did not end), unverified (there are none, or nobody can tell). What mutation tests and the browser found is not in these numbers |
+| `reasoning_efforts` | counted | Every effort that was sent with a question, also those that the app chose |
 | `correction_rounds`, `most_correction_rounds` | counted | Failures the model had to repair, and the most in one task |
-| `input_tokens`, `cached_input_tokens`, `cache_hit_rate` | provider, estimated or mixed | What the model read, and the part the server still knew |
-| `output_tokens`, `reasoning_tokens` | provider, estimated or mixed | What it wrote. The thinking is part of `output_tokens`, never added again |
+| `input_tokens`, `cached_input_tokens`, `cache_hit_rate` | provider, counted (from the files of the run), estimated or mixed | What the model read, and the part the server still knew. Without the search helper `explore` |
+| `output_tokens`, `reasoning_tokens` | provider, counted, estimated or mixed | What it wrote. The thinking is part of `output_tokens`, never added again |
 | `api_requests`, `tool_calls`, `failed_tool_calls` | counted | Requests to the model and tool calls |
 | `compressions_*`, `compression_tokens_before`, `compression_tokens_after` | counted, estimated | Each shortening of the context, its kind (archive, fast_compress, smart_compress), whether it was automatic, and the size before and after. `unknown` for chats from 0.9.3 |
-| `ram_peak_mb`, `ram_average_mb` | measured | The memory of the app's own process in a 0.9.4 headless run, not of the model server. Unknown in records read from the database |
+| `compression_summary_*` | counted, provider or estimated, measured | Requests, tokens and time that the model took to write summaries (Smart compress). Not in the token numbers above; at a service, their price is in the cost |
+| `ram_peak_mb`, `ram_average_mb` | measured | The memory of the app's own process, not of the model server. A 0.9.4 headless run looks every two seconds, a chat keeps it after each answer. Unknown for 0.9.3 |
 | `agents_used`, `agent_<role>_*` | provider | Multi-Agent Mode only: what each role used. A part of the totals |
 | `cost_<currency>`, `free_service_requests` | provider or estimated | What the service charged |
 | `paid_equivalent_<currency>` | estimated | Only with `--paid-price`: never charged |
@@ -141,6 +147,7 @@ never added to the cost:
 Compare quality first (do the tests pass, how many repairs), then tokens, time and cost. A lower number with
 `estimated` on one side and `provider` on the other is no fair difference; `--compare` warns about it.
 
-The memory of the whole run, model server included, needs a tool of the system. On Linux, put
-`/usr/bin/time -v` in front of the program in `bench_run` for both versions, and read "Maximum resident set
-size" in `log.txt`.
+To compare the memory with 0.9.3, use a tool of the system for both versions. On Linux, put `/usr/bin/time -v` in front
+of the program in `bench_run`, and read "Maximum resident set size" in `log.txt`: the most that the app, or one of the
+programs it started, took. The model is not in it. LM Studio and every other server run on their own, so look at their
+memory in the task manager while a run goes on.

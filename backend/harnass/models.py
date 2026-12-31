@@ -228,6 +228,10 @@ class AnswerTiming(BaseModel):
     prompt_estimate: int | None = None
     # What the server said. None in older chats, and when it said nothing
     usage: ReportedUsage | None = None
+    # How much the model was asked to think for this answer, as it was sent. Empty: nothing was said. None in older chats
+    effort: str | None = None
+    # The memory of the app's own process when the answer was there. None in older chats, and where the system does not say it
+    ram_mb: float | None = None
 
     @property
     def read_speed(self) -> float | None:
@@ -475,6 +479,15 @@ class SessionInfo(BaseModel):
     active_kind: Literal["", "job", "research"] = ""
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
+
+
+class SummaryUse(BaseModel):
+    """What one request for a summary took, whether it worked or not."""
+
+    read_tokens: int = 0
+    written_tokens: int = 0
+    ms: float = 0.0
+    estimated: bool = True  # the server did not say how many tokens it were
 
 
 class RolloverOutcome(BaseModel):

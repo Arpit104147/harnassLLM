@@ -16,10 +16,12 @@ from harnass.engine.compress import (
     STOPPED,
     OVERSIZED_MSG_TOKENS,
     build_fast_summary,
+    card_of_steps,
     compact_oversized_text,
     keep_requirements,
     steps_done,
     synthesize_summary_llm,
+    whole_lines,
 )
 from harnass.engine.context_budget import ContextBudget, split
 from harnass.engine.kept_thoughts import keeps_all_thoughts, letters_for
@@ -44,6 +46,7 @@ from harnass.models import (
     RolloverOutcome,
     SessionInfo,
     StoredMessage,
+    SummaryUse,
     utc_now_iso,
 )
 from harnass.providers.base import BaseProviderAdapter
@@ -67,6 +70,7 @@ _LAST_STEPS = 3  # of a message in progress always stay
 _STEPS_HEAD = (
     "[YOUR FIRST STEPS FOR THIS MESSAGE WERE PUT AWAY TO SAVE ROOM. Your work is in the files. Go on from there]"
 )
+_STEPS_SUMMARY = "[SUMMARY OF THESE STEPS]"
 _STANDARD_FLOOR: int = HarnessConfig.model_fields["rollover_floor_tokens"].default
 
 
@@ -484,14 +488,34 @@ def context_budget(config: HarnessConfig, context_length: int | None, session: S
 
 
 def strategy_of(config: HarnessConfig, session: SessionInfo) -> AutoStrategy:
-    """How a chat shortens itself: its own choice, or the one in the settings."""
-    return session.auto_rollover_strategy or config.auto_rollover_strategy
+    """How a chat shortens itself: its own choice, or the one in the settings.
+
+    With "Remind me first" or "Do nothing" there, the way that was chosen before is no choice any more.
+    """
+    usual: AutoStrategy = config.auto_rollover_strategy if config.rollover_mode == RolloverMode.AUTO else "archive"
+    return session.auto_rollover_strategy or usual
 
 
 # What the model of a chat sums up by itself. A chat that is being summed up now is never summed up again inside
 # that, and when a summary did not bring a message under the limit, the rest of that message only uses the archive
 _SUMMING_UP: set[str] = set()
 _SUMMED_UP: dict[str, tuple[int, bool]] = {}
+
+
+# How a summary was written, as the screen and the usage numbers call it
+_OUTCOMES: dict[str, Literal["rollover", "fast_compress", "compress"]] = {"": "rollover", "fast": "fast_compress", "llm": "compress"}
+_KINDS = {"": "archive", "fast": "fast_compress", "llm": "smart_compress"}
+
+
+def _with_summary(reason: str, used: str, fallback: str) -> str:
+    """Say who wrote the summary, and why it was not the model."""
+    if used == "llm":
+        return f"The model wrote the summary. {reason}".strip()
+    if not fallback:
+        return reason
+    why = fallback.removeprefix("Used fast 0-LLM summary").strip(" .()") or "no summary"
+    instead = "the app wrote a short one itself" if used else "the messages were only archived"
+    return f"{reason} Smart compress did not finish ({why}), so {instead}."
 
 
 def _may_sum_up(session_id: str, turn: int | None, adapter: BaseProviderAdapter | None) -> bool:
@@ -556,6 +580,7 @@ class ChunkArchiver:
         # Make one summary before choosing the cut so its actual length counts against the goal.
         summary, fallback = "", ""
         used: Literal["", "fast", "llm"] = ""
+        took: list[SummaryUse] = []
         if mode == "fast":
             summary = build_fast_summary(
                 source, previous_summary=session.compressed_summary, focus=focus, chat_only=session.chat_only,
@@ -567,11 +592,11 @@ class ChunkArchiver:
                 focus=focus, chat_only=session.chat_only,
                 timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
                 context_length=context_length, detailed=bool(adapter and adapter.is_away(session.active_model_id)),
-                session_id=session.id, cancel_event=cancel_event,
+                session_id=session.id, cancel_event=cancel_event, used=took,
             )
 
         if used:  # the requirements of the task, word for word, survive every compression
-            summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+            summary = self._with_requirements(summary, session, layout, context_length)
         handoff = session.active_handoff_note if preserve_handoff_note else ""
         # Project the largest possible file listing once. Re-scanning every tool output at
         # every binary search step is expensive, especially with a long run of file reads.
@@ -624,7 +649,14 @@ class ChunkArchiver:
             fallback_note=fallback, stopped=fallback == STOPPED, context_breakdown=breakdown,
         )
         kind = {"llm": "smart_compress", "fast": "fast_compress", "": "archive"}[used]
-        return await self._note(session, done, kind, automatic=False), moved
+        return await self.note(session, done, kind, automatic=False, took=took), moved
+
+    def _with_requirements(self, summary: str, session: SessionInfo, layout: WorkspaceLayout, context_length: int | None) -> str:
+        """Put the requirements below a summary. In a small window only as many as have room, and where the others are."""
+        path = RuleBook.path_of(layout, session.id)
+        budget = context_budget(self.config, context_length, session)
+        rest = f"- The others are in `{_shown(path)}`. Read them before you finish"
+        return keep_requirements(summary, whole_lines(RuleBook.load(path).card(), budget.limit(budget.requirements), rest))
 
     def _estimate_active_tokens(
         self,
@@ -905,8 +937,8 @@ class ChunkArchiver:
                     triggered=False,
                     kind="suggested",
                     reason=(
-                        f"Hot prompt (~{before_tokens:,} tokens) exceeded soft cap "
-                        f"({long_from:,}); awaiting user confirmation to compress."
+                        f"The chat has about {before_tokens:,} tokens, more than the limit of {long_from:,}. "
+                        "Shorten it with /archive, /compress fast or /compress."
                     ),
                     before_tokens=before_tokens,
                     after_tokens=before_tokens,
@@ -1037,14 +1069,38 @@ class ChunkArchiver:
             archived_raw or raw_active_turns,
         )
 
+    async def will_sum_up(
+        self, session: SessionInfo, adapter: BaseProviderAdapter | None, turn_index: int, *, steps: bool = False, context_length: int | None = None
+    ) -> bool:
+        """Whether the model is asked for a summary now, which can take minutes, so that the screen can say it before.
+
+        It sums up the messages before `turn_index`, or with `steps` the first steps of that message itself.
+        """
+        smart = session.rollover_mode == RolloverMode.AUTO and strategy_of(self.config, session) == "smart_compress"
+        if not smart or not _may_sum_up(session.id, turn_index, adapter):
+            return False
+        rows = await self.store.get_active_turns(session.id, use_compact=True)
+        if steps:
+            return sum(r.turn_index == turn_index and r.message.role == "assistant" for r in rows) > _LAST_STEPS
+        if not any(r.turn_index < turn_index for r in rows):
+            return False
+        long_from, _ = chat_limits(self.config, context_length, session)
+        size = self._estimate_active_tokens(
+            session, rows, await self.store.list_archive_chunks(session.id), handoff_block=session.active_handoff_note,
+            active_turn_index=turn_index, long_from=long_from,
+        )
+        return size > long_from
+
     async def put_away_steps(
-        self, *, session: SessionInfo, layout: WorkspaceLayout, turn_index: int, context_length: int | None = None, report: str = ""
+        self, *, session: SessionInfo, layout: WorkspaceLayout, turn_index: int, context_length: int | None = None, report: str = "",
+        adapter: BaseProviderAdapter | None = None, cancel_event: asyncio.Event | None = None,
     ) -> RolloverOutcome:
         """Take the oldest steps out of a message that is still being answered.
 
         One message can have sixty steps, and each of them can write a whole file. What the user wrote stays,
-        with a few lines about what was done, because the model cannot see it any more. With a `report`, all
-        steps go, and it stands in their place.
+        with a few lines about what was done, because the model cannot see it any more. With Fast Compress the app
+        adds a summary of these steps, and with Smart Compress the model writes it. With a `report`, all steps go,
+        and it stands in their place.
         """
         long_from, floor = chat_limits(self.config, context_length, session)
         rows = await self.store.get_active_turns(session.id, use_compact=True)
@@ -1072,15 +1128,38 @@ class ChunkArchiver:
         if asked is None or not gone:
             return RolloverOutcome(triggered=False, before_tokens=before, after_tokens=before)
         raw = await self.store.get_active_turns(session.id, use_compact=False)
-        saved = await self._put_away(session, layout, [r for r in raw if r.id in gone])
+        going = [r for r in raw if r.id in gone]
+        saved = await self._put_away(session, layout, going)
 
         everything = await self.store.get_all_messages(session.id, include_archived=True)
         still_here = {r.id for r in rows} - gone
-        done = steps_done([r for r in everything if r.turn_index == turn_index and r.id not in still_here])
+        all_gone = [r for r in everything if r.turn_index == turn_index and r.id not in still_here]
         listed = f"- The list of these steps is in `{_shown(Path(saved.file_path))}`"
-        note = f"{report}\n{listed}" if report else "\n".join([_STEPS_HEAD, *done, listed])
-        before_it = asked.message.skill_note.split(_STEPS_HEAD, 1)[0].rstrip()
-        await self.store.set_note(asked.id, f"{before_it}\n\n{note}".strip(), asked.message.sources)
+        plain = f"{report}\n{listed}" if report else "\n".join([_STEPS_HEAD, *steps_done(all_gone), listed])
+        before_it, _, note_before = asked.message.skill_note.partition(_STEPS_HEAD)
+        summary = "" if report else note_before.partition(_STEPS_SUMMARY)[2].strip()  # of the steps that went before
+
+        async def say(summed_up: str) -> None:
+            note = f"{plain}\n{_STEPS_SUMMARY}\n{summed_up}" if summed_up else plain
+            await self.store.set_note(asked.id, f"{before_it.rstrip()}\n\n{note}".strip(), asked.message.sources)
+
+        # First without a new summary: whatever ends the work on it, the model knows what was put away
+        await say(summary)
+        strategy = "archive" if report else strategy_of(self.config, session)
+        used: Literal["", "fast", "llm"] = ""
+        fallback = ""
+        took: list[SummaryUse] = []
+        if strategy == "fast_compress":
+            summary, used = card_of_steps(all_gone), "fast"
+        elif strategy == "smart_compress" and _may_sum_up(session.id, turn_index, adapter):
+            assert adapter is not None
+            card, mode, fallback = await self._ask_for_summary(
+                session, adapter, [asked, *going], took, previous=summary, context_length=context_length, cancel_event=cancel_event
+            )
+            if mode == "llm" or fallback != STOPPED:
+                summary, used = card, mode
+        if used:
+            await say(summary)
         await self.store.update_session_settings(session.id, last_prefix_hash="", last_prefix_len=0)
 
         chunks = await self.store.list_archive_chunks(session.id)
@@ -1093,10 +1172,18 @@ class ChunkArchiver:
             long_from=long_from,
         )
         await self.store.update_session_settings(session.id, last_prompt_tokens=after)
+        if used == "llm" or fallback:
+            # One that made little room would be asked for again after the next step or two
+            _SUMMED_UP[session.id] = (turn_index, used == "llm" and after <= long_from * 3 // 5)
+        reason = f"Put {len(gone)} earlier messages of this answer into `{saved.chunk_name}`."
         done = RolloverOutcome(
             triggered=True,
-            kind="rollover",
-            reason=f"Put {len(gone)} earlier messages of this answer into `{saved.chunk_name}`.",
+            kind=_OUTCOMES[used],
+            reason=_with_summary(reason, used, fallback),
+            summary=summary if used else "",
+            summary_mode=used,
+            fallback_note=fallback,
+            stopped=fallback == STOPPED,
             archived_messages=len(gone),
             turn_start=turn_index,
             turn_end=turn_index,
@@ -1106,7 +1193,23 @@ class ChunkArchiver:
             manifest=self._manifest(session, chunks, long_from),
             context_breakdown=breakdown,
         )
-        return await self._note(session, done, "archive", automatic=True)
+        return await self.note(session, done, _KINDS[used], automatic=True, took=took)
+
+    async def _ask_for_summary(
+        self, session: SessionInfo, adapter: BaseProviderAdapter, turns: list[StoredMessage], took: list[SummaryUse], *, previous: str,
+        context_length: int | None, cancel_event: asyncio.Event | None,
+    ) -> tuple[str, Literal["llm", "fast"], str]:
+        """Let the model of the chat sum up, once. When it does not, this returns the card that the app wrote, and why."""
+        _SUMMING_UP.add(session.id)
+        try:
+            return await synthesize_summary_llm(
+                adapter, model_id=session.active_model_id, turns=turns, previous_summary=previous,
+                chat_only=session.chat_only, timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
+                context_length=context_length, detailed=adapter.is_away(session.active_model_id),
+                session_id=session.id, cancel_event=cancel_event, may_load=True, used=took,
+            )
+        finally:
+            _SUMMING_UP.discard(session.id)
 
     @staticmethod
     def _manifest(session: SessionInfo, chunks: list[ArchiveChunkRecord], long_from: int) -> str:
@@ -1196,7 +1299,7 @@ class ChunkArchiver:
             return arch_out  # a summary of what is still in the chat would only make it longer
         if not arch_out.archived_messages and session.compressed_summary and not focus.strip():
             # Only long messages were shortened, and their whole text is on the disk. The summary would say the same again
-            return await self._note(session, arch_out, "archive", automatic=True)
+            return await self.note(session, arch_out, "archive", automatic=True)
         turns_to_summarize = affected_turns or raw_before
         summary = build_fast_summary(
             turns_to_summarize,
@@ -1204,7 +1307,7 @@ class ChunkArchiver:
             focus=focus,
             chat_only=session.chat_only,
         )
-        summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+        summary = self._with_requirements(summary, session, layout, context_length)
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(
             session.id,
@@ -1245,7 +1348,7 @@ class ChunkArchiver:
             summary_mode="fast",
             context_breakdown=breakdown,
         )
-        return await self._note(session, done, "fast_compress", automatic=True)
+        return await self.note(session, done, "fast_compress", automatic=True)
 
     async def llm_compress(
         self,
@@ -1321,7 +1424,7 @@ class ChunkArchiver:
             preserve_handoff_note=preserve_handoff_note,
             context_length=context_length,
         )
-        return outcome if force else await self._note(session, outcome, "archive", automatic=True)
+        return outcome if force else await self.note(session, outcome, "archive", automatic=True)
 
     async def _sum_up_by_itself(
         self,
@@ -1338,39 +1441,33 @@ class ChunkArchiver:
     ) -> RolloverOutcome:
         """Automatic Smart Compress: the older messages go to the archive first, then the model of the chat sums them up.
 
-        Only messages that were just put away are summed up, together with the summary before. When the model fails
-        or the user stops it, everything stays in the archive and the summary before stays as it was.
+        Only messages that were just put away are summed up, together with the summary before. When the model fails,
+        the card that the app wrote takes its place, or the next summaries would never hear of these messages. When
+        the user stops it, everything stays in the archive and the summary before stays as it was.
         """
-        _SUMMING_UP.add(session.id)
-        try:
-            arch_out, moved = await self.archive_turns(
-                session=session,
-                layout=layout,
-                protect_turn_index=protect_turn_index,
-                keep_recent_turns=keep_recent_turns,
-                preserve_handoff_note=preserve_handoff_note,
-                context_length=context_length,
-            )
-            if not arch_out.archived_messages:  # nothing new to sum up
-                return await self._note(session, arch_out, "archive", automatic=True)
-            summary, used, fallback = await synthesize_summary_llm(
-                adapter, model_id=session.active_model_id, turns=moved, previous_summary=session.compressed_summary,
-                chat_only=session.chat_only, timeout_s=120.0 if session.provider == ProviderType.OPENAI_COMPAT else 180.0,
-                context_length=context_length, detailed=adapter.is_away(session.active_model_id),
-                session_id=session.id, cancel_event=cancel_event,
-            )
-        finally:
-            _SUMMING_UP.discard(session.id)
+        arch_out, moved = await self.archive_turns(
+            session=session,
+            layout=layout,
+            protect_turn_index=protect_turn_index,
+            keep_recent_turns=keep_recent_turns,
+            preserve_handoff_note=preserve_handoff_note,
+            context_length=context_length,
+        )
+        if not arch_out.archived_messages:  # nothing new to sum up
+            return await self.note(session, arch_out, "archive", automatic=True)
+        took: list[SummaryUse] = []
+        summary, used, fallback = await self._ask_for_summary(
+            session, adapter, moved, took, previous=session.compressed_summary, context_length=context_length, cancel_event=cancel_event
+        )
         turn = protect_turn_index if protect_turn_index is not None else -1
-        if used != "llm":
+        if fallback == STOPPED:
             _SUMMED_UP[session.id] = (turn, False)
-            why = fallback.removeprefix("Used fast 0-LLM summary").strip(" .()") or "no summary"
-            arch_out.reason = f"{arch_out.reason} Smart compress did not finish ({why}), so the messages were only archived."
-            arch_out.fallback_note, arch_out.stopped = fallback, fallback == STOPPED
-            return await self._note(session, arch_out, "archive", automatic=True)
-        summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+            arch_out.reason = _with_summary(arch_out.reason, "", fallback)
+            arch_out.fallback_note, arch_out.stopped = fallback, True
+            return await self.note(session, arch_out, "archive", automatic=True, took=took)
+        summary = self._with_requirements(summary, session, layout, context_length)
         updated = await self.store.update_session_settings(
-            session.id, compressed_summary=summary, compressed_summary_mode="llm",
+            session.id, compressed_summary=summary, compressed_summary_mode=used,
             compressed_summary_updated_at=utc_now_iso(), last_prefix_hash="", last_prefix_len=0,
         )
         SessionStart.forget(layout, session.id)
@@ -1381,23 +1478,27 @@ class ChunkArchiver:
             active_turn_index=protect_turn_index, long_from=long_from,
         )
         await self.store.update_session_settings(session.id, last_prompt_tokens=after)
-        _SUMMED_UP[session.id] = (turn, after <= long_from)
+        _SUMMED_UP[session.id] = (turn, used == "llm" and after <= long_from)
         outcome = arch_out.model_copy(
             update={
-                "kind": "compress", "reason": f"The model wrote the summary. {arch_out.reason}".strip(),
-                "after_tokens": after, "summary": summary, "summary_mode": "llm", "context_breakdown": breakdown,
+                "kind": _OUTCOMES[used], "reason": _with_summary(arch_out.reason, used, fallback), "fallback_note": fallback,
+                "after_tokens": after, "summary": summary, "summary_mode": used, "context_breakdown": breakdown,
                 "manifest": self._manifest(session, chunks, long_from),
             }
         )
-        return await self._note(session, outcome, "smart_compress", automatic=True)
+        return await self.note(session, outcome, _KINDS[used], automatic=True, took=took)
 
-    async def _note(self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool) -> RolloverOutcome:
-        """Record on the saved chunk how the chat was shortened, and its size before and after, for the usage numbers."""
+    async def note(
+        self, session: SessionInfo, outcome: RolloverOutcome, kind: str, *, automatic: bool, took: list[SummaryUse] | None = None
+    ) -> RolloverOutcome:
+        """Record how the chat was shortened, and its size before and after, for the usage numbers."""
         outcome.automatic = automatic
-        if outcome.triggered and outcome.chunk is not None:
-            info = {"kind": kind, "tokens_before": outcome.before_tokens, "tokens_after": outcome.after_tokens, "automatic": automatic}
-            await self.store.note_compression(session.id, outcome.chunk.chunk_name, info)
-            outcome.chunk.metadata["compression"] = info
+        if outcome.triggered:
+            await self.store.add_shortening(
+                session.id, kind=kind, tokens_before=outcome.before_tokens, tokens_after=outcome.after_tokens,
+                automatic=automatic, chunk_name=outcome.chunk.chunk_name if outcome.chunk else "",
+                summary_use=took[0] if took else None,
+            )
         return outcome
 
     async def checkpoint(

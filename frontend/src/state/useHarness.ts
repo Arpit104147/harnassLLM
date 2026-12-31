@@ -615,7 +615,10 @@ export function useHarness() {
             finish({ notices: ["Stopped"] });
             break;
           case "error":
-            finish({ error: ev.data.message || "The model server stopped unexpectedly." });
+            finish({
+              error: ev.data.message || "The model server stopped unexpectedly.",
+              ...(ev.data.context_full && { gotLong: true }),
+            });
             break;
         }
       };
@@ -913,6 +916,9 @@ export function useHarness() {
         if (done.kept_reason) {
           text = done.triggered ? text + ". " + done.kept_reason : done.kept_reason;
         }
+        if (done.triggered) {
+          setTimeline(timelineRef.current.map((e) => (e.kind === "assistant" && e.gotLong ? { ...e, gotLong: false } : e)));
+        }
         addDivider(text);
         // What the chat is made of has changed as well, not only how long it is
         setTelemetry(
@@ -926,7 +932,7 @@ export function useHarness() {
         else ifViewed(session.id, setBanner)(message(err));
       }
     },
-    [addDivider, dropTurn, ifViewed, showTurn, timelineRef],
+    [addDivider, dropTurn, ifViewed, setTimeline, showTurn, timelineRef],
   );
 
   const clearCompressedSummary = useCallback(async () => {

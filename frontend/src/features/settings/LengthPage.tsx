@@ -61,7 +61,7 @@ export function LengthPage({
     <>
       <SettingRow
         name="When a chat gets long"
-        hint="For new chats. An open one has its own choice under Details, Context. Archived messages stay searchable."
+        hint="For new chats, and older ones without a choice of their own. An open one can have its own under Details, Context. Archived messages stay searchable."
       >
         <Select<Shortening>
           label="When a chat gets long"
@@ -71,7 +71,7 @@ export function LengthPage({
         />
       </SettingRow>
       <p className={choice === "smart_compress" ? "hint warn-text" : "hint"} role={choice === "smart_compress" ? "note" : undefined}>
-        {shorteningHint(choice, Boolean(model?.service))}
+        {shorteningHint(choice)}
       </p>
       <div className="load-rows narrow">
         <SliderSetting

@@ -3,32 +3,66 @@
 Every new part is off where it costs time or money, and nothing needs a new model or a download. Settings saved
 by 0.9.3 load unchanged, and so do saved chats and long jobs.
 
-Names in `code` are the keys in `settings.json`. A setting marked **added in 0.9.4 phase N** comes with that
-part of the upgrade; its exact name and default are in the Settings page once that phase is in.
+Names in `code` are the keys in `settings.json`. **Added in 0.9.4 phase N** says which part of the upgrade a thing
+came with.
+
+## Every new setting
+
+"File only" means that there is no switch: close the app, write the key into `settings.json` and start it again.
+
+| Setting | Default | Where to change it | What it does |
+|---|---|---|---|
+| `lsp_enabled` | on | Settings, General | Uses language servers that are already installed (phase 2) |
+| `lsp_idle_seconds` | 300 | File only | A language server that nobody asked for so long ends (phase 2) |
+| `retrieval_context` | on | Settings, General | In Code, names a few places in the project that fit a question (phase 3) |
+| `constrained_tool_calls` | off | Settings, General: Exact tool calls | `auto` asks LM Studio and the built-in engine to keep calls to their form (phase 5) |
+| `adaptive_reasoning` | off | Settings, General | The app chooses how much the model thinks where you left it open (phase 7) |
+| `mutation_testing` | off | Settings, General: Test the tests with small mistakes | `deep`: at Deep and Extreme checks. `extreme`: only at Extreme (phase 9) |
+| `mutation_max_mutants` | 20 | File only | So many small mistakes are tried in one run (phase 9) |
+| `mutation_max_seconds` | 300 | File only | How long one such run may take (phase 9) |
+| `browser_evidence` | off | File only. Deep and Extreme checks turn it on by themselves | What the browser found counts in the checks (phase 10) |
+| `browser_gpu` | off | Settings, General | The model's browser draws with the graphics card, for real frame numbers (phase 10) |
+| `multi_agent_enabled` | off | Settings, Multi-Agent Mode, after its warning | Several agents at a service work on one goal (phase 11) |
+| `multi_agent_confirmed` | empty | Kept by the app | When you accepted the warning (phase 11) |
+| `multi_agent_mode` | sequential | Settings, Multi-Agent Mode | `sequential`: in turn. `parallel`: side by side (phase 11) |
+| `multi_agent_max_agents` | 4 | Settings, Multi-Agent Mode | Most agents in one run (phase 11) |
+| `multi_agent_max_parallel` | 2 | Settings, Multi-Agent Mode | Most agents at the same time (phase 11) |
+| `multi_agent_max_tokens` | 200,000 | Settings, Multi-Agent Mode | Tokens of one run (phase 11) |
+| `multi_agent_max_cost` | 1.0 | Settings, Multi-Agent Mode | Estimated spend of one run, in the currency of the service (phase 11) |
+| `multi_agent_max_minutes` | 30 | Settings, Multi-Agent Mode | Minutes of one run (phase 11) |
+
+An older setting has a new value: `auto_rollover_strategy` can be `smart_compress` (phase 6, see below).
 
 ## Context: five ways to shorten a long chat
 
-When a chat grows past the limit, the app can do one of five things. Choose it in **Settings** or for one chat
-in its **Context** panel.
+When a chat grows past the limit, the app can do one of five things. Choose it under **Settings, Long chats**, or for
+one chat under **Details, Context**. In `harnassllm chat`, type `/rollover archive`, `fast`, `smart`, `ask` or `off`.
 
 | Choice | Setting | What happens |
 |---|---|---|
 | Automatically archive | `rollover_mode` = `auto`, `auto_rollover_strategy` = `archive` (the default) | Older messages go to the archive, word for word. The model can look them up |
 | Automatically fast compress | `rollover_mode` = `auto`, `auto_rollover_strategy` = `fast_compress` | As above, and the app writes a short summary itself, without asking the model |
-| Automatically smart compress | `rollover_mode` = `auto`, `auto_rollover_strategy` = `smart_compress` (**added in 0.9.4 phase 6**) | The model writes the summary. This is one more request: on a laptop it takes time, at a service it costs money |
-| Ask me | `rollover_mode` = `ask` | The app suggests it, and you choose |
-| Off | `rollover_mode` = `off` | Nothing is shortened. A long chat may stop fitting |
+| Automatically smart compress | `rollover_mode` = `auto`, `auto_rollover_strategy` = `smart_compress` (**added in 0.9.4 phase 6**) | The model of the chat writes the summary. This is one more request each time: on a laptop it takes time, at a service it costs money. When it fails, the app writes a short one itself |
+| Remind me first | `rollover_mode` = `ask` | The app says once in a message that the chat got long, with the three ways as buttons |
+| Do nothing | `rollover_mode` = `off` | Nothing is shortened. When the model can hold no more, the app says so |
+
+The three automatic ways also work inside one long message and in long jobs, between two steps: long results of tools go
+into a file first, and when that is not enough, the first steps of the message go to the archive with a summary in their
+place. With **Remind me first** and **Do nothing**, a long job pauses when the chat is full and asks. No model is asked
+for a summary there, whatever `auto_rollover_strategy` says. A headless `harnassllm run` has nobody to ask, so there
+the older messages are archived in that case, without a model.
 
 Where the limit is: `soft_token_cap` (10,000 tokens) for models on this computer, `online_token_cap` for models at
-a service (0: the app decides). `rollover_keep_recent_turns` (2) messages always stay. Phase 6 also counts all
-parts of the request (instructions, skills, code, memory, requirements, tasks, recent messages, kept results and
-the room for the answer) in one budget, from the model's real context size. Each shortening shows the size before
-and after, and the analytics keep both (see the benchmark guide).
+a service (0: the app decides). `rollover_keep_recent_turns` (2) messages always stay. Phase 6 also shares out the
+model's real context size in one budget. It counts for a model that holds less than 16,384 tokens: there, skills,
+found code, memory, requirements, the list of tasks and the results of tools each keep to a share of their own. With
+more room nothing changes. Each shortening shows the size before and after, and the analytics keep both (see the
+benchmark guide).
 
 ## Code lookups
 
-- **Language servers (LSP)**: `lsp_enabled` (**added in 0.9.4 phase 2**), with a time after which an idle server
-  stops. The app uses only servers that are already installed (pyright or pylsp, typescript-language-server,
+- **Language servers (LSP)**: `lsp_enabled` (on, **added in 0.9.4 phase 2**). An idle server stops after
+  `lsp_idle_seconds`. The app uses only servers that are already installed (pyright or pylsp, typescript-language-server,
   gopls, rust-analyzer, clangd). It never installs one. Without them, everything works as in 0.9.3.
 - **Code retrieval**: one search over the code map (Graphify), language-server symbols and a word index that is
   updated by file hash (**added in 0.9.4 phase 3**). It does not search by meaning (embeddings).
@@ -49,15 +83,15 @@ see memories now. The whole memory still switches with `memory_enabled` (on).
 
 Tool validation and constrained calls (**added in 0.9.4 phase 5**): every call is checked against the tool's
 schema (name, required arguments, types). Harmless format mistakes are fixed, a missing argument that could
-destroy something is never guessed. Where LM Studio, llama.cpp or the service supports it, the app can ask for
-output that must follow the schema. This can slow small models, so it is a setting and on only where it was
-tested.
+destroy something is never guessed. With `constrained_tool_calls` = `auto`, LM Studio and the built-in engine are asked
+for calls that must follow the schema. This can slow small models, so it is off.
 
 ## Reasoning suggestions
 
 **Added in 0.9.4 phase 7**: the app suggests how much the model should think, from the size of the task, the
-model, the context, the speed of this computer, earlier errors and the budget. It is only shown. A level you
-chose is never changed.
+model, the context, the speed of this computer, earlier errors and the budget. Next to the model, the suggested effort
+is only marked. It is used where you pick **Auto** there, and with `adaptive_reasoning` also in chats without a chosen
+effort. An effort you chose is never changed.
 
 ## Long jobs: task order
 
@@ -68,18 +102,23 @@ as before.
 ## Checks of the work
 
 - `verification_level`: `auto`, `fast`, `balanced` (the default), `deep` or `extreme`, and the repair limits
-  `repair_max_tries`, `repair_max_minutes`, `repair_max_tokens`, `repair_max_cost` (0: the level decides). These
-  are from 0.9.3.
-- **Mutation testing** (**added in 0.9.4 phase 9**, off): at Deep and Extreme, the app changes the code on purpose
+  `repair_max_tries`, `repair_max_minutes`, `repair_max_tokens`, `repair_max_cost` (0: the level decides). They came
+  after the release of 0.9.3, before the parts listed above.
+- **Mutation testing** (**added in 0.9.4 phase 9**, off, see `mutation_testing`): the app changes the code on purpose
   in a copy (a flipped condition, another operator) and looks whether the tests notice. The real files are never
   touched. It is slow on a laptop.
 - **Browser checks** (**added in 0.9.4 phase 10**): at Deep, what the browser finds becomes a step of the checks.
-  Frame numbers say whether they come from a real graphics card or from software drawing. `page_check` (on) and
-  `browser_tool` (off) are from 0.9.3.
+  Frame numbers say whether they come from a real graphics card or from software drawing. `page_check` (on) is from
+  0.9.3. `browser_tool` (off) came after it.
 
 ## Multi-Agent Mode (models at a service only)
 
-**Added in 0.9.4 phase 11**, off: `multi_agent_enabled`, which needs `multi_agent_confirmed`.
+**Added in 0.9.4 phase 11**, off: `multi_agent_enabled`, which needs `multi_agent_confirmed`. Before it is on, the app
+shows this and waits until you accept it:
+
+> **WARNING — HIGH API CREDIT CONSUMPTION**
+>
+> Multi-Agent Mode may significantly increase API credit usage, token consumption and execution costs by running multiple independent AI agents. Enable this feature only if you understand and accept the additional costs.
 
 Several models work on one task, one after another (architect, developer, reviewer, tester, debugger,
 researcher) or side by side, each in its own copy of the project. It works only with models at a service, never

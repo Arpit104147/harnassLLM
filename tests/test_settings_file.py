@@ -1,12 +1,14 @@
 """The file with the settings: whatever stands in it, the app starts, and nothing of the user is thrown away."""
 
 import json
+import re
 from pathlib import Path
 
 import httpx
 import pytest
 
-from harnass.config import HarnessConfig, TerminalMode
+from harnass.config import USER_SETTINGS, HarnessConfig, TerminalMode
+from harnass.engine.agent_policy import WARNING_TEXT, WARNING_TITLE
 from harnass.providers.openai_compat import OpenAICompatAdapter
 from harnass.server import create_app
 from harnass.storage.mcp_file import SavedServer, read_servers, write_servers
@@ -87,3 +89,23 @@ async def test_a_key_does_not_go_to_another_server(tmp_path: Path) -> None:
 
     await OpenAICompatAdapter(config, httpx.AsyncClient(transport=httpx.MockTransport(answer))).list_models()
     assert asked and not any("sk-" in (key or "") for _, key in asked)
+
+
+def test_the_page_of_the_upgrade_lists_every_new_setting_as_it_is() -> None:
+    """It left out 16 of 19 and sent the reader to a switch that was not there."""
+    root = Path(__file__).parents[1]
+    code = (root / "backend/harnass/config.py").read_text(encoding="utf-8")
+    page = (root / "docs/upgrade-0.9.4/settings.md").read_text(encoding="utf-8")
+    saved = code[code.index("    # 0.9.4 phase") : code.index("# Keys that are settings of their own")]
+    new = set(re.findall(r'^    "(\w+)",$', saved, re.MULTILINE))
+    assert {"lsp_enabled", "multi_agent_max_minutes"} <= new <= set(USER_SETTINGS)
+    assert [name for name in sorted(new) if f"`{name}`" not in page] == []
+    listed = re.findall(r"^\| `(\w+)` \| ([^|]+) \|", page, re.MULTILINE)
+    fields = HarnessConfig.model_fields
+    assert [name for name, _ in listed if name not in fields] == []  # nothing that does not exist
+    words = {True: "on", False: "off", "": "empty"}
+    for name, said in listed:
+        default = fields[name].default
+        usual = words[default] if isinstance(default, bool) or default == "" else f"{default:,}" if isinstance(default, int) else str(default)
+        assert (name, said) == (name, usual)
+    assert f"**{WARNING_TITLE}**" in page and WARNING_TEXT in page  # the warning is the one that the app shows

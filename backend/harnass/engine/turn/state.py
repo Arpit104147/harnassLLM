@@ -180,7 +180,8 @@ class Turn:
     then: Then = Then.GO_ON
     long_from: int = 0  # from how many tokens on the chat is shortened, and how short it gets
     shorten_to: int = 0
-    budget: ContextBudget | None = None  # how the whole window of the model is shared out
+    budget: ContextBudget = field(init=False)  # how the whole window of the model is shared out
+    reminded: bool = False  # that the chat is long, with "Remind me first". Once in a message
     prev_prefix_hash: str = ""  # what the engine has read already
     prev_prefix_len: int = 0
     pending_skill_note: str = ""

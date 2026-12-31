@@ -236,7 +236,7 @@ export type SseEvent =
           // In a long job, what the app does itself between the answers
           | "task_list" | "save_point" | "tests"
           | "research"
-          // The service or the internet is not there right now, and the app asks again
+          // The service or the internet is not there right now, or the model sums up older messages first
           | "waiting";
         label: string;
         step?: number;
@@ -314,7 +314,8 @@ export type SseEvent =
       };
     }
   | { type: "aborted"; data: { reason: string } }
-  | { type: "error"; data: { message: string } };
+  /** `context_full`: the chat no longer fits into the model, and the user wants to choose how it gets shorter */
+  | { type: "error"; data: { message: string; context_full?: boolean } };
 
 export interface ChatGroundingInfo {
   status: "none" | "grounded" | "check_sources" | "stale_risk";

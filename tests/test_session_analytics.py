@@ -19,6 +19,8 @@ from fastapi import FastAPI
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.analytics import SCHEMA, SessionAnalytics, analyse, build_analytics, compare, from_file, to_csv
+from harnass.engine.answer_tests import AnswerTests
+from harnass.engine.checks import CheckResult
 from harnass.models import AnswerTiming, ChatMessage, CloudUse, LoadedModelInfo, ReportedUsage, SessionInfo, StoredMessage
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server.routes_analytics import build_analytics_router
@@ -93,8 +95,12 @@ def test_every_number_says_whether_the_server_told_it_or_the_app_guessed_it(tmp_
     engine = _answer(written_tokens=25, estimated=False)  # llama.cpp measured it, and sent no usage
     told = _answer(ReportedUsage(prompt_tokens=900, completion_tokens=30))
     record = analyse(_session(tmp_path), _stored(ASK, old, engine, told))
-    assert (record.input_tokens.value, record.input_tokens.source) == (900 + 300, "mixed")
-    assert "1 of 3 answers" in record.input_tokens.note
+    # The older ones say only what was not in the cache, which added to a whole prompt means nothing
+    assert (record.input_tokens.value, record.input_tokens.source) == (None, "unknown")
+    assert "2 of 3 answers" in record.input_tokens.note
+    whole = _answer(prompt_estimate=1_000, read_tokens=50)
+    both = analyse(_session(tmp_path), _stored(ASK, whole, told)).input_tokens
+    assert (both.value, both.source) == (900 + 1_000, "mixed") and "1 of 2 answers" in both.note
     assert (record.output_tokens.value, record.output_tokens.source) == (40 + 25 + 30, "mixed")
     assert (record.reasoning_tokens.value, record.reasoning_tokens.source) == (43, "estimated")
     assert (record.cached_input_tokens.value, record.cached_input_tokens.source) == (None, "unknown")
@@ -160,6 +166,26 @@ async def test_a_chat_with_a_repair_keeps_its_tests_files_and_tokens(server: Job
     lines = {row["metric"]: row for row in csv.DictReader(io.StringIO(sheet.text))}
     assert (lines["tests_final"]["value"], lines["cached_input_tokens"]["source"]) == ("passed", "provider")
     assert (await server.http.get("/sessions/nobody/analytics")).status_code == 404
+
+
+async def test_skipped_tests_and_those_that_do_not_start_are_told_apart(server: JobServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both are "not checked" for the app, and were always counted as unverified."""
+
+    async def all_skipped(_tests: AnswerTests) -> CheckResult:
+        return CheckResult(command="npm test", ran=True, ok=True, skipped=3)
+
+    monkeypatch.setattr(AnswerTests, "_run", all_skipped)
+    server.model.script += [call("read", path="calc.py"), edit("calc.py", CALC + "# done\n"), "Done."]
+    stream = events(await server.http.post(f"/sessions/{server.id}/chat", json={"message": "Change add."}))
+    assert [c["outcome"] for c in only("test_check", stream)] == ["not_checked"]
+    found = SessionAnalytics.model_validate((await server.http.get(f"/sessions/{server.id}/analytics")).json()).verification
+    assert (found.skipped, found.unavailable, found.unverified, found.passed) == (1, 0, 0, 0)
+
+    server.id = await server.new_session()
+    await server.plan("Change add.", ("Change add", "Add a comment."), check="no-such-test-program --all")
+    await server.run(call("read", path="calc.py"), edit("calc.py", CALC + "# again\n"), "Done.")
+    found = SessionAnalytics.model_validate((await server.http.get(f"/sessions/{server.id}/analytics")).json()).verification
+    assert (found.skipped, found.unavailable, found.unverified) == (0, 1, 0)
 
 
 # ---------------------------------------------------------------------------------------------- export
@@ -282,11 +308,16 @@ async def test_chats_from_before_still_load(tmp_path: Path) -> None:
         loaded = await store.get_all_messages(session.id)
         assert loaded[1].message.timing is not None and loaded[1].message.timing.usage is None
         record = await build_analytics(store, session)
-        assert (record.input_tokens.value, record.input_tokens.source) == (12, "estimated")
+        assert (record.input_tokens.value, record.input_tokens.source) == (None, "unknown")  # 12 were not in the cache
+        assert (record.output_tokens.value, record.output_tokens.source) == (4, "estimated")
         assert record.cost.amounts == {"USD": 0.5} and record.cost.estimated_requests == 0
         assert record.reasoning.mode == "think"
         await store.add_check_result(session.id, 1, outcome="passed", good=True)
-        assert len(await store.check_results(session.id)) == 1
+        await store.close()
+        with sqlite3.connect(path) as raw:  # a database from before the way a run ended was kept
+            raw.execute("ALTER TABLE check_results DROP COLUMN status")
+        await store.initialize()
+        assert [(c["outcome"], c["status"]) for c in await store.check_results(session.id)] == [("passed", "")]
         await store.rewind_to(session.id, message_id)  # what is taken back has no test results any more
         assert await store.check_results(session.id) == []
     finally:
@@ -362,10 +393,11 @@ async def test_a_headless_run_keeps_its_record_and_the_cli_reads_it(
     saved = cli._build_parser().parse_args(["analytics", record.session_id, "--out", str(export)])
     assert await cli._cmd_analytics(saved, cfg) == 0
     assert from_file(export).output_tokens == record.output_tokens
-    # The app does not keep --effort in the chat, so the run's own file and the export differ in it
+    # What was sent is kept with each answer, so the export knows it as well as the run's own file
     versus = cli._build_parser().parse_args(["analytics", str(out), "--compare", str(export), "--strict"])
-    assert await cli._cmd_analytics(versus, cfg) == 1
-    assert "effort high and -" in capsys.readouterr().err
+    assert await cli._cmd_analytics(versus, cfg) == 0
+    assert from_file(export).reasoning.efforts == record.reasoning.efforts == ["high"]
+    capsys.readouterr()
     itself = cli._build_parser().parse_args(["analytics", str(export), "--compare", str(export), "--strict"])
     assert await cli._cmd_analytics(itself, cfg) == 0
     same = json.loads(capsys.readouterr().out)

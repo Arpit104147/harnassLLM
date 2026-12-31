@@ -20,7 +20,7 @@ from harnass.engine.archive import (
 from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
 from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
-from harnass.engine.prompt import AssembledPrompt, PromptAssembler
+from harnass.engine.prompt import AssembledPrompt, PromptAssembler, estimate_tokens
 from harnass.engine.repeats import Brake
 from harnass.engine.stopping import until_cancelled
 from harnass.engine.tool_schemas import constrained
@@ -33,6 +33,10 @@ from harnass.storage import TranscriptLogger
 # Tokens per second each model last read prompts with, to estimate the next wait
 READ_SPEED: dict[str, float] = {}
 
+# Said before the model writes a summary, because nothing else is to be seen for a minute or two
+_SUMS_UP = StreamEvent(
+    type="status", data={"stage": "waiting", "label": "The model is summarizing older messages. Stop leaves them in the archive"}
+)
 _MAX_BROKEN_OFF = 5
 _TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
 
@@ -50,6 +54,10 @@ async def stop_if_wanted(turn: Turn) -> AsyncIterator[StreamEvent]:
 
 async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
     """Put old messages away when the chat has become too long, and say at the first step what was found for the question."""
+    if not turn.in_job and await turn.archiver.will_sum_up(
+        turn.session, turn.adapter, turn.index, context_length=turn.context_length
+    ):
+        yield _SUMS_UP
     turn.rollover = await turn.archiver.compress_turns(
         session=turn.session,
         layout=turn.ws_layout,
@@ -68,7 +76,8 @@ async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
         turn.basis = PromptAssembler.basis(turn.config, turn.ws_layout, turn.session)
         turn.pending_handoff = turn.session.active_handoff_note
         yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
-    elif turn.rollover.kind == "suggested" and turn.step == 1:
+    elif turn.rollover.kind == "suggested" and not turn.reminded:  # also when it gets long in the middle of a message
+        turn.reminded = True
         yield StreamEvent(type="rollover", data=turn.rollover.model_dump())
 
     if turn.step == 1 and turn.rollover.triggered:  # this message itself made the chat too long
@@ -151,6 +160,13 @@ async def assemble(turn: Turn) -> AsyncIterator[StreamEvent]:
     turn.pending_skill_note = ""
 
 
+def _results_that_stay(turn: Turn, messages: list[ChatMessage]) -> int:
+    """How many of the newest results stay whole: two, or in a small window only the newest when both take too much."""
+    newest = [estimate_tokens(m.content or "") for m in messages if m.role == "tool"][-2:]
+    most = turn.budget.limit(turn.budget.kept_tool_results)
+    return 1 if most is not None and sum(newest) > most else 2
+
+
 async def _shorten_this_turn(
     turn: Turn, active_messages: list[ChatMessage], archive_manifest: str
 ) -> AsyncIterator[StreamEvent]:
@@ -163,6 +179,7 @@ async def _shorten_this_turn(
         before_tokens=_size(turn, turn.assembled),
         soft_token_cap=turn.long_from,
         target_floor_tokens=turn.shorten_to,
+        keep_recent_tools=_results_that_stay(turn, active_messages),
     )
     if prune_outcome is not None:
         turn.forget_prefix()
@@ -178,10 +195,14 @@ async def _shorten_this_turn(
                 "after_tokens": prune_outcome.after_tokens,
             },
         )
+        await turn.archiver.note(turn.session, prune_outcome, "archive", automatic=True)
         yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
     if _size(turn, turn.assembled) > turn.long_from:  # what the model wrote itself can be the largest part
+        if await turn.archiver.will_sum_up(turn.session, turn.adapter, turn.index, steps=True):
+            yield _SUMS_UP
         fewer = await turn.archiver.put_away_steps(
-            session=turn.session, layout=turn.ws_layout, turn_index=turn.index, context_length=turn.context_length
+            session=turn.session, layout=turn.ws_layout, turn_index=turn.index, context_length=turn.context_length,
+            adapter=turn.adapter, cancel_event=turn.cancel,
         )
         if fewer.triggered:
             turn.forget_prefix()
@@ -326,11 +347,13 @@ async def make_sure_it_fits(turn: Turn) -> AsyncIterator[StreamEvent]:
     if budget.fits(turn.prompt_size):
         return
     choice = "Do nothing" if turn.session.rollover_mode == RolloverMode.OFF else "Remind me first"
-    yield await turn.end_with_error(
+    full = await turn.end_with_error(
         f"The chat no longer fits into what the model can hold: about {turn.prompt_size:,} of {budget.window:,} tokens,"
         f" and the answer needs room too. 'When a chat gets long' is set to {choice}, so nothing was shortened."
         " Archive or compress the chat, or start the next task fresh."
     )
+    full.data["context_full"] = True  # so that a long job asks, and does not count it as a failed try
+    yield full
 
 
 def _keeps_to_something(turn: Turn) -> bool:

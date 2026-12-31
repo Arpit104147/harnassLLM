@@ -29,6 +29,7 @@ from harnass.models import (
     SessionInfo,
     StepRecord,
     StoredMessage,
+    SummaryUse,
     ToolCall,
     utc_now_iso,
 )
@@ -235,6 +236,22 @@ CREATE TABLE IF NOT EXISTS cloud_use (
     PRIMARY KEY (day, session_id, model_id, currency)
 );
 
+-- Every time a chat was shortened, with its size before and after. Chats from before it have no rows
+CREATE TABLE IF NOT EXISTS shortenings (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    tokens_before INTEGER NOT NULL,
+    tokens_after INTEGER NOT NULL,
+    automatic INTEGER NOT NULL,
+    -- The archive record that belongs to it. Empty when only results of tools were shortened
+    chunk_name TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL,
+    -- What the model took to write the summary, as JSON (`SummaryUse`). Empty when no model was asked
+    summary_use TEXT NOT NULL DEFAULT '',
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
+);
+
 -- What the project's tests said after the work of a message. Chats from before it have no rows
 CREATE TABLE IF NOT EXISTS check_results (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -243,6 +260,8 @@ CREATE TABLE IF NOT EXISTS check_results (
     outcome TEXT NOT NULL,
     good INTEGER NOT NULL,
     created_at TEXT NOT NULL,
+    -- How the run of the tests ended, such as skipped or could_not_start. Empty where it was not kept
+    status TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 """
@@ -253,6 +272,10 @@ _SESSIONS = """
     FROM sessions LEFT JOIN online_contexts
     ON sessions.provider = 'openai_compat' AND context_key(sessions.active_model_id) = online_contexts.model_id
 """
+
+
+# The use of a chat with that of its agents, each once. A branch has a parent too, but no role, and stays out
+_OF_CHAT = "(session_id = ? OR session_id IN (SELECT id FROM sessions WHERE parent_session_id = ? AND agent_role != ''))"
 
 
 class SameMemory(Exception):
@@ -393,6 +416,9 @@ class SessionStore:
                 await self._conn.execute(
                     "ALTER TABLE cloud_use ADD COLUMN estimated_requests INTEGER NOT NULL DEFAULT 0"
                 )
+        async with self._conn.execute("PRAGMA table_info(check_results)") as cur:
+            if "status" not in {r["name"] for r in await cur.fetchall()}:
+                await self._conn.execute("ALTER TABLE check_results ADD COLUMN status TEXT NOT NULL DEFAULT ''")
         async with self._conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns_fts'"
         ) as cur:
@@ -637,16 +663,13 @@ class SessionStore:
             )  # fmt: skip
 
     async def cloud_spending(self, *, session_id: str | None = None, since: str = "") -> CloudSpending:
-        """Add up what the services took, in one chat with its agents, or since a day such as 2026-12-01."""
-        where, value = "day >= ?1", since
-        if session_id is not None:
-            agents = "SELECT id FROM sessions WHERE parent_session_id = ?1 AND agent_role != ''"
-            where, value = f"session_id = ?1 OR session_id IN ({agents})", session_id
+        """Add up what the services took, in one chat with its agents or since a day such as 2026-12-01."""
+        where, values = (_OF_CHAT, (session_id, session_id)) if session_id is not None else ("day >= ?", (since,))
         total = CloudSpending()
         async with self._require_conn().execute(
             "SELECT currency, SUM(read_tokens) AS read, SUM(cached_tokens) AS cached, SUM(written_tokens) AS written,"
             f" SUM(cost) AS cost FROM cloud_use WHERE {where} GROUP BY currency ORDER BY SUM(cost) DESC",
-            (value,),
+            values,
         ) as cur:
             for row in await cur.fetchall():
                 total.read_tokens += row["read"]
@@ -664,9 +687,7 @@ class SessionStore:
             "SELECT model_id, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
             " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
             " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
-            " FROM cloud_use WHERE session_id = ? OR session_id IN"
-            " (SELECT id FROM sessions WHERE parent_session_id = ? AND agent_role != '')"
-            " GROUP BY model_id, currency ORDER BY model_id, currency",
+            f" FROM cloud_use WHERE {_OF_CHAT} GROUP BY model_id, currency ORDER BY model_id, currency",
             (session_id, session_id),
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
@@ -687,18 +708,18 @@ class SessionStore:
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
 
-    async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool) -> None:
-        """Keep what the project's tests said after the work of a message."""
+    async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool, status: str = "") -> None:
+        """Keep what the project's tests said after the work of a message, and how their run ended."""
         async with self._tx() as conn:
             await conn.execute(
-                "INSERT INTO check_results (session_id, turn_index, outcome, good, created_at) VALUES (?, ?, ?, ?, ?)",
-                (session_id, turn_index, outcome, int(good), utc_now_iso()),
+                "INSERT INTO check_results (session_id, turn_index, outcome, good, created_at, status) VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, turn_index, outcome, int(good), utc_now_iso(), status),
             )
 
     async def check_results(self, session_id: str) -> list[dict[str, Any]]:
         """Return every test run of a chat, the oldest first."""
         async with self._require_conn().execute(
-            "SELECT turn_index, outcome, good, created_at FROM check_results WHERE session_id = ? ORDER BY id",
+            "SELECT turn_index, outcome, good, created_at, status FROM check_results WHERE session_id = ? ORDER BY id",
             (session_id,),
         ) as cur:
             return [{**dict(row), "good": bool(row["good"])} for row in await cur.fetchall()]
@@ -1186,21 +1207,36 @@ class SessionStore:
             )
         return chunk.model_copy(update={"id": int(cur.lastrowid or 0)})
 
-    async def note_compression(self, session_id: str, chunk_name: str, compression: dict[str, Any]) -> None:
-        """Say on a saved chunk how the chat was shortened, and how large it was before and after."""
+    async def add_shortening(
+        self, session_id: str, *, kind: str, tokens_before: int, tokens_after: int, automatic: bool, chunk_name: str = "",
+        summary_use: SummaryUse | None = None,
+    ) -> None:
+        """Keep how a chat was shortened, how large it was before and after, and what a model took to sum it up."""
         async with self._tx() as conn:
-            async with conn.execute(
-                "SELECT metadata_json FROM archive_chunks WHERE session_id = ? AND chunk_name = ?", (session_id, chunk_name)
-            ) as cur:
-                row = await cur.fetchone()
-            if row is None:
-                return
-            meta = json.loads(row["metadata_json"] or "{}")
-            meta["compression"] = compression
             await conn.execute(
-                "UPDATE archive_chunks SET metadata_json = ? WHERE session_id = ? AND chunk_name = ?",
-                (json.dumps(meta, ensure_ascii=False), session_id, chunk_name),
+                "INSERT INTO shortenings (session_id, kind, tokens_before, tokens_after, automatic, chunk_name, created_at,"
+                " summary_use) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    session_id, kind, tokens_before, tokens_after, int(automatic), chunk_name, utc_now_iso(),
+                    summary_use.model_dump_json() if summary_use else "",
+                ),
             )
+
+    async def shortenings(self, session_id: str) -> list[dict[str, Any]]:
+        """Return every time a chat was shortened, the oldest first."""
+        async with self._require_conn().execute(
+            "SELECT kind, tokens_before, tokens_after, automatic, chunk_name, created_at, summary_use FROM shortenings"
+            " WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ) as cur:
+            return [
+                {
+                    **dict(row),
+                    "automatic": bool(row["automatic"]),
+                    "summary_use": SummaryUse.model_validate_json(row["summary_use"]) if row["summary_use"] else None,
+                }
+                for row in await cur.fetchall()
+            ]
 
     async def list_archive_chunks(
         self, session_id: str
