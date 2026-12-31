@@ -253,6 +253,8 @@ CREATE TABLE IF NOT EXISTS check_results (
     outcome TEXT NOT NULL,
     good INTEGER NOT NULL,
     created_at TEXT NOT NULL,
+    -- How the run of the tests ended, such as skipped or could_not_start. Empty where it was not kept
+    status TEXT NOT NULL DEFAULT '',
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 """
@@ -407,6 +409,9 @@ class SessionStore:
                 await self._conn.execute(
                     "ALTER TABLE cloud_use ADD COLUMN estimated_requests INTEGER NOT NULL DEFAULT 0"
                 )
+        async with self._conn.execute("PRAGMA table_info(check_results)") as cur:
+            if "status" not in {r["name"] for r in await cur.fetchall()}:
+                await self._conn.execute("ALTER TABLE check_results ADD COLUMN status TEXT NOT NULL DEFAULT ''")
         async with self._conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns_fts'"
         ) as cur:
@@ -685,18 +690,18 @@ class SessionStore:
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
 
-    async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool) -> None:
-        """Keep what the project's tests said after the work of a message."""
+    async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool, status: str = "") -> None:
+        """Keep what the project's tests said after the work of a message, and how their run ended."""
         async with self._tx() as conn:
             await conn.execute(
-                "INSERT INTO check_results (session_id, turn_index, outcome, good, created_at) VALUES (?, ?, ?, ?, ?)",
-                (session_id, turn_index, outcome, int(good), utc_now_iso()),
+                "INSERT INTO check_results (session_id, turn_index, outcome, good, created_at, status) VALUES (?, ?, ?, ?, ?, ?)",
+                (session_id, turn_index, outcome, int(good), utc_now_iso(), status),
             )
 
     async def check_results(self, session_id: str) -> list[dict[str, Any]]:
         """Return every test run of a chat, the oldest first."""
         async with self._require_conn().execute(
-            "SELECT turn_index, outcome, good, created_at FROM check_results WHERE session_id = ? ORDER BY id",
+            "SELECT turn_index, outcome, good, created_at, status FROM check_results WHERE session_id = ? ORDER BY id",
             (session_id,),
         ) as cur:
             return [{**dict(row), "good": bool(row["good"])} for row in await cur.fetchall()]

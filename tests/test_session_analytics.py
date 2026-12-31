@@ -19,6 +19,8 @@ from fastapi import FastAPI
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.analytics import SCHEMA, SessionAnalytics, analyse, build_analytics, compare, from_file, to_csv
+from harnass.engine.answer_tests import AnswerTests
+from harnass.engine.checks import CheckResult
 from harnass.models import AnswerTiming, ChatMessage, CloudUse, LoadedModelInfo, ReportedUsage, SessionInfo, StoredMessage
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server.routes_analytics import build_analytics_router
@@ -166,6 +168,26 @@ async def test_a_chat_with_a_repair_keeps_its_tests_files_and_tokens(server: Job
     assert (await server.http.get("/sessions/nobody/analytics")).status_code == 404
 
 
+async def test_skipped_tests_and_those_that_do_not_start_are_told_apart(server: JobServer, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Both are "not checked" for the app, and were always counted as unverified."""
+
+    async def all_skipped(_tests: AnswerTests) -> CheckResult:
+        return CheckResult(command="npm test", ran=True, ok=True, skipped=3)
+
+    monkeypatch.setattr(AnswerTests, "_run", all_skipped)
+    server.model.script += [call("read", path="calc.py"), edit("calc.py", CALC + "# done\n"), "Done."]
+    stream = events(await server.http.post(f"/sessions/{server.id}/chat", json={"message": "Change add."}))
+    assert [c["outcome"] for c in only("test_check", stream)] == ["not_checked"]
+    found = SessionAnalytics.model_validate((await server.http.get(f"/sessions/{server.id}/analytics")).json()).verification
+    assert (found.skipped, found.unavailable, found.unverified, found.passed) == (1, 0, 0, 0)
+
+    server.id = await server.new_session()
+    await server.plan("Change add.", ("Change add", "Add a comment."), check="no-such-test-program --all")
+    await server.run(call("read", path="calc.py"), edit("calc.py", CALC + "# again\n"), "Done.")
+    found = SessionAnalytics.model_validate((await server.http.get(f"/sessions/{server.id}/analytics")).json()).verification
+    assert (found.skipped, found.unavailable, found.unverified) == (0, 1, 0)
+
+
 # ---------------------------------------------------------------------------------------------- export
 
 
@@ -291,7 +313,11 @@ async def test_chats_from_before_still_load(tmp_path: Path) -> None:
         assert record.cost.amounts == {"USD": 0.5} and record.cost.estimated_requests == 0
         assert record.reasoning.mode == "think"
         await store.add_check_result(session.id, 1, outcome="passed", good=True)
-        assert len(await store.check_results(session.id)) == 1
+        await store.close()
+        with sqlite3.connect(path) as raw:  # a database from before the way a run ended was kept
+            raw.execute("ALTER TABLE check_results DROP COLUMN status")
+        await store.initialize()
+        assert [(c["outcome"], c["status"]) for c in await store.check_results(session.id)] == [("passed", "")]
         await store.rewind_to(session.id, message_id)  # what is taken back has no test results any more
         assert await store.check_results(session.id) == []
     finally:

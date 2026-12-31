@@ -162,6 +162,11 @@ def test_verification_splits_every_check_into_five_words(tmp_path: Path) -> None
     found = record.verification
     assert (found.passed, found.failed, found.skipped, found.unavailable, found.unverified) == (1, 2, 1, 1, 2)
     assert found.source == "counted"
+    ended = ["skipped", "could_not_start", "timed_out", "no_tests", "stopped", ""]
+    rows = [{"outcome": "not_checked", "good": True, "status": status} for status in ended]
+    rows.append({"outcome": "failed", "good": False, "status": "timed_out"})  # the verdict on the work comes first
+    by_end = analyse(_session(tmp_path), _stored(ASK, _answer()), checks=rows).verification
+    assert (by_end.skipped, by_end.unavailable, by_end.unverified, by_end.failed) == (1, 2, 3, 1)
     assert record.tests.runs["failed_before"] == 1  # the tests keep the outcome as it was said
     nothing = analyse(_session(tmp_path), _stored(ASK, _answer())).verification
     assert nothing.source == "unknown" and nothing.passed == 0

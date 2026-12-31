@@ -52,6 +52,8 @@ _SHORTENED = frozenset({"rollover", *COMPRESSION_KINDS})  # archive records that
 #: What the checks after the work said, in five words. `failed_before` counts as failed, `not_checked` as unverified
 VERIFICATION_OUTCOMES = ("passed", "failed", "skipped", "unavailable", "unverified")
 _AS_VERIFICATION = {"failed_before": "failed", "not_checked": "unverified", "not_run": "unverified"}
+#: How a run of the tests ended says more than "not checked". What did not start or did not end gave no result
+_ENDED_AS = {"skipped": "skipped", "could_not_start": "unavailable", "timed_out": "unavailable"}
 _TASK_STARTS = frozenset({None, JOB_GOAL, JOB_TASK})  # a message of the user, or a new task of a long job
 
 
@@ -440,6 +442,8 @@ def _verification(checks: list[dict[str, Any]]) -> Verification:
     found = Verification(source="counted", note="From every test run after the work. failed_before counts as failed.")
     for check in checks:
         outcome = str(check.get("outcome") or "")
+        if outcome == "not_checked":
+            outcome = _ENDED_AS.get(str(check.get("status") or ""), outcome)
         outcome = _AS_VERIFICATION.get(outcome, outcome)
         name = outcome if outcome in VERIFICATION_OUTCOMES else "unverified"
         setattr(found, name, getattr(found, name) + 1)
