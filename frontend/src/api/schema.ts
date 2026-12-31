@@ -4906,6 +4906,11 @@ export interface components {
              */
             can_undo: boolean;
             /**
+             * Free Order
+             * @default false
+             */
+            free_order: boolean;
+            /**
              * Worked Seconds
              * @default 0
              */

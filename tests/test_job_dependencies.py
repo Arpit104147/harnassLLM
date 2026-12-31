@@ -134,6 +134,59 @@ def test_a_change_keeps_dependencies_and_drops_those_on_a_deleted_task() -> None
     assert not saved.job.has_dependencies
 
 
+def _sent(job: Job, **waits: list[str]) -> list[TaskChange]:
+    """The list as the page sends it, with other dependencies for some tasks, such as `t2=[]`."""
+    return [
+        TaskChange(id=t.id, title=t.title, details=t.details, depends_on=waits.get(f"t{t.id}", t.depends_on)) for t in job.tasks
+    ]
+
+
+def test_a_task_that_the_user_frees_goes_on_without_the_failed_one(tmp_path: Path) -> None:
+    saved = SavedJob(job=_job([], [1], [], states=("failed", "open", "open")))
+    saved.job.note = "Task 1 did not work out after 3 tries. 0 of 3 tasks are done. Task 2 cannot start yet."
+    saved.job.settle()
+    saved.change(_sent(saved.job, t2=[]), "")
+    assert _states(saved.job) == ["failed", "open", "open"]
+    assert saved.job.note == "Task 1 did not work out after 3 tries. 0 of 3 tasks are done."
+    # No task says any more what it waits for, but they do not go one after the other, or it would wait all the same
+    assert saved.job.has_dependencies and [t.id for t in saved.job.ready_tasks()] == ["2", "3"]
+    layout = WorkspaceLayout(tmp_path, tmp_path / "global")
+    saved.save(layout)
+    loaded = SavedJob.load(layout, "s")
+    assert loaded is not None and loaded.job.has_dependencies
+
+    # Set by hand: this one waits for the failed one now, and the third for that
+    saved.change(_sent(saved.job, t2=["1"], t3=["2"]), "")
+    assert _states(saved.job) == ["failed", "blocked", "blocked"]
+    assert saved.job.note.endswith("0 of 3 tasks are done. Tasks 2 and 3 cannot start yet.")
+    assert not saved.job.free_order
+
+
+def test_without_a_failure_a_list_without_dependencies_goes_one_after_the_other() -> None:
+    saved = SavedJob(job=_job([], [], []))
+    saved.change(_sent(saved.job, t3=["1"]), "")
+    assert saved.job.has_dependencies
+    saved.change(_sent(saved.job, t3=[]), "")
+    assert not saved.job.has_dependencies
+
+
+def test_a_task_that_is_taken_out_frees_nobody_for_good() -> None:
+    saved = SavedJob(job=_job([], [], [2], states=("failed", "open", "open")))
+    saved.job.settle()
+    saved.change([TaskChange(id="1", title="T1"), TaskChange(id="3", title="T3", depends_on=[])], "")
+    assert not saved.job.free_order  # it waited for a task that is gone, which says nothing about the failed one
+
+
+def test_skipping_a_blocked_task_frees_those_behind_it_and_the_note_follows() -> None:
+    saved = SavedJob(job=_job([], [1], [2], [1], states=("failed", "open", "open", "open")))
+    saved.job.note = "Task 1 did not work out after 3 tries. Tasks 2, 3 and 4 cannot start yet."
+    saved.job.settle()
+    saved.skip(saved.job.tasks[1])
+    assert _states(saved.job) == ["failed", "skipped", "open", "blocked"]
+    assert saved.job.note == "Task 1 did not work out after 3 tries. Task 4 cannot start yet."
+    assert [t.id for t in saved.job.ready_tasks()] == ["3"]
+
+
 def test_going_back_keeps_what_a_task_waits_for() -> None:
     point = SavePoint(id="1", label="", created_at="", kind="git", step_id=0)
     saved = SavedJob(job=_job([], [1], states=("done", "done")))
@@ -283,6 +336,22 @@ async def test_a_failed_task_blocks_only_what_waits_for_it(calc: JobServer) -> N
     job = await calc.job()
     assert (job["status"], _states(job)) == ("done", ["done", "done", "done"])
     assert job["note"] == "All tasks are done."
+
+
+async def test_the_work_goes_on_with_a_task_that_the_user_freed(calc: JobServer) -> None:
+    job = await calc.plan("Add mul", ("Add mul", "In calc.py, with a test."), ("Write a README (after 1)", ""), check=QUICK)
+    fails = (edit("calc.py", MUL_WRONG), edit("test_mul.py", TEST_MUL), "a b c.", "a b c.", "a b c.")
+    await calc.run(*fails)
+    job = await calc.job()
+    assert (_states(job), job["note"].rpartition(". ")[2]) == (["failed", "blocked"], "Task 2 cannot start yet.")
+    freed = [{**{k: t[k] for k in ("id", "title", "details")}, "depends_on": []} for t in job["tasks"]]
+    job = (await calc.put(freed, QUICK)).json()
+    assert (_states(job), job["free_order"]) == (["failed", "open"], True) and "cannot start" not in job["note"]
+    again = [call("read", path="calc.py"), call("read", path="test_mul.py"), *fails]
+    await calc.run(*again, edit("README.md", "add"), "Wrote the README.")
+    job = await calc.job()
+    assert _states(job) == ["failed", "done"]
+    assert calc.files()["README.md"] == "add"
 
 
 async def test_the_list_cannot_be_saved_with_a_circle(calc: JobServer) -> None:

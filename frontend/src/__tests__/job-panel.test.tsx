@@ -153,9 +153,9 @@ describe("a list that is ready", () => {
     expect(body()).toEqual({
       check_command: "pytest -q",
       tasks: [
-        { id: "t1", title: "Read the notes", details: "Only look" },
-        { id: "t2", title: "Add a store", details: "As JSON" },
-        { id: "t3", title: "Write the help", details: "" },
+        { id: "t1", title: "Read the notes", details: "Only look", depends_on: [] },
+        { id: "t2", title: "Add a store", details: "As JSON", depends_on: [] },
+        { id: "t3", title: "Write the help", details: "", depends_on: [] },
       ],
     });
     // The space stays on screen, or the next word would stick to the last one
@@ -171,13 +171,13 @@ describe("a list that is ready", () => {
     type("Details of task 4", "In all notes");
     fireEvent.blur(field("Details of task 4"));
     await waitFor(() => expect(client.changeJob).toHaveBeenCalledOnce());
-    expect(body()?.tasks[3]).toEqual({ title: "Search", details: "In all notes" });
+    expect(body()?.tasks[3]).toEqual({ title: "Search", details: "In all notes", depends_on: [] });
     await act(async () => {});
     expect(field("Title of task 4")).toBe(title);
     type("Title of task 4", "Search in notes");
     fireEvent.blur(title);
     await waitFor(() => expect(client.changeJob).toHaveBeenCalledTimes(2));
-    expect(body()?.tasks[3]).toEqual({ id: "t100", title: "Search in notes", details: "In all notes" });
+    expect(body()?.tasks[3]).toEqual({ id: "t100", title: "Search in notes", details: "In all notes", depends_on: [] });
   });
 
   it("keeps what is typed while the list is being saved", async () => {
@@ -252,6 +252,80 @@ describe("a list that is ready", () => {
     fireEvent.keyDown(field("Title of task 1"), { key: "Enter" });
     expect(field("Title of task 1")).not.toHaveFocus();
     await waitFor(() => expect(client.changeJob).toHaveBeenCalledOnce());
+  });
+
+  it("sets what a task waits for with boxes, and saves it", async () => {
+    const { client, body } = await setup(aJob({ tasks: [THREE[0], { ...THREE[1], depends_on: ["t1"] }, THREE[2]] }));
+    const opener = button("What this waits for: Write the help");
+    fireEvent.click(opener);
+    expect(opener).toHaveAttribute("aria-expanded", "true");
+    const boxes = () => within(screen.getByRole("group", { name: "Task 3 waits for" })).getAllByRole("checkbox");
+    expect(boxes().map((box) => (box as HTMLInputElement).labels?.[0].textContent)).toEqual(["1. Read the notes", "2. Add the store"]);
+    fireEvent.click(boxes()[0]);
+    fireEvent.click(boxes()[1]);
+    expect(screen.getByText("Waits for tasks 1 and 2")).toBeInTheDocument();
+    fireEvent.click(boxes()[0]);
+    expect(boxes().map((box) => (box as HTMLInputElement).checked)).toEqual([false, true]);
+    fireEvent.blur(boxes()[1]);
+    await waitFor(() => expect(client.changeJob).toHaveBeenCalled());
+    expect(body()?.tasks.map((t) => t.depends_on)).toEqual([[], ["t1"], ["t2"]]);
+    fireEvent.keyDown(boxes()[1], { key: "Escape" });
+    expect(screen.queryByRole("group")).toBeNull();
+    expect(opener).toHaveFocus();
+    // A task that goes away is waited for no more
+    await erase("Add the store");
+    fireEvent.blur(document.activeElement!);
+    await waitFor(() => expect(body()?.tasks.map((t) => t.depends_on)).toEqual([[], []]));
+  });
+
+  it("refuses a circle, also through others, and says why", async () => {
+    const [one, two, three] = THREE;
+    const { client } = await setup(aJob({ tasks: [one, { ...two, depends_on: ["t1"] }, { ...three, depends_on: ["t2"] }] }));
+    fireEvent.click(button("What this waits for: Read the notes"));
+    const box = screen.getByRole("checkbox", { name: "3. Write the help (waits for this one)" });
+    expect(box).toHaveAttribute("aria-disabled", "true");
+    fireEvent.click(box);
+    expect(box).not.toBeChecked();
+    expect(within(screen.getByRole("group")).getByRole("status")).toHaveTextContent(
+      "Task 3 waits for task 1 already. If task 1 waited for it too, neither could start.",
+    );
+    fireEvent.blur(box);
+    await act(async () => {});
+    expect(client.changeJob).not.toHaveBeenCalled();
+  });
+
+  it("says what no \"Waits for\" at all means", async () => {
+    await setup(aJob({ tasks: THREE }));
+    fireEvent.click(button("What this waits for: Write the help"));
+    expect(screen.getByText("Nothing is set for any task, so they go one after the other.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: "1. Read the notes" }));
+    expect(screen.getByText(/A task that waits for nothing goes on even if another one fails\.$/)).toBeInTheDocument();
+    cleanup();
+    await setup(aJob({ status: "failed", free_order: true, tasks: [aTask("t1", { title: "One", status: "failed" }), THREE[1]] }));
+    fireEvent.click(button("What this waits for: Add the store"));
+    expect(screen.queryByText(/one after the other/)).toBeNull();
+  });
+
+  it("keeps what is set while the list is being saved, and offers only tasks that the server knows", async () => {
+    const { client, body } = await setup(aJob({ tasks: THREE }));
+    let answer = () => {};
+    const slow = client.changeJob.getMockImplementation()!;
+    client.changeJob.mockImplementationOnce(async (id, sent) => {
+      await new Promise<void>((done) => (answer = done));
+      return slow(id, sent);
+    });
+    fireEvent.click(button("Add a task"));
+    type("Title of task 4", "Search");
+    fireEvent.click(button("What this waits for: Write the help"));
+    expect(screen.getAllByRole("checkbox")).toHaveLength(2); // the new one has no ID yet
+    fireEvent.blur(field("Title of task 4"));
+    await waitFor(() => expect(client.changeJob).toHaveBeenCalledOnce());
+    fireEvent.click(screen.getByRole("checkbox", { name: "1. Read the notes" }));
+    await act(async () => answer());
+    expect(screen.getByRole("checkbox", { name: "1. Read the notes" })).toBeChecked();
+    expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+    fireEvent.blur(field("Title of task 4"));
+    await waitFor(() => expect(body()?.tasks[2].depends_on).toEqual(["t1"]));
   });
 
   it("stops at 20 tasks", async () => {
@@ -489,8 +563,36 @@ describe("a job at work", () => {
     await setup(aJob({ status: "failed", tasks: [begun, failed, blocked, after, done], note: "Task 2 did not work out." }));
     expect(signs()).toEqual(["Done", "Failed", "Blocked", "Open", "Done"]);
     expect(screen.getByText("Waits for task 2, which failed.")).toBeInTheDocument();
-    expect(screen.getByText("Waits for tasks 1 and 3")).toBeInTheDocument();
+    expect(screen.getByText("Waits for task 3")).toBeInTheDocument(); // the first is done
     expect(screen.getAllByText(/^Waits for/)).toHaveLength(2); // a finished task waits for nothing any more
+  });
+
+  it("skips a blocked task after saying what that means, and waits for the user then", async () => {
+    const failed = second({ status: "failed", tries: 3 });
+    const blocked = aTask("t3", { title: "Write the help", status: "blocked", depends_on: ["t2"], blocked_reason: "Waits for task 2, which failed." });
+    const behind = [aTask("t4", { depends_on: ["t3"] }), aTask("t5", { depends_on: ["t3", "t2"] })];
+    const { client } = await setup(aJob({ status: "failed", tasks: [begun, failed, blocked, ...behind], note: "Task 2 did not work out." }));
+    expect(screen.getByText("If you skip task 2, tasks 3 and 5 go on without it.")).toBeInTheDocument();
+    fireEvent.click(button("Skip this task: Write the help"));
+    expect(screen.getByText("Skip task 3? It counts as finished then, so tasks 4 and 5 go on without it.")).toBeInTheDocument();
+    expect(button("Keep it")).toHaveFocus();
+    fireEvent.click(button("Keep it"));
+    expect(client.skipJobTask).not.toHaveBeenCalled();
+    expect(button("Skip this task: Write the help")).toHaveFocus();
+    fireEvent.click(document.activeElement!);
+    await act(async () => void fireEvent.click(button("Skip it")));
+    expect(client.skipJobTask).toHaveBeenCalledExactlyOnceWith("s1", "t3");
+    expect(signs()).toEqual(["Done", "Failed", "Skipped", "Open", "Open"]);
+    expect(screen.getByText("Goes on without task 3, which was skipped")).toBeInTheDocument();
+    expect(screen.getByText("Waits for task 2. Goes on without task 3, which was skipped")).toBeInTheDocument();
+    expect(screen.getByText("Write the help").closest("li")).toHaveFocus();
+    expect(client.runJob).not.toHaveBeenCalled(); // the failed one is still there to decide about
+  });
+
+  it("does not let the list be changed while it runs", async () => {
+    await setup(aJob({ status: "running", tasks: [begun, second({ status: "running" }), aTask("t3", { depends_on: ["t2"] })] }));
+    expect(screen.queryByRole("button", { name: /What this waits for|Skip/ })).toBeNull();
+    expect(screen.getByText("Waits for task 2")).toBeInTheDocument();
   });
 
   it("knows after a restart which sessions wait with a job", async () => {

@@ -2017,6 +2017,46 @@ div.task-title {
 .task-notes p {
   margin: 0;
 }
+.task:focus {
+  outline: none;
+}
+.task:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.task-notes .btn.small {
+  margin: 4px 0;
+}
+.waits-for {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  max-height: 260px;
+  margin: 6px 0;
+  padding: 8px 10px;
+  overflow-y: auto;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--r-small);
+}
+.waits-for legend {
+  padding: 0 4px;
+}
+.waits-for label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: var(--text-primary);
+}
+.waits-for label.circle {
+  color: var(--text-muted);
+}
+.waits-for .ui-checkbox {
+  margin-top: 2px;
+}
+.waits-for [role="status"] {
+  color: var(--warn);
+}
 /* The same text lies invisibly behind the field and gives it its height */
 .in-place {
   display: grid;
@@ -2064,6 +2104,7 @@ div.task-title {
   opacity: 0;
 }
 .task:hover .row-action,
+.task .row-action[aria-expanded="true"],
 .task:focus-within .row-action {
   opacity: 1;
 }

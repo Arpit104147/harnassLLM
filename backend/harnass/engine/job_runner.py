@@ -289,13 +289,11 @@ class JobRunner:
         """Say what failed, and what could not start because of it."""
         job = self.job
         job.settle()
-        waiting = [n for n, t in enumerate(job.tasks, start=1) if t.status == "blocked"]
         done = sum(t.status == "done" for t in job.tasks)
         parts = [self._failure, f"{done} of {len(job.tasks)} tasks are done."]
         if len(passed_over) > 1:
             parts.insert(1, f"{numbered(sorted(job.number_of(t.id) for t in passed_over[1:]))} failed too.")
-        if waiting:
-            parts.append(f"{numbered(waiting)} cannot start yet.")
+        parts.append(job.cannot_start())
         job.note = " ".join(p for p in parts if p)
 
     async def _choose_level(self) -> StreamEvent | None:

@@ -106,6 +106,11 @@ effort. An effort you chose is never changed.
 they are done, and the next task is chosen from the ready ones. Jobs saved by 0.9.3 have no such links and run
 as before.
 
+While the job does not run, you can set by hand what a task waits for: the hourglass in its row shows a box for each
+other task. A circle is refused with the reason. With no box ticked in the whole list, the tasks go one after the other.
+**Skip this task** leaves out a blocked task: it counts as finished then, so the tasks that wait for it go on without
+it. When you untick the last box after a failure, the freed task goes on although the other one failed.
+
 ## Checks of the work
 
 - `verification_level`: `auto`, `fast`, `balanced` (the default), `deep` or `extreme`, and the repair limits
