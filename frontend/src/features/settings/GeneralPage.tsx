@@ -130,7 +130,7 @@ export function GeneralPage({ draft, set, updates }: PageProps & { updates: AppU
       </SettingRow>
       <SettingRow
         name="Test the tests with small mistakes"
-        hint="Mutation testing: the app changes the code in a copy and checks that the tests notice. Your files stay as they are. It runs the tests up to 20 times, so it is slow on a laptop."
+        hint="Mutation testing: the app puts small mistakes into a copy of the project and checks that the tests notice. It leaves code alone that works with files, programs, databases or the network. The tests really run, so keep it off where they use real data. It is slow: up to 5 minutes."
       >
         <Choice
           label="Test the tests with small mistakes"
