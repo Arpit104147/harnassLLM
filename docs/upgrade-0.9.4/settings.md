@@ -63,7 +63,10 @@ benchmark guide).
 
 - **Language servers (LSP)**: `lsp_enabled` (on, **added in 0.9.4 phase 2**). An idle server stops after
   `lsp_idle_seconds`. The app uses only servers that are already installed (pyright or pylsp, typescript-language-server,
-  gopls, rust-analyzer, clangd). It never installs one. Without them, everything works as in 0.9.3.
+  gopls, rust-analyzer, clangd). It never installs one. Without them, everything works as in 0.9.3. At most 3 run at
+  once, for all projects together; the one that was not asked for the longest time ends first. A Python server is told
+  where the packages of the project's `.venv` or `venv` lie (or of the environment named in `.vscode/settings.json`, or
+  the active one). The Python of the project is not started for that.
 - **Code retrieval**: one search over the code map (Graphify), language-server symbols and a word index that is
   updated by file hash (**added in 0.9.4 phase 3**). It does not search by meaning (embeddings), but it knows common
   words for the same thing, and it reads comments and the text at the top of a file. The files are read beside the
