@@ -115,6 +115,8 @@ async def wake_up(turn: Turn) -> AsyncIterator[StreamEvent]:
 
 async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
     """Run the project's tests, and let the app look at the work itself."""
+    if turn.checking and turn.progress.changed_files:
+        await turn.checking.look_again()
     if turn.checking and turn.checking.ready and turn.progress.changed_files:
         yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the tests"})
         verdict = await turn.checking.after()

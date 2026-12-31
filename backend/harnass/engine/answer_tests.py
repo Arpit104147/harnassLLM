@@ -35,19 +35,29 @@ class AnswerTests:
         self.command: str | None = None  # None until it was looked for
         self._before: CheckResult | None = None
         self.last: CheckResult | None = None  # the run after the answer, for the requirements
+        self._found_late = False  # the answer wrote the first tests itself, so there is nothing to compare with
 
     @property
     def ready(self) -> bool:
-        return self._before is not None
+        return self._before is not None or self._found_late
+
+    async def _usable_command(self) -> str:
+        root = Path(self.session.workspace_root)
+        found = await asyncio.to_thread(find_test_command, root, allow_cold_cargo=self.allow_cold_cargo)
+        rules = TerminalPolicyEngine.evaluate(found, root, root, self.session.terminal_mode) if found else None
+        return found if rules and rules.allowed and not rules.requires_approval else ""
+
+    async def look_again(self) -> None:
+        """A project without tests before the answer may have some now, because the answer wrote them."""
+        if self.command == "" and not self._found_late:
+            self.command = await self._usable_command()
+            self._found_late = bool(self.command)
 
     async def before(self) -> None:
         """Run the tests as the project is now. Without tests, or a command that needs a yes, do nothing."""
         if self.command is not None:
             return
-        root = Path(self.session.workspace_root)
-        found = await asyncio.to_thread(find_test_command, root, allow_cold_cargo=self.allow_cold_cargo)
-        rules = TerminalPolicyEngine.evaluate(found, root, root, self.session.terminal_mode) if found else None
-        self.command = found if rules and rules.allowed and not rules.requires_approval else ""
+        self.command = await self._usable_command()
         if self.command:
             result = await self._run()
             self._before = result if result.ran else None

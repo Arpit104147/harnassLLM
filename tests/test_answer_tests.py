@@ -56,3 +56,15 @@ async def test_nothing_runs_without_a_change_or_without_the_switch(server: JobSe
     server.config.test_after_answer = False
     stream = await _say(server, call("read", path="calc.py"), edit("calc.py", CALC + "#\n"), "Done.")
     assert only("test_check", stream) == []
+
+
+async def test_tests_that_the_answer_wrote_itself_are_run(tmp_path: Path) -> None:
+    """A project with no tests before the answer: the tests it wrote are run once it ends."""
+    async with JobServer(tmp_path, test_after_answer=True) as fresh:
+        fresh.write("calc.py", "def add(a, b):\n    return a - b\n")
+        _own_python(fresh)
+        stream = await _say(
+            fresh, edit("test_calc.py", TESTS), "Wrote a test.", call("read", path="calc.py"), edit("calc.py", CALC), "Fixed.",
+        )  # fmt: skip
+        assert [c["good"] for c in only("test_check", stream)] == [False, True]
+        assert fresh.model.read(-3).startswith("1 test fails")
