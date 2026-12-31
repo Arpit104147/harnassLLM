@@ -11,6 +11,7 @@ from pathlib import Path
 
 from harnass.engine import code_craft
 from harnass.engine.progress import call_signature, changed_a_file
+from harnass.engine.tool_check import check_call, only_looks, same_calls, told_tools
 from harnass.engine.tool_schemas import COMMAND_TOOLS, EDIT_TOOLS, MUTATING_TOOLS, READ_ONLY_TOOLS, tool_name
 from harnass.engine.turn import stuck
 from harnass.engine.turn.state import Turn
@@ -27,7 +28,10 @@ _VERIFIABLE_FILENAMES = frozenset({"Dockerfile", "Makefile"})
 
 
 async def run_tools(turn: Turn) -> AsyncIterator[StreamEvent]:
-    """Run the calls of this step. Those that only read run at the same time, the others one after the other."""
+    """Run the calls of this step. Those that only read or check run at the same time, the others one after the other."""
+    turn.results_by_id, turn.blocked_calls, turn.same_calls, turn.call_notes = {}, set(), {}, {}
+    extra = [tool.name for tool in turn.basis["extra_tools"]]
+    _check_calls(turn, extra)
     calls = turn.parsed.tool_calls
     for tc in calls:
         yield StreamEvent(type="tool_call", data=tc.model_dump())
@@ -41,21 +45,71 @@ async def run_tools(turn: Turn) -> AsyncIterator[StreamEvent]:
             "model_id": turn.session.active_model_id,
         },
     )
-    extra = [tool.name for tool in turn.basis["extra_tools"]]
-    turn.results_by_id, turn.blocked_calls = {}, set()
     _block_calls(turn)
-    reads = [tc for tc in calls if tc.name in READ_ONLY_TOOLS and tc.id not in turn.blocked_calls]
-    writes = [tc for tc in calls if tc.name not in READ_ONLY_TOOLS]
-    if reads:
+    looks = {tc.id for tc in calls if only_looks(tc, turn.session)}
+    turn.same_calls = same_calls(calls, set(turn.results_by_id), lambda tc: tc.id in looks)
+    reads, checks, writes = _batches(turn, looks)
+    if reads or checks:
         run = turn.loop.run_tool
+
+        async def _one_by_one() -> list[ToolExecutionResult]:  # their output goes to one terminal
+            return [await run(tc, turn.session, turn.cancel, extra) for tc in checks]
+
         results = await asyncio.gather(
-            *(run(tc, turn.session, turn.cancel, extra, data_enabled=turn.data_enabled) for tc in reads)
+            *(run(tc, turn.session, turn.cancel, extra, data_enabled=turn.data_enabled) for tc in reads), _one_by_one()
         )
-        turn.results_by_id |= {tc.id: res for tc, res in zip(reads, results, strict=True)}
+        done = [*results[:-1], *results[-1]]
+        turn.results_by_id |= {tc.id: res for tc, res in zip([*reads, *checks], done, strict=True)}
     if turn.checking and turn.checking.command is None and any(tc.name in EDIT_TOOLS for tc in writes):
         yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the tests once before the change"})
         await turn.checking.before()
-    await _run_writes(turn, writes, extra)
+    await _run_writes(turn, writes, extra, failed=any(not turn.results_by_id[tc.id].ok for tc in checks))
+    _answer_twins(turn)
+    for call_id, notes in turn.call_notes.items():
+        if call_id in turn.blocked_calls:
+            continue
+        res = turn.results_by_id[call_id]
+        res.output = f"[{' '.join(notes)}]\n{res.output}".rstrip("\n")
+
+
+def _check_calls(turn: Turn, extra: list[str]) -> None:
+    """Look at every call before anything runs: fix harmless slips, and refuse what cannot run as it was sent."""
+    told = told_tools(turn.assembled.tools)
+    checked = [check_call(tc, told, extra) for tc in turn.parsed.tool_calls]
+    turn.parsed.tool_calls = [c.call for c in checked]
+    for c in checked:
+        if c.error:
+            turn.results_by_id[c.call.id] = _refused(c.call, c.error)
+        elif c.notes:
+            turn.call_notes[c.call.id] = c.notes
+
+
+def _batches(turn: Turn, looks: set[str]) -> tuple[list[ToolCall], list[ToolCall], list[ToolCall]]:
+    """Split the calls into those that only read, commands that only look, and those that change something.
+
+    A command that only looks joins the reads if nothing that changes something comes before it. Then it
+    sees the same files that it would have seen in its turn.
+    """
+    reads, checks, writes = [], [], []
+    for tc in turn.parsed.tool_calls:
+        if tc.id in turn.same_calls:
+            continue
+        if tc.name in READ_ONLY_TOOLS:
+            if tc.id not in turn.results_by_id:
+                reads.append(tc)
+        elif tc.id in looks and not writes and tc.id not in turn.results_by_id:
+            checks.append(tc)
+        else:
+            writes.append(tc)
+    return reads, checks, writes
+
+
+def _answer_twins(turn: Turn) -> None:
+    """A call sent twice ran once. The second one points back to the first."""
+    said = "[You sent this call twice in this step. It ran once, and its result is above.]"
+    for tc in turn.parsed.tool_calls:
+        if tc.id in turn.same_calls:
+            turn.results_by_id[tc.id] = ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=True, output=said)
 
 
 def _refused(tc: ToolCall, error: str) -> ToolExecutionResult:
@@ -89,11 +143,10 @@ def _block_calls(turn: Turn) -> None:
             )
 
 
-async def _run_writes(turn: Turn, writes: list[ToolCall], extra: list[str]) -> None:
+async def _run_writes(turn: Turn, writes: list[ToolCall], extra: list[str], *, failed: bool = False) -> None:
     """Run calls that change something one after the other. After a failure the rest would build on nothing."""
-    failed = False
     for tc in writes:
-        if tc.id in turn.blocked_calls:
+        if tc.id in turn.blocked_calls or tc.id in turn.results_by_id:  # blocked, or refused by the check
             failed = True
             continue
         if failed:
@@ -109,8 +162,9 @@ async def _run_writes(turn: Turn, writes: list[ToolCall], extra: list[str]) -> N
 async def note_changes(turn: Turn) -> None:
     """Notice which files were changed, and which of them nobody has tried out yet."""
     turn.stopped = turn.stop_wanted
-    done = [(tc, turn.results_by_id[tc.id]) for tc in turn.parsed.tool_calls]
-    turn.progress.add_step(turn.parsed.tool_calls, [res for _, res in done])
+    # A call sent twice changed nothing the second time
+    done = [(tc, turn.results_by_id[tc.id]) for tc in turn.parsed.tool_calls if tc.id not in turn.same_calls]
+    turn.progress.add_step([tc for tc, _ in done], [res for _, res in done])
     for tc, res in done:
         if changed_a_file(res):
             turn.warned = False
@@ -147,7 +201,8 @@ async def keep_results(turn: Turn) -> AsyncIterator[StreamEvent]:
         if turn.in_plain_chat and res.ok and tool_name(tc.name) == "web" and res.output:
             turn.web_outputs.append(res.output)
         yield StreamEvent(type="tool_result", data=res.model_dump())
-        _count_failure(turn, tc, res)
+        if tc.id not in turn.same_calls:  # it would count the first one again
+            _count_failure(turn, tc, res)
         yield await _note_step(turn, tc, res)
         payload = _for_the_model(turn, tc, res)
         if not res.ok and not turn.stopped and tc.id not in turn.blocked_calls:

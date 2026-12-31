@@ -226,6 +226,8 @@ class Turn:
     mended: list[dict[str, Any]] | None = None  # a call of which only the good part was kept
     results_by_id: dict[str, ToolExecutionResult] = field(default_factory=dict)
     blocked_calls: set[str] = field(default_factory=set)
+    same_calls: dict[str, str] = field(default_factory=dict)  # a call sent twice, and the first of the two
+    call_notes: dict[str, list[str]] = field(default_factory=dict)  # what the check fixed in a call
     stopped: bool = False
 
     @property

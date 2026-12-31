@@ -22,6 +22,7 @@ from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_w
 from harnass.engine.prompt import AssembledPrompt, PromptAssembler
 from harnass.engine.repeats import Brake
 from harnass.engine.stopping import until_cancelled
+from harnass.engine.tool_schemas import constrained
 from harnass.engine.turn.opening import look_in_files, look_up_earlier
 from harnass.engine.turn.state import Reply, Then, Turn
 from harnass.models import ChatMessage, StreamEvent, ToolCall, ToolExecutionResult
@@ -224,6 +225,7 @@ async def make_request(turn: Turn) -> None:
         extra_body=_how_much_to_think(turn),
         chat_id=turn.session.id,
     )
+    _keep_calls_to_schema(turn)
     if turn.session.chat_only:
         # An answer that has to keep to something is written with less freedom
         grounded = _keeps_to_something(turn)
@@ -239,6 +241,19 @@ async def make_request(turn: Turn) -> None:
         headroom = max(512, turn.context_length - turn.prompt_size - 128)
         turn.request.max_tokens = min(turn.request.max_tokens, headroom)
         turn.request.room = headroom
+
+
+def _keep_calls_to_schema(turn: Turn) -> None:
+    """With the setting on, an engine that makes a grammar of the tools allows no argument they do not name."""
+    adapter, request = turn.adapter, turn.request
+    if (
+        turn.config.constrained_tool_calls == "auto"
+        and request.tools
+        and getattr(adapter, "keeps_calls_to_schema", False)
+        and not adapter.is_away(request.model_id)
+    ):
+        request.tools = constrained(request.tools)
+        request.extra_body |= adapter.constrained_fields
 
 
 def _keeps_to_something(turn: Turn) -> bool:
