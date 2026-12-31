@@ -543,4 +543,4 @@ async def keep_branch(base_root: Path, branch: str) -> None:
         await _run_git(base_root, "worktree", "prune", check=False)
         return
     await commit_agent_work(folder, "The work of an agent that did not finish", "HEAD")
-    await _run_git(base_root, "worktree", "remove", "--force", str(folder))
+    await discard_worktree(base_root, folder, "")  # only the folder: no branch is named
