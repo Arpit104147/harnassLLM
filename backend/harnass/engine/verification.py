@@ -94,6 +94,8 @@ def applied(config: HarnessConfig, level: Level) -> HarnessConfig:
     """The settings for one message or job at this level. Nothing is saved, and Balanced gives back `config` itself."""
     knobs = KNOBS[level]
     updates = {name: value for knob, name in _SETTINGS.items() if (value := getattr(knobs, knob)) is not None}
+    if config.mutation_testing != "off" and level is not Level.BALANCED:
+        updates["verification_level"] = level.value  # so that mutation testing knows the level of this run
     updates = {name: value for name, value in updates.items() if getattr(config, name) != value}
     if not updates:
         return config
@@ -110,6 +112,14 @@ def asks(level: Level) -> str:
     if knobs.edge_case_tests:
         return "Add tests for edge cases. If speed matters, measure it."
     return ""
+
+
+def mutation_wanted(config: HarnessConfig) -> bool:
+    """Whether mutation testing runs at the level of these settings. Off by default, and never below Deep."""
+    wanted = config.mutation_testing
+    if wanted == "off":
+        return False
+    return rank(level_of(config.verification_level)) >= rank(Level(wanted))
 
 
 # ------------------------------------------------------------------ the limits of repairs

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
 from harnass.config import HarnessConfig
-from harnass.engine import name_check, page_check
+from harnass.engine import mutation, name_check, page_check
 from harnass.engine.checks import CheckResult
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
@@ -82,6 +82,8 @@ class FinishChecks:
         self._compared = False
         self._idle = 0  # notes about rules in a row after which nothing was changed
         self._at_last_note: tuple[int, ...] = ()
+        self._mutated = False  # mutation testing runs once per message
+        self._said_no_mutation = False
 
     def begin(self, message: str, turn: int = 0, cancel: asyncio.Event | None = None) -> None:
         """Read a new message of the user."""
@@ -286,6 +288,76 @@ class FinishChecks:
             return name_check.missing_names(self.root, files, self.changed, self._before)
         except Exception:  # the check must never get in the way of the work
             return []
+
+    # ------------------------------------------------------------------ mutation testing
+
+    def mutation_targets(self) -> dict[str, set[int] | None]:
+        """The changed code files that mutation testing may change in its copy, with their changed lines."""
+        return {
+            name: mutation.changed_lines(before, after)
+            for name, before, after in self.edits()
+            if after is not None and mutation.can_mutate(name) and not mutation.is_test(name)
+        }
+
+    async def mutate(self, command: str, run_tests: mutation.TestRun, why_not: str = "") -> AsyncIterator[StreamEvent]:
+        """Try small mistakes in the changed code, in a copy of the project, once per message.
+
+        What the tests did not notice goes to the user and to the requirements of those files. Nothing goes to the model.
+        With `why_not`, only say once why it cannot run now.
+        """
+        if self._mutated or os.environ.get(OFF_ENV) or self.cancel.is_set() or (why_not and self._said_no_mutation):
+            return
+        changed = self.mutation_targets()
+        if not changed:
+            return
+        if why_not:
+            self._said_no_mutation = True
+            said = mutation.Report(False, why_not)
+            yield StreamEvent(type="test_check", data={"good": True, "outcome": "not_checked", "for_user": said.for_user, "mutation": {"ran": False}})
+            return
+        self._mutated = True
+        yield StreamEvent(type="status", data={"stage": "tests", "label": "Mutation testing: copying the project"})
+        linked = await asyncio.to_thread(mutation.linked_files, self.root, self.config, sorted(changed))
+        report: mutation.Report | None = None
+        steps = mutation.run(
+            self.root, changed, command, run_tests, max_mutants=self.config.mutation_max_mutants,
+            max_seconds=self.config.mutation_max_seconds, cancel=self.cancel, linked=linked,
+        )  # fmt: skip
+        async with aclosing(steps) as seen:
+            async for step in seen:
+                if isinstance(step, mutation.Progress):
+                    label = f"Mutation testing: {step.done} of {step.total}"
+                    yield StreamEvent(type="status", data={"stage": "tests", "label": label})
+                else:
+                    report = step
+        if report is None or (report.stopped and not report.tried):
+            return
+        self._note_mutants(report)
+        data: dict[str, Any] = {
+            "good": True,  # a mistake that went unnoticed says something about the tests, not that the work is wrong
+            "outcome": "passed" if report.good else "not_checked",
+            "for_user": report.for_user,
+            "mutation": {
+                "ran": report.ran, "killed": report.killed, "survived": len(report.survived),
+                "timed_out": report.timed_out, "could_not_run": report.could_not_run, "not_reached": report.not_reached,
+            },
+        }  # fmt: skip
+        if report.evidence:
+            data["detail"] = _as_points(report.evidence)
+        yield StreamEvent(type="test_check", data=data)
+
+    def _note_mutants(self, report: mutation.Report) -> None:
+        """Let the requirements of a file show which mistakes in it no test noticed."""
+        if not report.survived or not self.book.rules:
+            return
+        changed = False
+        for rule in self.book.rules:
+            lines = [f"Not caught by a test: {m}" for m in report.survived if m.file in rule.files]
+            if lines:
+                rule.concerns = list(dict.fromkeys([*rule.concerns, *lines]))[-4:]
+                changed = True
+        if changed:
+            self.book.save()
 
     # ------------------------------------------------------------------ the rules
 
