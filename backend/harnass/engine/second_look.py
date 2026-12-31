@@ -24,7 +24,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from harnass.config import TerminalMode
 from harnass.engine import syntax_check
-from harnass.engine.checks import CheckResult, _test_runs, run_check
+from harnass.engine.checks import CheckResult, TestStatus, _test_runs, run_check
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
 from harnass.engine.project_facts import find_test_command
@@ -482,6 +482,13 @@ def missing_import(root: Path, name: str, test: str) -> str:
     return ""
 
 
+def _why_it_proves_nothing(result: CheckResult) -> str:
+    """A test that could not even load is told apart from one that never ran at all."""
+    if result.ran or result.status is TestStatus.COULD_NOT_START:
+        return "its test did not load"
+    return "its test did not run"
+
+
 def proves(result: CheckResult, runner: Runner) -> bool:
     """Whether the test ran and failed, and not only failed to start."""
     if not result.ran or result.ok:
@@ -683,7 +690,7 @@ class Reviewer:
             if proves(result, runner):
                 proofs.append(Proof(mistake, placed, result))
             elif not (result.ran and result.ok):  # a test that passes speaks against it
-                doubts.append(mistake._replace(why_not="its test did not load" if result.ran else "its test did not run"))
+                doubts.append(mistake._replace(why_not=_why_it_proves_nothing(result)))
         return Look(proofs, doubts)
 
     async def _why_not(
