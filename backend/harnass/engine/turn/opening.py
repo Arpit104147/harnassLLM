@@ -167,33 +167,53 @@ async def _open_space(turn: Turn) -> None:
 async def _remember(turn: Turn) -> None:
     """Find what the user wanted remembered, and keep what this message adds to it.
 
-    Only memories that fit the message go into the prompt, and none whose project files changed since.
+    Only memories that fit the message go into the prompt, with a mark when the code they are about changed since.
     """
-    workspace_root = str(Path(turn.session.workspace_root))
+    files_root = Path(turn.session.workspace_root)  # in a worktree of its own, the chat shares the project's memories
+    project = mem.project_of(turn.session.workspace_root, turn.session.worktree_base_root)
     active_scopes = mem.memory_scopes_for(
-        workspace_root=workspace_root,
+        workspace_root=str(project),
         space_id=turn.session.space_id,
         chat_only=turn.session.chat_only,
     )
-    current = await mem.refresh_staleness(turn.store, active_scopes)
+    current = await mem.refresh_staleness(turn.store, active_scopes, files_root=files_root)
     pinned_rows = await turn.store.list_memories(
-        scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES, include_stale=False
+        scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES
     )
     turn.pinned_memory_block = mem.format_memory_block(
         [mem.entry_from_row(r) for r in pinned_rows], token_cap=160
     )
     rem_budget = max(0, mem.MAX_MEMORY_TOKENS - estimate_tokens(turn.pinned_memory_block))
     matched = await mem.relevant_memories(
-        turn.store, active_scopes, turn.about or turn.user_text, mem.MAX_MATCHED_MEMORIES, include_pinned=False, checked=current
+        turn.store,
+        active_scopes,
+        turn.about or turn.user_text,
+        mem.MAX_MATCHED_MEMORIES,
+        include_pinned=False,
+        checked=current,
+        files_root=files_root,
     )
     if matched:
         turn.matched_memory_block = mem.format_memory_block(matched, header="[Recalled memory]", token_cap=rem_budget)
-    in_project = not turn.session.chat_only and bool(turn.session.workspace_root)
-    for cat, fact in mem.extract_memories(turn.user_text):
+        if notes := [m.id for m in matched if m.author == mem.MODEL_AUTHOR]:
+            await turn.store.note_memories_used(notes)
+    await _keep_what_was_said(turn, project, files_root)
+
+
+async def _keep_what_was_said(turn: Turn, project: Path, files_root: Path) -> None:
+    in_project = not turn.session.chat_only and not turn.session.research and bool(turn.session.workspace_root)
+    said = mem.extract_memories(turn.user_text, in_project=in_project)
+    if not said or await turn.store.agent_role_of(turn.session.id):
+        return  # the message to an agent is written by the app and by other models, not by the user
+    for cat, fact in said:
         if in_project and cat in mem.PROJECT_CATEGORIES:
             await mem.remember_in_project(
-                turn.store, Path(workspace_root), category=cat, content=fact, session_id=turn.session.id
+                turn.store, project, category=cat, content=fact, session_id=turn.session.id, files_root=files_root
             )
+            continue
+        if in_project and cat == "fact" and await mem.remember_said(
+            turn.store, project, fact, turn.config, session_id=turn.session.id, files_root=files_root
+        ):
             continue
         await turn.store.upsert_memory(
             scope="global",

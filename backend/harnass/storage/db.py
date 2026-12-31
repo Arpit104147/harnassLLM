@@ -173,6 +173,10 @@ CREATE TABLE IF NOT EXISTS memories (
     symbols_json TEXT NOT NULL DEFAULT '[]',
     file_hashes_json TEXT NOT NULL DEFAULT '{}',
     stale INTEGER NOT NULL DEFAULT 0,
+    -- The kind of a memory about code. `category` stays one of the four that 0.9.3 knows, so that it can read the row
+    kind TEXT NOT NULL DEFAULT '',
+    author TEXT NOT NULL DEFAULT '', -- 'model' when a model wrote the text, empty when the user did
+    last_used TEXT NOT NULL DEFAULT '',
     UNIQUE(scope, content_key)
 );
 
@@ -428,6 +432,9 @@ class SessionStore:
             ("symbols_json", "TEXT NOT NULL DEFAULT '[]'"),
             ("file_hashes_json", "TEXT NOT NULL DEFAULT '{}'"),
             ("stale", "INTEGER NOT NULL DEFAULT 0"),
+            ("kind", "TEXT NOT NULL DEFAULT ''"),
+            ("author", "TEXT NOT NULL DEFAULT ''"),
+            ("last_used", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in mem_cols:
                 await conn.execute(f"ALTER TABLE memories ADD COLUMN {name} {kind}")
@@ -587,6 +594,12 @@ class SessionStore:
         ) as cur:
             rows = await cur.fetchall()
         return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
+
+    async def agent_role_of(self, session_id: str) -> str:
+        """The role of a session that is an agent of Multi-Agent Mode, or "" for a chat of the user."""
+        async with self._require_conn().execute("SELECT agent_role FROM sessions WHERE id = ?", (session_id,)) as cur:
+            row = await cur.fetchone()
+        return str(row["agent_role"] or "") if row is not None else ""
 
     async def set_parent_session(self, session_id: str, parent_id: str, *, agent_role: str = "") -> None:
         """Tie a session to the chat it works for, such as an agent of Multi-Agent Mode (0.9.4 phase 11).
@@ -1538,6 +1551,11 @@ class SessionStore:
         )
 
     @staticmethod
+    def _memory_kind(category: str) -> tuple[str, str]:
+        """A category as stored: one of the four that 0.9.3 can read, and the newer kind beside it."""
+        return (category, "") if category in ("preference", "fact", "setup", "decision") else ("fact", category)
+
+    @staticmethod
     def _memory_fts_text(content: str, files_json: str, symbols_json: str) -> str:
         """What the search finds a memory by: its text, and the names of its files and symbols."""
         try:
@@ -1576,11 +1594,14 @@ class SessionStore:
         files: list[str] | None = None,
         symbols: list[str] | None = None,
         file_hashes: dict[str, str] | None = None,
+        author: str = "",
     ) -> dict[str, object]:
         """Insert a memory entry (deduplicated by scope + normalized content).
 
         New links replace the old ones, and the memory is then current again. Without links the old ones stay.
+        What the user wrote stays theirs, also when a model (`author`) says the same.
         """
+        category, kind = self._memory_kind(category)
         cleaned = " ".join(content.strip().split())
         key = cleaned.lower()
         now = utc_now_iso()
@@ -1597,12 +1618,14 @@ class SessionStore:
                 new_pinned = int(pinned or bool(existing["pinned"]))
                 await conn.execute(
                     """
-                    UPDATE memories SET category = ?, content = ?, pinned = ?, updated_at = ?,
+                    UPDATE memories SET category = ?, kind = ?, author = ?, content = ?, pinned = ?, updated_at = ?,
                         files_json = ?, symbols_json = ?, file_hashes_json = ?, stale = ?
                     WHERE id = ?
                     """,
                     (
                         category,
+                        kind,
+                        author and existing["author"],
                         cleaned,
                         new_pinned,
                         now,
@@ -1617,8 +1640,8 @@ class SessionStore:
                 cur = await conn.execute(
                     """
                     INSERT INTO memories (scope, category, content, content_key, source_session_id, pinned, created_at, updated_at,
-                        files_json, symbols_json, file_hashes_json)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        files_json, symbols_json, file_hashes_json, kind, author)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         scope,
@@ -1632,6 +1655,8 @@ class SessionStore:
                         files_json or "[]",
                         symbols_json or "[]",
                         hashes_json or "{}",
+                        kind,
+                        author,
                     ),
                 )
                 mem_id = int(cur.lastrowid or 0)
@@ -1645,10 +1670,10 @@ class SessionStore:
         query: str = "",
         pinned_only: bool = False,
         limit: int = 100,
-        include_stale: bool = True,
+        stale_only: bool = False,
         linked_only: bool = False,
     ) -> list[dict[str, object]]:
-        """List memories, optionally filtered by scope, pinned flag, or substring search."""
+        """List memories, optionally filtered by scope, pinned flag, or substring search. The user's own come first."""
         clauses: list[str] = []
         params: list[object] = []
         if scopes:
@@ -1657,8 +1682,8 @@ class SessionStore:
             params.extend(scopes)
         if pinned_only:
             clauses.append("pinned = 1")
-        if not include_stale:
-            clauses.append("stale = 0")
+        if stale_only:
+            clauses.append("stale = 1")
         if linked_only:
             clauses.append("(files_json != '[]' OR file_hashes_json != '{}')")
         if query.strip():
@@ -1667,7 +1692,7 @@ class SessionStore:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(int(limit))
         async with self._require_conn().execute(
-            f"SELECT * FROM memories {where} ORDER BY pinned DESC, updated_at DESC LIMIT ?",
+            f"SELECT * FROM memories {where} ORDER BY pinned DESC, author = 'model', updated_at DESC LIMIT ?",
             tuple(params),
         ) as cur:
             return [dict(r) for r in await cur.fetchall()]
@@ -1675,7 +1700,7 @@ class SessionStore:
     async def search_memories_fts(
         self, scopes: list[str], fts_query: str, *, limit: int = 5, include_pinned: bool = False
     ) -> list[dict[str, object]]:
-        """Retrieve relevant memories matching an FTS5 query across active scopes. Stale ones are left out."""
+        """Retrieve relevant memories matching an FTS5 query across active scopes, stale ones as well."""
         if not scopes or not fts_query.strip():
             return []
         marks = ",".join("?" for _ in scopes)
@@ -1685,7 +1710,7 @@ class SessionStore:
             SELECT m.*
             FROM memories_fts f
             JOIN memories m ON m.id = CAST(f.memory_id AS INTEGER)
-            WHERE memories_fts MATCH ? AND f.scope IN ({marks}) {pinned} AND m.stale = 0
+            WHERE memories_fts MATCH ? AND f.scope IN ({marks}) {pinned}
             ORDER BY bm25(memories_fts) ASC
             LIMIT ?
             """,
@@ -1706,7 +1731,7 @@ class SessionStore:
         file_hashes: dict[str, str] | None = None,
         stale: bool | None = None,
     ) -> dict[str, object] | None:
-        """Edit an existing memory row and keep memories_fts in sync."""
+        """Edit an existing memory row and keep memories_fts in sync. A new text is the user's own."""
         files_json, symbols_json, hashes_json = self._memory_links(files, symbols, file_hashes)
         async with self._tx() as conn:
             async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
@@ -1714,7 +1739,10 @@ class SessionStore:
             if existing is None:
                 return None
             new_content = " ".join(content.strip().split()) if content is not None else str(existing["content"])
-            new_cat = category if category is not None else str(existing["category"])
+            new_cat, new_kind = (
+                self._memory_kind(category) if category is not None else (str(existing["category"]), str(existing["kind"]))
+            )
+            new_author = str(existing["author"]) if new_content == existing["content"] else ""
             new_pinned = int(pinned) if pinned is not None else int(existing["pinned"])
             new_scope = scope if scope is not None else str(existing["scope"])
             new_stale = int(stale) if stale is not None else int(existing["stale"])
@@ -1727,13 +1755,15 @@ class SessionStore:
             await conn.execute(
                 """
                 UPDATE memories
-                SET scope = ?, category = ?, content = ?, content_key = ?, pinned = ?, updated_at = ?,
+                SET scope = ?, category = ?, kind = ?, author = ?, content = ?, content_key = ?, pinned = ?, updated_at = ?,
                     files_json = ?, symbols_json = ?, file_hashes_json = ?, stale = ?
                 WHERE id = ?
                 """,
                 (
                     new_scope,
                     new_cat,
+                    new_kind,
+                    new_author,
                     new_content,
                     new_content.lower(),
                     new_pinned,
@@ -1761,6 +1791,26 @@ class SessionStore:
                     marks = ",".join("?" for _ in ids)
                     await conn.execute(f"UPDATE memories SET stale = ? WHERE id IN ({marks})", (flag, *ids))
 
+    async def note_memories_used(self, ids: list[int]) -> None:
+        """Remember that the model was given these memories now, so that `trim_repairs` keeps them longer."""
+        async with self._tx() as conn:
+            marks = ",".join("?" for _ in ids)
+            await conn.execute(f"UPDATE memories SET last_used = ? WHERE id IN ({marks})", (utc_now_iso(), *ids))
+
+    async def trim_repairs(self, scope: str, keep: int) -> int:
+        """Keep the `keep` repairs of a project that were made or used last. Nothing the user wrote or pinned goes."""
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT id FROM memories WHERE scope = ? AND author = 'model' AND pinned = 0"
+                " ORDER BY MAX(updated_at, last_used) DESC, id DESC LIMIT -1 OFFSET ?",
+                (scope, keep),
+            ) as cur:
+                ids = [int(r["id"]) for r in await cur.fetchall()]
+            for mem_id in ids:
+                await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
+                await conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
+        return len(ids)
+
     async def delete_memory(self, memory_id: int) -> bool:
         """Delete one memory row by ID."""
         async with self._tx() as conn:
@@ -1768,14 +1818,10 @@ class SessionStore:
             cur = await conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
             return (cur.rowcount or 0) > 0
 
-    async def delete_stale_memories(self, scopes: list[str] | None = None) -> int:
+    async def delete_stale_memories(self) -> int:
         """Delete the memories marked stale, only when the user asks for it."""
-        where, params = "WHERE stale = 1", []
-        if scopes:
-            where += f" AND scope IN ({','.join('?' for _ in scopes)})"
-            params = list(scopes)
         async with self._tx() as conn:
-            async with conn.execute(f"SELECT id FROM memories {where}", tuple(params)) as cur:
+            async with conn.execute("SELECT id FROM memories WHERE stale = 1") as cur:
                 ids = [int(r["id"]) for r in await cur.fetchall()]
             for mem_id in ids:
                 await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))

@@ -5339,6 +5339,11 @@ export interface components {
              * @default false
              */
             stale: boolean;
+            /**
+             * Author
+             * @default
+             */
+            author: string;
         };
         /**
          * MemoryEstimate

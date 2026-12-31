@@ -14,8 +14,9 @@ from pathlib import Path
 
 import pytest
 
-from harnass.config import USER_SETTINGS, HarnessConfig, ProviderType, RolloverMode
+from harnass.config import USER_SETTINGS, HarnessConfig, ProviderType, ReasoningMode, RolloverMode, TerminalMode
 from harnass.engine.job import SavedJob
+from harnass.engine.memory import entry_from_row
 from harnass.engine.rule_check import RuleBook
 from harnass.models import CloudUse
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -28,6 +29,9 @@ SETTINGS = {
     "settings_ask_fast_compress.json": ("ask", "fast_compress"),
     "settings_off.json": ("off", "fast_compress"),
 }
+# Settings of an older version that a later one dropped on purpose, each with the reason. Whoever renames or drops a
+# setting has to write it here, and to look after the users who saved it
+DROPPED: dict[str, str] = {}
 
 
 def _settings_in(folder: Path, version: str, name: str, *, more: dict[str, object] | None = None) -> dict[str, object]:
@@ -36,6 +40,15 @@ def _settings_in(folder: Path, version: str, name: str, *, more: dict[str, objec
     folder.mkdir(parents=True, exist_ok=True)
     (folder / "settings.json").write_text(json.dumps(saved | (more or {}), indent=2), encoding="utf-8")
     return saved
+
+
+def _check_all_kept(saved: dict[str, object], cfg: HarnessConfig) -> None:
+    lost = saved.keys() - set(USER_SETTINGS)
+    assert lost == DROPPED.keys(), f"saved by users and no longer read: {sorted(lost - DROPPED.keys())}"
+    now = cfg.model_dump(mode="json")
+    for key, value in saved.items():
+        if key not in DROPPED:
+            assert now[key] == value, key
 
 
 # ------------------------------------------------------------------ settings
@@ -48,10 +61,7 @@ def test_saved_settings_keep_every_value(tmp_path: Path, version: str, name: str
     cfg = HarnessConfig.load_with_user_settings(global_config_dir=tmp_path)
 
     assert cfg.problem == ""
-    now = cfg.model_dump(mode="json")
-    for key, value in saved.items():
-        if key in USER_SETTINGS:  # a setting that a later version dropped is no longer read
-            assert now[key] == value, key
+    _check_all_kept(saved, cfg)
     mode, strategy = SETTINGS[name]
     assert cfg.rollover_mode == RolloverMode(mode)
     assert cfg.auto_rollover_strategy == strategy
@@ -59,6 +69,21 @@ def test_saved_settings_keep_every_value(tmp_path: Path, version: str, name: str
     assert cfg.max_steps_per_turn == 42 and cfg.online_max_steps == 24
     assert cfg.soft_token_cap == 12_000 and cfg.online_token_cap == 30_000
     assert cfg.disabled_skills == ["compat-skill"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_every_setting_a_user_changed_keeps_its_value(tmp_path: Path, version: str) -> None:
+    saved = _settings_in(tmp_path, version, "settings_all_changed.json")
+    cfg = HarnessConfig.load_with_user_settings(global_config_dir=tmp_path)
+    assert cfg.problem == ""
+    _check_all_kept(saved, cfg)
+    # A lost value would look right if it were the standard one
+    standard = HarnessConfig(global_config_dir=tmp_path / "new").model_dump(mode="json")
+    same = [key for key, value in saved.items() if standard.get(key) == value]
+    assert same == [], "these need another value in make_fixtures.py"
+    # A few by name, as the user sees them
+    assert (cfg.profile_name, cfg.second_look, cfg.terminal_mode) == ("compat profile_name", False, TerminalMode.BASIC)
+    assert cfg.saved_workspaces == ["/compat/project"] and cfg.cloud_keys == {"openrouter": "compat-key"}
 
 
 def test_settings_of_0_9_3_get_the_standard_for_what_came_later(tmp_path: Path) -> None:
@@ -110,9 +135,9 @@ def test_values_a_later_version_may_write_do_not_stop_the_app(tmp_path: Path) ->
 # ------------------------------------------------------------------ the saved chat
 
 
-def _copy_of_db(tmp_path: Path, version: str) -> Path:
+def _copy_of_db(tmp_path: Path, version: str, name: str = "sessions.db") -> Path:
     db = tmp_path / "sessions.db"
-    shutil.copyfile(FIXTURES / version / "sessions.db", db)
+    shutil.copyfile(FIXTURES / version / name, db)
     return db
 
 
@@ -199,6 +224,105 @@ async def test_values_a_later_version_may_save_in_a_chat_do_not_stop_it(tmp_path
         assert [s.id for s in await store.list_sessions()] == [SESSION_ID]
     finally:
         await store.close()
+
+
+# ------------------------------------------------------------------ shortened chats, spaces, costs and memories
+
+# What each chat of `chats.db` was made with, see make_fixtures.py
+CHATS: dict[str, dict[str, object]] = {
+    "s_auto_code": {
+        "provider": ProviderType.LLAMA_CPP, "rollover_mode": RolloverMode.AUTO, "terminal_mode": TerminalMode.ACCEPT_EDITS,
+        "reasoning_mode": ReasoningMode.THINK, "shell_enabled": True, "worktree_branch": "harnass/compat-1",
+        "worktree_base_root": "/compat/project", "chat_only": False, "compressed_summary_mode": "llm",
+    },
+    "s_off_chat": {
+        "provider": ProviderType.OPENAI_COMPAT, "rollover_mode": RolloverMode.OFF, "chat_only": True, "space_id": "sp_compat",
+        "web_enabled": True, "reasoning_level": "high", "compressed_summary_mode": "fast", "pinned": True,
+        "online_context_length": 65_536,
+    },
+    "s_ask_research": {
+        "provider": ProviderType.UNSLOTH_STUDIO, "rollover_mode": RolloverMode.ASK, "research": True,
+        "data_analysis_enabled": True, "preserve_thinking": True, "compressed_summary_mode": "llm",
+        "terminal_mode": TerminalMode.ADVANCED,
+    },
+}  # fmt: skip
+
+
+async def _check_shortened_chat(store: SessionStore, sid: str, number: int) -> None:
+    session = await store.get_session(sid)
+    assert session is not None
+    assert {key: getattr(session, key) for key in CHATS[sid]} == CHATS[sid]
+    assert (session.title, session.active_model_id) == (f"Chat {number}, ünïcode", f"model-{number}")
+    assert (session.workspace_root, session.last_prompt_tokens) == ("/compat/project", 1000 + number)
+    assert (session.compressed_summary, session.active_handoff_note) == (f"Summary of {sid}", f"Handoff of {sid}")
+    assert session.auto_rollover_strategy == ""  # as in the settings
+
+    rows = await store.get_all_messages(sid)
+    assert [(r.turn_index, r.message.role) for r in rows] == [
+        (turn, role) for turn in (1, 2, 3) for role in ("user", "assistant", "tool", "assistant")
+    ]
+    question, call, result, answer = (r.message for r in rows[4:8])
+    assert question.content == f"Question 2 of {sid}, größer" and question.skill_note == "Use the skill"
+    assert [(a.id, a.name, a.path, a.use) for a in question.attachments] == [("a1", "notes.txt", "files/notes.txt", "parts")]
+    assert [(s.file, s.how, s.passages[0].text) for s in question.sources] == [("notes.txt", "found", "the walrus")]
+    assert (call.tool_calls[0].arguments, call.thinking) == ({"path": "login.py", "new": "x = 2"}, "Thought 2")
+    assert (call.thinking_tokens, call.routed_skill) == (2, "compat-skill")
+    assert (result.content, result.diff, result.tool_call_id) == ("Long result 2", "+x = 2", "call_2")
+    assert answer.timing is not None and (answer.timing.read_tokens, answer.timing.estimated) == (102, False)
+    assert [s.step_number for s in await store.get_all_steps(sid)] == [1, 2, 3]
+
+    # What was put away stays away, and is found again
+    active = await store.get_active_messages(sid)
+    assert [m.content for m in active if m.role == "user"] == [f"Question {turn} of {sid}, größer" for turn in (2, 3)]
+    assert [m.content for m in active if m.role == "tool"] == ["Short result 2", "Long result 3"]
+    chunks = await store.list_archive_chunks(sid)
+    assert [(c.chunk_name, c.kind, c.turn_start, c.turn_end, c.file_path, c.line_count) for c in chunks] == [
+        ("chunk_001", "rollover", 1, 1, "archive/chunk_001.md", 9), ("offload_001", "offload", 2, 2, "archive/offload_001.md", 4)
+    ]  # fmt: skip
+    assert (chunks[0].summary, chunks[0].metadata) == (f"The first question of {sid}", {"tokens": 40 + number})
+    hits = await store.search_archive_fts(sid, "zebra")
+    assert [(h.chunk_name, h.line_no) for h in hits] == [("chunk_001", 1)] and sid in hits[0].snippet
+    assert await store.next_turn_index(sid) == 4
+
+    spent = await store.cloud_spending(session_id=sid)
+    assert (spent.read_tokens, spent.cached_tokens, spent.written_tokens) == (10 * number, 2 * number, 5 * number)
+    assert spent.costs == {"USD": 0.25 * number}
+
+
+async def _check_chats(store: SessionStore) -> None:
+    assert {s.id for s in await store.list_sessions()} == set(CHATS)
+    for number, sid in enumerate(CHATS, start=1):
+        await _check_shortened_chat(store, sid, number)
+    space = (await store.list_spaces())[0]
+    assert [space[key] for key in ("id", "name", "description", "instructions", "doc_count")] == [
+        "sp_compat", "Physics", "All about light", "Be short", 1
+    ]  # fmt: skip
+    documents = await store.list_space_documents("sp_compat")
+    assert [(d["filename"], d["path"], d["pages"], d["tokens"]) for d in documents] == [("optics.pdf", "spaces/optics.pdf", 3, 50)]
+    assert await store.document_passages("s_off_chat", "a1") == [("1-3", "the walrus sleeps"), ("4-6", "the seal swims")]
+    assert await store.search_documents("s_off_chat", ["a1"], "walrus") == [("a1", 0)]
+    memories = {e.content: (e.scope, e.category, e.pinned, e.stale) for e in map(entry_from_row, await store.list_memories())}
+    assert memories == {
+        "The user prefers pytest": ("global", "preference", False, False),
+        "Always answer in English": ("global", "preference", True, False),
+        "My laptop runs Fedora": ("global", "setup", False, False),
+        "Sessions are kept in SQLite": ("project:/compat/project", "decision", False, False),
+        "Light is a wave here": ("space:sp_compat", "fact", False, False),
+    }
+    found = await store.search_memories_fts(["global", "project:/compat/project"], '"sqlite"')
+    assert [str(m["content"]) for m in found] == ["Sessions are kept in SQLite"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_shortened_chats_open_with_all_that_belongs_to_them(tmp_path: Path, version: str) -> None:
+    db = _copy_of_db(tmp_path, version, "chats.db")
+    for _ in range(2):  # the second time with what the first one added to the file
+        store = SessionStore(db)
+        await store.initialize()
+        try:
+            await _check_chats(store)
+        finally:
+            await store.close()
 
 
 # ------------------------------------------------------------------ the long job and the requirements

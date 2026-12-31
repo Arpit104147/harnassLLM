@@ -40,8 +40,9 @@ and after, and the analytics keep both (see the benchmark guide).
 ## Memory of the project
 
 Architectural memory (**added in 0.9.4 phase 4**): notes about the architecture, conventions, API contracts,
-schemas, decisions and verified bugs, each linked to its files and their hashes. When a file changes, its notes
-are marked stale and are left out of what the model gets. Notes are looked up when they fit
+schemas, decisions and verified bugs, each linked to its files and their hashes. When the code that a fact is
+about changes, the fact is marked stale, and the model gets it only when it fits well, marked "may be out of date".
+Rules, decisions and pinned notes never go stale by themselves. Notes are looked up when they fit
 the work, not all sent every time. You can view, change and delete them where you
 see memories now. The whole memory still switches with `memory_enabled` (on).
 
