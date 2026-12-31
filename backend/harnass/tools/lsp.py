@@ -1,0 +1,975 @@
+"""Asks a language server that is already installed: where a name is defined, who uses it, what it is, and what is wrong.
+
+Nothing is downloaded or installed. A server starts on the first question for its language, at most one per
+language and project, and ends when nobody asked it anything for a while, or when the app ends. Without an
+installed server `get_lsp` returns None and every check behaves as before.
+
+Lines and columns are counted from 1 here, in what goes in and what comes out. The servers count from 0.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import atexit
+import contextlib
+import itertools
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import time
+from collections import OrderedDict, deque
+from collections.abc import Iterable
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+from urllib.parse import unquote, urlsplit
+
+from harnass import __version__
+from harnass.end_program import end_with_children
+
+#: Set to "off" to never start a language server. The tests do, so that the servers of the machine change nothing
+OFF_ENV = "HARNASS_LSP"
+
+# suffix: (language, languageId the server expects)
+LANGUAGES: dict[str, tuple[str, str]] = {
+    ".py": ("python", "python"),
+    ".pyi": ("python", "python"),
+    **dict.fromkeys((".js", ".mjs", ".cjs"), ("typescript", "javascript")),
+    ".jsx": ("typescript", "javascriptreact"),
+    **dict.fromkeys((".ts", ".mts", ".cts"), ("typescript", "typescript")),
+    ".tsx": ("typescript", "typescriptreact"),
+    ".go": ("go", "go"),
+    ".rs": ("rust", "rust"),
+    ".c": ("cpp", "c"),
+    **dict.fromkeys((".h", ".cpp", ".cc", ".cxx", ".hpp", ".hh", ".hxx"), ("cpp", "cpp")),
+}
+_ALIASES = {"javascript": "typescript", "js": "typescript", "ts": "typescript", "c": "cpp", "c++": "cpp", "golang": "go"}
+
+# language: the programs that can serve it, the best first. Only what is on PATH is used
+SERVERS: dict[str, tuple[tuple[str, ...], ...]] = {
+    "python": (("pyright-langserver", "--stdio"), ("basedpyright-langserver", "--stdio"), ("pylsp",)),
+    "typescript": (("typescript-language-server", "--stdio"),),
+    "go": (("gopls",),),
+    "rust": (("rust-analyzer",),),
+    "cpp": (("clangd",),),
+}
+# The servers must not fetch anything from the internet, nor run code of the project to learn about it
+_ENVIRONMENT: dict[str, dict[str, str]] = {
+    "go": {"GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=mod"},
+    "rust": {"CARGO_NET_OFFLINE": "true"},
+}
+_RUST_SETTINGS = {
+    "cargo": {"buildScripts": {"enable": False}},
+    "procMacro": {"enable": False},
+    "checkOnSave": False,
+    "check": {"enable": False},
+}
+_OPTIONS: dict[str, dict[str, Any]] = {
+    "typescript": {"disableAutomaticTypingAcquisition": True},
+    "rust": _RUST_SETTINGS,
+}
+
+_FOUND_FOR_S = 60.0  # how long what is on PATH is believed
+_START_S = 30.0  # a big project can take a while before the server answers its greeting
+_ASK_S = 10.0
+_WAIT_S = 5.0  # for diagnostics
+_SETTLE_S = 0.15  # some servers send diagnostics twice in a row
+_STOP_S = 1.5
+_MAX_FAILURES = 3  # failed starts and crashes within _FAILURES_WINDOW_S, then the language rests
+_FAILURES_WINDOW_S = 600.0
+_MAX_MESSAGE = 16 * 1024 * 1024
+_MAX_FILE = 1024 * 1024
+_MAX_OPEN = 100
+_MAX_FILES = 20  # per call of `diagnostics`
+_MAX_LOCATIONS = 50
+_MAX_SYMBOLS = 300
+_MAX_DIAGNOSTICS = 200
+_MAX_TEXT = 2000
+_MAX_MESSAGE_CHARS = 500
+_KEPT_LINES = 50
+
+_SEVERITY = {1: "error", 2: "warning", 3: "info", 4: "hint"}
+_KINDS = {
+    1: "file", 2: "module", 3: "namespace", 4: "package", 5: "class", 6: "method", 7: "property", 8: "field",
+    9: "constructor", 10: "enum", 11: "interface", 12: "function", 13: "variable", 14: "constant", 15: "string",
+    16: "number", 17: "boolean", 18: "array", 19: "object", 20: "key", 21: "null", 22: "enum member",
+    23: "struct", 24: "event", 25: "operator", 26: "type parameter",
+}  # fmt: skip
+# What a server says about a name that exists nowhere or a call with the wrong number of arguments.
+# Pyright, pyflakes, TypeScript, gopls, rust-analyzer and clangd word it like this
+_SEMANTIC = re.compile(
+    r"\bis not defined\b|\bundefined name\b|\bundefined: \S|\bcannot find (?:name|value|function|macro|type|struct)\b"
+    r"|\buse of undeclared identifier\b|\bis unknown import symbol\b|\bis not a known attribute of module\b"
+    r"|\bhas no exported member\b|\bunresolved import\b"
+    r"|\bexpected (?:at least |at most )?\d+ (?:positional )?arguments?\b|\barguments? missing for parameters?\b"
+    r"|\bno parameter named\b|\b(?:too many|too few|not enough) arguments\b"
+    r"|\btakes \d+ (?:positional )?arguments? but \d+ (?:arguments? )?(?:were|was) (?:supplied|given)\b"
+    r"|\bno matching function for call\b",
+    re.IGNORECASE,
+)
+
+
+class LspError(Exception):
+    """The server could not answer."""
+
+
+@dataclass(frozen=True)
+class LspDiagnostic:
+    path: str  # relative to the project, with /
+    line: int
+    col: int
+    severity: str  # "error", "warning", "info" or "hint"
+    message: str
+    source: str
+    code: str = ""
+
+
+@dataclass(frozen=True)
+class LspLocation:
+    path: str  # relative to the project with /, or the full path of a file outside it
+    line: int
+    col: int
+    end_line: int
+    end_col: int
+
+
+@dataclass(frozen=True)
+class LspSymbol:
+    name: str
+    kind: str
+    path: str
+    line: int
+    end_line: int
+    container: str = ""
+
+
+def is_semantic(found: LspDiagnostic) -> bool:
+    """Whether an error is about a name that exists nowhere or a wrong number of arguments.
+
+    Such mistakes stop a program that has a correct syntax. Other findings, like a package that is not
+    installed here, are often not the model's fault.
+    """
+    return found.severity == "error" and bool(_SEMANTIC.search(found.message))
+
+
+# ------------------------------------------------------------------------- paths and addresses
+
+
+def path_to_uri(path: str | os.PathLike[str], *, windows: bool | None = None) -> str:
+    """The file:// address of a full path. Windows paths may also be read on other systems."""
+    windows = sys.platform == "win32" if windows is None else windows
+    pure = PureWindowsPath(path) if windows else PurePosixPath(path)
+    return pure.as_uri()
+
+
+def uri_to_path(uri: str, *, windows: bool | None = None) -> str:
+    """The full path of a file:// address, as the system writes it. Servers write drives in several ways."""
+    windows = sys.platform == "win32" if windows is None else windows
+    parts = urlsplit(uri)
+    if parts.scheme != "file":
+        raise ValueError(f"not a file address: {uri[:100]}")
+    path = unquote(parts.path)
+    if not windows:
+        return str(PurePosixPath(path))
+    if re.match(r"^/[A-Za-z]:", path):
+        path = path[1:]
+    if parts.netloc and parts.netloc != "localhost":
+        path = f"//{parts.netloc}{path}"
+    return str(PureWindowsPath(path))
+
+
+def _key(path: str) -> str:
+    """The same text for every way of writing one file."""
+    return os.path.normcase(os.path.normpath(path))
+
+
+def language_of(path: str | os.PathLike[str]) -> str | None:
+    """The language of a file by its ending, or None when no server is known for it."""
+    found = LANGUAGES.get(Path(path).suffix.lower())
+    return found[0] if found else None
+
+
+# ------------------------------------------------------------------------- installed servers
+
+_found: dict[str, list[str] | None] = {}
+_found_at = 0.0
+
+
+def installed() -> dict[str, list[str]]:
+    """The server program of each language that has one on PATH. Nothing is installed for this."""
+    global _found_at
+    if time.monotonic() - _found_at > _FOUND_FOR_S:
+        _found.clear()
+        _found_at = time.monotonic()
+    for language, choices in SERVERS.items():
+        if language not in _found:
+            _found[language] = next(
+                ([program, *choice[1:]] for choice in choices if (program := shutil.which(choice[0]))), None
+            )
+    return {language: command for language, command in _found.items() if command}
+
+
+def forget_installed() -> None:
+    """Look at PATH again on the next question."""
+    global _found_at
+    _found.clear()
+    _found_at = 0.0
+
+
+# ------------------------------------------------------------------------- one server
+
+_live: set[int] = set()  # programs that run now, ended when Python ends however it ends
+
+
+@atexit.register
+def _end_leftovers() -> None:
+    for pid in list(_live):
+        _signal_group(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+
+
+def _signal_group(pid: int, number: int) -> None:
+    """Send a signal to a server and everything it started."""
+    if sys.platform == "win32":
+        end_with_children(pid)
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
+        os.killpg(pid, number)
+
+
+@dataclass
+class _Document:
+    version: int
+    text: str
+
+
+class LspServer:
+    """One running language server, spoken to with JSON-RPC over its input and output."""
+
+    def __init__(self, language: str, command: list[str], root: Path) -> None:
+        self.language = language
+        self.command = command
+        self.root = root
+        self.capabilities: dict[str, Any] = {}
+        self.notes: deque[str] = deque(maxlen=_KEPT_LINES)  # what it writes for people
+        self.last_used = time.monotonic()
+        self.busy = 0  # questions under way
+        self.problem = ""
+        self._process: asyncio.subprocess.Process | None = None
+        self._readers: list[asyncio.Task[None]] = []
+        self._ids = itertools.count(1)
+        self._waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
+        self._documents: OrderedDict[str, _Document] = OrderedDict()  # by _key of the path
+        self.found: dict[str, list[dict[str, Any]]] = {}  # diagnostics by _key of the path
+        self._published: dict[str, int] = {}
+        self._pulse = asyncio.Event()
+
+    @property
+    def running(self) -> bool:
+        return self._process is not None and self._process.returncode is None and not self.problem
+
+    @property
+    def pid(self) -> int | None:
+        return self._process.pid if self._process is not None else None
+
+    # ------------------------------------------------------------------ start and end
+
+    async def start(self, timeout_s: float | None = None) -> None:
+        """Start the program and greet it. Raises LspError when it does not answer."""
+        if sys.platform == "win32":
+            command = self.command  # shutil.which found the .cmd or .exe; no shell is used
+            spawn: dict[str, object] = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW}
+        else:
+            # The system ends the server if this app dies, even when it is killed
+            guard = shutil.which("setpriv")
+            command = [*([guard, "--pdeathsig", "TERM", "--"] if guard else []), *self.command]
+            spawn = {"start_new_session": True}
+        try:
+            self._process = await asyncio.create_subprocess_exec(
+                *command,
+                stdin=asyncio.subprocess.PIPE,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                cwd=self.root,
+                env={**os.environ, **_ENVIRONMENT.get(self.language, {})},
+                limit=64 * 1024,
+                **spawn,  # type: ignore[arg-type]
+            )
+        except (OSError, ValueError) as exc:
+            raise LspError(f"{Path(self.command[0]).name} could not be started: {exc}") from exc
+        _live.add(self._process.pid)
+        self._readers = [asyncio.create_task(self._read_messages()), asyncio.create_task(self._read_notes())]
+        try:
+            result = await self.request("initialize", self._greeting(), _START_S if timeout_s is None else timeout_s)
+            self.capabilities = (result or {}).get("capabilities") or {}
+            await self.notify("initialized", {})
+        except BaseException:
+            await self.stop()
+            raise
+
+    def _greeting(self) -> dict[str, Any]:
+        uri = path_to_uri(self.root)
+        return {
+            "processId": os.getpid(),
+            "clientInfo": {"name": "harnassLLM", "version": __version__},
+            "rootUri": uri,
+            "rootPath": str(self.root),
+            "workspaceFolders": [{"uri": uri, "name": self.root.name or str(self.root)}],
+            "initializationOptions": _OPTIONS.get(self.language, {}),
+            "capabilities": {
+                "general": {"positionEncodings": ["utf-16"]},
+                "workspace": {"configuration": True, "workspaceFolders": True},
+                "window": {"workDoneProgress": False},
+                "textDocument": {
+                    "synchronization": {"didSave": False, "willSave": False, "dynamicRegistration": False},
+                    "definition": {"linkSupport": True},
+                    "references": {},
+                    "hover": {"contentFormat": ["plaintext", "markdown"]},
+                    "signatureHelp": {"signatureInformation": {"documentationFormat": ["plaintext", "markdown"]}},
+                    "documentSymbol": {"hierarchicalDocumentSymbolSupport": True},
+                    "publishDiagnostics": {"relatedInformation": False, "versionSupport": True},
+                },
+            },
+        }
+
+    async def stop(self) -> None:
+        """Ask the server to end, then end it and what it started. Never leaves a program behind."""
+        process = self._process
+        if process is None:
+            return
+        if self.running:
+            with contextlib.suppress(LspError, asyncio.TimeoutError, ConnectionError):
+                await self.request("shutdown", None, _STOP_S)
+                await self.notify("exit", None)
+        self.problem = self.problem or "It was stopped."
+        if process.stdin is not None:
+            with contextlib.suppress(OSError, RuntimeError):
+                process.stdin.close()
+        for number, grace_s in ((None, _STOP_S), (signal.SIGTERM, _STOP_S), (getattr(signal, "SIGKILL", None), 2.0)):
+            if process.returncode is not None:
+                break
+            if number is not None:
+                await asyncio.to_thread(_signal_group, process.pid, number)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(grace_s):
+                    await process.wait()
+        if sys.platform != "win32":
+            _signal_group(process.pid, signal.SIGKILL)  # what it started and left behind
+        with contextlib.suppress(TimeoutError):  # collected, so that no zombie stays
+            async with asyncio.timeout(2.0):
+                await process.wait()
+        _live.discard(process.pid)
+        for reader in self._readers:
+            reader.cancel()
+        await asyncio.gather(*self._readers, return_exceptions=True)
+        self._fail_all(LspError(self.problem))
+
+    # ------------------------------------------------------------------ messages
+
+    async def request(self, method: str, params: Any, timeout_s: float | None = None) -> Any:
+        """Ask the server and wait for its answer. A question that takes too long is called off."""
+        if not self.running:
+            raise LspError(self.problem or "It is not running.")
+        number = next(self._ids)
+        answer: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._waiting[number] = answer
+        self.busy += 1
+        try:
+            await self._send({"jsonrpc": "2.0", "id": number, "method": method, "params": params})
+            async with asyncio.timeout(_ASK_S if timeout_s is None else timeout_s):
+                message = await answer
+        except TimeoutError:
+            self._call_off(number)
+            raise LspError(f"{method} took too long.") from None
+        except asyncio.CancelledError:
+            self._call_off(number)
+            raise
+        finally:
+            self._waiting.pop(number, None)
+            self.busy -= 1
+            self.last_used = time.monotonic()
+        if error := message.get("error"):
+            raise LspError(str(error.get("message", error))[:300] if isinstance(error, dict) else str(error)[:300])
+        return message.get("result")
+
+    async def notify(self, method: str, params: Any) -> None:
+        await self._send({"jsonrpc": "2.0", "method": method, "params": params})
+
+    def _call_off(self, number: int) -> None:
+        if self.running and number in self._waiting:
+            with contextlib.suppress(Exception):
+                self._write({"jsonrpc": "2.0", "method": "$/cancelRequest", "params": {"id": number}})
+
+    async def _send(self, message: dict[str, Any]) -> None:
+        if not self.running:
+            raise LspError(self.problem or "It is not running.")
+        try:
+            self._write(message)
+            assert self._process is not None and self._process.stdin is not None
+            async with asyncio.timeout(_ASK_S):
+                await self._process.stdin.drain()
+        except (ConnectionError, RuntimeError, TimeoutError) as exc:
+            raise LspError("It does not read what it is sent.") from exc
+
+    def _write(self, message: dict[str, Any]) -> None:
+        assert self._process is not None and self._process.stdin is not None
+        body = json.dumps(message, ensure_ascii=False).encode("utf-8")
+        self._process.stdin.write(b"Content-Length: %d\r\n\r\n%s" % (len(body), body))
+
+    async def _read_messages(self) -> None:
+        """Read framed messages until the server ends."""
+        assert self._process is not None and self._process.stdout is not None
+        output = self._process.stdout
+        try:
+            while True:
+                length = -1
+                while True:
+                    line = await output.readline()
+                    if not line:
+                        raise EOFError
+                    line = line.strip()
+                    if not line and length >= 0:
+                        break
+                    name, _, value = line.partition(b":")
+                    if name.strip().lower() == b"content-length":
+                        length = int(value.strip())
+                if length > _MAX_MESSAGE:
+                    while length > 0:  # far too long: read past it. Whoever waits for it gets no answer in time
+                        length -= len(await output.readexactly(min(length, 1024 * 1024)))
+                    continue
+                with contextlib.suppress(ValueError):
+                    message = json.loads(await output.readexactly(length))
+                    if isinstance(message, dict):
+                        self._receive(message)
+        except (EOFError, asyncio.IncompleteReadError, ValueError, ConnectionError):
+            pass
+        code = self._process.returncode
+        hint = next(iter(reversed(self.notes)), "")
+        self.problem = self.problem or (
+            f"The server ended{f' (code {code})' if code else ''}{f': {hint[:200]}' if hint else '.'}"
+        )
+        self._fail_all(LspError(self.problem))
+
+    async def _read_notes(self) -> None:
+        assert self._process is not None and self._process.stderr is not None
+        while True:
+            try:
+                raw = await self._process.stderr.readline()
+            except ValueError:
+                continue  # a very long line
+            if not raw:
+                return
+            if line := raw[:500].decode("utf-8", "replace").strip():
+                self.notes.append(line)
+
+    def _receive(self, message: dict[str, Any]) -> None:
+        number, method = message.get("id"), message.get("method")
+        if isinstance(method, str):
+            if number is not None:
+                self._answer(number, method, message.get("params"))
+            elif method == "textDocument/publishDiagnostics":
+                self._take_diagnostics(message.get("params") or {})
+        elif number in self._waiting and not self._waiting[number].done():
+            self._waiting[number].set_result(message)
+
+    def _answer(self, number: Any, method: str, params: Any) -> None:
+        """Answer what the server asks the app. It waits for that, so every question gets an answer."""
+        result: Any = None
+        if method == "workspace/configuration":
+            items = (params or {}).get("items") or []
+            result = [_RUST_SETTINGS if item.get("section") == "rust-analyzer" else None for item in items]
+        elif method == "workspace/workspaceFolders":
+            result = [{"uri": path_to_uri(self.root), "name": self.root.name or str(self.root)}]
+        elif method not in ("client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create"):
+            reply = {"jsonrpc": "2.0", "id": number, "error": {"code": -32601, "message": f"{method} is not known"}}
+            with contextlib.suppress(Exception):
+                self._write(reply)
+            return
+        with contextlib.suppress(Exception):
+            self._write({"jsonrpc": "2.0", "id": number, "result": result})
+
+    def _take_diagnostics(self, params: dict[str, Any]) -> None:
+        try:
+            key = _key(uri_to_path(str(params.get("uri", ""))))
+        except ValueError:
+            return
+        self.found[key] = [d for d in params.get("diagnostics") or [] if isinstance(d, dict)][:_MAX_DIAGNOSTICS]
+        self._published[key] = self._published.get(key, 0) + 1
+        self._pulse.set()
+        self._pulse = asyncio.Event()
+
+    def _fail_all(self, error: LspError) -> None:
+        for answer in self._waiting.values():
+            if not answer.done():
+                answer.set_exception(error)
+        self._pulse.set()
+
+    # ------------------------------------------------------------------ documents
+
+    def supports(self, provider: str) -> bool:
+        return bool(self.capabilities.get(provider))
+
+    def text_of(self, key: str) -> str | None:
+        document = self._documents.get(key)
+        return document.text if document else None
+
+    async def sync(self, path: Path, text: str, language_id: str) -> bool:
+        """Tell the server what the file holds now. Returns whether that is news to it."""
+        key, uri = _key(str(path)), path_to_uri(path)
+        document = self._documents.get(key)
+        if document is not None and document.text == text:
+            self._documents.move_to_end(key)
+            return False
+        if document is None:
+            while len(self._documents) >= _MAX_OPEN:
+                old, _ = self._documents.popitem(last=False)
+                await self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(old)}})
+            document = self._documents[key] = _Document(1, text)
+            item = {"uri": uri, "languageId": language_id, "version": 1, "text": text}
+            await self.notify("textDocument/didOpen", {"textDocument": item})
+        else:
+            document.version += 1
+            document.text = text
+            self._documents.move_to_end(key)
+            change = {"textDocument": {"uri": uri, "version": document.version}, "contentChanges": [{"text": text}]}
+            await self.notify("textDocument/didChange", change)
+        return True
+
+    def published(self, key: str) -> int:
+        return self._published.get(key, 0)
+
+    async def wait_published(self, marks: dict[str, int], deadline: float) -> None:
+        """Wait until the server said something new about each file, or the time is up."""
+        loop = asyncio.get_running_loop()
+        settled = False
+        while self.running:
+            pulse = self._pulse
+            if all(self.published(key) > mark for key, mark in marks.items()):
+                if settled or loop.time() + _SETTLE_S > deadline:
+                    return
+                settled = True
+                with contextlib.suppress(TimeoutError):  # a second message may follow at once
+                    async with asyncio.timeout(_SETTLE_S):
+                        await pulse.wait()
+                continue
+            left = deadline - loop.time()
+            if left <= 0:
+                return
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(left):
+                    await pulse.wait()
+
+
+# ------------------------------------------------------------------------- the manager
+
+
+class LspManager:
+    """The language servers of one project. All methods are safe to call off: a server that fails gives no answer."""
+
+    def __init__(
+        self, workspace_root: Path, config: Any, servers: dict[str, list[str]] | None = None, *, idle_s: float | None = None
+    ) -> None:
+        self.root = Path(workspace_root).resolve()
+        self.config = config
+        self.servers = installed() if servers is None else dict(servers)
+        self.problem = ""  # the last trouble, for the logs
+        self._idle_s = idle_s
+        self._running: dict[str, LspServer] = {}
+        self._starting: dict[str, asyncio.Task[LspServer | None]] = {}
+        self._failures: dict[str, list[float]] = {}
+        self._watcher: asyncio.Task[None] | None = None
+        self._stopping: set[asyncio.Task[None]] = set()
+        self._closed = False
+        self.loop = asyncio.get_running_loop()
+
+    @property
+    def idle_s(self) -> float:
+        return self._idle_s if self._idle_s is not None else float(getattr(self.config, "lsp_idle_seconds", 300))
+
+    def available(self, language: str) -> bool:
+        """Whether a server for this language is installed."""
+        language = _ALIASES.get(language.lower(), language.lower())
+        return language in self.servers
+
+    def handles(self, path: str | os.PathLike[str]) -> bool:
+        """Whether a server is installed for the language of this file."""
+        language = language_of(path)
+        return language is not None and language in self.servers
+
+    def running(self) -> list[str]:
+        """The languages whose server runs now."""
+        return [language for language, server in self._running.items() if server.running]
+
+    # ------------------------------------------------------------------ the questions
+
+    async def definition(self, path: str | os.PathLike[str], line: int, col: int) -> list[LspLocation]:
+        """Where the name at this place is defined."""
+        found = await self._ask(path, "textDocument/definition", "definitionProvider", line, col)
+        return self._locations(found)
+
+    async def references(self, path: str | os.PathLike[str], line: int, col: int) -> list[LspLocation]:
+        """Every place that uses the name at this place, its definition too."""
+        found = await self._ask(
+            path, "textDocument/references", "referencesProvider", line, col, {"context": {"includeDeclaration": True}}
+        )
+        return self._locations(found)
+
+    async def hover(self, path: str | os.PathLike[str], line: int, col: int) -> str:
+        """What the server says about the name at this place, often its type and documentation."""
+        found = await self._ask(path, "textDocument/hover", "hoverProvider", line, col)
+        return _clip(_plain((found or {}).get("contents") if isinstance(found, dict) else None))
+
+    async def signature(self, path: str | os.PathLike[str], line: int, col: int) -> str:
+        """The parameters of the call at this place."""
+        found = await self._ask(path, "textDocument/signatureHelp", "signatureHelpProvider", line, col)
+        if not isinstance(found, dict) or not found.get("signatures"):
+            return ""
+        signatures = found["signatures"]
+        active = found.get("activeSignature") or 0
+        chosen = signatures[active] if isinstance(active, int) and 0 <= active < len(signatures) else signatures[0]
+        lines = [str(chosen.get("label", ""))]
+        if documentation := _plain(chosen.get("documentation")):
+            lines.append(documentation)
+        lines += [str(other.get("label", "")) for other in signatures if other is not chosen][:3]
+        return _clip("\n".join(line for line in lines if line))
+
+    async def symbols(self, path: str | os.PathLike[str]) -> list[LspSymbol]:
+        """The classes, functions and other names that a file defines, with the lines they take."""
+        file = self._file(path)
+        if file is None:
+            return []
+        found = await self._ask(file, "textDocument/documentSymbol", "documentSymbolProvider")
+        symbols: list[LspSymbol] = []
+        shown = self._shown(str(file))
+
+        def walk(items: Iterable[Any], container: str) -> None:
+            for item in items:
+                if len(symbols) >= _MAX_SYMBOLS or not isinstance(item, dict):
+                    return
+                kind = _KINDS.get(item.get("kind", 0), "symbol")
+                if "location" in item:  # the flat form
+                    place = item["location"].get("range", {})
+                    where = self._place(item["location"].get("uri", ""))
+                    outer = item.get("containerName") or ""
+                else:
+                    place, where, outer = item.get("range", {}), shown, container
+                start, end = place.get("start", {}), place.get("end", {})
+                symbols.append(
+                    LspSymbol(str(item.get("name", "")), kind, where, start.get("line", 0) + 1, end.get("line", 0) + 1, outer)
+                )
+                walk(item.get("children") or [], f"{container}.{item.get('name')}" if container else str(item.get("name")))
+
+        walk(found if isinstance(found, list) else [], "")
+        return symbols
+
+    async def diagnostics(
+        self, paths: Iterable[str | os.PathLike[str]], *, wait_s: float = _WAIT_S
+    ) -> list[LspDiagnostic]:
+        """What the servers find wrong in these files, as they are on the disk now. Waits at most `wait_s`."""
+        groups: dict[str, list[Path]] = {}
+        for path in paths:
+            file = self._file(path)
+            language = language_of(file) if file else None
+            if file is not None and language in self.servers and sum(map(len, groups.values())) < _MAX_FILES:
+                groups.setdefault(language, []).append(file)
+        if not groups:
+            return []
+        deadline = self.loop.time() + wait_s
+        results = await asyncio.gather(*(self._diagnose(lang, files, deadline) for lang, files in groups.items()))
+        return [found for result in results for found in result][:_MAX_DIAGNOSTICS]
+
+    async def _diagnose(self, language: str, files: list[Path], deadline: float) -> list[LspDiagnostic]:
+        server = await self._server(language, deadline)
+        if server is None:
+            return []
+        server.busy += 1
+        try:
+            marks = {}
+            for file in files:
+                text = _read(file)
+                if text is None:
+                    continue
+                key = _key(str(file))
+                mark = server.published(key)
+                if await server.sync(file, text, LANGUAGES[file.suffix.lower()][1]) or key not in server.found:
+                    marks[key] = mark
+            if marks:
+                await server.wait_published(marks, deadline)
+            return [d for file in files for d in self._converted(server, _key(str(file)), str(file))]
+        except LspError as exc:
+            self.problem = str(exc)
+            return []
+        finally:
+            server.busy -= 1
+            server.last_used = time.monotonic()
+
+    def _converted(self, server: LspServer, key: str, full: str) -> list[LspDiagnostic]:
+        found = []
+        text = server.text_of(key)
+        for item in server.found.get(key, []):
+            start = (item.get("range") or {}).get("start") or {}
+            line = int(start.get("line", 0))
+            code = item.get("code")
+            found.append(
+                LspDiagnostic(
+                    self._shown(full),
+                    line + 1,
+                    _column(text, line, int(start.get("character", 0))),
+                    _SEVERITY.get(item.get("severity", 2), "warning"),
+                    str(item.get("message", ""))[:_MAX_MESSAGE_CHARS],
+                    str(item.get("source") or Path(server.command[0]).stem),
+                    "" if code is None else str(code.get("value", "")) if isinstance(code, dict) else str(code),
+                )
+            )
+        return found
+
+    async def _ask(
+        self,
+        path: str | os.PathLike[str],
+        method: str,
+        provider: str,
+        line: int | None = None,
+        col: int | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> Any:
+        """Send a question about a place in a file to its server. Nothing when there is none or it fails."""
+        file = self._file(path)
+        language = language_of(file) if file else None
+        if file is None or language not in self.servers:
+            return None
+        deadline = self.loop.time() + _START_S
+        server = await self._server(language, deadline)
+        if server is None or not server.supports(provider):
+            return None
+        text = _read(file)
+        if text is None:
+            return None
+        server.busy += 1
+        try:
+            await server.sync(file, text, LANGUAGES[file.suffix.lower()][1])
+            params: dict[str, Any] = {"textDocument": {"uri": path_to_uri(file)}, **(extra or {})}
+            if line is not None:
+                params["position"] = _position(text, line, col or 1)
+            return await server.request(method, params)
+        except LspError as exc:
+            self.problem = str(exc)
+            return None
+        finally:
+            server.busy -= 1
+            server.last_used = time.monotonic()
+
+    # ------------------------------------------------------------------ results
+
+    def _locations(self, found: Any) -> list[LspLocation]:
+        items = found if isinstance(found, list) else [found] if isinstance(found, dict) else []
+        places = []
+        for item in items[:_MAX_LOCATIONS]:
+            if not isinstance(item, dict):
+                continue
+            uri = item.get("targetUri", item.get("uri", ""))
+            place = item.get("targetSelectionRange") or item.get("targetRange") or item.get("range") or {}
+            start, end = place.get("start") or {}, place.get("end") or {}
+            try:
+                full = uri_to_path(str(uri))
+            except ValueError:
+                continue
+            text = next((s.text_of(_key(full)) for s in self._running.values() if s.text_of(_key(full)) is not None), None)
+            places.append(
+                LspLocation(
+                    self._shown(full),
+                    int(start.get("line", 0)) + 1,
+                    _column(text, int(start.get("line", 0)), int(start.get("character", 0))),
+                    int(end.get("line", 0)) + 1,
+                    _column(text, int(end.get("line", 0)), int(end.get("character", 0))),
+                )
+            )
+        return places
+
+    def _place(self, uri: str) -> str:
+        try:
+            return self._shown(uri_to_path(uri))
+        except ValueError:
+            return uri
+
+    def _shown(self, full: str) -> str:
+        """A path inside the project relative to it, with /. Other paths stay whole."""
+        base = _key(str(self.root))
+        if _key(full) == base or _key(full).startswith(base.rstrip(os.sep) + os.sep):
+            return Path(os.path.relpath(full, self.root)).as_posix()
+        return full
+
+    def _file(self, path: str | os.PathLike[str]) -> Path | None:
+        """The file in the project that a question is about. Files outside it are not opened."""
+        file = Path(path)
+        file = (file if file.is_absolute() else self.root / file).resolve()
+        if not file.is_relative_to(self.root) or not file.is_file():
+            return None
+        return file
+
+    # ------------------------------------------------------------------ servers
+
+    async def _server(self, language: str, deadline: float) -> LspServer | None:
+        """The running server of a language, started now if needed. A start goes on after the time is up."""
+        if self._closed:
+            return None
+        server = self._running.get(language)
+        if server is not None and server.running:
+            server.last_used = time.monotonic()
+            return server
+        if server is not None:  # it ended by itself
+            self._running.pop(language, None)
+            self._failures.setdefault(language, []).append(time.monotonic())
+            await self._end(server)
+        task = self._starting.get(language)
+        if task is None:
+            failures = [t for t in self._failures.get(language, []) if time.monotonic() - t < _FAILURES_WINDOW_S]
+            self._failures[language] = failures
+            if len(failures) >= _MAX_FAILURES:
+                return None  # it keeps failing, like a stand-in program of a tool that is not installed; later again
+            task = self._starting[language] = asyncio.create_task(self._start(language))
+        try:
+            async with asyncio.timeout(max(0.0, deadline - self.loop.time())):
+                return await asyncio.shield(task)
+        except TimeoutError:
+            return None
+
+    async def _start(self, language: str) -> LspServer | None:
+        server = LspServer(language, self.servers[language], self.root)
+        try:
+            await server.start()
+        except LspError as exc:
+            self.problem = str(exc)
+            self._failures.setdefault(language, []).append(time.monotonic())
+            return None
+        finally:
+            self._starting.pop(language, None)
+        if self._closed:
+            await self._end(server)
+            return None
+        self._running[language] = server
+        if self._watcher is None or self._watcher.done():
+            self._watcher = asyncio.create_task(self._watch_idle())
+        return server
+
+    async def _watch_idle(self) -> None:
+        """End the servers that nobody asked anything for a while."""
+        while self._running:
+            await asyncio.sleep(max(0.05, min(self.idle_s / 4, 30.0)))
+            now = time.monotonic()
+            for language, server in list(self._running.items()):
+                if not server.running or (server.busy == 0 and now - server.last_used >= self.idle_s):
+                    self._running.pop(language, None)
+                    await self._end(server)
+
+    async def _end(self, server: LspServer) -> None:
+        """Stop a server. Being called off does not interrupt that, and `shutdown` waits for it."""
+        task = asyncio.create_task(server.stop())
+        self._stopping.add(task)
+        task.add_done_callback(self._stopping.discard)
+        await asyncio.shield(task)
+
+    async def shutdown(self) -> None:
+        """End every server of this project."""
+        self._closed = True
+        starting = list(self._starting.values())
+        for task in starting:
+            task.cancel()
+        await asyncio.gather(*starting, return_exceptions=True)
+        if self._watcher is not None:
+            self._watcher.cancel()
+            await asyncio.gather(self._watcher, return_exceptions=True)
+        servers, self._running = list(self._running.values()), {}
+        await asyncio.gather(*(server.stop() for server in servers), *self._stopping, return_exceptions=True)
+
+
+# ------------------------------------------------------------------------- one manager per project
+
+_managers: dict[Path, LspManager] = {}
+
+
+def get_lsp(workspace_root: Path, config: Any) -> LspManager | None:
+    """The language servers of a project, or None when they are turned off or none is installed.
+
+    Must be called while the app's event loop runs. Nothing starts until the first question.
+    """
+    if os.environ.get(OFF_ENV, "").lower() in ("off", "0", "no") or not getattr(config, "lsp_enabled", True):
+        return None
+    try:
+        loop = asyncio.get_running_loop()
+    except RuntimeError:
+        return None
+    servers = installed()
+    if not servers:
+        return None
+    root = Path(workspace_root).resolve()
+    manager = _managers.get(root)
+    if manager is not None and (manager.loop is not loop or manager._closed):
+        for server in manager._running.values():  # its loop is gone: end its programs the hard way
+            if server.pid is not None and server.pid in _live:
+                _signal_group(server.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+                _live.discard(server.pid)
+        manager = None
+    if manager is None:
+        manager = _managers[root] = LspManager(root, config, servers)
+    manager.config = config
+    manager.servers = servers
+    return manager
+
+
+async def shutdown_all() -> None:
+    """End every language server, for the end of the app."""
+    managers = list(_managers.values())
+    _managers.clear()
+    await asyncio.gather(*(m.shutdown() for m in managers), return_exceptions=True)
+
+
+# ------------------------------------------------------------------------- helpers
+
+
+def _read(file: Path) -> str | None:
+    try:
+        if file.stat().st_size > _MAX_FILE:
+            return None
+        text = file.read_bytes().decode("utf-8", "replace")
+    except OSError:
+        return None
+    return None if "\0" in text else text
+
+
+def _position(text: str, line: int, col: int) -> dict[str, int]:
+    """A place counted from 1 in characters, as the server counts it: from 0, in UTF-16 units."""
+    lines = text.split("\n")
+    index = min(max(line, 1), max(len(lines), 1)) - 1
+    before = lines[index][: max(col, 1) - 1] if lines else ""
+    return {"line": index, "character": len(before.encode("utf-16-le")) // 2}
+
+
+def _column(text: str | None, line: int, units: int) -> int:
+    """The column counted from 1 in characters, of a place the server gave in UTF-16 units."""
+    if text is None:
+        return units + 1
+    lines = text.split("\n")
+    if not 0 <= line < len(lines):
+        return units + 1
+    encoded = lines[line].encode("utf-16-le")[: units * 2]
+    return len(encoded.decode("utf-16-le", "ignore")) + 1
+
+
+def _plain(contents: Any) -> str:
+    """The text of the forms a server may use for hover and documentation."""
+    if contents is None:
+        return ""
+    if isinstance(contents, str):
+        return contents.strip()
+    if isinstance(contents, list):
+        return "\n".join(part for part in map(_plain, contents) if part)
+    if isinstance(contents, dict):
+        return str(contents.get("value", "")).strip()
+    return ""
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= _MAX_TEXT else text[: _MAX_TEXT - 3].rstrip() + "..."
