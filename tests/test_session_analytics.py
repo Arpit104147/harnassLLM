@@ -7,6 +7,7 @@ import csv
 import io
 import json
 import sqlite3
+import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -18,14 +19,15 @@ from fastapi import FastAPI
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType, ReasoningMode
-from harnass.engine.analytics import SCHEMA, SessionAnalytics, analyse, build_analytics, compare, from_file, to_csv
+from harnass.engine.analytics import SCHEMA, FileChanges, SessionAnalytics, analyse, build_analytics, compare, from_file, to_csv
 from harnass.engine.answer_tests import AnswerTests
 from harnass.engine.checks import CheckResult
+from harnass.engine.loop import AgentLoop
 from harnass.models import AnswerTiming, ChatMessage, CloudUse, LoadedModelInfo, ReportedUsage, SessionInfo, StoredMessage
 from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
 from harnass.server.routes_analytics import build_analytics_router
-from harnass.storage import SessionStore
-from tests.fakes.jobs import JobServer, call, edit, events, only
+from harnass.storage import SessionStore, WorkspaceLayout
+from tests.fakes.jobs import JobServer, ScriptedModel, call, edit, events, only
 from tests.test_answer_tests import CALC, TESTS
 from tests.test_cloud_costs import PRICE, adapter_for, question
 from tests.test_cloud_services import StandIn, nothing_known, sse  # noqa: F401
@@ -70,6 +72,19 @@ def test_thinking_is_part_of_what_was_written_and_never_added_again(tmp_path: Pa
     assert (record.reasoning_tokens.value, record.reasoning_tokens.source) == (150, "provider")
     assert "not added" in record.reasoning_tokens.note
     assert (record.input_tokens.value, record.cached_input_tokens.value) == (1_000, 600)
+
+
+def test_what_was_read_is_split_into_new_and_cached(tmp_path: Path) -> None:
+    told = _answer(ReportedUsage(prompt_tokens=1_000, cached_tokens=600, completion_tokens=20))
+    both = analyse(_session(tmp_path), _stored(ASK, told, told))
+    assert (both.new_input_tokens.value, both.new_input_tokens.source, both.new_input_tokens.note) == (800, "provider", "")
+    # A stopped answer was read too, and nobody said how much of it the server still knew
+    some = analyse(_session(tmp_path), _stored(ASK, told, _answer(prompt_estimate=1_200, estimated=True)))
+    assert (some.input_tokens.value, some.cached_input_tokens.value, some.new_input_tokens.value) == (2_200, 600, 1_600)
+    assert some.new_input_tokens.source == "mixed" and "1 of 2 answers" in some.new_input_tokens.note
+    # Without any word about the cache it is not known, and never the whole or 0
+    silent = analyse(_session(tmp_path), _stored(ASK, _answer(ReportedUsage(prompt_tokens=1_000, completion_tokens=20))))
+    assert (silent.new_input_tokens.value, silent.new_input_tokens.source) == (None, "unknown")
 
 
 def test_the_cache_hit_rate_counts_only_answers_where_the_server_said_both(tmp_path: Path) -> None:
@@ -208,6 +223,48 @@ async def test_json_and_csv_have_the_same_numbers(store: SessionStore, tmp_path:
     assert lines["input_tokens"][1:3] == ["50", "provider"]
     assert lines["cost"][2] == "not_applicable" and lines["model_id"][1] == "m"
     assert to_csv(SessionAnalytics.model_validate(as_json)) == as_csv
+
+
+async def test_the_route_works_out_a_paid_price_without_touching_the_real_cost(store: SessionStore, tmp_path: Path) -> None:
+    session = await store.create_session(workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="m")
+    await store.append_message(session.id, ASK, 1)
+    told = ReportedUsage(prompt_tokens=1_000_000, cached_tokens=400_000, completion_tokens=100_000)
+    await store.append_message(session.id, _answer(told), 1)
+    app = FastAPI()
+    app.include_router(build_analytics_router(store))
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as http:
+        url = f"/sessions/{session.id}/analytics"
+        priced = (await http.get(f"{url}?paid_read=1&paid_write=10&paid_cached=0.1&paid_currency=EUR")).json()
+        assert priced["paid_equivalent"]["amounts"] == {"EUR": 1.64}  # 0.6 new, 0.04 cached, 1.0 written
+        assert (priced["paid_equivalent"]["source"], priced["cost"]["source"]) == ("estimated", "not_applicable")
+        assert "paid_equivalent_EUR,1.64,estimated" in (await http.get(f"{url}?format=csv&paid_read=1&paid_write=10&paid_cached=0.1&paid_currency=EUR")).text
+        assert (await http.get(url)).json()["paid_equivalent"]["amounts"] == {}
+        for wrong in ("paid_read=-1&paid_write=1", "paid_read=nan&paid_write=1", "paid_currency==1"):
+            assert (await http.get(f"{url}?{wrong}")).status_code == 422
+
+
+async def test_the_numbers_are_there_when_the_answer_ends(store: SessionStore, tmp_path: Path) -> None:
+    """The Usage part of the app reads them as soon as it hears of the end, and only once."""
+    config = HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "cfg", second_look=False)
+    layout = WorkspaceLayout(tmp_path, config.global_config_dir)
+    layout.ensure_initialized()
+    (tmp_path / "a.txt").write_text("one\n")
+    model = ScriptedModel()
+    model.script += [_told(call("read", path="a.txt"), prompt_tokens=900, completion_tokens=9)]
+    model.script += [_told(ProviderStreamChunk(content_delta="Done."), prompt_tokens=1_000, completion_tokens=10)]
+    session = await store.create_session(tmp_path, ProviderType.LM_STUDIO, "m")
+    loop = AgentLoop(config=config, layout=layout, store=store, adapter=model)
+    found = [await build_analytics(store, session) async for event in loop.run_turn(session=session, user_text="Read a.txt") if event.type == "done"]
+    (record,) = found
+    assert (record.input_tokens.value, record.output_tokens.value) == (1_900, 19)
+    assert (record.api_requests.value, record.tool_calls.value) == (2, 1)
+
+
+async def test_the_changed_files_are_read_beside_the_event_loop(store: SessionStore, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    where = []
+    monkeypatch.setattr("harnass.engine.analytics._files", lambda *_: where.append(threading.current_thread()) or FileChanges())
+    await build_analytics(store, await store.create_session(tmp_path, ProviderType.LM_STUDIO, "m"))
+    assert where and where[0] is not threading.current_thread()
 
 
 # ---------------------------------------------------------------------------------------------- compare

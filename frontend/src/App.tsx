@@ -558,6 +558,7 @@ export function App() {
     { id: "voice", label: "Voice mode on or off", run: () => voice.toggle() },
     { id: "voice-settings", label: "Voice settings", run: () => openSettings("voice") },
     { id: "archive", label: "Browse archived messages", run: () => setPanel("archive") },
+    { id: "usage", label: "Show what this chat used and cost", run: () => setPanel("usage") },
     { id: "models", label: "Models on this computer", run: () => setPage("all") },
     { id: "find-models", label: "Find and download models", run: () => setPage("search") },
     { id: "engine", label: "Choose or download an engine", run: () => setPage("engine") },

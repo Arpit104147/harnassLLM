@@ -1470,6 +1470,24 @@ textarea.input-line {
 .costs > .hint {
   margin: 9px 0 0;
 }
+/* A number of the usage: behind it where it comes from, and below it what else is known about it */
+.fact.usage {
+  flex-wrap: wrap;
+}
+.fact.usage > :nth-child(2) {
+  margin-left: auto;
+  text-align: right;
+}
+.fact.usage > .hint {
+  flex-basis: 100%;
+  text-align: left;
+}
+.usage-price {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+}
 .plain-list {
   margin: 0;
   padding: 0;

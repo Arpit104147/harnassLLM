@@ -41,6 +41,7 @@ export type AppMode = "chat" | "research" | "code";
 export type InspectorTab =
   | "tasks"
   | "context"
+  | "usage"
   | "changes"
   | "git"
   | "servers"

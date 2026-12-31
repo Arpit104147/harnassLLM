@@ -13,8 +13,6 @@ export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type CloudService = components["schemas"]["CloudService"];
 export type CloudSpending = components["schemas"]["CloudSpending"];
 export type CloudUse = components["schemas"]["CloudUseNow"];
-/** What one chat used and cost. Every number says where it comes from */
-export type SessionAnalytics = Schema["SessionAnalytics"];
 export type MapView = components["schemas"]["MapView"];
 export type PreflightReport = Schema["PreflightReport"];
 /** The server sends every field, though its description marks those with a standard as optional. */
@@ -23,6 +21,10 @@ type Complete<T> = T extends (infer U)[]
   : T extends object
     ? { [K in keyof T]-?: Complete<T[K]> }
     : T;
+/** What one chat used and cost. Every number says where it comes from */
+export type SessionAnalytics = Complete<Schema["SessionAnalytics"]>;
+/** What a model asks for a million tokens. `cached` is null when reading again costs the same */
+export type PaidPrice = Complete<Schema["ModelPrice"]>;
 export type LibraryItem = Complete<Schema["LibraryItem"]>;
 export type LibraryResponse = Complete<Schema["LibraryResponse"]>;
 export type ThinkingControl = Complete<Schema["ThinkingControl"]>;
@@ -712,9 +714,25 @@ export class HarnassClient {
     return this.req<CloudUse>(`/cloud/use${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`);
   }
 
-  /** What one chat used and cost, as the text of a JSON or CSV file */
-  async usageExport(sessionId: string, format: "json" | "csv"): Promise<string> {
-    return (await this.fetchRaw(`/sessions/${encodeURIComponent(sessionId)}/analytics?format=${format}`)).text();
+  /** What one chat used and cost. With a price, also what the same tokens would cost at it */
+  usage(sessionId: string, price: PaidPrice | null = null) {
+    return this.req<SessionAnalytics>(this.usagePath(sessionId, "json", price));
+  }
+
+  /** The same as the text of a JSON or CSV file */
+  async usageExport(sessionId: string, format: "json" | "csv", price: PaidPrice | null = null): Promise<string> {
+    return (await this.fetchRaw(this.usagePath(sessionId, format, price))).text();
+  }
+
+  private usagePath(sessionId: string, format: string, price: PaidPrice | null): string {
+    const query = new URLSearchParams({ format });
+    if (price) {
+      query.set("paid_read", String(price.read));
+      query.set("paid_write", String(price.write));
+      if (price.cached !== null) query.set("paid_cached", String(price.cached));
+      query.set("paid_currency", price.currency);
+    }
+    return `/sessions/${encodeURIComponent(sessionId)}/analytics?${query}`;
   }
 
   removeCloud(id: string) {

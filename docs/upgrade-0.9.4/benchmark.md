@@ -108,6 +108,9 @@ far more expensive for the same traffic, and it keeps no test results. Both vers
 and the results of the tests into these two files in the same way, and `--run` takes them from there. Without them, the
 input tokens of 0.9.3 are unknown and `--compare` says that the two are not comparable.
 
+In the app, **Details, Usage** shows the same numbers for the open chat, each with where it comes from, and saves them as
+JSON or CSV. The JSON file works in place of the ID of a chat in the commands below.
+
 ## 5. Side by side
 
 ```bash
@@ -133,7 +136,7 @@ never added to the cost:
 | `tests_final`, `verification_*` | counted | What the project's tests said after the work: passed, failed, skipped, unavailable (they did not start or did not end), unverified (there are none, or nobody can tell). What mutation tests and the browser found is not in these numbers |
 | `reasoning_efforts` | counted | Every effort that was sent with a question, also those that the app chose |
 | `correction_rounds`, `most_correction_rounds` | counted | Failures the model had to repair, and the most in one task |
-| `input_tokens`, `cached_input_tokens`, `cache_hit_rate` | provider, counted (from the files of the run), estimated or mixed | What the model read, and the part the server still knew. Without the search helper `explore` |
+| `input_tokens`, `cached_input_tokens`, `new_input_tokens`, `cache_hit_rate` | provider, counted (from the files of the run), estimated or mixed | What the model read, the part the server still knew and the rest. Without the search helper `explore` |
 | `output_tokens`, `reasoning_tokens` | provider, counted, estimated or mixed | What it wrote. The thinking is part of `output_tokens`, never added again |
 | `api_requests`, `tool_calls`, `failed_tool_calls` | counted | Requests to the model and tool calls |
 | `compressions_*`, `compression_tokens_before`, `compression_tokens_after` | counted, estimated | Each shortening of the context, its kind (archive, fast_compress, smart_compress), whether it was automatic, and the size before and after. `unknown` for chats from 0.9.3 |
