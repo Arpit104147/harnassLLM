@@ -4747,6 +4747,20 @@ export interface components {
             error: string;
         };
         /**
+         * JobBackPreview
+         * @description What going back to before a task would do to the files and to the list.
+         */
+        JobBackPreview: {
+            /** Restores */
+            restores: string[];
+            /** Deletes */
+            deletes: string[];
+            /** Note */
+            note: string;
+            /** Opens */
+            opens?: string[];
+        };
+        /**
          * Job
          * @description A big task that the app works through in small steps.
          */
@@ -9690,7 +9704,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["GoBackPreview"];
+                    "application/json": components["schemas"]["JobBackPreview"];
                 };
             };
             /** @description Validation Error */

@@ -161,10 +161,13 @@ NEEDED_ARGUMENTS: dict[str, tuple[str, ...]] = {"edit": ("path",)}
 
 
 def constrained(tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return the tools so that an engine which makes a grammar of them allows no argument they do not name."""
+    """Return the tools so that an engine which makes a grammar of them allows no argument they do not name.
+
+    Only the app's own tools are locked like that. A tool of another program may take names of its own choice.
+    """
     return [
         {**tool, "function": {**fn, "parameters": {**fn["parameters"], "additionalProperties": False}}}
-        if isinstance(fn := tool.get("function"), dict) and isinstance(fn.get("parameters"), dict)
+        if isinstance(fn := tool.get("function"), dict) and fn.get("name") in PARAMETERS and isinstance(fn.get("parameters"), dict)
         else tool
         for tool in tools
     ]

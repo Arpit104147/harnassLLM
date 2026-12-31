@@ -9,8 +9,10 @@ import pytest
 from harnass.engine import job_runner
 from harnass.engine.job import Job, JobError, JobTask, SavedJob, TaskChange
 from harnass.engine.job_texts import LIST_PROMPT, read_tasks, waits_for
+from harnass.providers.base import ProviderError
 from harnass.storage import WorkspaceLayout
-from tests.fakes.jobs import QUICK, JobServer, call, edit
+from harnass.tools.save_points import SavePoint
+from tests.fakes.jobs import QUICK, SILENT, JobServer, call, edit, only
 
 CALC = "def add(a, b):\n    return a + b\n"
 TESTS = "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n"
@@ -133,8 +135,6 @@ def test_a_change_keeps_dependencies_and_drops_those_on_a_deleted_task() -> None
 
 
 def test_going_back_keeps_what_a_task_waits_for() -> None:
-    from harnass.tools.save_points import SavePoint
-
     point = SavePoint(id="1", label="", created_at="", kind="git", step_id=0)
     saved = SavedJob(job=_job([], [1], states=("done", "done")))
     saved.job.tasks[0].save_point = point
@@ -187,7 +187,18 @@ def test_a_saved_circle_falls_back_to_one_after_the_other(tmp_path: Path) -> Non
         ("Add login, after 1, 2", ("Add login", [1, 2])),
         ("Add login - depends on step 1.", ("Add login", [1])),
         ("after 2", ("", [2])),
+        ("Add login (after 1, 2, and 4)", ("Add login", [1, 2, 4])),
+        ("Add login (after 1-3)", ("Add login", [1, 2, 3])),
+        ("Add login (after tasks 1 to 3, 5)", ("Add login", [1, 2, 3, 5])),
+        ("Add login (after #2)", ("Add login", [2])),
+        ("Add login (after Task 1 and Task 2)", ("Add login", [1, 2])),
+        ("Add login (after 1 is done)", ("Add login", [1])),
+        ("Add login (depends on: 1)", ("Add login", [1])),
+        ("Add login (needs 1 & 2).", ("Add login", [1, 2])),
+        ("Depends on: 1, 2", ("", [1, 2])),
         ("Restart after 5 minutes", ("Restart after 5 minutes", [])),
+        ("Restart (after 5 seconds)", ("Restart (after 5 seconds)", [])),
+        ("Restart, needs 2", ("Restart, needs 2", [])),
         ("Run it after 2", ("Run it after 2", [])),
     ],
 )
@@ -211,6 +222,13 @@ def test_the_list_says_what_waits_for_what() -> None:
     assert tasks[2].details == ""
     ids = [t.id for t in tasks]
     assert [t.depends_on for t in tasks] == [[], [ids[0]], [], [ids[1], ids[0]]]
+
+
+def test_a_number_that_is_no_earlier_task_stays_in_the_title() -> None:
+    titles = "Add login", "Lock the account (after 5)", "**Log out the user** (after 30)", "Add the API, after 1"
+    tasks = read_tasks(json.dumps({"tasks": [{"title": t, "details": ""} for t in titles]}))
+    assert [t.title for t in tasks] == ["Add login", "Lock the account (after 5)", "Log out the user (after 30)", "Add the API"]
+    assert [t.depends_on for t in tasks] == [[], [], [], [tasks[0].id]]
 
 
 def test_a_numbered_list_can_say_it_too() -> None:
@@ -249,12 +267,13 @@ async def test_a_failed_task_blocks_only_what_waits_for_it(calc: JobServer) -> N
     job = await calc.job()
     assert (job["status"], _states(job)) == ("failed", ["failed", "blocked", "done"])
     assert job["tasks"][1]["blocked_reason"] == "Waits for task 1, which failed."
-    assert job["note"] == (
-        "Task 1 did not work out after 3 tries. 1 test fails: test_mul. Its changes were taken back. "
-        "1 of 3 tasks are done. Task 2 cannot start yet."
-    )
-    assert job["tasks"][0]["check"] == "1 test fails: test_mul. Its changes were taken back, so that other tasks could go on."
+    taken = "1 test fails: test_mul. Its changes were taken back. Undo in the Changes tab brings each file back."
+    assert job["note"] == f"Task 1 did not work out after 3 tries. {taken} 1 of 3 tasks are done. Task 2 cannot start yet."
+    assert job["tasks"][0]["check"] == taken
     assert calc.files() == {"calc.py": CALC, "test_calc.py": TESTS, "README.md": "add"}
+
+    # The file for older versions of the app, which do not know this state, calls it open
+    assert [t["status"] for t in json.loads(calc.job_file.read_text())["job"]["tasks"]] == ["failed", "open", "done"]
 
     # Tried again, it works, and the task that waited for it can start
     await calc.run(
@@ -274,3 +293,281 @@ async def test_the_list_cannot_be_saved_with_a_circle(calc: JobServer) -> None:
     assert refused.json()["detail"] == "Tasks 1, 2 wait for each other in a circle, so none of them could start."
     kept = await calc.put([{"id": second, "title": "Two"}, {"id": first, "title": "One"}])  # moved, still waits
     assert [(t["title"], t["depends_on"]) for t in kept.json()["tasks"]] == [("Two", [first]), ("One", [])]
+
+
+THREE = ("Add mul", "In calc.py, with a test."), ("Explain mul (after 1)", ""), ("Write a README", "")
+README = edit("README.md", "add"), "Wrote the README."
+
+
+def _fails(name: str = "mul") -> list:
+    """Three tries that leave a wrong function and a test that shows it."""
+    code = MUL_WRONG.replace("mul", name)
+    return [edit("calc.py", code), edit(f"test_{name}.py", TEST_MUL.replace("mul", name)), "a b c.", "a b c.", "a b c."]
+
+
+async def test_going_back_opens_what_was_done_since_and_not_what_stands_below(calc: JobServer) -> None:
+    await calc.plan("Add mul", *THREE, check=QUICK)
+    await calc.run(*_fails(), *README)
+    await calc.run(
+        call("read", path="calc.py"), edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies.",
+        edit("EXPLAIN.md", "mul multiplies"), "Explained it.",
+    )  # fmt: skip
+    done, files = await calc.job(), calc.files()
+    assert _states(done) == ["done", "done", "done"]
+    first, _, third = (f"/tasks/{t['id']}/back" for t in done["tasks"])
+
+    # The README was written first. Before it, there was nothing of the other two either
+    preview = (await calc.http.get(f"/sessions/{calc.id}/job{third}")).json()
+    assert preview["opens"] == ["Add mul", "Explain mul", "Write a README"]
+    assert preview["restores"] == ["calc.py"] and sorted(preview["deletes"]) == ["EXPLAIN.md", "README.md", "test_mul.py"]
+    went = (await calc.post(third)).json()["job"]
+    assert _states(went) == ["open", "open", "open"] and calc.files() == {"calc.py": CALC, "test_calc.py": TESTS}
+    undone = (await calc.post("/undo")).json()["job"]
+    assert _states(undone) == ["done", "done", "done"] and calc.files() == files
+
+    # The first one was done after the README, which therefore stays
+    assert (await calc.http.get(f"/sessions/{calc.id}/job{first}")).json()["opens"] == ["Add mul", "Explain mul"]
+    went = (await calc.post(first)).json()["job"]
+    assert _states(went) == ["open", "open", "done"] and went["status"] == "paused"
+    assert calc.files() == {"calc.py": CALC, "test_calc.py": TESTS, "README.md": "add"}
+
+
+async def test_going_back_to_before_a_task_leaves_one_that_had_failed_by_then(calc: JobServer) -> None:
+    await calc.plan("Add mul", *THREE, check=QUICK)
+    await calc.run(*_fails(), *README)
+    job = await calc.job()
+    went = (await calc.post(f"/tasks/{job['tasks'][2]['id']}/back")).json()["job"]
+    assert _states(went) == ["failed", "blocked", "open"]
+    assert went["note"].startswith("Task 1 failed. 1 test fails: test_mul.")
+
+
+async def _requirements(server: JobServer) -> dict[str, str]:
+    rows = (await server.http.get(f"/sessions/{server.id}/requirements")).json()["items"]
+    return {row["text"].split()[2]: row["status"] for row in rows}
+
+
+TWO_RULES = (
+    "Do these:\n- The function multiply returns the product of two numbers.\n"
+    "- The function divide returns the quotient of two numbers.\n- The README names every function."
+)
+
+
+async def test_a_requirement_goes_back_with_the_code_that_did_it(calc: JobServer) -> None:
+    tasks = ("Add multiply and divide functions", "multiply returns the product, divide the quotient"), *THREE[1:]
+    await calc.plan(TWO_RULES, *tasks, check=QUICK)
+    both = CALC + "\ndef multiply(a, b):\n    return a * b\n\ndef divide(a, b):\n    return a * b\n"
+    test_multiply = "from calc import multiply\n\ndef test_multiply_returns_product():\n    assert multiply(2, 3) == 6\n"
+    test_divide = "from calc import divide\n\ndef test_divide_returns_quotient():\n    assert divide(6, 3) == 2\n"
+    seen = []
+
+    def told(request) -> str:
+        seen.append(request.messages[-1]["content"])
+        return "I do not know."
+
+    await calc.run(
+        edit("calc.py", both), edit("test_multiply.py", test_multiply), edit("test_divide.py", test_divide),
+        "a b c.", "a b c.", "a b c.", *README,
+    )  # fmt: skip
+    assert "test_multiply.py" not in calc.files()
+    assert await _requirements(calc) == {"multiply": "pending", "divide": "pending", "names": "pending"}
+    # So the next try hears of both again
+    await calc.run(told, "a b c.", "a b c.")
+    assert "The function multiply returns the product" in seen[0]
+
+
+async def test_a_requirement_follows_going_back_and_undo(calc: JobServer) -> None:
+    await calc.plan(TWO_RULES, ("Add multiply", "It returns the product."), ("Write a README", "Every function."), check=QUICK)
+    test_multiply = "from calc import multiply\n\ndef test_multiply_returns_product():\n    assert multiply(2, 3) == 6\n"
+    await calc.run(
+        edit("calc.py", MUL.replace("mul", "multiply")), edit("test_multiply.py", test_multiply), "Added it.", *README,
+    )  # fmt: skip
+    assert (await _requirements(calc))["multiply"] == "verified"
+    first = (await calc.job())["tasks"][0]["id"]
+    await calc.post(f"/tasks/{first}/back")
+    assert set((await _requirements(calc)).values()) == {"pending"}
+    await calc.post("/undo")
+    assert (await _requirements(calc))["multiply"] == "verified"
+
+
+async def test_the_best_try_counts_again_when_the_last_one_was_worse(calc: JobServer) -> None:
+    await calc.plan(TWO_RULES, ("Add multiply and divide", "product, quotient"), check=QUICK)
+    both = CALC + "\ndef multiply(a, b):\n    return a * b\n\ndef divide(a, b):\n    return a * b\n"
+    test_multiply = "from calc import multiply\n\ndef test_multiply_returns_product():\n    assert multiply(2, 3) == 6\n"
+    test_divide = "from calc import divide\n\ndef test_divide_returns_quotient():\n    assert divide(6, 3) == 2\n"
+    await calc.run(
+        edit("calc.py", both), edit("test_multiply.py", test_multiply), edit("test_divide.py", test_divide),
+        "a b c.", "a b c.", "I give up.",
+    )  # fmt: skip
+    assert "test_multiply.py" in calc.files()  # the third try began with nothing and did nothing, so the second is back
+    assert await _requirements(calc) == {"multiply": "verified", "divide": "failed", "names": "pending"}
+
+
+async def test_the_best_try_of_a_failed_task_can_be_brought_back(calc: JobServer) -> None:
+    await calc.plan("Add mul", *THREE, check=QUICK)
+    await calc.run(*_fails(), *README)
+    assert calc.files() == {"calc.py": CALC, "test_calc.py": TESTS, "README.md": "add"}
+
+    shown = (await calc.http.get(f"/sessions/{calc.id}/snapshots")).json()
+    newest = {Path(s["target_path"]).name: s["step_id"] for s in shown}  # what the Undo button of a file takes back
+    for name in ("calc.py", "test_mul.py"):
+        undone = await calc.http.post(f"/sessions/{calc.id}/snapshots/{newest[name]}/restore")
+        assert undone.status_code == 200 and not undone.json()["kept_copy"]
+    assert calc.files() == {"calc.py": MUL_WRONG, "test_mul.py": TEST_MUL, "test_calc.py": TESTS, "README.md": "add"}
+
+    # Tried again from there, the test that failed before still has to pass
+    stream = await calc.run("It is right.", edit("calc.py", MUL), "Now it multiplies.", edit("EXPLAIN.md", "x"), "Explained it.")
+    assert [c["good"] for c in only("job_check", stream)] == [False, True, True]
+    assert _states(await calc.job()) == ["done", "done", "done"]
+    read = str([r.messages for r in calc.model.requests])
+    assert "Its changes were taken back." in read and "Changes tab" not in read  # that is only for the user
+
+
+async def test_a_failed_task_keeps_its_files_when_nothing_else_can_go_on(calc: JobServer) -> None:
+    await calc.plan("Add mul", *THREE[:2], check=QUICK)
+    await calc.run(*_fails())
+    job = await calc.job()
+    assert _states(job) == ["failed", "blocked"] and "test_mul.py" in calc.files()
+    assert job["note"] == (
+        "Task 1 did not work out after 3 tries. 1 test fails: test_mul. The files are as after try 2, "
+        "which had fewer failing tests. 0 of 2 tasks are done. Task 2 cannot start yet."
+    )
+
+
+@pytest.mark.parametrize("closed", [False, True])
+async def test_a_half_done_task_comes_before_one_that_failed(calc: JobServer, closed: bool) -> None:
+    await calc.plan("Add mul", *THREE[:2], ("Break add for a moment", ""), check=QUICK)
+    broken = CALC.replace("a + b", "a - b")
+    running = await calc.run_until_silent(*_fails(), call("read", path="calc.py"), edit("calc.py", broken), SILENT)
+    on_disk = calc.job_file.read_text()
+    await calc.pause()
+    await running
+    if closed:  # what is there if the power fails
+        calc.job_file.write_text(on_disk)
+    job = await calc.job()
+    assert (job["status"], _states(job)) == ("paused", ["failed", "blocked", "open"])
+    assert job["note"] == "Task 1 failed. It is tried again after task 3."
+
+    stream = await calc.run(
+        call("read", path="calc.py"), edit("calc.py", CALC + "\n"), "Repaired add.",
+        call("read", path="calc.py"), edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies.",
+        edit("EXPLAIN.md", "x"), "Explained it.",
+    )  # fmt: skip
+    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(3, 1), (1, 1), (2, 1)]
+    assert _states(await calc.job()) == ["done", "done", "done"]
+
+
+async def test_without_the_model_server_the_job_stops_and_no_task_fails(calc: JobServer) -> None:
+    await calc.plan("Five", ("One", ""), ("Two (after 1)", ""), ("Three", ""), ("Four", ""), ("Five", ""), check=QUICK)
+    before = len(calc.model.requests)
+    gone = ProviderError("Could not reach the model server.")
+    await calc.run(edit("one.txt", "1"), gone, gone, gone)
+    job = await calc.job()
+    assert (job["status"], _states(job)) == ("paused", ["open"] * 5)
+    assert job["note"] == (
+        "Stopped in task 1. The answer broke off with an error: Could not reach the model server. Continue goes on from here."
+    )
+    assert len(calc.model.requests) - before == 4 and calc.files()["one.txt"] == "1"
+
+    stream = await calc.run("It is there already.", *(s for n in "2345" for s in (edit(f"{n}.txt", n), f"Wrote {n}.")))
+    assert [t["index"] for t in only("job_task", stream)] == [1, 2, 3, 4, 5]
+    assert _states(await calc.job()) == ["done"] * 5
+
+
+async def test_two_failed_tasks_are_both_tried_again_and_both_named(calc: JobServer) -> None:
+    await calc.plan("Add mul", *THREE[:2], ("Add pow", ""), check=QUICK)
+    await calc.run(*_fails(), call("read", path="calc.py"), *_fails("pow"))
+    job = await calc.job()
+    assert _states(job) == ["failed", "blocked", "failed"]
+    assert job["note"].startswith("Task 1 did not work out after 3 tries. 1 test fails: test_mul.")
+    assert job["note"].endswith("Task 3 failed too. 0 of 3 tasks are done. Task 2 cannot start yet.")
+    assert calc.files() == {"calc.py": CALC, "test_calc.py": TESTS}  # what is left of one is never blamed on the other
+
+    look = call("read", path="calc.py")
+    stream = await calc.run(look, *_fails(), look, *_fails("pow"))
+    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(n, k) for n in (1, 3) for k in (1, 2, 3)]
+    assert _states(await calc.job()) == ["failed", "blocked", "failed"]
+
+    # When one of them works, what waited for it goes on, whatever becomes of the other
+    good = look, edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies."
+    wrong = MUL + "\ndef pow(a, b):\n    return a + b\n"
+    bad = look, edit("calc.py", wrong), edit("test_pow.py", TEST_MUL.replace("mul", "pow")), "a b c.", "a b c.", "a b c."
+    stream = await calc.run(*good, *bad, edit("EXPLAIN.md", "x"), "Explained it.")
+    assert [(t["index"], t["attempt"]) for t in only("job_task", stream)] == [(1, 1), (3, 1), (3, 2), (3, 3), (2, 1)]
+    assert _states(await calc.job()) == ["done", "done", "failed"]
+    assert calc.files()["calc.py"] == MUL
+
+
+async def test_a_task_goes_on_as_soon_as_what_it_waits_for_is_done(calc: JobServer) -> None:
+    await calc.plan("Add mul", ("Add pow", ""), ("Add mul", ""), ("Explain mul (after 2)", ""), check=QUICK)
+    look = call("read", path="calc.py")
+    await calc.run(*_fails("pow"), look, *_fails())
+    assert _states(await calc.job()) == ["failed", "failed", "blocked"]
+    # The first fails once more. The second works now, so the third is not blocked any longer
+    good = look, edit("calc.py", MUL), edit("test_mul.py", TEST_MUL), "Now it multiplies."
+    await calc.run(look, *_fails("pow"), *good, edit("EXPLAIN.md", "x"), "Explained it.")
+    assert _states(await calc.job()) == ["failed", "done", "done"]
+
+
+async def test_a_requirement_is_blocked_with_its_task_and_free_again(calc: JobServer) -> None:
+    rules = "Do these:\n- Add the function multiply.\n- Explain the product with an example.\n- Write a README for beginners."
+    tasks = ("Add the function multiply", ""), ("Explain the product (after 1)", "With an example."), ("Write a README", "Beginners.")
+    await calc.plan(rules, *tasks, check=QUICK)
+    await calc.run(*_fails(), *README)
+
+    async def states() -> list[str]:
+        return [r["status"] for r in (await calc.http.get(f"/sessions/{calc.id}/requirements")).json()["items"]]
+
+    assert await states() == ["pending", "blocked", "implemented"]
+    job = await calc.job()
+    await calc.post(f"/tasks/{job['tasks'][0]['id']}/skip")
+    assert await states() == ["pending", "pending", "implemented"]
+
+
+# --------------------------------------------------------------------------- done by somebody else
+
+
+def test_a_task_that_agents_did_is_written_down() -> None:
+    job = _job([], [1], [], states=("open", "open", "failed"))
+    job.settle()
+    assert job.finish_from_outside("1", "Added the store.\n" + "word " * 100)
+    assert (job.tasks[0].status, job.status) == ("done", "failed")
+    assert job.tasks[0].result.startswith("Added the store. word") and len(job.tasks[0].result) <= 160
+    assert job.tasks[0].started_at and job.tasks[0].ended_at
+    assert [t.id for t in job.ready_tasks()] == ["2"]
+    assert not job.finish_from_outside("1", "Twice") and not job.finish_from_outside("x", "Gone")
+    assert job.finish_from_outside("2", "") and job.finish_from_outside("3", "Repaired.")
+    assert (job.status, job.note) == ("done", "")
+
+
+def test_a_running_job_saves_its_list_itself() -> None:
+    job = _job([], [])
+    job.status = "running"
+    assert not job.finish_from_outside("1", "Done.") and _states(job) == ["open", "open"]
+
+
+def test_what_agents_did_cannot_be_lost_by_undo(tmp_path: Path) -> None:
+    layout = WorkspaceLayout(tmp_path, tmp_path / ".global")
+    point = SavePoint(id="1", label="", created_at="", kind="git", step_id=0)
+    saved = SavedJob(job=_job([], [1], states=("done", "done")))
+    saved.job.tasks[0].save_point = point
+    saved.go_back(saved.job.tasks[0], point)
+    saved.save(layout)
+    assert SavedJob.load(layout, "s").undo is not None
+    saved.job.finish_from_outside("1", "Done.")
+    saved.save(layout)
+    loaded = SavedJob.load(layout, "s")
+    assert loaded.undo is None and not loaded.job.can_undo
+
+
+def test_a_blocked_task_is_saved_as_open_for_older_versions(tmp_path: Path) -> None:
+    layout = WorkspaceLayout(tmp_path, tmp_path / ".global")
+    saved = SavedJob(job=_job([], [1], states=("failed", "open")))
+    saved.job.settle()
+    saved.save(layout)
+    text = SavedJob.path(layout, "s").read_text(encoding="utf-8")
+    assert '"blocked"' not in text and "Waits for" not in text
+    assert _states(saved.job) == ["failed", "blocked"]  # only in the file
+    for running in (False, True):
+        loaded = SavedJob.load(layout, "s", running=running)
+        assert _states(loaded.job) == ["failed", "blocked"]
+        assert loaded.job.tasks[1].blocked_reason == "Waits for task 1, which failed."

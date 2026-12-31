@@ -19,11 +19,12 @@ from harnass.engine import second_look, verification
 from harnass.engine.attempts import SameFixes, failure_of
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.checks import CheckResult, TestStatus, Verdict, judge, patience, run_check
-from harnass.engine.job import MAX_TASKS, JobTask, SavedJob
+from harnass.engine.job import MAX_TASKS, JobTask, SavedJob, numbered
 from harnass.engine.job_texts import (
     LIST_PROMPT,
     LIST_SHAPE,
     PLAN_CLOSING,
+    TAKEN_BACK,
     again_text,
     check_text,
     first_sentence,
@@ -117,6 +118,7 @@ class JobRunner:
 
     def run(self) -> AsyncIterator[StreamEvent]:
         """Do the tasks that are left, one after the other."""
+        self._note_blocked()  # the user may have changed the list
         second_look.clean_up(self.layout, self.job.session_id)
         self.saved.undo, self.job.can_undo = None, False
         self.job.status, self.job.note = "running", ""
@@ -197,8 +199,9 @@ class JobRunner:
             yield suggested
         await self._put_away()  # the plan, and what was said since
         first = job.next_task
-        # What a half done task broke stays its own fault. Everything else that fails now was there before
-        if job.check_command and first and not first.save_point:
+        # What a half done or failed task broke stays its own fault. Everything else that fails now was there before
+        known = first and (first.save_point or (first.status == "failed" and saved.before))
+        if job.check_command and first and not known:
             saved.before = None
             yield self._doing("tests", "Running the tests once before the first task")
             before = await self._run_tests()
@@ -210,14 +213,22 @@ class JobRunner:
         passed_over: list[JobTask] = []  # failed in this run, while tasks that do not wait for them went on
         while (task := self._next(passed_over)) is not None:
             if self.cancel.is_set():
+                if passed_over:
+                    self._end_with_failures(passed_over)
                 return
             async for event in self._do(task):
                 yield event
             if task.finished:
+                job.update_blocked()  # what waited for it can start
                 continue
-            if task.status != "failed" or not job.has_dependencies or not job.ready_tasks():
+            if task.status != "failed" or not job.has_dependencies:
                 return
-            await self._go_on_after(task, passed_over)
+            if not passed_over and self._next([task]) is None:  # nothing else to do, so its files stay as they are
+                self._failure = job.note
+                self._end_with_failures([task])
+                return
+            if not await self._go_on_after(task, passed_over):
+                return
             yield self._changed()
         if passed_over:
             self._end_with_failures(passed_over)
@@ -235,32 +246,50 @@ class JobRunner:
         ready = self.job.ready_tasks()
         return (again or ready or [None])[0]
 
-    async def _go_on_after(self, task: JobTask, passed_over: list[JobTask]) -> None:
-        """Go on with the tasks that do not wait for a failed one. Its changes are taken back, so they are not blamed."""
-        if self._changes is not None:
-            self._changes.bring_back()
-        said = _BEST_TRY_RE.sub("", task.check)
-        task.check = one_line(f"{said} Its changes were taken back, so that other tasks could go on.", 400)
+    async def _go_on_after(self, task: JobTask, passed_over: list[JobTask]) -> bool:
+        """Go on with the tasks that do not wait for a failed one. Its changes are taken back, so they are not blamed.
+
+        Returns whether that worked. If the changes cannot be kept for the user first, they stay and the job ends.
+        """
+        assert self._changes is not None
+        try:
+            taken = await asyncio.to_thread(self._changes.take_back, self.points.snapshots, self.job.session_id)
+        except OSError as exc:
+            self.job.note = f"{self.job.note} The other tasks wait, because its changes could not be kept: {exc}"
+            return False
+        self._requirements_go_back(task)
+        task.save_point = None  # the project is as if it had never begun
+        back = TAKEN_BACK if taken else ""
+        task.check = f"{one_line(_BEST_TRY_RE.sub('', task.check), 300)} {back}".strip()
         if not passed_over:
-            self._failure = f"{_BEST_TRY_RE.sub('', self.job.note)} Its changes were taken back."
+            self._failure = f"{_BEST_TRY_RE.sub('', self.job.note)} {back}".strip()
         passed_over.append(task)
         number = self.job.number_of(task.id)
         self.job.status = "running"
         self.job.note = f"Task {number} failed. The tasks that do not wait for it go on."
         self.job.update_blocked()
         await self._put_away(f"{task.title}: did not work out, its changes were taken back")
+        return True
+
+    def _requirements_go_back(self, task: JobTask, until: int | None = None) -> None:
+        """The files are as before the task, or as they were when the evidence `until` was the newest."""
+        start = self.saved.starts.get(task.id)
+        self.book.go_back(self.layout.workspace_root, start.proof if start else 0, until)
+
+    def _note_blocked(self) -> None:
+        self.book.note_blocked(self.job.waiting())
 
     def _end_with_failures(self, passed_over: list[JobTask]) -> None:
         """Say what failed, and what could not start because of it."""
         job = self.job
         job.settle()
-        waiting = [str(n) for n, t in enumerate(job.tasks, start=1) if t.status == "blocked"]
+        waiting = [n for n, t in enumerate(job.tasks, start=1) if t.status == "blocked"]
         done = sum(t.status == "done" for t in job.tasks)
         parts = [self._failure, f"{done} of {len(job.tasks)} tasks are done."]
         if len(passed_over) > 1:
-            parts.append(f"{len(passed_over)} tasks failed.")
+            parts.insert(1, f"{numbered(sorted(job.number_of(t.id) for t in passed_over[1:]))} failed too.")
         if waiting:
-            parts.append(f"{'Task' if len(waiting) == 1 else 'Tasks'} {', '.join(waiting)} cannot start yet.")
+            parts.append(f"{numbered(waiting)} cannot start yet.")
         job.note = " ".join(p for p in parts if p)
 
     async def _choose_level(self) -> StreamEvent | None:
@@ -294,6 +323,7 @@ class JobRunner:
                 job.note = f"Task {number} did not start. {exc}"
                 return
             saved.first_turns[task.id] = first_turn
+            saved.begins(task, self.book.last_proof)
             if self.cancel.is_set():
                 return
         self._changes = changes = TaskChanges(self.layout, job.session_id)
@@ -321,7 +351,7 @@ class JobRunner:
                     seconds=time.monotonic() - began, tokens=self._tokens - tokens, cost=await self._cost() - cost
                 )
             ):
-                task.check = changes.back_to_best(failing) or task.check
+                self._back_to_best(task, changes, failing)
                 break
             task.tries = attempt
             yield self._changed()
@@ -332,6 +362,7 @@ class JobRunner:
             if fresh and not os.environ.get(_NO_CLEAN_START_ENV) and not self._answer.error and changes.changed():
                 yield self._doing("save_point", "Starting over from the state before this task")
                 changes.bring_back()
+                self._requirements_go_back(task)
                 started_over = True
                 same.forget()
                 said = f"{task.check} {error}".strip()
@@ -396,14 +427,14 @@ class JobRunner:
             # A try that left nothing behind is no better than one that did some of the work
             failing = _failing(after) if changes.changed() and not weaker else _UNKNOWN
             if attempt < most:
-                changes.keep_if_best(attempt, failing, task.check)
+                changes.keep_if_best(attempt, failing, task.check, self.book.last_proof)
             else:
-                task.check = changes.back_to_best(failing) or task.check
+                self._back_to_best(task, changes, failing)
             failure = failure_of(after.failing, error) if after is not None and after.ran else ""
             repeated = same.again(_files_now(changes), failure)
             if repeated and started_over and attempt < most:
                 stopped = "The same repair was tried twice in a row, and it failed the same way."
-                task.check = changes.back_to_best(failing) or task.check
+                self._back_to_best(task, changes, failing)
                 yield self._changed()
                 break
             jump = repeated
@@ -416,12 +447,23 @@ class JobRunner:
                 if self.cancel.is_set():
                     return
 
+        if self._answer.error and job.has_dependencies:
+            # Without the model, the next tasks would fail in the same way, one after the other
+            job.settle()
+            job.note = f"Stopped in task {number}. {task.check} Continue goes on from here. {job.note}".strip()
+            return
         task.status, task.ended_at = "failed", utc_now_iso()
         job.settle()
         if stopped:
             job.note = f"Task {number} stopped after {_tries(task.tries)}. {stopped} {task.check}".strip()
         else:
             job.note = f"Task {number} did not work out after {_tries(most)}. {task.check}"
+
+    def _back_to_best(self, task: JobTask, changes: TaskChanges, failing: int) -> None:
+        """Bring back the best try, if this one was worse, and what was known about the requirements then."""
+        if said := changes.back_to_best(failing):
+            task.check = said
+            self._requirements_go_back(task, changes.data["best"].get("proof"))
 
     def _note_tests(self, after: CheckResult, changes: TaskChanges) -> None:
         """The tests of the task can verify requirements, or show that one fails."""
@@ -709,6 +751,8 @@ class JobRunner:
         return StreamEvent(type="status", data={"stage": stage, "label": label})
 
     def _changed(self) -> StreamEvent:
+        if self.job.has_dependencies:
+            self._note_blocked()
         self._save()
         return StreamEvent(type="job", data=self.job.model_dump())
 

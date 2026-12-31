@@ -14,6 +14,9 @@ from typing import Any
 from harnass.engine.job import DETAILS_CHARS, MAX_TASKS, TITLE_CHARS, Job, JobTask
 
 RESULT_CHARS = 160
+_UNDO = " Undo in the Changes tab brings each file back."  # only for the user
+#: Said of a failed task when others go on after it
+TAKEN_BACK = f"Its changes were taken back.{_UNDO}"
 # Most jobs are described in fewer characters. A rule that is left out here is a rule that is broken
 _GOAL_CHARS = 1_600
 _FINISHED_SHOWN = 4
@@ -91,7 +94,7 @@ def task_text(job: Job, task: JobTask, *, again: str = "") -> tuple[str, str]:
     if again:
         parts.append(again)
     elif task.started_at:
-        said = f" The last check said: {task.check}" if task.check else ""
+        said = f" The last check said: {task.check.replace(_UNDO, '')}" if task.check else ""
         parts.append(f"A part of this task may be done already, so look first.{said}")
     closing = (
         f"Do only task {number} now, the others come later. "
@@ -154,30 +157,35 @@ def read_tasks(text: str) -> list[JobTask]:
     """
     tasks = []
     ids: dict[int, str] = {}  # the place of a task in the model's list, and its id
-    for number, (title, details) in enumerate([*_from_json(text)] or _from_numbers(text), start=1):
-        title, after = waits_for(title)
+    found = [*_from_json(text)] or _from_numbers(text)
+    for number, (title, details) in enumerate(found, start=1):
+        title, after = _take_after(_plain(title), set(ids), len(found))
         details = details.strip()
         if not after:
             first, _, below = details.partition("\n")
-            first, after = waits_for(first)
+            first, after = _take_after(first, set(ids), len(found))
             details = f"{first}\n{below}".strip()
         title = " ".join(re.sub(r"^(?:(?:task|step) )?\d{1,2}[.):] ", "", _plain(title), flags=re.I).split())
         if len(title) > TITLE_CHARS:
             details = f"{title}\n{details}".strip()
         if title:
-            depends_on = list(dict.fromkeys(ids[n] for n in after if n < number and n in ids))
+            depends_on = [ids[n] for n in after]
             task = JobTask(title=one_line(title, TITLE_CHARS), details=details[:DETAILS_CHARS], depends_on=depends_on)
             ids[number] = task.id
             tasks.append(task)
     return tasks
 
 
-# "(after 2)", "[after tasks 1 and 3]", ", after 2" or "- depends on 1, 2" at the end of a line, or the whole line
+_ONE = r"(?:(?:tasks?|steps?)\s*)?#?\s*\d{1,2}"
+_NUMBERS = rf"{_ONE}(?:\s*(?:,\s*(?:and\b|&)?|&|\band\b|\bto\b|\bthrough\b|[-\u2013])\s*{_ONE})*"
+# "(after 2)", "[after tasks 1 and 3]", "(after 1, 2, and 3)", "(after #2)", "(needs 1-3)" or "(depends on: 1)" at the
+# end of a line. Without brackets it needs a sign before it, as in ", after 2" or "- depends on 1", or the whole line
 _AFTER_RE = re.compile(
-    r"(?:^\s*|\s*[(\[]\s*|\s*[,;:\u2013\u2014-]\s*)(?:after|depends on)\s+(?:(?:tasks?|steps?)\s+)?"
-    r"(\d{1,2}(?:\s*(?:,|&|\band\b)\s*\d{1,2})*)\s*[)\]]?\s*\.?\s*$",
+    rf"(?:\s*[(\[]\s*(?:after|depends\s+on|needs|requires|waits\s+for)|(?:^\s*|\s*[,;:\u2013\u2014-]\s*)(?:after|depends\s+on))"
+    rf"\s*:?\s*({_NUMBERS})(?:\s+(?:is|are)\s+(?:done|finished))?\s*[)\]]?\s*\.?\s*$",
     re.IGNORECASE,
 )
+_RANGE_RE = re.compile(r"(\d+)\D*?(?:[-\u2013]|\bto\b|\bthrough\b)\D*?(\d+)", re.IGNORECASE)
 
 
 def waits_for(line: str) -> tuple[str, list[int]]:
@@ -185,7 +193,17 @@ def waits_for(line: str) -> tuple[str, list[int]]:
     found = _AFTER_RE.search(line)
     if found is None:
         return line, []
-    return line[: found.start()].rstrip(), [int(n) for n in re.findall(r"\d+", found[1])]
+    single = _RANGE_RE.sub(lambda m: ", ".join(map(str, range(int(m[1]), int(m[2]) + 1))) or m[0], found[1])
+    return line[: found.start()].rstrip(), [int(n) for n in re.findall(r"\d+", single)]
+
+
+def _take_after(line: str, earlier: set[int], count: int) -> tuple[str, list[int]]:
+    """Like `waits_for`, but only for numbers of earlier tasks. "Lock the account (after 5)" may be about tries."""
+    rest, numbers = waits_for(line)
+    known = [n for n in dict.fromkeys(numbers) if n in earlier]
+    if known or (not rest and any(1 <= n <= count for n in numbers)):  # the whole line says it, for example of itself
+        return rest, known
+    return line, []
 
 
 def _plain(text: str) -> str:

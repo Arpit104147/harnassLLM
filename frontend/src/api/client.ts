@@ -68,7 +68,7 @@ export type JobTask = Job["tasks"][number];
 /** One sentence of the user's task, with its status and what showed it */
 export type Requirement = Complete<Schema["Requirement"]>;
 /** What going back to before a task would do */
-export type BackPreview = Schema["GoBackPreview"];
+export type BackPreview = Schema["JobBackPreview"];
 export type WentBack = Complete<Schema["WentBackResponse"]>;
 export type ChangeMcpServer = Schema["ChangeServerRequest"];
 export type StoredMessage = Schema["StoredMessage"];

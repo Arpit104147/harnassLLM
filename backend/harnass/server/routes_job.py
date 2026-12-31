@@ -16,6 +16,7 @@ from harnass.engine.archive import ChunkArchiver
 from harnass.engine.job import Job, JobError, JobTask, SavedJob, TaskChange
 from harnass.engine import second_look
 from harnass.engine.job_runner import JobRunner, NewLoop
+from harnass.engine.rule_check import RuleBook
 from harnass.models import SessionInfo, StreamEvent
 from harnass.server.live_turns import Busy
 from harnass.server.sessions import find_session
@@ -45,6 +46,12 @@ class ChangeJobRequest(BaseModel):
 
     tasks: list[TaskChange] = Field(max_length=200)
     check_command: str = Field(default="", max_length=1_000)
+
+
+class JobBackPreview(GoBackPreview):
+    """What going back to before a task would do to the files and to the list."""
+
+    opens: list[str] = Field(default_factory=list)  # the titles of the tasks that are open again
 
 
 class WentBackResponse(BaseModel):
@@ -90,6 +97,11 @@ def build_job_router(
         if busy_with(session_id) == "stopping":
             raise HTTPException(status_code=409, detail="The job is just stopping. Wait a moment.")
         return _load(layout, session_id), layout
+
+    def _save(saved: SavedJob, layout: WorkspaceLayout) -> None:
+        """Save the list, and let the requirements follow it: some wait for a task that cannot start."""
+        saved.save(layout)
+        RuleBook.load(RuleBook.path_of(layout, saved.job.session_id)).note_blocked(saved.job.waiting())
 
     def _task(saved: SavedJob, task_id: str) -> JobTask:
         for task in saved.job.tasks:
@@ -166,7 +178,7 @@ def build_job_router(
             saved.change(body.tasks, body.check_command)
         except JobError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-        saved.save(layout)
+        _save(saved, layout)
         return saved.job
 
     @router.delete("/sessions/{session_id}/job", status_code=204)
@@ -174,6 +186,7 @@ def build_job_router(
         """Drop the list and its save points. The files of the project stay as they are."""
         _, layout = await _changeable(session_id)
         SavedJob.path(layout, session_id).unlink(missing_ok=True)
+        RuleBook.load(RuleBook.path_of(layout, session_id)).note_blocked([])
         with suppress(SavePointError):
             await SavePoints(layout, session_id).forget()
         return Response(status_code=204)
@@ -209,7 +222,7 @@ def build_job_router(
             saved.skip(_task(saved, task_id))
         except JobError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
-        saved.save(layout)
+        _save(saved, layout)
         return saved.job
 
     def _point_before(task: JobTask) -> SavePoint:
@@ -219,17 +232,20 @@ def build_job_router(
             )
         return task.save_point
 
-    @router.get("/sessions/{session_id}/job/tasks/{task_id}/back", response_model=GoBackPreview)
-    async def preview_going_back(session_id: str, task_id: str) -> GoBackPreview:
-        """Say which files going back to before a task would change. Nothing changes yet."""
+    @router.get("/sessions/{session_id}/job/tasks/{task_id}/back", response_model=JobBackPreview)
+    async def preview_going_back(session_id: str, task_id: str) -> JobBackPreview:
+        """Say which files and tasks going back to before a task would change. Nothing changes yet."""
         saved, layout = await _changeable(session_id)
+        task = _task(saved, task_id)
         try:
-            return await SavePoints(layout, session_id).preview(_point_before(_task(saved, task_id)))
+            files = await SavePoints(layout, session_id).preview(_point_before(task))
         except SavePointError as exc:
             raise HTTPException(status_code=409, detail=str(exc)) from exc
+        opens = [t.title for t in saved.undone_with(task) if t.status != "open" or t.started_at]
+        return JobBackPreview(**files.model_dump(), opens=opens)
 
     def _answer(saved: SavedJob, went: WentBack, layout: WorkspaceLayout) -> WentBackResponse:
-        saved.save(layout)
+        _save(saved, layout)
         bundle.graph_manager.invalidate(layout.workspace_root)
         return WentBackResponse(
             job=saved.job, restored=went.restored, deleted=went.deleted, note=went.note
@@ -237,7 +253,7 @@ def build_job_router(
 
     @router.post("/sessions/{session_id}/job/tasks/{task_id}/back", response_model=WentBackResponse)
     async def go_back(session_id: str, task_id: str) -> WentBackResponse:
-        """Bring the project back to before a task. It and all later ones are open again."""
+        """Bring the project back to before a task. It and all that was done since are open again."""
         session, _ = await _code(session_id)
         saved, layout = await _changeable(session_id)
         task = _task(saved, task_id)
@@ -247,7 +263,11 @@ def build_job_router(
             # Otherwise the model reads that it has already done the task
             await ChunkArchiver(config=cfg, store=store).checkpoint(session=session, layout=layout)
             await store.forget_archive_lines(session_id, saved.first_turns[task_id])
+            start = saved.starts.get(task_id)
             saved.go_back(task, went.undo)
+            if start and saved.undo:  # what showed since then that a requirement works is gone too
+                book = RuleBook.load(RuleBook.path_of(layout, session_id))
+                saved.undo.proofs = book.go_back(layout.workspace_root, start.proof)
             return _answer(saved, went, layout)
 
     @router.post("/sessions/{session_id}/job/undo", response_model=WentBackResponse)
@@ -258,6 +278,7 @@ def build_job_router(
             raise HTTPException(status_code=409, detail="There is nothing to undo any more.")
         with _alone(session_id):
             went = await SavePoints(layout, session_id).go_back(saved.undo.point)
+            RuleBook.load(RuleBook.path_of(layout, session_id)).count_again(saved.undo.proofs)
             saved.undo_going_back()
             return _answer(saved, went, layout)
 

@@ -195,6 +195,7 @@ class Turn:
     warned: bool = False  # that the same call failed again and again
     began_again: bool = False  # it had its fresh start, see `stuck.py`
     last_check: str = ""  # what the app found in the work last
+    said_notes: set[str] = field(default_factory=set)  # what the model was told once about its slips in calls
 
     # ---------------------------------------------------------------- what the app checks before the end
     checking: AnswerTests | None = None

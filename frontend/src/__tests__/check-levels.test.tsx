@@ -66,6 +66,8 @@ describe("how carefully the work is checked", () => {
     expect(screen.getByText(/With an online model, the app only suggests more/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Most tries for a task of a long job"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    // Exact calls do nothing with other programs and online models, and the page says so
+    expect(screen.getByText(/With other programs and online models it changes nothing/)).toBeInTheDocument();
     await waitFor(() => expect(h.saveSettings).toHaveBeenCalledWith({ verification_level: "auto", repair_max_tries: 4 }));
   });
 

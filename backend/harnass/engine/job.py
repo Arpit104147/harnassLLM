@@ -6,6 +6,7 @@ what comes next, also after the app was closed in the middle.
 
 from __future__ import annotations
 
+import json
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -22,9 +23,16 @@ MAX_TASKS = 20
 MAX_TRIES = 3
 TITLE_CHARS = 120
 DETAILS_CHARS = 1_000
-
+_RESULT_CHARS = 160
 
 _NO_PLAN = "The planning was cut short. Describe the job again, or add the tasks yourself."
+
+
+def numbered(numbers: list[int]) -> str:
+    """"Task 2", or "Tasks 1, 2 and 4"."""
+    if len(numbers) == 1:
+        return f"Task {numbers[0]}"
+    return f"Tasks {', '.join(map(str, numbers[:-1]))} and {numbers[-1]}"
 
 
 class JobError(ValueError):
@@ -77,15 +85,18 @@ class Job(BaseModel):
 
     @property
     def next_task(self) -> JobTask | None:
-        """The task to work on now: a running or failed one first, else the first that is ready.
+        """The task to work on now: a running or half done one first, then a failed one, else the first that is ready.
 
         Without dependencies, this is the first task that is not finished, as it always was.
         """
         if not self.has_dependencies:
             return next((t for t in self.tasks if not t.finished), None)
-        stuck = next((t for t in self.tasks if t.status in ("running", "failed")), None)
         ready = self.ready_tasks()
-        return stuck or (ready[0] if ready else next((t for t in self.tasks if not t.finished), None))
+        # What a half done task changed is still in the project, and would be blamed on any other task
+        half_done = [t for t in self.tasks if t.status == "running"] + [t for t in ready if t.save_point]
+        failed = [t for t in self.tasks if t.status == "failed"]
+        left = [t for t in self.tasks if not t.finished]
+        return next(iter([*half_done, *failed, *ready, *left]), None)
 
     def ready_tasks(self) -> list[JobTask]:
         """The open tasks whose dependencies are all done or skipped, in the order of the list."""
@@ -94,6 +105,10 @@ class Job(BaseModel):
         return [
             t for t in self.tasks if t.status == "open" and all(d in finished or d not in known for d in t.depends_on)
         ]
+
+    def waiting(self) -> list[tuple[str, str]]:
+        """What each unfinished task is about, and why it cannot start, or nothing."""
+        return [(f"{t.title}\n{t.details}", t.blocked_reason) for t in self.tasks if not t.finished]
 
     def check_dependencies(self) -> None:
         """Refuse a dependency on an unknown task, on itself, or in a circle. The message is for the user."""
@@ -167,6 +182,23 @@ class Job(BaseModel):
                 return number
         raise KeyError(task_id)
 
+    def finish_from_outside(self, task_id: str, summary: str) -> bool:
+        """Write down that something other than this job did a task, such as agents that worked side by side.
+
+        Returns whether it was written down: not for a task that is gone or finished, and not while the job runs,
+        because the job itself saves the list then.
+        """
+        task = next((t for t in self.tasks if t.id == task_id), None)
+        if task is None or task.finished or self.status in ("planning", "running"):
+            return False
+        now = utc_now_iso()
+        task.status, task.blocked_reason, task.check = "done", "", ""
+        task.result = " ".join(summary.split())[:_RESULT_CHARS]
+        task.started_at, task.ended_at = task.started_at or now, now
+        self.can_undo = False  # going back would lose this
+        self.settle()
+        return True
+
     def settle(self) -> None:
         """Give a job that nobody works on any more the status that fits its tasks."""
         planning = self.status == "planning"
@@ -184,6 +216,10 @@ class Job(BaseModel):
         else:
             self.status = "paused" if self.begun else "ready"
         self.note = "" if self.tasks or not planning else _NO_PLAN
+        failed = [n for n, t in enumerate(self.tasks, start=1) if t.status == "failed"]
+        if failed and self.next_task:  # another task is half done, and that comes first
+            again = "It is tried again" if len(failed) == 1 else "They are tried again"
+            self.note = f"{numbered(failed)} failed. {again} after task {self.number_of(self.next_task.id)}."
 
 
 class TaskChange(BaseModel):
@@ -201,11 +237,21 @@ class TaskChange(BaseModel):
         return value.strip()
 
 
+class _Start(BaseModel):
+    """What was true when a task began, and is true again after going back to before it."""
+
+    ended: dict[str, str] = Field(default_factory=dict)  # the tasks that were done, skipped or failed by then
+    proof: int = 0  # the last evidence for a requirement, see `RuleBook.last_proof`
+
+
 class _Undo(BaseModel):
     """What going back changed."""
 
     point: SavePoint
     job: Job
+    starts: dict[str, _Start] = Field(default_factory=dict)
+    before: CheckResult | None = None
+    proofs: dict[str, list[int]] = Field(default_factory=dict)  # evidence that did not count any more
 
 
 class SavedJob(BaseModel):
@@ -218,6 +264,8 @@ class SavedJob(BaseModel):
     looks_for_tests: bool = False
     # The first message of each task that has begun, by its number in the session
     first_turns: dict[str, int] = Field(default_factory=dict)
+    # Of each task that has begun. Jobs saved before 0.9.4 have none
+    starts: dict[str, _Start] = Field(default_factory=dict)
     undo: _Undo | None = None
 
     # ------------------------------------------------------------------ on disk
@@ -241,7 +289,7 @@ class SavedJob(BaseModel):
         except JobError:  # the file was changed by hand: the tasks go one after the other
             for task in saved.job.tasks:
                 task.depends_on = []
-            saved.job.update_blocked()
+        saved.job.update_blocked()  # it is not in the file
         if not running and saved.job.status in ("planning", "running"):
             saved.job.settle()
         return saved
@@ -249,10 +297,17 @@ class SavedJob(BaseModel):
     def save(self, layout: WorkspaceLayout) -> None:
         """Write the job down. The app may be closed at any moment, so a half file never counts."""
         self.job.updated_at = utc_now_iso()
+        if not self.job.can_undo:
+            self.undo = None
         target = self.path(layout, self.job.session_id)
         target.parent.mkdir(parents=True, exist_ok=True)
         partial = target.with_suffix(".part")
-        partial.write_text(self.model_dump_json(indent=1), encoding="utf-8")
+        data = self.model_dump(mode="json")
+        for job in (data["job"], (data["undo"] or {}).get("job")):
+            for task in job["tasks"] if job else ():
+                if task["status"] == "blocked":  # 0.9.3 does not know it and would lose the whole job. Loading finds it again
+                    task["status"], task["blocked_reason"] = "open", ""
+        partial.write_text(json.dumps(data, indent=1, ensure_ascii=False), encoding="utf-8")
         put_in_place(partial, target)
 
     # ------------------------------------------------------------------ changes by the user
@@ -303,20 +358,49 @@ class SavedJob(BaseModel):
         task.status, task.ended_at = "skipped", utc_now_iso()
         self._rest()
 
+    def begins(self, task: JobTask, proof: int = 0) -> None:
+        """Remember what is true at the save point of a task."""
+        ended = {t.id: t.status for t in self.job.tasks if t.finished or t.status == "failed"}
+        self.starts[task.id] = _Start(ended=ended, proof=proof)
+
+    def undone_with(self, task: JobTask) -> list[JobTask]:
+        """The tasks that lose their work when the project goes back to before `task`: it, and all that was done since.
+
+        With dependencies, tasks are not done in the order of the list, so their place there says nothing.
+        """
+        tasks, start, point = self.job.tasks, self.starts.get(task.id), task.save_point
+        if start is None or point is None:
+            return tasks[self.job.number_of(task.id) - 1 :]
+
+        def since(other: JobTask) -> bool:
+            if other.finished or other.status == "failed":
+                return other.status != start.ended.get(other.id)
+            return other.save_point is not None and int(other.save_point.id) > int(point.id)
+
+        return [t for t in tasks if t is task or since(t)]
+
     def go_back(self, task: JobTask, undo: SavePoint) -> None:
-        """Open a task and all later ones again, after the project went back to before it."""
-        remembered = _Undo(point=undo, job=self.job.model_copy(deep=True))
-        start = self.job.number_of(task.id) - 1
-        self.job.tasks[start:] = [
-            JobTask(id=t.id, title=t.title, details=t.details, depends_on=t.depends_on) for t in self.job.tasks[start:]
+        """Open a task and all that was done since again, after the project went back to before it."""
+        remembered = _Undo(point=undo, job=self.job.model_copy(deep=True), starts=dict(self.starts), before=self.before)
+        self.before = None  # tests that were repaired since fail again, and nobody is to blame for that
+        again = {t.id for t in self.undone_with(task)}
+        self.job.tasks = [
+            JobTask(id=t.id, title=t.title, details=t.details, depends_on=t.depends_on) if t.id in again else t
+            for t in self.job.tasks
         ]
+        for task_id in again:
+            self.starts.pop(task_id, None)
         self._rest()
+        failed = self.job.next_task
+        if failed and failed.status == "failed":  # it failed before that, so this is still true
+            self.job.note = f"Task {self.job.number_of(failed.id)} failed. {failed.check}".strip()
         self.undo, self.job.can_undo = remembered, True
 
     def undo_going_back(self) -> None:
         """Bring the list back as it was before going back."""
         assert self.undo is not None
-        self.job = self.undo.job
+        self.job, self.starts, self.before = self.undo.job, self.undo.starts, self.undo.before
+        self.job.update_blocked()
         self.undo, self.job.can_undo = None, False
 
     def _rest(self) -> None:
