@@ -16,7 +16,15 @@ from harnass.engine.tool_schemas import EDIT_TOOLS
 from harnass.engine.turn.asking import READ_SPEED
 from harnass.engine.turn.state import Turn
 from harnass.engine.worklog import WorklogManager
-from harnass.models import AnswerTiming, ChatMessage, StepRecord, StreamEvent, TelemetrySnapshot, ToolCall
+from harnass.models import (
+    AnswerTiming,
+    ChatMessage,
+    ReportedUsage,
+    StepRecord,
+    StreamEvent,
+    TelemetrySnapshot,
+    ToolCall,
+)
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_|glm_)?\d+")
@@ -93,7 +101,14 @@ def _measure(turn: Turn) -> AnswerTiming:
     """Sum up how long this reply took, from the engine's numbers if it sent any."""
     reply, now = turn.reply, time.perf_counter()
     first_ms = (reply.t_first_token - reply.t_start) * 1000 if reply.t_first_token else None
-    timing = reply.timing = AnswerTiming(first_token_ms=first_ms)
+    timing = reply.timing = AnswerTiming(first_token_ms=first_ms, prompt_estimate=turn.assembled.estimated_tokens)
+    usage = ReportedUsage(
+        prompt_tokens=reply.usage_prompt,
+        cached_tokens=reply.usage_cached,
+        completion_tokens=reply.usage_completion,
+        reasoning_tokens=reply.usage_thinking,
+    )
+    timing.usage = usage if usage.told() else None
     if (engine := reply.engine_timing) is not None:
         timing.read_tokens, timing.read_ms = engine.read_tokens, engine.read_ms
         timing.written_tokens, timing.write_ms = engine.written_tokens, engine.write_ms

@@ -126,6 +126,7 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
             return
         turn.tests_good = verdict.good
         seen = {"good": verdict.good, "outcome": verdict.outcome.value, "for_user": verdict.for_user}
+        await turn.store.add_check_result(turn.session.id, turn.index, outcome=verdict.outcome.value, good=verdict.good)
         yield StreamEvent(type="test_check", data=seen)
         if verdict.good:
             turn.last_check = ""

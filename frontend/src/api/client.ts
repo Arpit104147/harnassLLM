@@ -12,6 +12,8 @@ export type LoadedModelInfo = Schema["LoadedModelInfo"];
 export type CloudService = components["schemas"]["CloudService"];
 export type CloudSpending = components["schemas"]["CloudSpending"];
 export type CloudUse = components["schemas"]["CloudUseNow"];
+/** What one chat used and cost. Every number says where it comes from */
+export type SessionAnalytics = Schema["SessionAnalytics"];
 export type MapView = components["schemas"]["MapView"];
 export type PreflightReport = Schema["PreflightReport"];
 /** The server sends every field, though its description marks those with a standard as optional. */
@@ -699,6 +701,11 @@ export class HarnassClient {
   /** What the services have cost in one chat, today and this month */
   cloudUse(sessionId?: string) {
     return this.req<CloudUse>(`/cloud/use${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`);
+  }
+
+  /** What one chat used and cost, as the text of a JSON or CSV file */
+  async usageExport(sessionId: string, format: "json" | "csv"): Promise<string> {
+    return (await this.fetchRaw(`/sessions/${encodeURIComponent(sessionId)}/analytics?format=${format}`)).text();
   }
 
   removeCloud(id: string) {

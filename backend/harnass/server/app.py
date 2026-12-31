@@ -21,6 +21,7 @@ from harnass.runtime.problem_report import LastErrors
 from harnass.server.adapters import Adapters
 from harnass.server.guards import add_guards
 from harnass.server.live_turns import LiveTurns
+from harnass.server.routes_analytics import build_analytics_router
 from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_chats import build_chat_router
 from harnass.server.routes_cloud import build_cloud_router
@@ -133,6 +134,7 @@ def create_app(
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),
         build_engine_router(engine_manager),
         build_cloud_router(cfg, store, adapters.forget),
+        build_analytics_router(store),
         build_setup_router(first_setup),
         build_app_updates_router(app_updates, app_installer, lambda: bool(turns.running)),
         build_read_chats_router(engine_manager),

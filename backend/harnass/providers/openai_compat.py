@@ -88,6 +88,11 @@ class _Seen:
         self._letters += len(chunk.content_delta) + len(chunk.thinking_delta)
         self._letters += sum(len(str((d.get("function") or {}).get("arguments") or "")) for d in chunk.tool_call_deltas)
 
+    @property
+    def guessed(self) -> bool:
+        """Whether the service left out how much it read or wrote, so that the app had to guess."""
+        return self._read is None or self._written is None
+
     def tokens(self) -> tuple[int, int, int]:
         """Return how many were read, how many of them the service still remembered, and how many were written."""
         read = self._asked() if self._read is None else self._read
@@ -230,6 +235,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
                     written_tokens=written,
                     currency=price.currency if price else "",
                     cost=price.cost(read, cached, written) if price else 0.0,
+                    estimated=seen.guessed,
                 )
             )
         except Exception:

@@ -22,6 +22,7 @@ import { ErrorBoundary } from "../../components/ErrorBoundary";
 import { Field } from "../../components/Field";
 import type { AppMode, Harness, InspectorTab } from "../../state/useHarness";
 import { costWords } from "../../utils/cloudKeys";
+import { saveTextFile } from "../../utils/exportChat";
 import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from "../../utils/describe";
 import { contextUse, ownLimit } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
@@ -86,6 +87,39 @@ function Costs({ use, model }: { use: CloudUse; model: LoadedModelInfo | null })
           : `Counted by the app from the prices of ${service}, without tax. Its own page has the exact amount.`}
       </p>
     </section>
+  );
+}
+
+/** Saves what the chat used and cost, for comparing models and runs */
+function UsageExport({ h }: { h: Harness }) {
+  const [said, setSaid] = useState("");
+  const session = h.activeSession;
+  const save = (format: "json" | "csv") => async () => {
+    if (!session || !h.client) return;
+    setSaid("");
+    try {
+      const text = await h.client.usageExport(session.id, format);
+      saveTextFile(`usage-${session.id}.${format}`, text, format === "csv" ? "text/csv;charset=utf-8" : "application/json");
+    } catch {
+      setSaid("The usage could not be saved. Try again.");
+    }
+  };
+  return (
+    <div>
+      <div className="field-row">
+        <button type="button" className="btn" disabled={!session} aria-describedby="about-usage" onClick={save("json")}>
+          Export usage
+        </button>
+        <button type="button" className="btn" disabled={!session} aria-label="Export usage as CSV" onClick={save("csv")}>
+          As CSV
+        </button>
+      </div>
+      <p className="hint" id="about-usage">
+        Tokens, requests, tests, changed files and cost of this chat. Each number says whether the server reported it
+        or the app estimated it.
+      </p>
+      <span role="status">{said}</span>
+    </div>
   );
 }
 
@@ -174,6 +208,7 @@ function ContextTab({ h, onChatLimit, onModelContext }: { h: Harness } & LimitAc
         )}
       </dl>
       {h.spending && (away || costWords(h.spending.chat)) && <Costs use={h.spending} model={h.model} />}
+      <UsageExport h={h} />
       <Field label="When a chat gets long">
         <select
           className="input-line ui-select"

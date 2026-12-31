@@ -79,6 +79,8 @@ class CloudUse(BaseModel):
     written_tokens: int = 0
     currency: str = ""  # empty when the service does not publish its prices
     cost: float = 0.0
+    # The service did not say how many tokens it took, because the answer was stopped, so the app guessed
+    estimated: bool = False
 
 
 class CloudSpending(BaseModel):
@@ -198,6 +200,19 @@ class DocumentSource(BaseModel):
     passages: list[Passage]
 
 
+class ReportedUsage(BaseModel):
+    """What the server itself said about the tokens of one reply. None where it said nothing."""
+
+    prompt_tokens: int | None = None  # the whole prompt, with what the engine still remembered
+    cached_tokens: int | None = None  # part of `prompt_tokens`
+    completion_tokens: int | None = None  # the whole reply, with its thinking
+    reasoning_tokens: int | None = None  # part of `completion_tokens`, never to be added to it
+
+    def told(self) -> bool:
+        """Return whether the server said anything at all."""
+        return any(v is not None for v in (self.prompt_tokens, self.cached_tokens, self.completion_tokens, self.reasoning_tokens))
+
+
 class AnswerTiming(BaseModel):
     """How much a model read and wrote for one reply, and how long it took."""
 
@@ -209,6 +224,10 @@ class AnswerTiming(BaseModel):
     guessed_tokens: int = 0  # written faster because the engine guessed them right
     # The engine did not report reading, so it was worked out from the time to the first token
     estimated: bool = True
+    # The whole prompt as the app counted it. None in chats from before it was kept
+    prompt_estimate: int | None = None
+    # What the server said. None in older chats, and when it said nothing
+    usage: ReportedUsage | None = None
 
     @property
     def read_speed(self) -> float | None:

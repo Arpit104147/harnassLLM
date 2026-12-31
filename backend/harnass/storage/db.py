@@ -12,6 +12,7 @@ import json
 import re
 import uuid
 from pathlib import Path
+from typing import Any
 
 import aiosqlite
 
@@ -219,7 +220,20 @@ CREATE TABLE IF NOT EXISTS cloud_use (
     cached_tokens INTEGER NOT NULL DEFAULT 0,
     written_tokens INTEGER NOT NULL DEFAULT 0,
     cost REAL NOT NULL DEFAULT 0,
+    -- How many of the requests had no token counts from the service, so that the app guessed them
+    estimated_requests INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (day, session_id, model_id, currency)
+);
+
+-- What the project's tests said after the work of a message. Chats from before it have no rows
+CREATE TABLE IF NOT EXISTS check_results (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL,
+    turn_index INTEGER NOT NULL,
+    outcome TEXT NOT NULL,
+    good INTEGER NOT NULL,
+    created_at TEXT NOT NULL,
+    FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
 );
 """
 
@@ -351,6 +365,11 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN routed_skill TEXT NOT NULL DEFAULT ''")
         if "compact_content" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN compact_content TEXT NOT NULL DEFAULT ''")
+        async with self._conn.execute("PRAGMA table_info(cloud_use)") as cur:
+            if "estimated_requests" not in {r["name"] for r in await cur.fetchall()}:
+                await self._conn.execute(
+                    "ALTER TABLE cloud_use ADD COLUMN estimated_requests INTEGER NOT NULL DEFAULT 0"
+                )
         async with self._conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'turns_fts'"
         ) as cur:
@@ -534,13 +553,15 @@ class SessionStore:
         """Add what one question to a service on the internet took to the sums of today."""
         async with self._tx() as conn:
             await conn.execute(
-                "INSERT INTO cloud_use VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?)"
+                "INSERT INTO cloud_use (day, session_id, model_id, currency, requests, read_tokens, cached_tokens,"
+                " written_tokens, cost, estimated_requests) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?)"
                 " ON CONFLICT (day, session_id, model_id, currency) DO UPDATE SET requests = requests + 1,"
                 " read_tokens = read_tokens + excluded.read_tokens, cached_tokens = cached_tokens + excluded.cached_tokens,"
-                " written_tokens = written_tokens + excluded.written_tokens, cost = cost + excluded.cost",
+                " written_tokens = written_tokens + excluded.written_tokens, cost = cost + excluded.cost,"
+                " estimated_requests = estimated_requests + excluded.estimated_requests",
                 (
                     date.today().isoformat(), use.session_id, use.model_id, use.currency,
-                    use.read_tokens, use.cached_tokens, use.written_tokens, use.cost,
+                    use.read_tokens, use.cached_tokens, use.written_tokens, use.cost, int(use.estimated),
                 ),
             )  # fmt: skip
 
@@ -562,6 +583,33 @@ class SessionStore:
                 else:
                     total.unpriced = True
         return total
+
+    async def session_cloud_use(self, session_id: str) -> list[dict[str, Any]]:
+        """Return what one chat took at services on the internet, by model and currency, over all days."""
+        async with self._require_conn().execute(
+            "SELECT model_id, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
+            " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
+            " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
+            " FROM cloud_use WHERE session_id = ? GROUP BY model_id, currency ORDER BY model_id, currency",
+            (session_id,),
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
+    async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool) -> None:
+        """Keep what the project's tests said after the work of a message."""
+        async with self._tx() as conn:
+            await conn.execute(
+                "INSERT INTO check_results (session_id, turn_index, outcome, good, created_at) VALUES (?, ?, ?, ?, ?)",
+                (session_id, turn_index, outcome, int(good), utc_now_iso()),
+            )
+
+    async def check_results(self, session_id: str) -> list[dict[str, Any]]:
+        """Return every test run of a chat, the oldest first."""
+        async with self._require_conn().execute(
+            "SELECT turn_index, outcome, good, created_at FROM check_results WHERE session_id = ? ORDER BY id",
+            (session_id,),
+        ) as cur:
+            return [{**dict(row), "good": bool(row["good"])} for row in await cur.fetchall()]
 
     async def delete_session(self, session_id: str) -> SessionInfo | None:
         """Delete a session, cascading DB turns/steps/archives and cleaning FTS5."""
@@ -815,6 +863,9 @@ class SessionStore:
             await conn.execute(
                 "DELETE FROM doc_fts WHERE session_id = ? AND CAST(turn_index AS INTEGER) >= ?",
                 (session_id, row["turn_index"]),
+            )
+            await conn.execute(
+                "DELETE FROM check_results WHERE session_id = ? AND turn_index >= ?", (session_id, row["turn_index"])
             )
             cur = await conn.execute(
                 "DELETE FROM messages WHERE session_id = ? AND id >= ?", (session_id, message_id)
@@ -1256,6 +1307,10 @@ class SessionStore:
                     step.timestamp,
                 ),
             )
+
+    async def get_all_steps(self, session_id: str) -> list[StepRecord]:
+        """Return every step of a session, the oldest first."""
+        return await self.get_recent_steps(session_id, limit=-1)  # in SQLite, no limit
 
     async def get_recent_steps(
         self, session_id: str, limit: int = 8

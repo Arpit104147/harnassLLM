@@ -27,12 +27,16 @@ from harnass.config import (
     RolloverMode,
     TerminalMode,
 )
+from harnass.engine.analytics import SessionAnalytics, build_analytics, comparison_csv
+from harnass.engine.analytics import compare as compare_analytics
+from harnass.engine.analytics import from_file as analytics_from_file
+from harnass.engine.analytics import to_csv as analytics_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
-from harnass.models import AnswerTiming
+from harnass.models import AnswerTiming, SessionInfo
 from harnass.permissions.broker import (
     ApprovalScope,
     PermissionDecision,
@@ -266,6 +270,22 @@ def _build_parser() -> argparse.ArgumentParser:
         "--stop-with-app",
         action="store_true",
         help="Stop as soon as the input closes, which happens when the app that started it is gone",
+    )
+
+    p_use = sub.add_parser(
+        "analytics",
+        help="Show what a chat used and cost, or compare two",
+        description="Every number says where it comes from: provider (the server said it), counted, measured, "
+        "estimated or mixed. Thinking tokens are part of the output tokens and are never added to them again.",
+    )
+    p_use.add_argument("session", help="The ID of a chat, or a JSON file: an export, or the --trajectory-out file of a run")
+    p_use.add_argument("--compare", default="", metavar="OTHER", help="Put a second chat or file beside it")
+    p_use.add_argument("--csv", action="store_true", help="Write CSV, one metric on each line, instead of JSON")
+    p_use.add_argument("--out", default="", metavar="FILE", help="Write to this file instead of the terminal")
+    p_use.add_argument(
+        "--strict",
+        action="store_true",
+        help="With --compare: end with 1 when model, reasoning settings or task differ",
     )
 
     p_eval = sub.add_parser("eval", help="Measure how well a model solves 21 small tasks")
@@ -902,6 +922,54 @@ async def _cmd_eval(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     return 0 if suite_rep.pass_rate == 1.0 else 1
 
 
+async def _cmd_analytics(args: argparse.Namespace, cfg: HarnessConfig) -> int:
+    """Print the analytics of a chat, or of two side by side."""
+    db_path = WorkspaceLayout(Path.cwd(), cfg.global_config_dir).sessions_db_path
+    store: SessionStore | None = None
+
+    async def record(name: str) -> SessionAnalytics | None:
+        nonlocal store
+        if (path := Path(name)).is_file():
+            try:
+                return analytics_from_file(path)
+            except ValueError as exc:  # json's own errors are ValueErrors too
+                print(f"harnassllm: {exc}", file=sys.stderr)
+                return None
+        if store is None and db_path.is_file():
+            store = SessionStore(db_path, config=cfg)
+            await store.initialize()
+        session = await store.get_session(name) if store is not None else None
+        if store is None or session is None:
+            print(f"harnassllm: there is no chat or file `{name}`.", file=sys.stderr)
+            return None
+        return await build_analytics(store, session)
+
+    try:
+        first = await record(args.session)
+        second = await record(args.compare) if args.compare and first is not None else None
+    finally:
+        if store is not None:
+            await store.close()
+    if first is None or (args.compare and second is None):
+        return 1
+    code = 0
+    if second is not None:
+        both = compare_analytics(first, second)
+        for warning in both.warnings:
+            print(f"[analytics] {warning}", file=sys.stderr)
+        if not both.equivalent:
+            print("[analytics] These runs are not equivalent, so the differences are not about the model alone.", file=sys.stderr)
+            code = 1 if args.strict else 0
+        text = comparison_csv(both) if args.csv else both.model_dump_json(indent=2) + "\n"
+    else:
+        text = analytics_csv(first) if args.csv else first.model_dump_json(indent=2) + "\n"
+    if args.out:
+        Path(args.out).write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+    return code
+
+
 async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     """Execute one completely non-interactive task and exit cleanly."""
     if args.prompt_file:
@@ -1013,6 +1081,7 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     tests_good = True
     created_graph_dir = False
     atif: AtifLog | None = None
+    session: SessionInfo | None = None
 
     def _write_trajectory() -> None:
         if not args.trajectory_out:
@@ -1245,6 +1314,12 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         print(f"harnassllm: {exc}", file=sys.stderr)
         return 1
     finally:
+        if session is not None and args.trajectory_out:
+            try:  # a record of what the run used must never make it fail
+                used = await build_analytics(store, session, reasoning_effort=args.effort.strip())
+                trajectory["analytics"] = used.model_dump(mode="json")
+            except Exception as exc:
+                print(f"[harnassllm run] analytics skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         _write_trajectory()
         if atif is not None:
             atif.extra["exit_code"] = exit_code
@@ -1321,6 +1396,8 @@ def _run_command(
         raise SystemExit(asyncio.run(_cmd_chat(args, eff_cfg)))
     if args.command == "run":
         raise SystemExit(asyncio.run(_cmd_run(args, cfg)))
+    if args.command == "analytics":
+        raise SystemExit(asyncio.run(_cmd_analytics(args, cfg)))
     if args.command == "eval":
         eff_cfg, provider = cfg.with_openai_env(provider=args.provider)
         args.provider = provider.value

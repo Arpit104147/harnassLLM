@@ -314,6 +314,9 @@ class JobRunner:
                     for_model="Do not delete, skip or weaken tests to make them pass. Bring back what was there, "
                     "and fix the code instead:\n" + "\n".join(f"- {line}" for line in weaker),
                 )
+            if after is not None:  # the tests ran, or were meant to
+                turn_index = await self.store.next_turn_index(job.session_id) - 1
+                await self.store.add_check_result(job.session_id, turn_index, outcome=verdict.outcome.value, good=verdict.good)
             # After a clean start, only what the model does from then on counts: the user may have typed
             if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task)):
                 verdict = Verdict(
