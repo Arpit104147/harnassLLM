@@ -28,6 +28,7 @@ import { editOf, formatDuration, formatSpeed, readableMessages, readDiff } from 
 import { contextUse, ownLimit } from "../../utils/models";
 import { DiffView } from "../conversation/DiffView";
 import { Markdown } from "../conversation/Markdown";
+import { AgentsPanel } from "../job/AgentsPanel";
 import { JobPanel } from "../job/JobPanel";
 import { Requirements } from "../job/Requirements";
 import { BrowserTab } from "./BrowserTab";
@@ -663,6 +664,7 @@ export function DetailsPanel({
       <>
         <JobPanel key={sessionId ?? "new"} h={h} />
         <Requirements key={`req-${sessionId ?? "new"}`} h={h} />
+        <AgentsPanel key={`agents-${sessionId ?? "new"}`} h={h} />
       </>
     ),
     context: <ContextTab h={h} onChatLimit={onChatLimit} onModelContext={onModelContext} />,
