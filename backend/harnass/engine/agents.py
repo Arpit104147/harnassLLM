@@ -544,6 +544,9 @@ class AgentRuns:
 
     def start(self, run: MultiAgentRun, work: Awaitable[None]) -> None:
         if self.running(run.session.id):
+            close = getattr(work, "close", None)
+            if callable(close):
+                close()  # it never began
             raise MultiAgentRefused("Agents are already at work in this chat. Cancel them first.")
         self.runs[run.session.id] = run
 

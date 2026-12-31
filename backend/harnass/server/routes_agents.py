@@ -19,7 +19,8 @@ from harnass.engine.agent_policy import (
     change_settings,
     may_use_llm_agents,
 )
-from harnass.engine.agents import DEFAULT_SEQUENCE, AgentRuns, AgentState, AgentTask, MultiAgentRun, Role
+from harnass.engine.agents import DEFAULT_SEQUENCE, AgentRuns, AgentState, AgentTask, MultiAgentRun, Role, tasks_of_job
+from harnass.engine.job import SavedJob
 from harnass.engine.loop import AgentLoop
 from harnass.providers.base import BaseProviderAdapter
 from harnass.server.sessions import find_session
@@ -63,6 +64,7 @@ class StartAgentsRequest(BaseModel):
     mode: Literal["sequential", "parallel"] | None = None
     roles: list[Role] = Field(default_factory=lambda: list(DEFAULT_SEQUENCE), max_length=12)
     tasks: list[AgentTask] = Field(default_factory=list, max_length=12)
+    from_job: bool = False  # parallel: the tasks of the chat's long job that are ready now
 
 
 class AgentsStatus(BaseModel):
@@ -103,6 +105,7 @@ class LoopAgentRunner:
             worktree_branch=agent.branch,
             worktree_base_root=parent.workspace_root if agent.branch else "",
         )
+        await self.store.set_parent_session(child.id, parent.id)  # its usage counts for the chat as well
         agent.session_id = child.id
         loop = AgentLoop(
             config=self.cfg,
@@ -166,8 +169,9 @@ def build_agents_router(
             run = MultiAgentRun(config=cfg, session=session, runner=runner, spent=_spent_of(store))
             run.limits.mode = limits_mode
             if limits_mode == "parallel":
-                run.check_tasks(body.tasks)
-                runs.start(run, run.run_parallel(body.goal, body.tasks))
+                tasks = body.tasks or (_job_tasks(cfg, session.workspace_root, session_id) if body.from_job else [])
+                run.check_tasks(tasks)
+                runs.start(run, run.run_parallel(body.goal, tasks))
             else:
                 if not body.roles:
                     raise MultiAgentRefused("A sequential run needs at least one role.")
@@ -199,3 +203,8 @@ def _spent_of(store: SessionStore) -> Callable[[str], Any]:
         return sum((await store.cloud_spending(session_id=session_id)).costs.values())
 
     return spent
+
+
+def _job_tasks(cfg: HarnessConfig, workspace_root: str, session_id: str) -> list[AgentTask]:
+    saved = SavedJob.load(WorkspaceLayout(Path(workspace_root), cfg.global_config_dir), session_id)
+    return tasks_of_job(saved.job) if saved else []

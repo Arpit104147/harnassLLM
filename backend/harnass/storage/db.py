@@ -549,6 +549,11 @@ class SessionStore:
             rows = await cur.fetchall()
         return [str(r["workspace_root"]) for r in rows if r["workspace_root"]]
 
+    async def set_parent_session(self, session_id: str, parent_id: str) -> None:
+        """Tie a session to the chat it works for, such as an agent of Multi-Agent Mode (0.9.4 phase 11)."""
+        async with self._tx() as conn:
+            await conn.execute("UPDATE sessions SET parent_session_id = ? WHERE id = ?", (parent_id, session_id))
+
     async def add_cloud_use(self, use: CloudUse) -> None:
         """Add what one question to a service on the internet took to the sums of today."""
         async with self._tx() as conn:

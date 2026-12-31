@@ -214,6 +214,11 @@ async def test_a_local_chat_cannot_start_agents_and_a_cloud_chat_runs_them_in_tu
     assert "architect" in model.requests[0].messages[-1]["content"]
     assert "Handoff from the architect" in model.requests[1].messages[-1]["content"]
     assert run["spend_note"] == "estimated; the provider may bill slightly more"
+    # Each agent is a session of its own, tied to the chat, so its usage is never hidden
+    agents = {a["session_id"] for a in run["agents"]}
+    listed = {s["id"]: s for s in (await http.get("/sessions")).json()}
+    assert agents <= listed.keys() and {listed[a]["parent_session_id"] for a in agents} == {cloud}
+    assert {listed[a]["active_model_id"] for a in agents} == {CLOUD}
 
 
 # ---------------------------------------------------------------------- budgets
@@ -468,3 +473,18 @@ async def test_tasks_wait_for_the_ones_they_depend_on_and_circles_are_refused(re
     assert {a.title: a.status for a in run.agents} == {"after": "done", "first": "done", "broken": "failed", "never": "blocked"}
     with pytest.raises(MultiAgentRefused, match="circle"):
         run.check_tasks([AgentTask(title="x", depends_on=["y"]), AgentTask(title="y", depends_on=["x"])])
+
+
+def test_a_parallel_run_takes_the_ready_tasks_of_a_long_job() -> None:
+    from harnass.engine.agents import tasks_of_job
+    from harnass.engine.job import Job, JobTask
+
+    job = Job(session_id="s", goal="g", tasks=[JobTask(title="done", status="done"), JobTask(title="next"), JobTask(title="later")])
+    assert [t.title for t in tasks_of_job(job)] == ["next"]  # without an order of tasks, only the next one
+
+    class Ordered(Job):
+        def ready_tasks(self) -> list[JobTask]:
+            return self.tasks[1:]
+
+    ordered = Ordered(session_id="s", goal="g", tasks=job.tasks)
+    assert [t.title for t in tasks_of_job(ordered)] == ["next", "later"]
