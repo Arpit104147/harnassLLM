@@ -103,6 +103,7 @@ class JobRunner:
         self._calls: dict[str, str | None] = {}  # calls that may change files: the edited one
         self._before_command: SavePoint | None = None
         self._hint = ""  # for the user, added to the note at the end
+        self._failure = ""  # why the first task failed that other tasks went on after
         self._worked_before = self.job.worked_seconds
         self._start = time.monotonic()
 
@@ -203,17 +204,60 @@ class JobRunner:
             saved.before = _to_compare(before)
             if not before.ran:
                 self._hint = job.note = f"The tasks are not checked. {before.note}"
-        while (task := job.next_task) is not None:
+        passed_over: list[JobTask] = []  # failed in this run, while tasks that do not wait for them went on
+        while (task := self._next(passed_over)) is not None:
             if self.cancel.is_set():
                 return
             async for event in self._do(task):
                 yield event
-            if not task.finished:
+            if task.finished:
+                continue
+            if task.status != "failed" or not job.has_dependencies or not job.ready_tasks():
                 return
+            await self._go_on_after(task, passed_over)
+            yield self._changed()
+        if passed_over:
+            self._end_with_failures(passed_over)
+            return
         job.status = "done"
         done = sum(t.status == "done" for t in job.tasks)
         skipped = len(job.tasks) - done
         job.note = f"{done} of {len(job.tasks)} tasks are done, {skipped} skipped." if skipped else "All tasks are done."
+
+    def _next(self, passed_over: list[JobTask]) -> JobTask | None:
+        """The task to do now. One that failed in this run waits for the user, the others go on."""
+        if not passed_over:
+            return self.job.next_task
+        again = [t for t in self.job.tasks if t.status == "failed" and t not in passed_over]
+        ready = self.job.ready_tasks()
+        return (again or ready or [None])[0]
+
+    async def _go_on_after(self, task: JobTask, passed_over: list[JobTask]) -> None:
+        """Go on with the tasks that do not wait for a failed one. Its changes are taken back, so they are not blamed."""
+        if self._changes is not None:
+            self._changes.bring_back()
+        task.check = one_line(f"{task.check} Its changes were taken back, so that other tasks could go on.", 400)
+        if not passed_over:
+            self._failure = self.job.note
+        passed_over.append(task)
+        number = self.job.number_of(task.id)
+        self.job.status = "running"
+        self.job.note = f"Task {number} failed. The tasks that do not wait for it go on."
+        self.job.update_blocked()
+        await self._put_away(f"{task.title}: did not work out, its changes were taken back")
+
+    def _end_with_failures(self, passed_over: list[JobTask]) -> None:
+        """Say what failed, and what could not start because of it."""
+        job = self.job
+        job.settle()
+        waiting = [str(n) for n, t in enumerate(job.tasks, start=1) if t.status == "blocked"]
+        done = sum(t.status == "done" for t in job.tasks)
+        parts = [self._failure, f"{done} of {len(job.tasks)} tasks are done."]
+        if len(passed_over) > 1:
+            parts.append(f"{len(passed_over)} tasks failed.")
+        if waiting:
+            parts.append(f"{'Task' if len(waiting) == 1 else 'Tasks'} {', '.join(waiting)} cannot start yet.")
+        job.note = " ".join(p for p in parts if p)
 
     async def _choose_level(self) -> StreamEvent | None:
         """Take the level of checks from the settings. Only "auto" lets the app pick, and never more cost online."""
@@ -252,7 +296,8 @@ class JobRunner:
         changes.start(f"{task.id}:{task.save_point.id}")
         about = f"{task.title}\n{task.details}"
         text, closing = task_text(job, task)
-        wanted = self.book.for_task(about, last=task is job.tasks[-1], shown=text)
+        last = all(t.finished for t in job.tasks if t is not task)  # the last one to do gets all requirements
+        wanted = self.book.for_task(about, last=last, shown=text)
         text = f"{text}\n\n{wanted}".strip()
         if extra := verification.asks(self.level):
             closing = f"{closing} {extra}"
@@ -318,7 +363,7 @@ class JobRunner:
                 turn_index = await self.store.next_turn_index(job.session_id) - 1
                 await self.store.add_check_result(job.session_id, turn_index, outcome=verdict.outcome.value, good=verdict.good)
             # After a clean start, only what the model does from then on counts: the user may have typed
-            if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task)):
+            if verdict.good and ((started_over and not changes.changed()) or await self._is_unchanged(task, changes)):
                 verdict = Verdict(
                     good=asked_to_act,  # a small model often only says what it would do
                     for_user=f"Nothing was changed. {verdict.for_user if asked_to_act else ''}".strip(),
@@ -499,9 +544,12 @@ class JobRunner:
             for_model=f"{advice}\n\n{tests}".strip(),
         )
 
-    async def _is_unchanged(self, task: JobTask) -> bool:
+    async def _is_unchanged(self, task: JobTask, changes: TaskChanges) -> bool:
         """Tell whether the project is still as it was before the task."""
         assert task.save_point is not None
+        started = task.started_at or ""
+        if any(t is not task and t.status == "done" and (t.ended_at or "") > started for t in self.job.tasks):
+            return not changes.changed()  # its save point is older than what other tasks did since
         try:
             back = await self.points.preview(task.save_point)
         except SavePointError:
