@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Brain, Pin, Plus, Search, Trash2, X } from "lucide-react";
+import { Brain, Check, Pencil, Pin, Plus, Search, Trash2, X } from "lucide-react";
 import type { MemoryCategory, MemoryEntry } from "../../api/v049";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import type { Harness } from "../../state/useHarness";
@@ -30,6 +30,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   const [busy, setBusy] = useState(false);
   const [confirmClear, setConfirmClear] = useState(false);
   const [error, setError] = useState("");
+  const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
 
   const asked = useRef(0);
   const load = useCallback(async () => {
@@ -79,6 +80,37 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
     }
   };
 
+  const saveEdit = async () => {
+    if (!h.client || !editing || editing.text.trim().length < 3) return;
+    try {
+      await h.client.updateMemory(editing.id, { content: editing.text.trim() });
+      setEditing(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const keep = async (item: MemoryEntry) => {
+    if (!h.client) return;
+    try {
+      await h.client.updateMemory(item.id, { confirm: true });
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const clearStale = async () => {
+    if (!h.client) return;
+    try {
+      await h.client.clearStaleMemories();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const remove = async (id: number) => {
     if (!h.client) return;
     try {
@@ -101,6 +133,7 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
   };
 
   const pinnedCount = items.filter((i) => i.pinned).length;
+  const staleCount = items.filter((i) => i.stale).length;
   const canAdd = !busy && newText.trim().length >= 3;
 
   return (
@@ -191,7 +224,19 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
           {items.length > 0 && (
             <span className="muted mem-count">
               {items.length} saved{pinnedCount > 0 ? ` · ${pinnedCount} pinned` : ""}
+              {staleCount > 0 ? ` · ${staleCount} stale` : ""}
             </span>
+          )}
+          {staleCount > 0 && (
+            <button
+              type="button"
+              className="btn small plain mem-clear-btn"
+              title="Remove the memories whose files changed since"
+              onClick={() => void clearStale()}
+            >
+              <Trash2 size={13} />
+              <span>Clear stale</span>
+            </button>
           )}
           {items.length > 0 && (
             <button type="button" className="btn small plain mem-clear-btn" onClick={() => setConfirmClear(true)}>
@@ -239,10 +284,70 @@ export function MemoryPage({ h, draft, set }: PageProps & { h: Harness }) {
       ) : (
         <ul className="plain-list mem-list" aria-label="Saved memories">
           {items.map((item) => (
-            <li key={item.id} className={`mem-row ${item.pinned ? "pinned" : ""}`}>
+            <li key={item.id} className={`mem-row ${item.pinned ? "pinned" : ""} ${item.stale ? "stale" : ""}`}>
               <span className={`mem-badge cat-${item.category}`}>{item.category}</span>
-              <span className="mem-text">{item.content}</span>
+              {editing?.id === item.id ? (
+                <input
+                  type="text"
+                  className="input-line mem-edit-input"
+                  aria-label="Edit memory"
+                  autoFocus
+                  value={editing.text}
+                  onChange={(e) => setEditing({ id: item.id, text: e.target.value })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void saveEdit();
+                    } else if (e.key === "Escape") {
+                      setEditing(null);
+                    }
+                  }}
+                />
+              ) : (
+                <span className="mem-text">
+                  {item.content}
+                  {(item.files?.length ?? 0) > 0 && <span className="mem-files muted">{item.files!.join(", ")}</span>}
+                </span>
+              )}
+              {item.stale && (
+                <span className="mem-badge mem-stale" title="A linked file changed since. Not used until you keep it.">
+                  stale
+                </span>
+              )}
               <div className="mem-row-actions">
+                {item.stale && (
+                  <button
+                    type="button"
+                    className="ghost-btn mem-row-keep"
+                    aria-label="Still true"
+                    title="Still true (use it again)"
+                    onClick={() => void keep(item)}
+                  >
+                    <Check size={13} />
+                  </button>
+                )}
+                {editing?.id === item.id ? (
+                  <button
+                    type="button"
+                    className="ghost-btn mem-row-save"
+                    aria-label="Save memory"
+                    title="Save memory"
+                    disabled={editing.text.trim().length < 3}
+                    onClick={() => void saveEdit()}
+                  >
+                    <Check size={13} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="ghost-btn mem-row-edit"
+                    aria-label="Edit memory"
+                    title="Edit memory"
+                    onClick={() => setEditing({ id: item.id, text: item.content })}
+                  >
+                    <Pencil size={13} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className={`ghost-btn mem-row-pin ${item.pinned ? "active" : ""}`}

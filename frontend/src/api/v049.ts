@@ -1,7 +1,19 @@
 import type { components } from "./schema";
 /** Typed API types and helper methods for v0.4.9 features. */
 
-export type MemoryCategory = "preference" | "fact" | "setup" | "decision";
+export type MemoryCategory =
+  | "preference"
+  | "fact"
+  | "setup"
+  | "decision"
+  // 0.9.4: about one project's code, linked to its files
+  | "architecture"
+  | "convention"
+  | "dependency"
+  | "symbol"
+  | "api"
+  | "schema"
+  | "bug";
 
 export interface MemoryEntry {
   id: number;
@@ -12,6 +24,12 @@ export interface MemoryEntry {
   pinned: boolean;
   created_at: string;
   updated_at: string;
+  /** Project files the memory is about, the code names in it, and the hash of each file when it was true */
+  files?: string[];
+  symbols?: string[];
+  file_hashes?: Record<string, string>;
+  /** A linked file changed or is gone: not given to the model until the user says it is still true */
+  stale?: boolean;
 }
 
 export interface ChatSpace {
@@ -109,9 +127,13 @@ export interface V049Methods {
   // Memory
   listMemories: (q?: string) => Promise<MemoryEntry[]>;
   createMemory: (body: { content: string; category?: MemoryCategory; scope?: string; pinned?: boolean }) => Promise<MemoryEntry>;
-  updateMemory: (id: number, body: { content?: string; category?: MemoryCategory; pinned?: boolean }) => Promise<MemoryEntry>;
+  updateMemory: (
+    id: number,
+    body: { content?: string; category?: MemoryCategory; pinned?: boolean; confirm?: boolean },
+  ) => Promise<MemoryEntry>;
   deleteMemory: (id: number) => Promise<{ deleted: number }>;
   clearMemories: (match?: string) => Promise<{ deleted: number }>;
+  clearStaleMemories: () => Promise<{ deleted: number }>;
   // Spaces
   listSpaces: () => Promise<ChatSpace[]>;
   createSpace: (body: { name: string; description?: string; instructions?: string }) => Promise<ChatSpace>;
@@ -159,6 +181,7 @@ export function buildV049Methods(
     updateMemory: (id, body) => req(`/memories/${id}`, { method: "PATCH", body: JSON.stringify(body) }),
     deleteMemory: (id) => req(`/memories/${id}`, { method: "DELETE" }),
     clearMemories: (match = "") => req(`/memories${match ? `?match=${encodeURIComponent(match)}` : ""}`, { method: "DELETE" }),
+    clearStaleMemories: () => req("/memories?stale_only=true", { method: "DELETE" }),
 
     listSpaces: () => req("/spaces"),
     createSpace: (body) => req("/spaces", { method: "POST", body: JSON.stringify(body) }),
