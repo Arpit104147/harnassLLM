@@ -15,7 +15,7 @@ let added = 0;
 export function newTask(): ListedTask {
   return {
     id: "", key: `added_${++added}`, title: "", details: "", status: "open", result: "", check: "", tries: 0,
-    save_point: null, started_at: null, ended_at: null,
+    save_point: null, started_at: null, ended_at: null, depends_on: [], blocked_reason: "",
   };
 }
 

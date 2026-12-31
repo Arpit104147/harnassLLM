@@ -1,5 +1,5 @@
 import { type ComponentProps, useEffect, useLayoutEffect, useRef } from "react";
-import { ArrowDown, ArrowUp, Check, Circle, Minus, Plus, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Ban, Check, Circle, Minus, Plus, X } from "lucide-react";
 import type { JobTask } from "../../api/client";
 import { MAX_TRIES } from "../../state/timeline";
 import { type ListedTask, isBlank, isFinished, newTask } from "../../state/useJob";
@@ -11,7 +11,17 @@ const SIGNS = {
   done: [Check, "Done"],
   failed: [X, "Failed"],
   skipped: [Minus, "Skipped"],
+  blocked: [Ban, "Blocked"],
 } as const;
+
+/** "Waits for task 2", or "Waits for tasks 1 and 3", by their places in the list */
+function afterWhich(task: ListedTask, tasks: ListedTask[]): string {
+  const numbers = (task.depends_on ?? []).map((id) => tasks.findIndex((t) => t.id === id) + 1).filter((n) => n > 0);
+  if (!numbers.length) return "";
+  numbers.sort((a, b) => a - b);
+  const last = numbers.pop();
+  return numbers.length ? `Waits for tasks ${numbers.join(", ")} and ${last}` : `Waits for task ${last}`;
+}
 
 function TaskSign({ status }: { status: JobTask["status"] }) {
   if (status === "running") {
@@ -137,6 +147,11 @@ export function TaskList({
                 )}
                 {task.status === "running" && (waitsForUser || task.tries > 1) && (
                   <p>{waitsForUser ? "Waiting for your approval" : `Try ${task.tries} of ${mostTries}`}</p>
+                )}
+                {task.status === "blocked" && task.blocked_reason ? (
+                  <p>{task.blocked_reason}</p>
+                ) : (
+                  !isFinished(task) && afterWhich(task, tasks) && <p>{afterWhich(task, tasks)}</p>
                 )}
                 {task.result && <p>{task.result}</p>}
                 {task.check && <p>{task.check}</p>}

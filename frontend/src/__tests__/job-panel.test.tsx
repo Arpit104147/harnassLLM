@@ -474,6 +474,18 @@ describe("a job at work", () => {
     await waitFor(() => expect(again.client.runJob).toHaveBeenCalled());
   });
 
+  it("shows what a task waits for, and which tasks cannot start because one failed", async () => {
+    const failed = second({ status: "failed", tries: 3 });
+    const blocked = aTask("t3", { status: "blocked", depends_on: ["t2"], blocked_reason: "Waits for task 2, which failed." });
+    const after = aTask("t4", { depends_on: ["t3", "t0"] });
+    const done = aTask("t5", { status: "done", depends_on: ["t0"] });
+    await setup(aJob({ status: "failed", tasks: [begun, failed, blocked, after, done], note: "Task 2 did not work out." }));
+    expect(signs()).toEqual(["Done", "Failed", "Blocked", "Open", "Done"]);
+    expect(screen.getByText("Waits for task 2, which failed.")).toBeInTheDocument();
+    expect(screen.getByText("Waits for tasks 1 and 3")).toBeInTheDocument();
+    expect(screen.getAllByText(/^Waits for/)).toHaveLength(2); // a finished task waits for nothing any more
+  });
+
   it("knows after a restart which sessions wait with a job", async () => {
     const waits = aJob({ status: "paused", tasks: [begun, second({}), THREE[2]] });
     const sessions = ["s2", "s3", "s4"].map((id) => ({
