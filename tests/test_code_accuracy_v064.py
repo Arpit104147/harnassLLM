@@ -9,6 +9,8 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType, TerminalMode
