@@ -556,12 +556,15 @@ async def remember_in_project(
 ) -> dict[str, object] | None:
     """Keep a fact about a project's code, linked to its files. None when it is not kept.
 
-    Not kept: secrets, what the project's notes or code map already say, and what is already remembered there.
+    Not kept: secrets, what is already remembered there, and what the project's notes or code map already say, but
+    for a "fact": the user asked in so many words to remember it.
     `files_root` is the worktree of the chat, where its files are looked at. `author` says that a model wrote the text.
     """
     cleaned = normalize_memory_text(content)
     look_in = files_root or root
-    if not is_safe_to_remember(cleaned) or await asyncio.to_thread(already_stated, cleaned, look_in):
+    if not is_safe_to_remember(cleaned):
+        return None
+    if category != "fact" and await asyncio.to_thread(already_stated, cleaned, look_in):
         return None
     scope = f"project:{root}"
     key = dedupe_key(cleaned)

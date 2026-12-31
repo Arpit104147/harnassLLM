@@ -7,6 +7,7 @@ import sqlite3
 import sys
 import threading
 from collections.abc import AsyncIterator
+from contextlib import closing
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -413,6 +414,7 @@ async def test_a_fact_said_again_is_true_again(store: SessionStore, tmp_path: Pa
 async def test_remember_that_stays_in_the_project_whose_code_it_names(store: SessionStore, tmp_path: Path) -> None:
     root, other = _project(tmp_path), _project(tmp_path, "other")
     (root / "orders.py").write_text("def place_order():\n    return 418\n", encoding="utf-8")
+    (root / "AGENTS.md").write_text("orders.py returns 418 when the basket is empty\n", encoding="utf-8")  # asked for all the same
     scope = f"project:{root}"
     for text in (
         "Remember that orders.py returns 418 when the basket is empty",
@@ -562,8 +564,10 @@ async def test_a_repair_in_a_worktree_is_remembered_for_the_project(tmp_path: Pa
     async with JobServer(tmp_path, second_look=True, test_after_answer=True, rule_check=False) as server:
         server.write("calc.py", calc)
         server.write("test_calc.py", "from calc import add\n\ndef test_add():\n    assert add(1, 2) == 3\n")
-        with sqlite3.connect(WorkspaceLayout(server.root, server.config.global_config_dir).sessions_db_path) as conn:
+        db = WorkspaceLayout(server.root, server.config.global_config_dir).sessions_db_path
+        with closing(sqlite3.connect(db)) as conn:
             conn.execute("UPDATE sessions SET worktree_base_root = ?", (str(project),))
+            conn.commit()
         work = (edit("calc.py", wrong), "Added sub.", json.dumps({"mistakes": [found]}), edit("calc.py", right), "Turned it round.")
         if kind == "job":
             await server.plan("Add sub", ("Add sub", "In calc.py. sub gives a minus b."), check=PYTEST)
