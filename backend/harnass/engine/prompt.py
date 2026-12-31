@@ -20,6 +20,7 @@ from harnass.engine.kept_thoughts import with_thoughts
 from harnass.engine.old_animations import without_animations
 from harnass.engine.doc_text import in_message
 from harnass.engine.recall import with_note
+from harnass.engine.repeats import same_results
 from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
 from harnass.models import (
@@ -448,7 +449,7 @@ class PromptAssembler:
             {"role": "system", "content": "\n\n".join(p.strip() for p in parts if p.strip())},
         ]
 
-        active_messages = with_thoughts(_answer_open_tool_calls(active_messages), thought_letters)
+        active_messages = with_thoughts(same_results(_answer_open_tool_calls(active_messages)), thought_letters)
 
         # Append active messages deterministically; attach one-turn skill note only
         # to the latest user message if supplied so earlier turns remain byte-identical.

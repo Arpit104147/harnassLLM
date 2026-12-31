@@ -63,6 +63,7 @@ describe("skills screen", () => {
     setup();
     const card = (await screen.findByText("Always on: the constitution")).closest("details")!;
     expect(card).toHaveTextContent("101 tokens");
+    expect(card).toHaveTextContent("2 rules for every model, in every mode");
     expect(within(card).getAllByRole("listitem", { hidden: true }).map((e) => e.textContent)).toEqual([
       "Be honest.",
       "Ask before you delete.",

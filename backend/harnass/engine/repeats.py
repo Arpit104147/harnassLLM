@@ -10,6 +10,8 @@ import json
 import re
 from typing import Any
 
+from harnass.models import ChatMessage
+
 
 _SHORTEST, _TIMES, _ALTOGETHER = 24, 6, 600
 _LOOK_EVERY, _LOOK_BACK = 240, 12_000
@@ -119,3 +121,34 @@ def mend_call(deltas: list[dict[str, Any]], tools: frozenset[str]) -> list[dict[
         whole = {**own[0], "index": index, "function": {"name": name, "arguments": kept + close}}
         return [*(d for d in deltas if d.get("index", 0) != index), whole]
     return None
+
+
+# Shorter results cost little, and the line that points back costs about 20 tokens
+_SAME_RESULT_LETTERS = 400
+
+
+def same_results(messages: list[ChatMessage]) -> list[ChatMessage]:
+    """Point back to an earlier result instead of repeating it, when a call brings back exactly the same long text.
+
+    That happens when a model reads the same unchanged file again, or runs the same command twice. Only the later
+    result is shortened, so the beginning of the prompt stays the same and the engine can reuse its cache.
+    Errors stay whole, because what the app says about a mistake is in them.
+    """
+    seen: dict[tuple[str, str], int] = {}
+    out: list[ChatMessage] = []
+    results = 0
+    for msg in messages:
+        if msg.role == "tool":
+            results += 1
+            text = msg.content
+            if len(text) >= _SAME_RESULT_LETTERS and not text.startswith("ERROR:"):
+                key = (msg.name or "", text)
+                if key in seen:
+                    back = results - seen[key]
+                    label = f"`{msg.name}` result" if msg.name else "result"
+                    where = f"the {label} just before" if back == 1 else f"the {label} {back} results up"
+                    msg = msg.model_copy(update={"content": f"[Exactly the same text as {where}. Nothing in it changed.]"})
+                else:
+                    seen[key] = results
+        out.append(msg)
+    return out

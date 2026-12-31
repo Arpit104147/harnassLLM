@@ -92,22 +92,22 @@ function AlwaysOn({ h }: { h: Harness }) {
     void h.client?.constitution().then(setRules).catch(() => {});
   }, [h.client]);
   if (!rules) return null;
+  const lines = rules.text.split("\n").filter((line) => /^\d/.test(line));
   return (
     <details className="always-on">
       <summary>
         <ShieldCheck size={15} />
         <strong>Always on: the constitution</strong>
-        <span className="muted">Six rules for every model, in every mode</span>
+        <span className="muted">
+          {lines.length} {lines.length === 1 ? "rule" : "rules"} for every model, in every mode
+        </span>
         <span className="grow" />
         <span className="muted skill-cost">{rules.tokens} tokens</span>
       </summary>
       <ol>
-        {rules.text
-          .split("\n")
-          .filter((line) => /^\d/.test(line))
-          .map((line) => (
-            <li key={line}>{line.replace(/^\d+\.\s*/, "")}</li>
-          ))}
+        {lines.map((line) => (
+          <li key={line}>{line.replace(/^\d+\.\s*/, "")}</li>
+        ))}
       </ol>
     </details>
   );

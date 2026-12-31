@@ -23,6 +23,7 @@ from harnass.engine.compress import (
 from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.old_animations import without_animations
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, scale_context_breakdown
+from harnass.engine.repeats import same_results
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
     ACT_NOW,
@@ -1413,7 +1414,12 @@ def apply_pruned_tool_stubs(
     messages: list[ChatMessage],
     pruned_stubs: dict[str, str],
 ) -> list[ChatMessage]:
-    """Return message list with previously pruned tool results swapped for compact stubs."""
+    """Return message list with previously pruned tool results swapped for compact stubs.
+
+    A result that repeats an earlier one points back to it first, so a stub for the earlier one does not
+    bring the whole text back in the later one.
+    """
+    messages = same_results(messages)
     if not pruned_stubs:
         return messages
     out: list[ChatMessage] = []
