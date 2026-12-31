@@ -397,6 +397,8 @@ npm --prefix frontend run pictures
 
 The command line works without the window, also in a container: `harnassllm run --help` shows how, and [benchmarks/README.md](benchmarks/README.md) has an example. Each release has it as a file of its own.
 
+What is new to set in 0.9.4 is in [docs/upgrade-0.9.4/settings.md](docs/upgrade-0.9.4/settings.md), and how to compare it with 0.9.3 in [docs/upgrade-0.9.4/benchmark.md](docs/upgrade-0.9.4/benchmark.md).
+
 The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml). It also builds the Mac and the Windows installer, but tries only their backend. A draft of a release is only made when the tests of the same commit have passed.
 
 ## More

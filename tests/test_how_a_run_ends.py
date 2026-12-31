@@ -88,6 +88,7 @@ async def test_both_files_count_every_token(project: Path, monkeypatch: pytest.M
     assert (steps["largest_prompt_tokens"], steps["explore_prompt_tokens"], steps["explore_calls"]) == (400, 200, 1)
     total = atif["final_metrics"]
     assert (total["total_prompt_tokens"], total["total_cached_tokens"], total["total_completion_tokens"]) == (1_000, 180, 40)
+    assert set(total["extra"].pop("harnassllm")) >= {"context_compressions", "verification", "agents"}  # 0.9.4
     assert total["extra"] == {
         "largest_prompt_tokens": 400, "explore_prompt_tokens": 200, "explore_cached_tokens": 60, "explore_completion_tokens": 10,
     }  # fmt: skip

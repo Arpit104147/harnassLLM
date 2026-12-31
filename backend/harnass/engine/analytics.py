@@ -21,7 +21,17 @@ from pydantic import BaseModel, Field
 
 from harnass.config import ProviderType
 from harnass.engine.tool_schemas import EDIT_TOOLS
-from harnass.models import JOB_GOAL, ArchiveChunkRecord, ChatMessage, SessionInfo, StepRecord, StoredMessage
+from harnass.models import (
+    JOB_GOAL,
+    JOB_TASK,
+    ArchiveChunkRecord,
+    ChatMessage,
+    ModelPrice,
+    SessionInfo,
+    StepRecord,
+    StoredMessage,
+)
+from harnass.runtime.ram_use import RamUse
 from harnass.storage import SessionStore
 
 SCHEMA = "harnassllm-analytics-1"
@@ -36,6 +46,13 @@ _REPAIRS = frozenset({"test_check", "job_check"})  # the app gave the model a fa
 _REVIEWS = frozenset({"verify_edit", "craft_review"})  # the app asked the model to look at its work again
 _NOT_TOOLS = frozenset({"generation", "provider_stream"})  # steps that are not tool calls
 _WITH_QUALITY = frozenset({"passed", "failed", "failed_before"})
+#: How the context was shortened. A record without the kind, as older chats have it, is "unknown"
+COMPRESSION_KINDS = ("archive", "fast_compress", "smart_compress")
+_SHORTENED = frozenset({"rollover", *COMPRESSION_KINDS})  # archive records that each stand for one shortening
+#: What the checks after the work said, in five words. `failed_before` counts as failed, `not_checked` as unverified
+VERIFICATION_OUTCOMES = ("passed", "failed", "skipped", "unavailable", "unverified")
+_AS_VERIFICATION = {"failed_before": "failed", "not_checked": "unverified", "not_run": "unverified"}
+_TASK_STARTS = frozenset({None, JOB_GOAL, JOB_TASK})  # a message of the user, or a new task of a long job
 
 
 class Figure(BaseModel):
@@ -82,6 +99,54 @@ class CostFigure(BaseModel):
     note: str = ""
     service_requests: int = 0  # every request the adapter counted, with the app's own small jobs
     estimated_requests: int = 0  # of them, those whose tokens the app had to guess
+    free_requests: int = 0  # of them, those to a model the service lists at no price
+
+
+class CompressionEvent(BaseModel):
+    """One time the context was shortened. None or "unknown" where an older chat did not keep it."""
+
+    kind: str = "unknown"  # archive, fast_compress, smart_compress or unknown
+    tokens_before: int | None = None
+    tokens_after: int | None = None
+    automatic: bool | None = None
+    chunk: str = ""
+    at: str = ""
+
+
+class Compressions(BaseModel):
+    """Every shortening of the context, with its kind and the size before and after."""
+
+    events: list[CompressionEvent] = Field(default_factory=list)
+    by_kind: dict[str, int] = Field(default_factory=dict)
+    automatic: int = 0
+    manual: int = 0
+    trigger_unknown: int = 0
+    tokens_before: Figure = Field(default_factory=Figure)  # added up over the shortenings that kept both sizes
+    tokens_after: Figure = Field(default_factory=Figure)
+
+
+class Verification(BaseModel):
+    """What every check of the work said, in five words."""
+
+    passed: int = 0
+    failed: int = 0
+    skipped: int = 0
+    unavailable: int = 0
+    unverified: int = 0
+    source: Source = "unknown"
+    note: str = ""
+
+
+class AgentUse(BaseModel):
+    """What one role of Multi-Agent Mode used. A part of the chat's numbers, never added to them again."""
+
+    role: str
+    requests: int = 0
+    input_tokens: int = 0
+    cached_input_tokens: int = 0
+    output_tokens: int = 0
+    cost: dict[str, float] = Field(default_factory=dict)
+    source: Source = "provider"
 
 
 class SessionAnalytics(BaseModel):
@@ -113,7 +178,17 @@ class SessionAnalytics(BaseModel):
     review_requests: Figure = Field(default_factory=Figure)
     tests: TestResults = Field(default_factory=TestResults)
     files: FileChanges = Field(default_factory=FileChanges)
-    cost: CostFigure = Field(default_factory=CostFigure)
+    cost: CostFigure = Field(default_factory=CostFigure)  # what the services really charged
+    # 0.9.4: the size of the context around each shortening, repairs, checks, memory and agents
+    compressions: Compressions = Field(default_factory=Compressions)
+    correction_rounds: Figure = Field(default_factory=Figure)
+    most_correction_rounds: Figure = Field(default_factory=Figure)  # in one message or task
+    verification: Verification = Field(default_factory=Verification)
+    ram_peak_mb: Figure = Field(default_factory=Figure)
+    ram_average_mb: Figure = Field(default_factory=Figure)
+    agents: list[AgentUse] = Field(default_factory=list)  # empty without Multi-Agent Mode
+    # What the same tokens would cost at a paid price. Never charged, and never part of `cost`
+    paid_equivalent: CostFigure = Field(default_factory=CostFigure)
     notes: list[str] = Field(default_factory=list)
 
 
@@ -269,6 +344,138 @@ def _tests(checks: list[dict[str, Any]]) -> TestResults:
     return TestResults(final=final if final in _WITH_QUALITY else "not_checked", runs=runs)
 
 
+def _said(chunk: ArchiveChunkRecord, name: str) -> Any:
+    """A fact of one shortening, from the record's metadata or a field of its own. None when it was not kept."""
+    if name in chunk.metadata:
+        return chunk.metadata[name]
+    if name == "kind":  # the record's own kind says only that it was put away, unless it names the shortening
+        return chunk.kind if chunk.kind in COMPRESSION_KINDS else None
+    return getattr(chunk, name, None)
+
+
+def _size(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
+
+
+def _compressions(chunks: list[ArchiveChunkRecord]) -> Compressions:
+    """Read every shortening from the records that count as one. Older chats kept neither kind nor sizes."""
+    found = Compressions(by_kind=dict.fromkeys((*COMPRESSION_KINDS, "unknown"), 0))
+    before = after = sized = 0
+    for chunk in chunks:
+        if chunk.kind not in _SHORTENED:
+            continue
+        kind, automatic = _said(chunk, "kind"), _said(chunk, "automatic")
+        event = CompressionEvent(
+            kind=kind if kind in COMPRESSION_KINDS else "unknown",
+            tokens_before=_size(_said(chunk, "tokens_before")),
+            tokens_after=_size(_said(chunk, "tokens_after")),
+            automatic=automatic if isinstance(automatic, bool) else None,
+            chunk=chunk.chunk_name,
+            at=chunk.created_at,
+        )
+        found.events.append(event)
+        found.by_kind[event.kind] += 1
+        if event.automatic is None:
+            found.trigger_unknown += 1
+        elif event.automatic:
+            found.automatic += 1
+        else:
+            found.manual += 1
+        if event.tokens_before is not None and event.tokens_after is not None:
+            before, after, sized = before + event.tokens_before, after + event.tokens_after, sized + 1
+    if sized:
+        note = f"The app's own count of the context, added up over {sized} of {len(found.events)} shortenings."
+        found.tokens_before = Figure(value=before, source="estimated", note=note)
+        found.tokens_after = Figure(value=after, source="estimated", note=note)
+    elif found.events:
+        note = "Not kept for these shortenings. Chats from before 0.9.4 do not keep it."
+        found.tokens_before, found.tokens_after = Figure(note=note), Figure(note=note)
+    return found
+
+
+def _corrections(messages: list[StoredMessage]) -> tuple[Figure, Figure]:
+    """Count the repairs the model worked on, and the most of them in one message or task."""
+    rounds = most = current = 0
+    pending = False  # a repair was asked, and the model has not answered it yet
+    for m in messages:
+        message = m.message
+        if message.role == "user" and message.name in _REPAIRS:
+            pending = True
+        elif message.role == "user" and message.name in _TASK_STARTS:
+            current = 0
+        elif pending and _is_model_answer(message):
+            pending = False
+            rounds, current = rounds + 1, current + 1
+            most = max(most, current)
+    note = "The app gave the model a failure, and the model worked on it."
+    return (
+        Figure(value=rounds, source="counted", note=note),
+        Figure(value=most, source="counted", note="The most repairs in one message or task of a long job."),
+    )
+
+
+def _verification(checks: list[dict[str, Any]]) -> Verification:
+    if not checks:
+        return Verification(note="No check was recorded. Older chats do not keep their checks.")
+    found = Verification(source="counted", note="From every test run after the work. failed_before counts as failed.")
+    for check in checks:
+        outcome = str(check.get("outcome") or "")
+        outcome = _AS_VERIFICATION.get(outcome, outcome)
+        name = outcome if outcome in VERIFICATION_OUTCOMES else "unverified"
+        setattr(found, name, getattr(found, name) + 1)
+    return found
+
+
+def _ram(use: RamUse | None) -> tuple[Figure, Figure]:
+    if use is None:
+        note = "Measured only in a headless run (`harnassllm run`)."
+        return Figure(note=note), Figure(note=note)
+    peak = Figure(value=use.peak_mb, source="measured" if use.peak_mb is not None else "unknown", note=use.note)
+    average = Figure(value=use.average_mb, source="measured" if use.average_mb is not None else "unknown", note=use.note)
+    if use.average_mb is not None:
+        average.note = f"{use.note} Looked at {use.samples} times.".strip()
+    return peak, average
+
+
+def _agents(rows: list[dict[str, Any]]) -> list[AgentUse]:
+    """What each role of Multi-Agent Mode used, from the usage records that name the role. Empty without it."""
+    found: dict[str, AgentUse] = {}
+    for row in rows:
+        role = str(row.get("role") or "").strip()
+        if not role:
+            continue
+        use = found.setdefault(role, AgentUse(role=role))
+        use.requests += int(row.get("requests") or 0)
+        use.input_tokens += int(row.get("read_tokens") or 0)
+        use.cached_input_tokens += int(row.get("cached_tokens") or 0)
+        use.output_tokens += int(row.get("written_tokens") or 0)
+        if currency := str(row.get("currency") or ""):
+            use.cost[currency] = round(use.cost.get(currency, 0.0) + float(row.get("cost") or 0.0), 6)
+        if int(row.get("estimated_requests") or 0):
+            use.source = "mixed"
+    return sorted(found.values(), key=lambda a: a.role)
+
+
+def price_as_paid(record: SessionAnalytics, price: ModelPrice) -> SessionAnalytics:
+    """Work out what the tokens of the record would cost at a paid price, as `paid_equivalent`.
+
+    Nobody was charged this. The real charge stays in `cost`, apart from it, also for a free model.
+    """
+    read, written = record.input_tokens.value, record.output_tokens.value
+    if read is None or written is None:
+        record.paid_equivalent = CostFigure(note="The tokens of the chat are not known.")
+        return record
+    cached = record.cached_input_tokens.value or 0
+    amount = price.cost(int(read), int(min(cached, read)), int(written))  # the thinking is in `written` already
+    record.paid_equivalent = CostFigure(
+        amounts={price.currency: round(amount, 6)},
+        source="estimated",
+        note=f"What the model's answers would cost at {price.read:g} for reading, {price.write:g} for writing"
+        f" a million tokens ({price.currency}). Never charged; the app's own small requests are not included.",
+    )
+    return record
+
+
 def _relative(raw: str, root: Path) -> str:
     path = Path(raw)
     if path.is_absolute():
@@ -333,6 +540,8 @@ def _cost(record: SessionAnalytics, session: SessionInfo, rows: list[dict[str, A
     for row in rows:
         if row["currency"]:
             cost.amounts[row["currency"]] = round(cost.amounts.get(row["currency"], 0.0) + float(row["cost"]), 6)
+            if not float(row["cost"]) and int(row.get("read_tokens") or 0) + int(row.get("written_tokens") or 0):
+                cost.free_requests += int(row["requests"])
     unpriced = any(not r["currency"] for r in rows)
     if unpriced and not cost.amounts:
         cost.note = "The service does not publish its prices in a way the app can read."
@@ -343,6 +552,8 @@ def _cost(record: SessionAnalytics, session: SessionInfo, rows: list[dict[str, A
         notes.append(f"For {cost.estimated_requests} stopped requests the app guessed the tokens.")
     if unpriced:
         notes.append("A part went to a service without published prices, so the cost is higher.")
+    if cost.free_requests:
+        notes.append(f"{cost.free_requests} requests went to a model listed at no price, and were charged nothing.")
     cost.note = " ".join(notes)
     return cost
 
@@ -355,9 +566,15 @@ def analyse(
     chunks: Sequence[ArchiveChunkRecord] = (),
     checks: Sequence[dict[str, Any]] = (),
     cloud_rows: Sequence[dict[str, Any]] = (),
+    agent_rows: Sequence[dict[str, Any]] = (),
+    ram: RamUse | None = None,
     reasoning_effort: str = "",
 ) -> SessionAnalytics:
-    """Put the record together from what the store keeps. It reads the changed files on disk, nothing else."""
+    """Put the record together from what the store keeps. It reads the changed files on disk, nothing else.
+
+    `agent_rows` are usage records that name a role of Multi-Agent Mode; they are a part of `cloud_rows` and only
+    split them up. `ram` is what a headless run measured of its own process.
+    """
     answers = [m.message for m in messages if _is_model_answer(m.message)]
     record = SessionAnalytics(
         session_id=session.id,
@@ -379,8 +596,10 @@ def analyse(
     )
     _tokens(record, answers)
     _tools(record, list(steps))
-    rollovers = sum(c.kind == "rollover" for c in chunks)
-    record.context_compressions = Figure(value=rollovers, source="counted", note="Older messages put away to the archive.")
+    record.compressions = _compressions(list(chunks))
+    record.context_compressions = Figure(
+        value=len(record.compressions.events), source="counted", note="Older messages put away to the archive."
+    )
     names = [m.message.name for m in messages if m.message.role == "user"]
     record.repair_requests = Figure(
         value=sum(n in _REPAIRS for n in names), source="counted", note="The app gave the model a failure to fix."
@@ -388,12 +607,19 @@ def analyse(
     record.review_requests = Figure(
         value=sum(n in _REVIEWS for n in names), source="counted", note="The app asked the model to check its work."
     )
+    record.correction_rounds, record.most_correction_rounds = _corrections(messages)
     record.tests = _tests(list(checks))
+    record.verification = _verification(list(checks))
+    record.ram_peak_mb, record.ram_average_mb = _ram(ram)
+    record.agents = _agents(list(agent_rows))
     root = None if session.chat_only else Path(session.workspace_root)
     record.files = _files(messages, root)
     record.cost = _cost(record, session, list(cloud_rows))
     if session.reasoning_level or reasoning_effort:
         record.notes.append("Reasoning settings are those of the chat now. They may have changed during it.")
+    if record.agents:
+        record.notes.append("The numbers of the agents are a part of those of the chat, and are not added to them.")
+    record.paid_equivalent.note = "Give a paid price (`--paid-price`) to see what the same tokens would cost."
     if record.cost.service_requests and record.cost.service_requests != len(answers):
         record.notes.append(
             "The service counted other requests too, such as titles, summaries and the search helper."
@@ -401,7 +627,9 @@ def analyse(
     return record
 
 
-async def build_analytics(store: SessionStore, session: SessionInfo, *, reasoning_effort: str = "") -> SessionAnalytics:
+async def build_analytics(
+    store: SessionStore, session: SessionInfo, *, reasoning_effort: str = "", ram: RamUse | None = None
+) -> SessionAnalytics:
     """Read everything the store keeps about one chat, and put the record together."""
     return analyse(
         session,
@@ -410,6 +638,8 @@ async def build_analytics(store: SessionStore, session: SessionInfo, *, reasonin
         chunks=await store.list_archive_chunks(session.id),
         checks=await store.check_results(session.id),
         cloud_rows=await store.session_cloud_use(session.id),
+        agent_rows=await store.session_agent_use(session.id),
+        ram=ram,
         reasoning_effort=reasoning_effort,
     )
 
@@ -420,7 +650,8 @@ async def build_analytics(store: SessionStore, session: SessionInfo, *, reasonin
 _FIGURES = (
     "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens", "cache_hit_rate",
     "api_requests", "tool_calls", "failed_tool_calls", "model_time_ms", "wall_time_ms",
-    "context_compressions", "repair_requests", "review_requests",
+    "context_compressions", "repair_requests", "review_requests", "correction_rounds", "most_correction_rounds",
+    "ram_peak_mb", "ram_average_mb",
 )  # fmt: skip
 
 
@@ -456,6 +687,36 @@ def rows(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
         out.append((f"cost_{currency}", amount, record.cost.source, record.cost.note))
     out.append(("service_requests", record.cost.service_requests, "counted", ""))
     out.append(("estimated_service_requests", record.cost.estimated_requests, "counted", ""))
+    out.append(("free_service_requests", record.cost.free_requests, "counted", "Charged nothing."))
+    out += _rows_094(record)
+    return out
+
+
+def _rows_094(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
+    """The lines that 0.9.4 added: shortenings, checks, agents and the paid equivalent."""
+    found = record.compressions
+    out: list[tuple[str, Any, str, str]] = [
+        (f"compressions_{kind}", count, "counted", "") for kind, count in found.by_kind.items()
+    ]
+    out.append(("compressions_automatic", found.automatic, "counted", ""))
+    out.append(("compressions_manual", found.manual, "counted", ""))
+    out.append(("compressions_trigger_unknown", found.trigger_unknown, "counted", "Older chats do not keep it."))
+    for name, figure in (("compression_tokens_before", found.tokens_before), ("compression_tokens_after", found.tokens_after)):
+        out.append((name, figure.value, figure.source, figure.note))
+    check = record.verification
+    for outcome in VERIFICATION_OUTCOMES:
+        out.append((f"verification_{outcome}", getattr(check, outcome), check.source, check.note if outcome == "passed" else ""))
+    out.append(("agents_used", len(record.agents), "counted", "Multi-Agent Mode. A part of the chat's numbers."))
+    for agent in record.agents:
+        for name in ("requests", "input_tokens", "cached_input_tokens", "output_tokens"):
+            out.append((f"agent_{agent.role}_{name}", getattr(agent, name), agent.source, ""))
+        for currency, amount in sorted(agent.cost.items()):
+            out.append((f"agent_{agent.role}_cost_{currency}", amount, agent.source, ""))
+    paid = record.paid_equivalent
+    if not paid.amounts:
+        out.append(("paid_equivalent", None, paid.source, paid.note))
+    for currency, amount in sorted(paid.amounts.items()):
+        out.append((f"paid_equivalent_{currency}", amount, paid.source, paid.note))
     return out
 
 
@@ -507,6 +768,10 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
         sources = {_source(a, name), _source(b, name)}
         if sources & {"estimated", "mixed"} and sources & {"provider"}:
             warnings.append(f"{name}: one side is estimated, the other as the server said.")
+    if (a.ram_peak_mb.source == "measured") != (b.ram_peak_mb.source == "measured"):
+        warnings.append("ram_peak_mb: only one side measured the memory.")
+    if bool(a.agents) != bool(b.agents):
+        warnings.append("Only one side used Multi-Agent Mode.")
     comparison = Comparison(a=a, b=b, equivalent=equivalent, warnings=warnings, differences=differences)
     known = a.tests.final in _WITH_QUALITY and b.tests.final in _WITH_QUALITY
     priced = all(r.cost.source in ("provider", "estimated", "not_applicable") for r in (a, b))

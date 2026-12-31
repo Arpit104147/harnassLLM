@@ -29,6 +29,7 @@ class AtifLog:
         self.effort = effort
         self.session_id = uuid.uuid4().hex
         self.extra: dict[str, Any] = {}
+        self.more_metrics: dict[str, Any] = {}  # the app's own numbers, in `final_metrics.extra.harnassllm`
         self._helper = {"prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0}  # what `explore` used
         self._text: list[str] = []
         self._thinking: list[str] = []
@@ -79,6 +80,26 @@ class AtifLog:
         for name in self._helper:
             self._helper[name] += int(data.get(name) or 0)
 
+    def add_analytics(self, record: Any) -> None:
+        """Put what ATIF has no field for into `final_metrics.extra.harnassllm`: shortenings, repairs, checks, memory, agents.
+
+        `record` is the run's SessionAnalytics. Its token numbers are not copied, because the steps hold them already.
+        """
+        found = record.compressions
+        self.more_metrics = {
+            "context_compressions": [e.model_dump() for e in found.events],
+            "compressions_by_kind": found.by_kind,
+            "correction_rounds": record.correction_rounds.value,
+            "verification": record.verification.model_dump(exclude={"note"}),
+            "process_ram_peak_mb": record.ram_peak_mb.value,
+            "process_ram_average_mb": record.ram_average_mb.value,
+            "process_ram_source": record.ram_peak_mb.source,
+            "agents": [a.model_dump() for a in record.agents],
+            "cost": {"amounts": record.cost.amounts, "source": record.cost.source, "free_requests": record.cost.free_requests},
+        }
+        if record.paid_equivalent.amounts:  # never part of what was charged
+            self.more_metrics["paid_equivalent"] = {"amounts": record.paid_equivalent.amounts, "source": "estimated"}
+
     def _agent_step(self, **fields: Any) -> dict[str, Any]:
         return {"source": "agent", "timestamp": utc_now_iso(), "model_name": self.model, **fields}
 
@@ -124,7 +145,10 @@ class AtifLog:
             "final_metrics": {
                 **total,
                 "total_steps": len(self._steps),
-                "extra": {"largest_prompt_tokens": max((m["prompt_tokens"] for m in measured), default=0), **helper},
+                "extra": {
+                    "largest_prompt_tokens": max((m["prompt_tokens"] for m in measured), default=0), **helper,
+                    **({"harnassllm": self.more_metrics} if self.more_metrics else {}),
+                },
             },
             "extra": self.extra,
         }
