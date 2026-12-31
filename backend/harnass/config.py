@@ -65,6 +65,10 @@ class RolloverMode(StrEnum):
     OFF = "off"
 
 
+# How the app shortens a chat by itself when `rollover_mode` is auto. Smart compress asks the model, the others do not
+AutoStrategy = Literal["archive", "fast_compress", "smart_compress"]
+
+
 # What a user can change; saved in settings.json
 USER_SETTINGS = (
     "default_provider",
@@ -317,7 +321,7 @@ class HarnessConfig(BaseModel):
     recommended_ctx_min: int = 16_384
     recommended_ctx_max: int = 24_576
     rollover_mode: RolloverMode = RolloverMode.AUTO
-    auto_rollover_strategy: Literal["archive", "fast_compress"] = "archive"
+    auto_rollover_strategy: AutoStrategy = "archive"
     rollover_keep_recent_turns: int = 2
     auto_rollover_silent: bool = True
 

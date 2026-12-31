@@ -456,6 +456,8 @@ class SessionInfo(BaseModel):
     reasoning_level: str = ""
     preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
+    # How this chat shortens itself when `rollover_mode` is auto. Empty: as in the settings
+    auto_rollover_strategy: Literal["", "archive", "fast_compress", "smart_compress"] = ""
     active_handoff_note: str = ""
     compressed_summary: str = ""
     compressed_summary_mode: Literal["", "fast", "llm"] = ""
@@ -490,5 +492,6 @@ class RolloverOutcome(BaseModel):
     summary_mode: Literal["", "fast", "llm"] = ""
     fallback_note: str = ""
     stopped: bool = False  # the user stopped the model, and the app wrote the summary itself
+    automatic: bool = False  # the app shortened the chat by itself, not on a button or a command
     # What the shorter chat is made of, so that the screen does not go on showing the old one
     context_breakdown: ContextBreakdown | None = None

@@ -9,6 +9,7 @@ from enum import Enum, auto
 from typing import TYPE_CHECKING, Any
 
 from harnass.engine.attempts import Attempts
+from harnass.engine.context_budget import ContextBudget
 from harnass.engine.parser import parse_model_output
 from harnass.engine.progress import TurnProgress
 from harnass.engine.prompt import AssembledPrompt, estimate_tokens
@@ -177,6 +178,7 @@ class Turn:
     then: Then = Then.GO_ON
     long_from: int = 0  # from how many tokens on the chat is shortened, and how short it gets
     shorten_to: int = 0
+    budget: ContextBudget | None = None  # how the whole window of the model is shared out
     prev_prefix_hash: str = ""  # what the engine has read already
     prev_prefix_len: int = 0
     pending_skill_note: str = ""

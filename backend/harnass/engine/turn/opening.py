@@ -8,7 +8,7 @@ from pathlib import Path
 
 from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, memory as mem, task_list
-from harnass.engine.archive import chat_limits
+from harnass.engine.archive import context_budget
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, format_handoff_block
 from harnass.engine.recall import find_earlier
@@ -333,4 +333,5 @@ async def save_question(turn: Turn) -> None:
     turn.call_ids = {tc.id for m in turn.prior_messages for tc in m.tool_calls}
     turn.most_steps = turn.last_step = turn.config.most_steps(online=turn.session.active_model_id.startswith(PREFIX))
     turn.very_last_step = turn.most_steps * _MOST_COUNTS
-    turn.long_from, turn.shorten_to = chat_limits(turn.config, turn.context_length, turn.session)
+    turn.budget = context_budget(turn.config, turn.context_length, turn.session)
+    turn.long_from, turn.shorten_to = turn.budget.chat, turn.budget.floor

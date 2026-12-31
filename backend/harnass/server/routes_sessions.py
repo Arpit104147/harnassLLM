@@ -36,6 +36,8 @@ class CreateSessionRequest(BaseModel):
     reasoning_level: str = ""
     preserve_thinking: bool = False
     rollover_mode: RolloverMode = RolloverMode.AUTO
+    # How the chat shortens itself when rollover_mode is auto. Empty: as in the settings
+    auto_rollover_strategy: Literal["", "archive", "fast_compress", "smart_compress"] = ""
     space_id: str = ""
     data_analysis_enabled: bool = False
     isolate_worktree: bool = False
@@ -58,6 +60,7 @@ class UpdateSessionRequest(BaseModel):
     reasoning_level: str | None = None
     preserve_thinking: bool | None = None
     rollover_mode: RolloverMode | None = None
+    auto_rollover_strategy: Literal["", "archive", "fast_compress", "smart_compress"] | None = None
 
 
 class DeleteSessionResponse(BaseModel):
@@ -126,6 +129,7 @@ def build_sessions_router(
             reasoning_level=eff_level,
             preserve_thinking=body.preserve_thinking,
             rollover_mode=body.rollover_mode,
+            auto_rollover_strategy=body.auto_rollover_strategy,
             session_id=new_id,
         )
         ws_layout.session_paths(session.id)
@@ -213,6 +217,7 @@ def build_sessions_router(
                 reasoning_level=next_level,
                 preserve_thinking=body.preserve_thinking,
                 rollover_mode=body.rollover_mode,
+                auto_rollover_strategy=body.auto_rollover_strategy,
             )
             if (
                 existing.chat_only
