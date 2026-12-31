@@ -48,7 +48,7 @@ class AtifLog:
             metrics = {name: int(data.get(name) or 0) for name in ("prompt_tokens", "completion_tokens")}
             if data.get("cached_tokens") is not None:
                 metrics["cached_tokens"] = int(data["cached_tokens"])
-            self._add_reply(metrics)
+            self._add_reply(metrics, (data.get("timing") or {}).get("effort"))
         elif kind == "tool_call":
             if self._steps[-1]["source"] != "agent":  # the app looked something up by itself
                 self._steps.append(self._agent_step(message="", llm_call_count=0))
@@ -103,12 +103,12 @@ class AtifLog:
     def _agent_step(self, **fields: Any) -> dict[str, Any]:
         return {"source": "agent", "timestamp": utc_now_iso(), "model_name": self.model, **fields}
 
-    def _add_reply(self, metrics: dict[str, int] | None) -> None:
+    def _add_reply(self, metrics: dict[str, int] | None, sent: str | None = None) -> None:
         step = self._agent_step(message="".join(self._text).strip(), llm_call_count=1)
         if thinking := "".join(self._thinking).strip():
             step["reasoning_content"] = thinking
-        if self.effort:
-            step["reasoning_effort"] = self.effort
+        if effort := self.effort if sent is None else sent:  # the app may have chosen another one for this reply
+            step["reasoning_effort"] = effort
         if metrics:
             step["metrics"] = metrics
         self._steps.append(step)

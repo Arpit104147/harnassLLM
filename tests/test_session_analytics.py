@@ -367,10 +367,11 @@ async def test_a_headless_run_keeps_its_record_and_the_cli_reads_it(
     saved = cli._build_parser().parse_args(["analytics", record.session_id, "--out", str(export)])
     assert await cli._cmd_analytics(saved, cfg) == 0
     assert from_file(export).output_tokens == record.output_tokens
-    # The app does not keep --effort in the chat, so the run's own file and the export differ in it
+    # What was sent is kept with each answer, so the export knows it as well as the run's own file
     versus = cli._build_parser().parse_args(["analytics", str(out), "--compare", str(export), "--strict"])
-    assert await cli._cmd_analytics(versus, cfg) == 1
-    assert "effort high and -" in capsys.readouterr().err
+    assert await cli._cmd_analytics(versus, cfg) == 0
+    assert from_file(export).reasoning.efforts == record.reasoning.efforts == ["high"]
+    capsys.readouterr()
     itself = cli._build_parser().parse_args(["analytics", str(export), "--compare", str(export), "--strict"])
     assert await cli._cmd_analytics(itself, cfg) == 0
     same = json.loads(capsys.readouterr().out)

@@ -228,6 +228,8 @@ class AnswerTiming(BaseModel):
     prompt_estimate: int | None = None
     # What the server said. None in older chats, and when it said nothing
     usage: ReportedUsage | None = None
+    # How much the model was asked to think for this answer, as it was sent. Empty: nothing was said. None in older chats
+    effort: str | None = None
 
     @property
     def read_speed(self) -> float | None:

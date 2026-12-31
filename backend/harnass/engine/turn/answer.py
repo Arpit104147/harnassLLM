@@ -97,11 +97,21 @@ async def _save_what_there_is(turn: Turn) -> None:
     )
 
 
+def _effort_sent(turn: Turn) -> str:
+    """The effort that went along with the question, which the app may have chosen by itself."""
+    if not turn.config.plain_server:
+        return turn.effective_level
+    given = turn.config.reasoning_effort.strip()  # such a server is only told what `--effort` says
+    return "" if reasoning_budget.is_auto(given) else given
+
+
 def _measure(turn: Turn) -> AnswerTiming:
     """Sum up how long this reply took, from the engine's numbers if it sent any."""
     reply, now = turn.reply, time.perf_counter()
     first_ms = (reply.t_first_token - reply.t_start) * 1000 if reply.t_first_token else None
-    timing = reply.timing = AnswerTiming(first_token_ms=first_ms, prompt_estimate=turn.assembled.estimated_tokens)
+    timing = reply.timing = AnswerTiming(
+        first_token_ms=first_ms, prompt_estimate=turn.assembled.estimated_tokens, effort=_effort_sent(turn)
+    )
     usage = ReportedUsage(
         prompt_tokens=reply.usage_prompt,
         cached_tokens=reply.usage_cached,

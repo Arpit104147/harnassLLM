@@ -15,7 +15,7 @@ import pytest
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.analytics import COMPRESSION_KINDS, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.analytics import COMPRESSION_KINDS, SessionAnalytics, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.models import (
@@ -398,6 +398,52 @@ def test_counts_made_in_another_way_are_not_comparable(tmp_path: Path) -> None:
     assert compare(silent, new).equivalent  # it did not think, which is no other way to count
 
 
+async def test_a_run_with_another_effort_is_noticed_in_the_saved_chat(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    exports = []
+    for effort in ("low", "high"):
+        ws, cfg = tmp_path / effort, HarnessConfig(workspace_root=tmp_path / effort, global_config_dir=tmp_path / f"cfg-{effort}")
+        ws.mkdir()
+        args = ["run", "--workspace", str(ws), "--prompt", "Create hello.txt.", "--full-access", "--benchmark-mode", "--no-graph"]
+        args += ["--model", "demo-model", "--base-url", "http://127.0.0.1:8000/v1", "--effort", effort]
+        with patch("harnass.cli.create_provider_adapter", return_value=_Thinker()):
+            assert await cli._cmd_run(cli._build_parser().parse_args(args), cfg) == 0
+        store = SessionStore(cfg.global_config_dir / "sessions.db")
+        await store.initialize()
+        record = await build_analytics(store, (await store.list_sessions())[0])
+        await store.close()
+        exports.append(tmp_path / f"{effort}.json")
+        exports[-1].write_text(record.model_dump_json(), encoding="utf-8")
+    capsys.readouterr()
+    command = cli._build_parser().parse_args(["analytics", str(exports[0]), "--compare", str(exports[1]), "--strict"])
+    assert await cli._cmd_analytics(command, cfg) == 1
+    assert "efforts low and high" in capsys.readouterr().err
+
+
+async def test_the_effort_the_app_chose_is_kept_with_the_answer(tmp_path: Path) -> None:
+    async with JobServer(tmp_path, verify_after_edit=False) as server:
+        chat = await server.new_session(active_model_id="gpt-oss-20b", reasoning_level="auto")
+        server.model.script += ["Hello."]
+        told = events(await server.http.post(f"/sessions/{chat}/chat", json={"message": "Hello"}))
+        sent = next(data["reasoning_level"] for kind, data in told if kind == "telemetry")
+        record = (await server.http.get(f"/sessions/{chat}/analytics")).json()
+    assert sent not in ("", "auto") and record["reasoning"]["efforts"] == [sent]
+
+
+def test_the_efforts_of_all_answers_are_compared(tmp_path: Path) -> None:
+    def run(*efforts: str | None) -> SessionAnalytics:
+        usage = ReportedUsage(prompt_tokens=100, completion_tokens=10)
+        return analyse(_session(tmp_path), _stored(ASK, *(_answer(usage, effort=effort) for effort in efforts)))
+
+    assert compare(run("low", "high"), run("high", "low")).equivalent
+    assert any("efforts high low and high" in w for w in compare(run("low", "high"), run("high")).warnings)
+    assert any("efforts not known and high" in w for w in compare(run(None), run("high")).warnings)
+    assert compare(run(None), run(None)).equivalent
+    log = AtifLog(tmp_path / "a.json", task="t", model="m", effort="auto")
+    for effort in ("low", "high"):  # each reply says the one it was asked with
+        log.see("telemetry", {"prompt_tokens": 1, "completion_tokens": 1, "timing": {"effort": effort}})
+    assert [s.get("reasoning_effort") for s in log.document()["steps"]] == [None, "low", "high"]
+
+
 async def test_the_files_of_a_run_give_0_9_3_the_same_count(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     """The same traffic, once as 0.9.3 left it and once as 0.9.4 does. The comparison must not see a difference."""
     ws, cfg = tmp_path / "repo", HarnessConfig(workspace_root=tmp_path / "repo", global_config_dir=tmp_path / "cfg")
@@ -435,7 +481,8 @@ async def test_the_files_of_a_run_give_0_9_3_the_same_count(tmp_path: Path, caps
     assert code == 1 and not alone["equivalent"]
     for files in (["--run", str(atif), "--run", str(old_run)], ["--run", str(old_run)]):
         code, both = await against_new(chat, *files)
-        assert (code, both["equivalent"]) == (0, True), both["warnings"]
+        # Only the ATIF file says that no effort was asked for
+        assert (code, both["equivalent"]) == ((0, True) if str(atif) in files else (1, False)), both["warnings"]
         change = {d["metric"]: (d["a"], d["b"], d["change"]) for d in both["differences"]}
         assert change["input_tokens"] == (2_200, 2_200, 0) and change["output_tokens"] == (210, 210, 0)
         assert change["cached_input_tokens"] == (900, 900, 0) and change["reasoning_tokens"] == (150, 150, 0)

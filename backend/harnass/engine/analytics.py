@@ -70,6 +70,8 @@ class ReasoningSettings(BaseModel):
     level: str = ""
     preserve_thinking: bool = False
     effort: str = ""  # `--effort` of a headless run, sent as reasoning_effort
+    # Every effort that went along with a question. Empty text: nothing was said. Empty list: not known, as in older chats
+    efforts: list[str] = Field(default_factory=list)
 
 
 class TestResults(BaseModel):
@@ -614,6 +616,7 @@ def analyse(
             level=session.reasoning_level,
             preserve_thinking=session.preserve_thinking,
             effort=reasoning_effort,
+            efforts=sorted({a.timing.effort for a in answers if a.timing is not None and a.timing.effort is not None}),
         ),
         task_sha256=_task_digest(messages),
         started_at=times[0] if times else session.created_at,
@@ -698,6 +701,7 @@ def rows(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
         ("reasoning_mode", record.reasoning.mode, "counted", ""),
         ("reasoning_level", record.reasoning.level, "counted", ""),
         ("reasoning_effort", record.reasoning.effort, "counted", ""),
+        ("reasoning_efforts", " ".join(e or "none" for e in record.reasoning.efforts), "counted", "As sent with the questions."),
         ("preserve_thinking", record.reasoning.preserve_thinking, "counted", ""),
         ("task_sha256", record.task_sha256, "counted", ""),
         ("started_at", record.started_at, "counted", ""),
@@ -788,6 +792,10 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     if a.model_id != b.model_id or a.models_used != b.models_used:
         warnings.append(f"Different models: {a.model_id} and {b.model_id}.")
     mine, theirs = a.reasoning.model_dump(), b.reasoning.model_dump()
+    if mine["efforts"] and theirs["efforts"]:  # what was really sent says more than what was asked for
+        del mine["effort"], theirs["effort"]
+    for side in (mine, theirs):
+        side["efforts"] = " ".join(e or "none" for e in side["efforts"]) or "not known"
     if mine != theirs:
         changed = ", ".join(f"{k} {mine[k] or '-'} and {theirs[k] or '-'}" for k in mine if mine[k] != theirs[k])
         warnings.append(f"Different reasoning settings: {changed}.")
@@ -863,6 +871,9 @@ def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
     if str(data.get("schema_version") or "").startswith("ATIF"):
         replies = [s["metrics"] for s in data.get("steps") or [] if s.get("metrics")]
         cached = [int(m["cached_tokens"]) for m in replies if m.get("cached_tokens") is not None]
+        if replies and not record.reasoning.efforts:
+            sent = {str(s.get("reasoning_effort") or "") for s in data["steps"] if s.get("metrics")}
+            record.reasoning.efforts = sorted(sent)
         if replies:
             read, written = (sum(int(m.get(name) or 0) for m in replies) for name in ("prompt_tokens", "completion_tokens"))
             _take_counts(record, read, written, sum(cached) if cached else None)
