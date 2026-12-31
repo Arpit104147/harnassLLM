@@ -92,9 +92,18 @@ export interface AgentsStatus {
   run: AgentRun | null;
   price_note?: string;
   kept?: AgentWork[];
+  /** The tasks of the chat's long job that agents can take now */
+  job_tasks?: JobTaskForAgents[];
+}
+
+/** A task of the long job, as the server hands it to an agent */
+export interface JobTaskForAgents extends AgentTaskRequest {
+  id: string;
 }
 
 export interface AgentTaskRequest {
+  /** Its name in `depends_on`, and in the long job when it comes from there */
+  id?: string;
   title: string;
   details?: string;
   role?: AgentRole;
@@ -107,6 +116,8 @@ export interface StartAgents {
   mode?: AgentMode;
   roles?: AgentRole[];
   tasks?: AgentTaskRequest[];
+  /** The tasks are those of the long job, which are ticked there when they are done */
+  from_job?: boolean;
 }
 
 export interface AgentsMethods {
@@ -124,6 +135,8 @@ export interface AgentsMethods {
 
 /** Sent to the window when the settings of the mode were changed in it */
 export const AGENTS_CHANGED = "harnass-agents-changed";
+/** Sent to the window when agents have begun to work in the open chat */
+export const AGENTS_STARTED = "harnass-agents-started";
 
 export function buildAgentsMethods(req: <T>(path: string, init?: RequestInit) => Promise<T>): AgentsMethods {
   const agents = (id: string) => `/sessions/${encodeURIComponent(id)}/agents`;

@@ -33,6 +33,7 @@ import { applyTurnEvent, newTurn } from "./liveTurn";
 import {
   type AssistantEntry, type TimelineEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry,
 } from "./timeline";
+import { useAgentsRun } from "./useAgentsRun";
 import { useJob } from "./useJob";
 import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
@@ -744,6 +745,12 @@ export function useHarness() {
     reloadChat,
   });
   const { loadNewest: loadResearches } = research;
+  // What came of the agents is a message of the chat, and the tasks they have done are ticked in its job
+  useAgentsRun(client, activeSession && !activeSession.chat_only ? activeSession.id : null, (id) => {
+    void reloadChat(id).catch((err) => report(id, err));
+    void loadJob(id);
+    if (now.current.provider === "openai_compat") void client?.cloudUse(id).then(ifViewed(id, setSpending), () => {});
+  });
 
   /** Try small mistakes in the code that this chat has changed, to see whether its tests notice them. */
   const trySmallMistakes = useCallback(
@@ -1056,6 +1063,18 @@ export function useHarness() {
     return found?.chosen ?? [];
   }, []);
 
+  /** How much thinking fits the text in the message box, for the model that would answer it */
+  const suggestEffort = useCallback(async (text: string, signal: AbortSignal) => {
+    const { client: api, activeSession: session, provider: source, activeModelId: id, models: known } = now.current;
+    if (!api || !id || !text.trim()) return null;
+    const model = findMatchingModel(known, id);
+    return api.suggestEffort(
+      text,
+      { provider: source, modelId: model?.model_id ?? id, sessionId: session?.id, contextLength: contextOf(model) || undefined },
+      signal,
+    );
+  }, []);
+
   const refreshRules = useCallback(async () => {
     const api = now.current.client;
     if (api) setRules(await api.listPermissionRules());
@@ -1161,9 +1180,6 @@ export function useHarness() {
         activeSession?.reasoning_level ?? drafts.effort,
         activeSession?.reasoning_mode ?? "fast",
       ),
-      // From the last answer of this model: what the app would pick, shown beside the choice
-      suggested: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_suggested ?? "") : "",
-      why: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_why ?? "") : "",
       used: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_level ?? "") : "",
     };
   }, [model, activeSession, drafts.effort, telemetry]);
@@ -1217,7 +1233,7 @@ export function useHarness() {
     },
     updateSession, selectModel, setEffort, changeProvider, loadModel, refreshModels,
     useBuiltIn, useOwnEngine,
-    refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, revokeRule, refreshRules,
+    refreshInspector, runInTerminal, runChatCommand, saveSettings, savePrompts, refreshSkills, findSkill, suggestEffort, revokeRule, refreshRules,
     searchChats, findFiles, loadAttachment,
   };
 }

@@ -2858,6 +2858,8 @@ export interface components {
             price_note: string;
             /** Kept */
             kept?: components["schemas"]["AgentWork"][];
+            /** Job Tasks */
+            job_tasks?: components["schemas"]["AgentTask"][];
         };
         /**
          * AnswerSettings
@@ -4164,6 +4166,22 @@ export interface components {
              * @default 3000000000
              */
             reserve_bytes: number;
+        };
+        /**
+         * EffortSuggestion
+         * @description An effort of this model that fits the text. All empty when there is nothing to suggest.
+         */
+        EffortSuggestion: {
+            /**
+             * Level
+             * @default
+             */
+            level: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
         };
         /**
          * EngineChange

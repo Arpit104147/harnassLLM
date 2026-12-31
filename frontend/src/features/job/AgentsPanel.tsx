@@ -2,15 +2,18 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AGENT_ROLES,
   AGENTS_CHANGED,
+  AGENTS_STARTED,
   type AgentProgress,
   type AgentRole,
   type AgentsStatus,
-  type AgentTaskRequest,
   type MultiAgentSettings,
+  type StartAgents,
 } from "../../api/agents";
 import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
+import { AgentTaskRows } from "./AgentTaskRows";
 import { AgentWorkList } from "./AgentWorkList";
+import { type TaskDraft, draftsOfJob, draftsOfText, requestOf } from "./agentTasks";
 
 const ENDED = new Set(["done", "failed", "cancelled", "blocked", "stopped", "conflict", "merged"]);
 const STATUS: Record<string, string> = {
@@ -24,19 +27,6 @@ const STATUS: Record<string, string> = {
   stopped: "Stopped",
   conflict: "Conflict",
 };
-
-/** "Title: file, folder" per line. Without a colon, the agent may change any file. */
-export function readTasks(text: string): AgentTaskRequest[] {
-  return text
-    .split("\n")
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .map((line) => {
-      const [title, files = ""] = line.split(/:(.*)/s, 2);
-      const owned = files.split(",").map((f) => f.trim()).filter(Boolean);
-      return { title: title.trim(), files: owned };
-    });
-}
 
 function AgentRow({ agent, priced, onCancel }: { agent: AgentProgress; priced: boolean; onCancel?: () => void }) {
   return (
@@ -77,8 +67,14 @@ export function AgentsPanel({ h }: { h: Harness }) {
   const [settings, setSettings] = useState<MultiAgentSettings | null>(null);
   const [goal, setGoal] = useState("");
   const [roles, setRoles] = useState<AgentRole[]>(["architect", "developer", "reviewer", "tester"]);
-  const [tasks, setTasks] = useState("");
+  const [text, setText] = useState("");
+  const [typed, setTyped] = useState<TaskDraft[]>([]);
+  /** The ready tasks of the long job, once the user wants to use them. They take the place of the typed ones */
+  const [ofJob, setOfJob] = useState<TaskDraft[] | null>(null);
   const [error, setError] = useState("");
+
+  /** Changes with the list of the long job, but not all the time while the job runs */
+  const jobAsOf = h.live ? "" : (h.job?.current?.updated_at ?? "");
 
   const refresh = useCallback(async () => {
     if (!client || !sessionId) return;
@@ -96,23 +92,54 @@ export function AgentsPanel({ h }: { h: Harness }) {
     look();
     window.addEventListener(AGENTS_CHANGED, look);
     return () => window.removeEventListener(AGENTS_CHANGED, look);
-  }, [refresh, client]);
+  }, [refresh, client, jobAsOf]);
   useEffect(() => {
     if (!status?.running) return;
     const timer = window.setInterval(() => void refresh(), 2000);
     return () => window.clearInterval(timer);
   }, [status?.running, refresh]);
 
+  // The job can change while its tasks stand here. What was chosen for those that are still ready stays
+  const ready = status?.job_tasks;
+  const most = settings?.multi_agent_max_agents ?? 12;
+  useEffect(() => {
+    if (ready && !status?.running) setOfJob((now) => (now && ready.length ? draftsOfJob(ready, 0, now) : null));
+  }, [ready, status?.running]);
+
   if (!client || !sessionId || !status || (!status.allowed && !status.run && !status.kept?.length)) return null;
   const attempt = (work: Promise<AgentsStatus>) =>
     void work.then(setStatus, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   const run = status.run;
-  const parallel = settings?.multi_agent_mode === "parallel";
+  const parallel = settings?.multi_agent_mode === "parallel" || ofJob !== null;
+  const tasks = ofJob ?? typed;
+  const chosen = tasks.filter((task) => task.taken).length;
   const start = () => {
     setError("");
+    const body: StartAgents = parallel
+      ? { goal, mode: "parallel", tasks: requestOf(tasks), ...(ofJob && { from_job: true }) }
+      : { goal, mode: "sequential", roles };
     attempt(
-      client.startAgents(sessionId, parallel ? { goal, mode: "parallel", tasks: readTasks(tasks) } : { goal, mode: "sequential", roles }),
+      client.startAgents(sessionId, body).then(
+        (next) => {
+          setOfJob(null);
+          window.dispatchEvent(new Event(AGENTS_STARTED));
+          return next;
+        },
+        (err: unknown) => {
+          void refresh(); // the job may have changed, and then these are not its tasks any more
+          throw err;
+        },
+      ),
     );
+  };
+  /** Fill in the job's tasks as they are now, also with what was just typed into its list. */
+  const takeFromJob = async () => {
+    setError("");
+    await h.job?.save?.(sessionId);
+    const next = await client.agentsStatus(sessionId);
+    setOfJob(next.job_tasks?.length ? draftsOfJob(next.job_tasks, most) : null);
+    if (!goal.trim()) setGoal(h.job?.current?.goal ?? "");
+    return next;
   };
 
   return (
@@ -155,10 +182,41 @@ export function AgentsPanel({ h }: { h: Harness }) {
           <Field label="Goal for the agents" hint="Uses the model of this chat. Each agent's requests count against the limits in Settings.">
             <textarea className="input-line" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} />
           </Field>
-          {parallel ? (
+          {!ofJob && !!ready?.length && (
+            <div>
+              <button type="button" className="btn" onClick={() => attempt(takeFromJob())}>
+                {ready.length === 1 ? "Use the ready task of the long job" : `Use the ${ready.length} ready tasks of the long job`}
+              </button>
+            </div>
+          )}
+          {ofJob && (
+            <p className="hint">
+              Ready tasks of the long job. Each one gets an agent in its own Git worktree, at most{" "}
+              {settings?.multi_agent_max_parallel ?? 1} at once. What they finish is ticked in the job.
+            </p>
+          )}
+          {parallel && !ofJob && (
             <Field label="Tasks, one per line" hint="Title: the files it may change. They run at once, each in its own Git worktree.">
-              <textarea className="input-line mono" rows={4} value={tasks} onChange={(e) => setTasks(e.target.value)} />
+              <textarea
+                className="input-line mono"
+                rows={4}
+                value={text}
+                onChange={(e) => {
+                  setText(e.target.value);
+                  setTyped(draftsOfText(e.target.value, typed));
+                }}
+              />
             </Field>
+          )}
+          {parallel ? (
+            <>
+              {tasks.length > 0 && <AgentTaskRows tasks={tasks} ofJob={ofJob !== null} onChange={ofJob ? setOfJob : setTyped} />}
+              {settings && chosen > most && (
+                <p className="hint" role="status">
+                  A run has at most {most} {most === 1 ? "agent" : "agents"}, as set in Settings. Leave out {chosen - most}.
+                </p>
+              )}
+            </>
           ) : (
             <fieldset className="field-row" aria-label="Roles in turn">
               {AGENT_ROLES.map((role) => (
@@ -175,14 +233,21 @@ export function AgentsPanel({ h }: { h: Harness }) {
               ))}
             </fieldset>
           )}
-          <button
-            type="button"
-            className="btn primary"
-            disabled={!goal.trim() || (parallel ? !readTasks(tasks).length : !roles.length)}
-            onClick={start}
-          >
-            Start agents
-          </button>
+          <div className="field-row">
+            <button
+              type="button"
+              className="btn primary"
+              disabled={!goal.trim() || (parallel ? !chosen || chosen > most : !roles.length)}
+              onClick={start}
+            >
+              Start agents
+            </button>
+            {ofJob && (
+              <button type="button" className="btn plain" onClick={() => setOfJob(null)}>
+                Do not use the job's tasks
+              </button>
+            )}
+          </div>
         </div>
       )}
       {error && <p className="error-text">{error}</p>}

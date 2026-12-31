@@ -31,6 +31,7 @@ from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_browser import build_browser_router
 from harnass.server.routes_chats import build_chat_router
 from harnass.server.routes_cloud import build_cloud_router
+from harnass.server.routes_effort import build_effort_router
 from harnass.server.routes_engine import build_engine_router
 from harnass.server.routes_files import build_files_router
 from harnass.server.routes_git import build_git_router
@@ -150,6 +151,7 @@ def create_app(
         build_chat_router(cfg, store, turns.is_running),
         build_job_router(cfg, store, bundle, beginnings.start_job, turns.busy_with),
         build_agents_router(cfg, store, agent_runs, LoopAgentRunner(cfg, store, bundle, adapters.get, turns), turns, window_keys),
+        build_effort_router(cfg, store, adapters.get),
         build_requirements_router(cfg, store),
         build_small_mistakes_router(cfg, store, bundle, turns),
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),

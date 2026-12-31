@@ -1,6 +1,6 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useState } from "react";
 import { ChevronDown, ChevronRight, Cloud, Settings } from "lucide-react";
-import type { LoadedModelInfo, ProviderType } from "../../api/client";
+import type { EffortSuggestion, LoadedModelInfo, ProviderType } from "../../api/client";
 import { Choice, focusCurrent, useMenu } from "../../components/Menu";
 import { useStored } from "../models/load/useStored";
 import { priceWords } from "../../utils/cloudKeys";
@@ -32,9 +32,6 @@ export interface EffortChoice {
   /** "auto" when the app picks for each message */
   current: string;
   standard: string;
-  /** What the app suggests after the last answer, and why. Only a suggestion unless Auto is picked */
-  suggested?: string;
-  why?: string;
   /** What the last answer used */
   used?: string;
 }
@@ -58,6 +55,7 @@ export function ModelMenu({
   keepThinking,
   onSelectModel,
   onSelectEffort,
+  onSuggest,
   onToggleKeepThinking,
   onManageModels,
   onLoadSettings,
@@ -75,6 +73,8 @@ export function ModelMenu({
   keepThinking: boolean | null;
   onSelectModel: (id: string) => void;
   onSelectEffort: (level: string) => void;
+  /** Which effort fits what stands in the message box. Asked for when the menu opens, so typing never waits for it */
+  onSuggest?: (signal: AbortSignal) => Promise<EffortSuggestion | null>;
   onToggleKeepThinking: () => void;
   onManageModels: () => void;
   /** Opens the window to load a model of the app's own engine */
@@ -83,6 +83,7 @@ export function ModelMenu({
   const { open, setOpen, close, rootRef, buttonRef, onKeyDown: moveInMenu } = useMenu();
   const [submenu, setSubmenu] = useState<"effort" | "models" | "source" | null>(null);
   const [query, setQuery] = useState("");
+  const [fits, setFits] = useState<EffortSuggestion | null>(null);
 
   const [byHand, setByHand] = useStored("load_by_hand");
   const own = models.some((m) => m.provider === "llamacpp");
@@ -112,6 +113,14 @@ export function ModelMenu({
       setSubmenu(null);
       setQuery("");
     }
+  }, [open]);
+  // The message box keeps its text while the menu is open, so once is enough. A late answer is for an older text
+  useEffect(() => {
+    setFits(null);
+    if (!open || !effort || auto || !onSuggest) return;
+    const controller = new AbortController();
+    void onSuggest(controller.signal).then((found) => !controller.signal.aborted && setFits(found), () => {});
+    return () => controller.abort();
   }, [open]);
   useEffect(() => {
     if (submenu) focusCurrent(rootRef.current?.querySelector(".submenu"));
@@ -317,8 +326,8 @@ export function ModelMenu({
                   key={level}
                   checked={level === effort.current}
                   hint={
-                    level === effort.suggested && !auto ? (
-                      <span className="tag" title={effort.why ? `Suggested, because ${effort.why}` : undefined}>
+                    level === fits?.level && !auto ? (
+                      <span className="tag" title={fits.note || undefined}>
                         Suggested
                       </span>
                     ) : level === effort.standard ? (

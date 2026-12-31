@@ -23,6 +23,7 @@ from harnass.config import ProviderType, ReasoningMode
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.tool_schemas import EDIT_TOOLS
 from harnass.models import (
+    AGENTS_RESULT,
     JOB_GOAL,
     JOB_TASK,
     ArchiveChunkRecord,
@@ -43,7 +44,7 @@ TestOutcome = Literal["passed", "failed", "failed_before", "not_checked", "not_r
 
 #: Models that run on this computer cost nothing at a service
 _LOCAL = frozenset({ProviderType.LM_STUDIO, ProviderType.UNSLOTH_STUDIO, ProviderType.LLAMA_CPP})
-_APP_ANSWERS = frozenset({"stream_stopped"})  # written by the app, without asking the model
+_APP_ANSWERS = frozenset({"stream_stopped", AGENTS_RESULT})  # written by the app, without asking the model
 _REPAIRS = frozenset({"test_check", "job_check"})  # the app gave the model a failure to fix
 _REVIEWS = frozenset({"verify_edit", "craft_review"})  # the app asked the model to look at its work again
 _NOT_TOOLS = frozenset({"generation", "provider_stream"})  # steps that are not tool calls

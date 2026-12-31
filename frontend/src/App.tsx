@@ -446,6 +446,7 @@ export function App() {
       shorten: (way) => void h.archive(way),
       showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
       fork: (messageId) => void h.forkSession(messageId),
+      openTasks: () => setPanel("tasks"),
       openParent: (parentId) => {
         const parent = h.sessions.find((s) => s.id === parentId);
         if (parent) void h.openSession(parent);
@@ -1035,6 +1036,7 @@ export function App() {
                   keepThinking={h.model?.supports_preserve_thinking ? h.keepThinking : null}
                   onSelectModel={h.selectModel}
                   onSelectEffort={(level) => void h.setEffort(level)}
+                  onSuggest={(signal) => h.suggestEffort(unsent.current.text, signal)}
                   onToggleKeepThinking={() => void h.updateSession({ preserve_thinking: !h.keepThinking })}
                   onManageModels={() => (h.provider === "openai_compat" ? openSettings("servers") : setPage("all"))}
                   onLoadSettings={setToLoad}

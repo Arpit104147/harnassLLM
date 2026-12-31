@@ -188,6 +188,21 @@ _BIG_RE = re.compile(
 _FILE_RE = re.compile(r"\b[\w./-]+\.(?:py|[cm]?[jt]sx?|go|rs|java|kt|cs|cpp|cc|c|h|hpp|rb|php|swift|html|css|sql|toml|ya?ml|json)\b")
 _LONG_TASK = 1_500
 _MANY_FILES = 3
+# Short questions that take real thought. Words that everyday talk has too count only together with others
+_HARD_RE = re.compile(
+    r"\b(?:dead|live)lock\w*|\brace[- ]conditions?\b|\bdata races?\b|\bthread[- ]?safe\w*|\bmemory leaks?\b|"
+    r"\bprov(?:e|es|ing|able)\b|\bproofs?\b(?!,? (?:of|for) (?:concept|purchase|payment|address|identity))|"
+    r"\bcomplexity\b|\bbig[- ]?o\b|\bnp[- ]?(?:hard|complete)\b|\bundecidable\b|"
+    r"\bsecurity (?:of|holes?|issues?|risks?|problems?|flaws?|bugs?)\b|\bvulnerab\w*|\bexploit\w*|"
+    r"\b(?:sql|code|command|prompt) injections?\b|\b(?:is|are)\b.{0,60}\bsecure\b",
+    re.IGNORECASE,
+)
+_WHY_RE = re.compile(r"\bwhy\b|\bhow come\b|\bwhat (?:makes|causes|caused)\b", re.IGNORECASE)
+_FAILS_RE = re.compile(
+    r"\b(?:fail(?:s|ed|ing|ures?)?|crash(?:es|ed|ing)?|hangs?|hanging|freez(?:es?|ing)|froze|leak(?:s|ed|ing)?|segfaults?|"
+    r"times? out|timed out|stuck|breaks?|breaking|broken?|(?:not|no longer|(?:do|does|did|is|are|wo)n['’]?t)\b.{0,60}\bwork(?:s|ing)?)\b",
+    re.IGNORECASE,
+)
 _GREETING_RE = re.compile(r"^\W*(?:(?:hi|hello|hey|thanks?|thank you|ok(?:ay)?|great|good|nice|cool|perfect|no|bye|very much|so much)\W*)+$", re.IGNORECASE)
 _TELL_RE = re.compile(r"^\s*(?:tell me|show me|describe|summari[sz]e|list|compare)\b", re.IGNORECASE)
 # Work that a polite question asks for. In "what does the update do?", the same words ask for nothing
@@ -222,6 +237,8 @@ def size_of(task: str) -> tuple[Size, str]:
     asks = _QUESTION_RE.match(text) or _TELL_RE.match(text) or text.endswith("?")
     changes = _CHANGE_RE.search(text) or (_POLITE_RE.match(text) and _WORK_RE.search(text))
     if len(text) <= _SHORT and asks and not changes:
+        if _HARD_RE.search(text) or (_WHY_RE.search(text) and _FAILS_RE.search(text)):
+            return Size.NORMAL, "it is a hard question"
         return Size.QUESTION, "it is a question"
     points = max(len(_POINT_RE.findall(text)), len(_MUST_RE.findall(text)))
     files = len(set(_FILE_RE.findall(text)))

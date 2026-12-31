@@ -229,6 +229,7 @@ class AgentState(BaseModel):
     _start: str = PrivateAttr(default="")  # the commit it began at
     _names: list[str] = PrivateAttr(default_factory=list)  # what it changed, named from the top of the repository
     _unsaved: bool = PrivateAttr(default=False)  # its work could not be committed, so only its folder has it
+    _words: str = PrivateAttr(default="")  # its last answer
 
     def comes_after(self, other: AgentState) -> bool:
         """Whether it started from the work of the other one, also through a third."""
@@ -439,6 +440,7 @@ class MultiAgentRun:
         if agent._stop:
             agent.end("stopped", agent._stop)
             return ""
+        agent._words = text
         agent.end("done", _first_line(text))
         return text
 
@@ -526,6 +528,8 @@ class MultiAgentRun:
             raise MultiAgentRefused("A parallel run needs at least one task.")
         if len(tasks) + len(self.agents) > self.limits.max_agents:
             raise MultiAgentRefused(f"A run has at most {self.limits.max_agents} agents, as set in Settings.")
+        if len({task.id for task in tasks}) < len(tasks):
+            raise MultiAgentRefused("A task is in the list twice.")
         by_name = {**{task.title: task.id for task in tasks}, **{task.id: task.id for task in tasks}}
         if unknown := [d for task in tasks for d in task.depends_on if d not in by_name]:
             raise MultiAgentRefused(f"These tasks are not in the list: {', '.join(unknown)}.")

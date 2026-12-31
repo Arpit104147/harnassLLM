@@ -32,6 +32,7 @@ from harnass.engine.rule_check import RuleBook
 from harnass.engine.session_start import SessionStart
 from harnass.models import (
     ACT_NOW,
+    AGENTS_RESULT,
     CRAFT_REVIEW,
     FRESH_START,
     JOB_CHECK,
@@ -107,6 +108,10 @@ def extract_chunk_metadata(turns: list[StoredMessage]) -> dict[str, Any]:
                 s = line.strip()
                 if s and _CONSTRAINT_RE.search(s) and len(pins) < 5 and s[:120] not in pins:
                     pins.append(s[:120])
+        elif msg.name == AGENTS_RESULT:  # nobody has decided what agents say
+            from harnass.engine.agents_report import in_short  # not on import: it would import the tools too early
+
+            outcomes.append(in_short(cleaned)[:240])
         elif msg.role == "assistant" and cleaned and msg.name not in (JOB_TASK, JOB_CHECK, TEST_CHECK, VERIFY_EDIT, CRAFT_REVIEW):
             lines_a = [ln.strip() for ln in cleaned.splitlines() if ln.strip()]
             for line in lines_a:
@@ -259,8 +264,9 @@ _SMALL_TALK = frozenset(
 
 
 def _is_answer(message: ChatMessage) -> bool:
-    """Whether this is what the model said in the end, and not a step on the way or a note of the app."""
-    return message.role == "assistant" and not (message.tool_calls or message.name) and bool(message.content.strip())
+    """Whether this is what the model said in the end, or what came of its agents. Not a step on the way or a note of the app."""
+    named = bool(message.name) and message.name != AGENTS_RESULT
+    return message.role == "assistant" and not (message.tool_calls or named) and bool(message.content.strip())
 
 
 def _cut(text: str, tokens: int, where: str) -> str:

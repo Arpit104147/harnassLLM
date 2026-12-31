@@ -102,8 +102,9 @@ for calls that must follow the schema. This can slow small models, so it is off.
 ## Reasoning suggestions
 
 **Added in 0.9.4 phase 7**: the app suggests how much the model should think, from the size of the task, the
-model, the context, the speed of this computer, earlier errors and the budget. Next to the model, the suggested effort
-is only marked. It is used where you pick **Auto** there, and with `adaptive_reasoning` also in chats without a chosen
+model, the context, the speed of this computer, earlier errors and the budget. Open the menu next to the message box,
+and the effort that fits what you have written so far is marked there. A tooltip says why. A short but hard question,
+such as why something crashes, counts like a normal task. The mark changes nothing. The suggested effort is used where you pick **Auto** there, and with `adaptive_reasoning` also in chats without a chosen
 effort. An effort you chose is never changed.
 
 ## Long jobs: task order
@@ -155,6 +156,15 @@ with your own rights and goes after the app itself, such as by controlling your 
 Agents cannot ask you anything, so roles that change files need **Accept edits** or **Full access**. Side by side they
 need Git 2.38 or newer and a project without uncommitted changes. Work that was not merged, for example after
 **Cancel all**, stays on its branch until you press **Keep** or **Discard**.
+
+Tasks that run side by side can be typed, one per line, or taken from the long job of the chat: **Use the ready tasks of
+the long job** fills them in, and what the agents finish is ticked there. Before you press **Start agents** you see each
+task, can leave it out, and choose its role, its files and which other task it waits for. Filling in starts nothing and
+asks no model.
+
+When a run has ended, also after a cancel or an error, the chat shows what came of it: each agent, how it ended, its last
+words, the files it changed, where work waits that was not merged, and what the run took. The app writes this itself. The
+model of the chat reads it with your next question, marked as coming from agents and not from you.
 
 **Warning**: every agent sends its own requests, so a task can cost many times more than with one model. You
 set limits for the number of agents, how many run at once, tokens, time and the estimated spend. **The spend

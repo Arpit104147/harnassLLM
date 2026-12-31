@@ -56,6 +56,8 @@ export type SkillDocument = Schema["SkillDocument"];
 /** The parts of a skill that can be changed */
 export type SkillParts = Schema["SaveSkillRequest"];
 export type SkillTry = Schema["TrySkillsResponse"];
+/** An effort that fits the text in the message box, and why. Empty when there is nothing to suggest */
+export type EffortSuggestion = Schema["EffortSuggestion"];
 export type McpServer = Complete<Schema["McpServerInfo"]>;
 /** A big piece of work, split into tasks that the app gives to the model one by one */
 export type Research = Complete<Schema["Research"]>;
@@ -920,6 +922,25 @@ export class HarnassClient {
   /** The rules that every model gets, in every mode */
   constitution() {
     return this.req<{ text: string; tokens: number }>("/skills/constitution");
+  }
+
+  /** How much thinking fits a text that was not sent yet. Nothing is sent to a model. */
+  suggestEffort(
+    text: string,
+    about: { provider: ProviderType; modelId: string; sessionId?: string; contextLength?: number },
+    signal?: AbortSignal,
+  ) {
+    return this.req<EffortSuggestion>("/effort/suggest", {
+      method: "POST",
+      signal,
+      body: JSON.stringify({
+        text: text.slice(0, 20_000),
+        provider: about.provider,
+        model_id: about.modelId,
+        session_id: about.sessionId,
+        context_length: about.contextLength,
+      }),
+    });
   }
 
   trySkills(

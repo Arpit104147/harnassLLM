@@ -18,7 +18,7 @@ import httpx
 import pytest
 
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine import agent_policy
+from harnass.engine import agent_policy, agents_report, archive, compress
 from harnass.engine.agent_policy import (
     WARNING_TEXT,
     WARNING_TITLE,
@@ -27,13 +27,15 @@ from harnass.engine.agent_policy import (
     may_use_llm_agents,
 )
 from harnass.engine.agents import AgentBudget, AgentLimits, AgentState, AgentTask, BudgetStop, MultiAgentRun
+from harnass.engine.analytics import build_analytics
 from harnass.engine.explore import ExploreResult
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import estimate_tokens
 from harnass.engine.tool_schemas import build_tool_schemas
-from harnass.models import CloudUse, LoadedModelInfo, ModelPrice, SessionInfo, ToolCall
+from harnass.models import AGENTS_GOAL, AGENTS_RESULT, CloudUse, LoadedModelInfo, ModelPrice, SessionInfo, ToolCall
 from harnass.permissions.protected import is_sensitive_path
 from harnass.providers import cloud
-from harnass.providers.base import BaseProviderAdapter, ProviderRequest, ProviderStreamChunk
+from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.providers.cloud_services import BY_ID
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -806,6 +808,7 @@ async def test_after_cancel_all_nothing_is_merged_and_the_work_stays(repo: Path,
         run = await app.end()
         assert run["status"] == "cancelled" and "Nothing was merged" in run["note"]
         assert git(repo, "log", "--format=%s").split() == ["first"]
+        assert "**Developer**, one: done, not merged. Changed `one.py`." in (await said(app))[-1][3]
         held = [git(repo, "ls-tree", "--name-only", agent["branch"]) for agent in run["agents"]]
         assert "one.py" in held[0] and "two.py" in held[1]  # also what the cancelled one had not committed
 
@@ -1165,6 +1168,14 @@ async def test_closing_the_app_ends_the_agents_and_keeps_their_work(repo: Path, 
         await app.until(lambda: len(model.requests) == 2)
     assert model.live == 0
     assert "one.py" in git(repo, "ls-tree", "--name-only", app.branches()[0])
+    # The chat says so at the next start
+    store = SessionStore(WorkspaceLayout(repo, tmp_path / "home").sessions_db_path)
+    await store.initialize()
+    try:
+        told = (await store.get_all_messages(app.id))[-1].message
+        assert told.name == AGENTS_RESULT and "The agents were cancelled." in told.content and app.branches()[0] in told.content
+    finally:
+        await store.close()
 
 
 async def test_the_chat_and_its_folder_belong_to_the_agents_while_they_work(repo: Path, tmp_path: Path) -> None:
@@ -1220,3 +1231,231 @@ async def test_agents_take_the_ready_tasks_of_a_job_and_tick_them(repo: Path, tm
         await app.until(lambda: [t.status for t in SavedJob.load(layout, chat).job.tasks] == ["done", "done", "done", "open", "open"])
         saved = SavedJob.load(layout, chat).job
         assert all(t.result for t in saved.tasks[1:3]) and [t.title for t in saved.ready_tasks()] == ["three", "later"]
+
+
+async def test_the_user_chooses_from_the_ready_tasks_of_a_job(repo: Path, tmp_path: Path) -> None:
+    from harnass.engine.job import Job, JobTask, SavedJob
+
+    layout = WorkspaceLayout(repo, tmp_path / "home")
+    listed = [JobTask(title=title, details=f"About {title}") for title in ("one", "two", "three")]
+    later = JobTask(title="later", depends_on=[listed[0].id])
+    model = PricedModel(writes({"one": {"one.py": "ONE = 1\n"}, "three": {"three.py": "THREE = 3\n"}}))
+    async with App(repo, model, tmp_path / "home") as app:
+        chat = await app.chat()
+        SavedJob(job=Job(session_id=chat, goal="g", status="ready", tasks=[*listed, later])).save(layout)
+        assert (await app.status())["job_tasks"] == []  # the mode is off
+        await app.on("sequential")
+        ready = (await app.status())["job_tasks"]
+        assert [(t["id"], t["title"], t["details"], t["depends_on"]) for t in ready] == [(t.id, t.title, t.details, []) for t in listed]
+        one, _, three = ready
+        chosen = [three | {"title": "x", "details": "", "role": "tester", "files": ["three.py"], "depends_on": [one["id"]]}, one]
+        # A task that is not ready, or not there any more, starts nothing
+        for wrong in ({"id": later.id, "title": "later"}, {"title": "of nobody"}):
+            refused = await app.start(mode="parallel", from_job=True, tasks=[one, wrong])
+            assert refused.status_code == 409 and "The long job has changed" in refused.json()["detail"]
+        assert not model.requests
+        # Starting still needs the window's key, and a list that can work
+        assert (await app.start(mode="parallel", from_job=True, tasks=chosen, window_key="")).status_code == 403
+        circle = [one | {"depends_on": [three["id"]]}, three | {"depends_on": [one["id"]]}]
+        assert "twice" in (await app.start(mode="parallel", from_job=True, tasks=[one, one])).json()["detail"]
+        assert "circle" in (await app.start(mode="parallel", from_job=True, tasks=circle)).json()["detail"]
+
+        assert (await app.start(mode="parallel", from_job=True, tasks=chosen)).status_code == 200
+        assert (await app.status())["job_tasks"] == []  # nothing can be taken while they work
+        run = await app.end()
+        assert [(a["title"], a["role"], a["files"], a["status"]) for a in run["agents"]] == [
+            ("three", "tester", ["three.py"], "merged"), ("one", "developer", [], "merged"),
+        ]  # fmt: skip
+        assert run["agents"][0]["started_at"] >= run["agents"][1]["ended_at"]  # it waited
+        assert "About three" in seen(next(r for r in model.requests if task_of(r) == "three"))
+        assert [t.status for t in SavedJob.load(layout, chat).job.tasks] == ["done", "open", "done", "open"]
+        assert [t["title"] for t in (await app.status())["job_tasks"]] == ["two", "later"]
+
+
+# ------------------------------------------------ what came of the agents, in the chat
+
+
+async def said(app: App) -> list[tuple[int, str, str | None, str]]:
+    """The messages of the chat: the turn, who, the kind and the text."""
+    rows = (await app.http.get(f"/sessions/{app.id}/transcript")).json()["messages"]
+    return [(r["turn_index"], r["message"]["role"], r["message"].get("name"), r["message"]["content"]) for r in rows]
+
+
+async def test_the_chat_shows_what_came_of_the_agents_without_asking_a_model(repo: Path, tmp_path: Path) -> None:
+    write = writes({"one": {"one.py": "ONE = 1\n"}, "two": {"two.py": "TWO = 2\n"}})
+
+    def act(request: ProviderRequest) -> object:
+        step = write(request)
+        return step if step != "Done." else f"I looked around for a long time.\n\n## Handoff\n- Added {task_of(request)}.\n- Left: tests."
+
+    model = PricedModel(act)
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on()
+        await app.chat()
+        await app.start(tasks=tasks("one", "two"), goal="Build it\nand test it")
+        run = await app.end()
+        assert len(model.requests) == sum(a["requests"] for a in run["agents"])
+        asked, result = await said(app)
+        assert asked == (1, "user", AGENTS_GOAL, "Goal for the agents: Build it and test it")
+        assert result[:3] == (1, "assistant", AGENTS_RESULT)
+        text = result[3]
+        assert text.startswith(agents_report.MARK) and "not the user's words" in text
+        assert "**The agents are done.** 2 agents side by side" in text
+        assert "1. **Developer**, one: done, merged into the project. Changed `one.py`.\n   > “" in text
+        assert "Added two. Left: tests.”" in text and "#" not in text
+        assert f"{run['used_tokens']:,} tokens, about {run['used_cost']:.4f} USD (estimated" in text
+        # The file of the chat has it too, and nothing says that a model of this chat wrote it
+        lines = [json.loads(line) for line in next(repo.rglob(f"{app.id}/transcript.jsonl")).read_text("utf-8").splitlines()]
+        assert [(line["name"], line["model_id"]) for line in lines] == [(AGENTS_GOAL, None), (AGENTS_RESULT, None)]
+        # A second run is a turn of its own, and in turn the files come from the edits
+        await app.on("sequential")
+        model.act = lambda request: "Fine." if steps_done(request) else edit("three.py", "THREE = 3\n")
+        await app.start(roles=["developer"])
+        await app.end()
+        last = (await said(app))[-1]
+        assert last[0] == 2 and "1. **Developer**: done. Changed `three.py`.\n   > “Fine.”" in last[3] and "1 agent, " in last[3]
+
+
+async def test_the_result_says_where_work_waits_and_why_the_agents_ended(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(writes({title: {f"{title}_{n}.py": f"N = {n}\n" for n in range(9)} for title in ("one", "two")}), price=None)
+    model.read = 8_000
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on(multi_agent_max_tokens=60_000)
+        await app.chat()
+        await app.start(tasks=[*tasks("one", "two"), {"title": "three", "depends_on": ["one"]}])
+        run = await app.end()
+        text = (await said(app))[-1][3]
+        assert "**The agents were stopped before they were done.**" in text and "**Developer**, one: stopped. Changed `one_0.py`" in text
+        assert "token budget of 60,000" in text and "three: did not begin. Waits for a task that did not finish: one." in text
+        assert all(text.count(a["branch"]) == 1 for a in run["agents"][:2])
+        assert "waiting on a branch" in text and "Keep and Discard are in the Tasks tab, under Agents." in text
+        assert "price unknown" in text and "0.0000" not in text
+
+
+@pytest.mark.parametrize("how", ["cancelled", "failed", "deleted", "job"])
+async def test_every_end_of_a_run_is_told(repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    def act(_: ProviderRequest) -> object:
+        if how == "failed":
+            raise ProviderError("The service has a problem.")
+        return SILENT if how in ("cancelled", "deleted") else "Done."
+
+    model = PricedModel(act)
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        if how == "job":  # what goes wrong with the list of the job does not cost the user the result
+            monkeypatch.setattr("harnass.server.routes_agents._tell_job", lambda *_: _broken)
+            monkeypatch.setattr("harnass.server.routes_agents._job_tasks", lambda *_: [AgentTask(title="one")])
+            assert (await app.start(mode="parallel", from_job=True)).status_code == 200
+        else:
+            await app.start(roles=["developer", "tester"])
+        if how in ("cancelled", "deleted"):
+            await app.until(lambda: model.live == 1)
+            await app.http.request("POST" if how == "cancelled" else "DELETE", f"/sessions/{app.id}{'/agents/cancel' if how == 'cancelled' else ''}")
+        await app.until(lambda: not app.server.state.agent_runs.running(app.id))
+        rows = await app.server.state.store.get_all_messages(app.id)
+        if how == "deleted":
+            assert rows == []
+        else:
+            head = {"cancelled": "The agents were cancelled.", "failed": "The agents did not finish: something failed.", "job": "The agents are done."}
+            assert head[how] in rows[-1].message.content and len(rows) == 2
+
+
+async def _broken() -> None:
+    raise OSError("the list is gone")
+
+
+async def test_the_chats_model_knows_the_result_and_reads_nothing_again(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda _: "Fine.")
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        await app.http.post(f"/sessions/{app.id}/chat", json={"message": "Add a line to a.txt"})
+        before = model.requests[-1]
+        # The goal names a server. In a message, that would add tools, and the prompt would begin anew
+        await app.start(roles=["researcher"], goal="Start the dev server and look at it")
+        await app.end()
+        answer = await app.http.post(f"/sessions/{app.id}/chat", json={"message": "What did they do?"})
+        after = model.requests[-1]
+        assert after.messages[: len(before.messages)] == before.messages and after.tools == before.tools
+        assert '"kv_cache_status": "Warm"' in answer.text
+        added = after.messages[len(before.messages) :]
+        assert [m["role"] for m in added] == ["assistant", "user", "assistant", "user"]
+        assert added[1]["content"] == "Goal for the agents: Start the dev server and look at it"
+        assert added[2]["content"].startswith(agents_report.MARK) and "“Fine.”" in added[2]["content"]
+
+
+async def test_the_result_is_no_answer_of_a_model_and_counts_nothing_twice(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda _: "Fine.")
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        await app.http.post(f"/sessions/{app.id}/chat", json={"message": "Hi"})
+        await app.start(roles=["developer", "tester"])
+        await app.end()
+        store = app.server.state.store
+        record = await build_analytics(store, await store.get_session(app.id))
+        assert record.api_requests.value == len(model.requests) == 3
+        assert record.input_tokens.value == 3 * model.read and record.cost.amounts == {"USD": pytest.approx(3 * 0.015)}
+        assert record.output_tokens.source != "estimated"  # it would be, with an answer nobody counted
+
+
+async def test_the_result_stays_known_when_the_chat_gets_shorter(repo: Path, tmp_path: Path) -> None:
+    model = PricedModel(lambda _: "You must never use tabs. The parser is in parse.py.")
+    async with App(repo, model, tmp_path / "home") as app:
+        await app.on("sequential")
+        await app.chat()
+        await app.http.post(f"/sessions/{app.id}/chat", json={"message": "Hi there, this is the chat about the parser"})
+        await app.start(roles=["developer"], goal="Write the parser")
+        await app.end()
+        store = app.server.state.store
+        rows = await store.get_all_messages(app.id)
+        # In a summary without a model, it is a fact of the app. What the agent said is no decision
+        summary = compress.build_fast_summary(rows)
+        assert "Agents (noted by the app): The agents are done." in summary and "Goal for the agents: Write the parser" in summary
+        decided = summary.partition("Decisions")[2].partition("Key Facts")[0]
+        assert decided.count("never use tabs") == 1  # said by the chat's own model
+        assert "[t2 agents]" in compress.build_pre_shrink_digest(rows)
+        found = archive.extract_chunk_metadata([row for row in rows if row.turn_index == 2])
+        assert found["topic"] == "Goal for the agents: Write the parser" and found["decisions"] == []
+        assert found["outcomes"][0].startswith("Agents (noted by the app)")
+        # The newest turn stays whole, as with an answer of the model
+        assert (await app.http.post(f"/sessions/{app.id}/archive", json={})).status_code == 200
+        assert [row.message.name for row in await store.get_active_turns(app.id)] == [AGENTS_GOAL, AGENTS_RESULT]
+        # Put away with everything else, it is still found and still told
+        assert (await app.http.post(f"/sessions/{app.id}/archive", json={"all_turns": True})).status_code == 200
+        assert await store.get_active_turns(app.id) == []
+        await app.http.post(f"/sessions/{app.id}/chat", json={"message": "go on"})
+        assert agents_report.MARK in seen(model.requests[-1])
+        assert "Goal for the agents: Write the parser" in seen(model.requests[-1])
+
+
+def test_the_result_stays_short_whatever_the_agents_write(tmp_path: Path) -> None:
+    run = MultiAgentRun(config=turned_on(tmp_path), session=session(tmp_path), runner=answer_runner(FakeCloud()), spent=spent_from({}),
+                        limits=AgentLimits(mode="parallel", max_agents=12))  # fmt: skip
+    for n in range(12):
+        agent = run.add_agent("developer", f"Task {n} " + "long title " * 30)
+        agent.changed = [f"src/some/folder/{n}/file_{i}.py" for i in range(40)]
+        agent._words, agent.branch = "word " * 5_000, f"harnass/agent-developer-{n:06}"
+        agent.end("conflict", "why " * 400)
+    run.status, run.note = "conflict", "note " * 400
+    asked, result = agents_report.messages_of(run, "goal " * 4_000)
+    assert len(asked.content) < 700 and estimate_tokens(result.content) < 3_000 and len(agents_report.in_short(result.content)) < 400
+    assert result.content.count("and 34 more") == 12 and result.content.count("> “") == 12
+    run.agents[0]._words = "The key is sk-ant-REDACTED now."
+    assert "abcdefghijklmnop" not in agents_report.messages_of(run, "g")[1].content
+
+
+@pytest.mark.parametrize(
+    ("text", "most", "words"),
+    [
+        ("", 50, ""),
+        ("Done.", 50, "Done."),
+        ("I read everything first.\n\nDone: it works.", 20, "Done: it works."),
+        ("I read it.\n\nDone: it works.", 50, "I read it. Done: it works."),
+        ("# Handoff\n\n- Added a\n- Left b", 50, "Added a Left b"),
+        ("One long paragraph that goes on", 12, "One long pa…"),
+    ],
+)
+def test_the_last_words_of_an_agent_are_the_end_of_its_answer(text: str, most: int, words: str) -> None:
+    assert agents_report.closing_words(text, most) == words

@@ -10,7 +10,8 @@ export function chatToMarkdown(title: string, timeline: TimelineEntry[]): string
     } else if (entry.kind === "user") {
       parts.push("## You", ...entry.attachments.map((a) => `Attached: ${a.name}`), entry.text);
     } else {
-      parts.push(entry.modelId ? `## ${modelName(entry.modelId)}` : "## Answer");
+      parts.push(entry.agents ? "## Agents" : entry.modelId ? `## ${modelName(entry.modelId)}` : "## Answer");
+      if (entry.agents?.goal) parts.push(`Goal: ${entry.agents.goal}`);
       for (const part of entry.parts) {
         if (part.kind === "text") parts.push(part.text.trim());
         if (part.kind === "tools") parts.push(part.items.map((i) => `- ${describeTool(i)}`).join("\n"));

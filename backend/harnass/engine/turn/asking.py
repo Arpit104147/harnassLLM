@@ -215,14 +215,6 @@ async def _shorten_this_turn(
             yield StreamEvent(type="rollover", data=fewer.model_dump())
 
 
-def _asked_before(turn: Turn) -> str:
-    """The last work the user asked for, before messages such as "continue" and questions in between."""
-    from harnass.engine.verification import Size, size_of  # not on import: it would import the tools too early
-
-    asked = (m.content for m in reversed(turn.prior_messages) if m.role == "user" and not m.name)
-    return next((text for text in asked if not reasoning_budget.goes_on(text) and size_of(text)[0] != Size.QUESTION), "")
-
-
 async def _advise(turn: Turn) -> reasoning_budget.Advice:
     """How much the app suggests the model thinks for this message. Asks no model."""
     from harnass.engine import verification  # not on import: it would import the tools too early
@@ -242,7 +234,7 @@ async def _advise(turn: Turn) -> reasoning_budget.Advice:
     checks = verification.decide(config.verification_level, task, context_length=turn.context_length, online=online)
     facts = reasoning_budget.Facts(
         task=task,
-        before=_asked_before(turn) if goes_on and not repairs else "",
+        before=reasoning_budget.asked_before(turn.prior_messages) if goes_on and not repairs else "",
         levels=tuple(ModelDialectRegistry.get_profile(model).reasoning_levels),
         context_length=turn.context_length,
         write_speed=None if online else reasoning_budget.speed_of(model),
