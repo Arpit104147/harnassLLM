@@ -281,6 +281,25 @@ describe("the agents of a chat", () => {
     window.removeEventListener(AGENTS_STARTED, begun);
   });
 
+  it("shows the tasks of the job anew when it has changed meanwhile, and keeps what was chosen", async () => {
+    let tasksNow = ofJob;
+    const why = "The long job has changed meanwhile. Look at its tasks again.";
+    panel(status(), {
+      ...parallelMode(),
+      agentsStatus: vi.fn(async () => status({ job_tasks: tasksNow })),
+      startAgents: vi.fn(async () => {
+        tasksNow = ofJob.slice(0, 2);
+        throw new Error(why);
+      }),
+    }, { job: { current: { goal: "g", updated_at: "1" }, save: async () => true } });
+    fireEvent.click(await screen.findByRole("button", { name: /ready tasks of the long job/ }));
+    fireEvent.change(await screen.findByLabelText("Files that Routes may change"), { target: { value: "src" } });
+    fireEvent.click(screen.getByRole("button", { name: "Start agents" }));
+    expect(await screen.findByText(why)).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByLabelText("Files that Tests may change")).toBeNull());
+    expect(screen.getByLabelText("Files that Routes may change")).toHaveValue("src");
+  });
+
   it("takes as many tasks of the job as a run may have, and says when there are too many", async () => {
     panel(status({ job_tasks: ofJob }), { ...parallelMode(2) }, { job: { current: { goal: "g", updated_at: "1" }, save: async () => true } });
     fireEvent.click(await screen.findByRole("button", { name: /ready tasks of the long job/ }));

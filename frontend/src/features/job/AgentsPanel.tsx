@@ -119,11 +119,17 @@ export function AgentsPanel({ h }: { h: Harness }) {
       ? { goal, mode: "parallel", tasks: requestOf(tasks), ...(ofJob && { from_job: true }) }
       : { goal, mode: "sequential", roles };
     attempt(
-      client.startAgents(sessionId, body).then((next) => {
-        setOfJob(null);
-        window.dispatchEvent(new Event(AGENTS_STARTED));
-        return next;
-      }),
+      client.startAgents(sessionId, body).then(
+        (next) => {
+          setOfJob(null);
+          window.dispatchEvent(new Event(AGENTS_STARTED));
+          return next;
+        },
+        (err: unknown) => {
+          void refresh(); // the job may have changed, and then these are not its tasks any more
+          throw err;
+        },
+      ),
     );
   };
   /** Fill in the job's tasks as they are now, also with what was just typed into its list. */
