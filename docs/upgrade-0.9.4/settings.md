@@ -56,8 +56,8 @@ Where the limit is: `soft_token_cap` (10,000 tokens) for models on this computer
 a service (0: the app decides). `rollover_keep_recent_turns` (2) messages always stay. Phase 6 also shares out the
 model's real context size in one budget. It counts for a model that holds less than 16,384 tokens: there, skills,
 found code, memory, requirements, the list of tasks and the results of tools each keep to a share of their own. With
-more room nothing changes. Each shortening shows the size before and after, and the analytics keep both (see the
-benchmark guide).
+more room nothing changes. Each shortening shows the size before and after, and the analytics keep both: see **Details,
+Usage**, or the benchmark guide.
 
 ## Code lookups
 

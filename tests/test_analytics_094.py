@@ -470,7 +470,7 @@ def test_counts_made_in_another_way_are_not_comparable(tmp_path: Path) -> None:
     both = compare(old, new)
     assert not both.equivalent and any("input_tokens: not comparable" in w for w in both.warnings)
     change = {d.metric: d.change for d in both.differences}
-    assert [change[name] for name in ("input_tokens", "cached_input_tokens", "output_tokens", "cache_hit_rate")] == [None] * 4
+    assert [change[name] for name in ("input_tokens", "cached_input_tokens", "new_input_tokens", "output_tokens", "cache_hit_rate")] == [None] * 5
     guessed = compare(analyse(_session(tmp_path), _stored(ASK, _answer(prompt_estimate=900, written_tokens=200))), new)
     assert not guessed.equivalent and any("one side is estimated" in w for w in guessed.warnings)
     silent = analyse(_session(tmp_path), _stored(ASK, _answer(ReportedUsage(prompt_tokens=1_000, cached_tokens=600, completion_tokens=50))))
@@ -576,7 +576,7 @@ async def test_the_files_of_a_run_give_0_9_3_the_same_count(tmp_path: Path, caps
         assert (code, both["equivalent"]) == ((0, True) if str(atif) in files else (1, False)), both["warnings"]
         change = {d["metric"]: (d["a"], d["b"], d["change"]) for d in both["differences"]}
         assert change["input_tokens"] == (2_200, 2_200, 0) and change["output_tokens"] == (210, 210, 0)
-        assert change["cached_input_tokens"] == (900, 900, 0) and change["reasoning_tokens"] == (150, 150, 0)
+        assert change["new_input_tokens"][2] == 0 and change["cached_input_tokens"] == (900, 900, 0) and change["reasoning_tokens"] == (150, 150, 0)
     # The file of the run alone is a record too
     from_run = from_file(old_run)
     assert (from_run.input_tokens.value, from_run.input_tokens.source, from_run.model_id) == (2_200, "counted", "demo-model")

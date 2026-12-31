@@ -8,6 +8,7 @@ never added to them a second time. Nothing here is worked out from the number of
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Sequence
 import csv
 from datetime import datetime
@@ -57,6 +58,7 @@ VERIFICATION_OUTCOMES = ("passed", "failed", "skipped", "unavailable", "unverifi
 _AS_VERIFICATION = {"failed_before": "failed", "not_checked": "unverified", "not_run": "unverified"}
 #: How a run of the tests ended says more than "not checked". What did not start or did not end gave no result
 _ENDED_AS = {"skipped": "skipped", "could_not_start": "unavailable", "timed_out": "unavailable"}
+_FROM_OTHERS = ("new_input_tokens", "cache_hit_rate")  # worked out from the counts of what was read and cached
 _TASK_STARTS = frozenset({None, JOB_GOAL, JOB_TASK})  # a message of the user, or a new task of a long job
 
 
@@ -178,6 +180,7 @@ class SessionAnalytics(BaseModel):
     input_tokens: Figure = Field(default_factory=Figure)
     output_tokens: Figure = Field(default_factory=Figure)  # with the thinking
     cached_input_tokens: Figure = Field(default_factory=Figure)
+    new_input_tokens: Figure = Field(default_factory=Figure)  # input_tokens without the cached ones
     reasoning_tokens: Figure = Field(default_factory=Figure)  # part of output_tokens
     cache_hit_rate: Figure = Field(default_factory=Figure)
     api_requests: Figure = Field(default_factory=Figure)
@@ -294,7 +297,7 @@ def _span_ms(messages: list[StoredMessage]) -> Figure:
 def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
     """Add up what the answers read and wrote, as the server told it where it did."""
     read, cached, written, thought = _Tally(), _Tally(), _Tally(), _Tally()
-    rate_read = rate_cached = part_only = 0
+    rate_read = rate_cached = part_only = split = 0
     model_ms, timed = 0.0, 0
     for message in answers:
         timing = message.timing
@@ -303,6 +306,7 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
             read.add(usage.prompt_tokens, told=True)
             if usage.cached_tokens is not None:
                 rate_read, rate_cached = rate_read + usage.prompt_tokens, rate_cached + usage.cached_tokens
+                split += 1
         elif timing is not None and timing.prompt_estimate is not None:
             read.add(timing.prompt_estimate, told=False)
         elif timing is not None:
@@ -329,6 +333,14 @@ def _tokens(record: SessionAnalytics, answers: list[ChatMessage]) -> None:
     record.cached_input_tokens = cached.figure()
     if record.cached_input_tokens.source == "unknown" and answers:
         record.cached_input_tokens.note = "The server did not say what it still remembered."
+    if split and record.input_tokens.value is not None:
+        all_told = split == len(answers)
+        rest = f"For {len(answers) - split} of {len(answers)} answers the server did not say the split, so all of it counts as new."
+        record.new_input_tokens = Figure(
+            value=record.input_tokens.value - rate_cached,
+            source=record.input_tokens.source if all_told else "mixed",
+            note="" if all_told else rest,
+        )
     record.reasoning_tokens = thought.figure("Counted from the length of the thinking.")
     if record.reasoning_tokens.value is not None:
         record.reasoning_tokens.note = f"{record.reasoning_tokens.note} Part of output_tokens, not added to it.".strip()
@@ -704,7 +716,9 @@ async def build_analytics(
     """Read everything the store keeps about one chat and its agents, and put the record together."""
     agents = [agent for agent, _ in await store.agent_sessions(session.id)]
     ids = [session.id, *(agent.id for agent in agents)]
-    return analyse(
+    # Beside the event loop, because it reads the changed files
+    return await asyncio.to_thread(
+        analyse,
         session,
         await store.get_all_messages(session.id, include_archived=True),
         steps=[step for one in ids for step in await store.get_all_steps(one)],
@@ -724,7 +738,7 @@ async def build_analytics(
 
 
 _FIGURES = (
-    "input_tokens", "output_tokens", "cached_input_tokens", "reasoning_tokens", "cache_hit_rate",
+    "input_tokens", "output_tokens", "cached_input_tokens", "new_input_tokens", "reasoning_tokens", "cache_hit_rate",
     "api_requests", "tool_calls", "failed_tool_calls", "model_time_ms", "wall_time_ms",
     "context_compressions", "repair_requests", "review_requests", "correction_rounds", "most_correction_rounds",
     "ram_peak_mb", "ram_average_mb",
@@ -833,7 +847,7 @@ def _not_alike(a: SessionAnalytics, b: SessionAnalytics) -> dict[str, str]:
         elif (mine.source == "estimated") != (theirs.source == "estimated"):
             found[name] = "one side is estimated, the other as the server said"
     if "input_tokens" in found or "cached_input_tokens" in found:
-        found["cache_hit_rate"] = "it follows from the counts above"
+        found |= dict.fromkeys(_FROM_OTHERS, "it follows from the counts above")
     return found
 
 
@@ -854,7 +868,7 @@ def compare(a: SessionAnalytics, b: SessionAnalytics) -> Comparison:
     if not same_task:
         warnings.append("Different tasks, or a task that is not known." if a.task_sha256 or b.task_sha256 else "The tasks are not known.")
     unlike = _not_alike(a, b)
-    warnings += [f"{name}: not comparable, because {why}." for name, why in unlike.items() if name != "cache_hit_rate"]
+    warnings += [f"{name}: not comparable, because {why}." for name, why in unlike.items() if name not in _FROM_OTHERS]
     # A run without thinking has no number for it, which says nothing about how the others were counted
     equivalent = len(warnings) == ("reasoning_tokens" in unlike)
     if a.provider != b.provider:
@@ -961,6 +975,7 @@ def _take_counts(record: SessionAnalytics, read: int, written: int, cached: int 
     record.output_tokens = Figure(value=written, source="counted", note=f"{note} Includes the thinking.")
     if cached is not None:
         record.cached_input_tokens = Figure(value=cached, source="counted", note=note)
+        record.new_input_tokens = Figure(value=read - cached, source="counted", note=note)
         record.cache_hit_rate = Figure(value=round(cached / read, 4) if read else None, source="counted", note=note)
 
 

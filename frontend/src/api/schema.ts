@@ -1411,6 +1411,8 @@ export interface paths {
         /**
          * Analytics
          * @description Return what one chat used and cost. Every number says where it comes from.
+         *
+         *     With `paid_read` and `paid_write`, `paid_equivalent` says what the same tokens would cost at that price.
          */
         get: operations["analytics_sessions__session_id__analytics_get"];
         put?: never;
@@ -7055,6 +7057,7 @@ export interface components {
             input_tokens?: components["schemas"]["Figure"];
             output_tokens?: components["schemas"]["Figure"];
             cached_input_tokens?: components["schemas"]["Figure"];
+            new_input_tokens?: components["schemas"]["Figure"];
             reasoning_tokens?: components["schemas"]["Figure"];
             cache_hit_rate?: components["schemas"]["Figure"];
             api_requests?: components["schemas"]["Figure"];
@@ -11193,6 +11196,13 @@ export interface operations {
         parameters: {
             query?: {
                 format?: "json" | "csv";
+                /** @description For a million tokens */
+                paid_read?: number | null;
+                /** @description For a million tokens */
+                paid_write?: number | null;
+                /** @description For a million tokens */
+                paid_cached?: number | null;
+                paid_currency?: string;
             };
             header?: never;
             path: {
