@@ -184,7 +184,7 @@ jobs:
           name: packages
       # A container of the bare system: whatever is missing in the package is missing here too
       - run: >
-          docker run --rm --shm-size 1g --device /dev/fuse --cap-add SYS_ADMIN --security-opt apparmor=unconfined
+          docker run --rm --shm-size 1g --device /dev/fuse --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined
           --volume "$PWD:/files:ro" ${{ matrix.system }}
           /files/installer/check_app.sh ${{ matrix.package }}
 

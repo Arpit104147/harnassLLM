@@ -27,7 +27,7 @@ else
   install -o student -m 755 "$package" $program
   apt-get install -yq --no-install-recommends fuse3 # every desktop has this, it opens the file like a disk
 fi
-apt-get install -yq --no-install-recommends xvfb openbox wmctrl webkit2gtk-driver curl jq procps iproute2 \
+apt-get install -yq --no-install-recommends xvfb openbox wmctrl webkit2gtk-driver curl jq procps sqlite3 \
   ca-certificates openssl dbus
 # Other packages may have brought a Python along. The app has to work without it.
 rm -f /usr/bin/python3*
@@ -80,16 +80,22 @@ start_app() {
 }
 has_message_box() { [[ $(page 'return !!document.querySelector("textarea[aria-label=Message]")') == true ]]; }
 all_gone() { ! pgrep -u student -f "$ours" >/dev/null; }
-backend() { # asks the backend itself, with the password that the app gave it
-  local pid port token
-  pid=$(pgrep -u student -x harnassllm)
-  token=$(tr '\0' '\n' <"/proc/$pid/environ" | sed -n 's/^HARNASS_AUTH_TOKEN=//p')
-  port=$(as_student ss -Hltnp | sed -n "s/.* 127\.0\.0\.1:\([0-9]*\) .*pid=$pid,.*/\1/p")
-  curl -sSf -H "Authorization: Bearer $token" "http://127.0.0.1:$port$1"
+backend() { # asks the backend through the window, since no other program can read the password that the app gave it
+  local script='const [path, done] = arguments;
+    window.__TAURI_INTERNALS__.invoke("get_backend_connection")
+      .then((c) => fetch(c.url + path, { headers: { Authorization: `Bearer ${c.token}` } }))
+      .then((answer) => answer.text()).then(done, (problem) => done(String(problem)));'
+  driver POST "/$session/execute/async" "$(jq -n --arg script "$script" --arg path "$1" '{$script, args: [$path]}')" | jq -r .value
 }
-# An AppImage points these at itself, and then the user's own python3, git and others would fail
-clean_environment() { ! tr '\0' '\n' <"/proc/$(pgrep -u student -x harnassllm)/environ" | grep -E '^(PYTHONHOME|PERLLIB|APPDIR)='; }
-chats() { backend /sessions | jq length; }
+# What others can see of the backend: not the password. An AppImage points the other variables at itself, and then the
+# user's own python3, git and others would fail. The backend hides its variables, so reading them takes SYS_PTRACE
+clean_environment() {
+  local shown
+  shown=$(tr '\0' '\n' <"/proc/$(pgrep -u student -x harnassllm)/environ") || return 1
+  ! grep -E '^(PYTHONHOME|PERLLIB|APPDIR)=|^HARNASS_AUTH_TOKEN=.' <<<"$shown"
+}
+# From the file, because after an update there is a window that the driver does not know
+chats() { as_student sqlite3 -readonly /home/student/.config/local-harness/sessions.db 'SELECT COUNT(*) FROM sessions'; }
 one_chat() { [[ $(chats) == 1 ]]; }
 has_window() { [[ $(wmctrl -l) == *harnassLLM* ]]; }
 running() { pgrep -u student -x "harnassllm|harnassllm-desk" | sort | xargs; }
