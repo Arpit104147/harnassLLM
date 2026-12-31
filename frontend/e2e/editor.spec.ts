@@ -238,7 +238,7 @@ test("saving twice in a row is no conflict", async ({ page, project }) => {
   await expect(page.getByText(/changed on disk/)).toHaveCount(0);
 });
 
-test("typing in a file with 5,000 lines does not wait", async ({ page, project }) => {
+test("typing in a file with 5,000 lines does not wait", { tag: "@speed" }, async ({ page, project }) => {
   const lines = Array.from({ length: 5_000 }, (_, i) =>
     i % 5 ? `    total_${i} = price * ${i}  # line ${i}` : `def part_${i}(price: int) -> int:`,
   );
