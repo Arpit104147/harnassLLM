@@ -33,6 +33,10 @@ _CRASH_NOTICE_S = 2.0
 class LlamaCppAdapter(BaseProviderAdapter):
     """Lists the models on disk and talks to the llama.cpp server the app runs itself."""
 
+    # It starts with --jinja, so it turns the tools into a grammar. Without being told, it allows one call a step
+    keeps_calls_to_schema = True
+    constrained_fields = {"parallel_tool_calls": True}
+
     def __init__(self, config: HarnessConfig, manager: EngineManager | None = None) -> None:
         self._owns_manager = manager is None
         self.manager = manager or EngineManager(config)

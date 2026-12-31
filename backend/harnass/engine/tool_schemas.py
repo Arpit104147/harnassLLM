@@ -140,6 +140,36 @@ PARAMETERS = {
 }
 
 
+#: Other names under which the tools take an argument. Models mix them up, and that is no mistake
+ARGUMENT_ALIASES: dict[str, dict[str, tuple[str, ...]]] = {
+    "read": {"path": ("file_path",), "start": ("start_line", "offset"), "end": ("end_line",)},
+    "edit": {"path": ("file_path",), "old": ("old_string", "old_str"), "new": ("content", "new_string", "new_str")},
+    "search": {"pattern": ("query",)},
+    "map": {"query": ("target",)},
+    "web": {"start": ("start_line",)},
+}
+#: Arguments the tools take without telling the model about them, with their kinds
+QUIET_ARGUMENTS: dict[str, dict[str, str]] = {
+    "read": {"limit": "integer", "line_count": "integer"},
+    "edit": {"all": "boolean", "replace_all": "boolean", "edits": "array"},
+    "search": {"mode": "string"},
+    "map": {"mode": "string", "depth": "integer", "from": "string", "to": "string"},
+    "run": {"timeout": "integer", "timeout_s": "integer", "cwd": "string"},
+}
+#: What a tool really cannot do without. `edit` without old writes the whole file, so only the path is needed
+NEEDED_ARGUMENTS: dict[str, tuple[str, ...]] = {"edit": ("path",)}
+
+
+def constrained(tools: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return the tools so that an engine which makes a grammar of them allows no argument they do not name."""
+    return [
+        {**tool, "function": {**fn, "parameters": {**fn["parameters"], "additionalProperties": False}}}
+        if isinstance(fn := tool.get("function"), dict) and isinstance(fn.get("parameters"), dict)
+        else tool
+        for tool in tools
+    ]
+
+
 def tool_name(name: str) -> str:
     """Return today's name of a tool."""
     return _EARLIER_NAMES.get(name, name)

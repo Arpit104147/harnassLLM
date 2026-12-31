@@ -30,6 +30,8 @@ from harnass.providers.base import (
 class LMStudioAdapter(BaseProviderAdapter):
     """Connects to LM Studio (`localhost:1234`) via native v1/v0 and OpenAI/Anthropic APIs."""
 
+    keeps_calls_to_schema = True  # its llama.cpp engine makes a grammar of the tools
+
     def __init__(
         self,
         config: HarnessConfig,

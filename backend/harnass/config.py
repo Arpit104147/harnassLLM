@@ -134,6 +134,8 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 05: tool calls that the engine keeps to their schema
+    "constrained_tool_calls",
 )
 
 
@@ -368,6 +370,9 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 05: tool calls that the engine keeps to their schema, by a grammar made of the tools.
+    # "auto" only for engines known to do it (the built-in engine and LM Studio). It can slow a small model
+    constrained_tool_calls: Literal["off", "auto"] = "off"
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

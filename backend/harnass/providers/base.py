@@ -106,6 +106,10 @@ class BaseProviderAdapter(ABC):
 
     # Gets what each answer of a service on the internet took
     on_use: Callable[[CloudUse], Awaitable[None]] | None = None
+    # 0.9.4 phase 05: the engine makes a grammar of the tools, so that a call keeps to their schema,
+    # and what else it is told for that. Used only with the setting `constrained_tool_calls`
+    keeps_calls_to_schema: bool = False
+    constrained_fields: dict[str, Any] = {}  # never changed
 
     @abstractmethod
     async def list_models(self) -> list[LoadedModelInfo]:
