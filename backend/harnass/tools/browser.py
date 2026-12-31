@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import difflib
 import json
 import re
 import socket
@@ -28,6 +29,7 @@ from urllib.request import url2pathname
 from pydantic import BaseModel, Field
 
 from harnass.engine.page_check import _one_colour, browser_env, served
+from harnass.engine.rule_check import checks_something
 from harnass.engine.tool_schemas import BROWSER_ACTIONS
 from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.protected import is_sensitive_path
@@ -127,6 +129,14 @@ def allowed_request(url: str, ports: set[int]) -> bool:
     return port is not None and port in ports
 
 
+# What the browser asks for by itself, so that nobody has to have it
+_UNASKED_RE = re.compile(r"/(?:favicon\.ico|apple-touch-icon[\w.-]*\.png)$|\.map$")
+
+
+def is_unasked(url: str) -> bool:
+    return _UNASKED_RE.search(urlsplit(url).path) is not None
+
+
 _PATH_RE = re.compile(r"^([^?#]*)(.*)$", re.S)
 
 
@@ -201,30 +211,64 @@ class BrowserState(BaseModel):
 class Findings:
     """What the browser of a session showed since the user's message, for the checks of finished work."""
 
-    console: list[str] = field(default_factory=list)  # errors and exceptions of the pages loaded last
-    network: list[str] = field(default_factory=list)  # requests that failed or were blocked, the same
+    # All of this is about the page that was loaded last
+    console: list[str] = field(default_factory=list)  # errors and exceptions
+    network: list[str] = field(default_factory=list)  # requests that failed or were blocked
+    lost: list[str] = field(default_factory=list)  # of these, what a page cannot do without: itself, its scripts and styles
+    blocked: list[str] = field(default_factory=list)  # places in the internet that the app kept from it, and which it may need
     asserts: dict[str, bool] = field(default_factory=dict)  # the newest result of each assert, by its code
     measures: list[str] = field(default_factory=list)
     gl: list[str] = field(default_factory=list)  # WebGL errors that measure found
-    used: bool = False  # the browser did something in this message
+    place: str = ""  # its address, as `open` takes it
+    answer: tuple[int, str] | None = None  # the status and the kind of what came from there
+    late: bool = False  # it has not finished loading
+    broken: str = ""  # why there was no page to look at
+    # And this about the whole message
+    proofs: dict[str, float] = field(default_factory=dict)  # asserts that passed, and when
+    used: bool = False  # the browser did something
     at: float = 0.0  # when it did it last
 
     def opened(self) -> None:
-        """A page was loaded again: what the earlier one said is not about it."""
-        self.console.clear()
-        self.network.clear()
-        self.gl.clear()
+        """A page was loaded: what an earlier look said is not about it."""
+        for kept in (self.console, self.network, self.lost, self.blocked, self.asserts, self.measures, self.gl):
+            kept.clear()
+        self.answer, self.broken = None, ""
+
+    def _doubtful(self, line: str) -> bool:
+        """Whether a line of the console can come from something that is no mistake of the page."""
+        if self.blocked or line.startswith("error: Warning: "):  # React says that about how code is written
+            return True
+        refused = any(text not in self.lost and not text.startswith("blocked ") for text in self.network)
+        return refused and (line.startswith("error") or _FOLLOWS_RE.search(line) is not None)
 
     @property
     def problems(self) -> list[str]:
-        """What is wrong. A request that the app blocked is not, it only has no internet here."""
+        """What is wrong for sure. The rest is in `notes`."""
+        console = [line for line in self.console if not self._doubtful(line)]
+        requests = [f"request {line}" for line in self.lost]
         failed = [f"assert failed: {code[:200]}" for code, passed in self.asserts.items() if not passed]
-        sent = [line for line in self.network if not line.startswith("blocked ")]
-        return [*self.console, *(f"request {line}" for line in sent), *failed, *self.gl]
+        return [*console, *requests, *([] if self.blocked else [*failed, *self.gl])]
+
+    @property
+    def notes(self) -> list[str]:
+        """What may be right as it is: an answer such as 401, a hint of a library, and what follows from a blocked request."""
+        failed = [f"assert failed: {code[:200]}" for code, passed in self.asserts.items() if not passed]
+        return [
+            *(f"the app keeps pages off the internet: {place}" for place in self.blocked),
+            *(line for line in self.console if self._doubtful(line)),
+            *(f"request {line}" for line in self.network if line not in self.lost and not line.startswith("blocked ")),
+            *([*failed, *self.gl] if self.blocked else []),
+        ]
 
     @property
     def passed(self) -> int:
-        return sum(self.asserts.values())
+        return sum(passed and checks_something(code) for code, passed in self.asserts.items())
+
+
+# What a page says when an answer was not what it hoped for
+_FOLLOWS_RE = re.compile(r"Failed to fetch|NetworkError|Load failed|\b[45]\d\d\b")
+# A page without one of these does not work. Without a picture or an answer of a server it may, and should
+_NEEDED = frozenset({"Document", "Script", "Stylesheet"})
 
 
 @dataclass
@@ -234,14 +278,16 @@ class _Log:
     lines: list[str] = field(default_factory=list)
     read: int = 0
     taken: int = 0  # up to here the checks of finished work have them, see `Findings`
+    begun: int = 0  # where the lines of the page begin that was loaded last
 
     def add(self, line: str) -> None:
-        if self.lines and self.lines[-1] == line:
+        if len(self.lines) > self.begun and self.lines[-1] == line[:400]:
             return
         self.lines.append(line[:400])
         if len(self.lines) > _LOG_KEPT:
             cut = len(self.lines) - _LOG_KEPT
             self.lines, self.read, self.taken = self.lines[cut:], max(0, self.read - cut), max(0, self.taken - cut)
+            self.begun = max(0, self.begun - cut)
 
     def take(self) -> list[str]:
         new, self.taken = self.lines[self.taken :], len(self.lines)
@@ -262,6 +308,9 @@ class _Page:
     shown: Callable[[str], str] = field(default=lambda url: url)
     console: _Log = field(default_factory=_Log)
     network: _Log = field(default_factory=_Log)
+    lost: _Log = field(default_factory=_Log)  # see `Findings`
+    blocked: _Log = field(default_factory=_Log)
+    answer: tuple[int, str] | None = None
     title: str = ""
     url: str = "about:blank"
     dialog: dict[str, Any] | None = None
@@ -269,6 +318,13 @@ class _Page:
     opened: asyncio.Event = field(default_factory=asyncio.Event)  # a dialog came up
     _requests: dict[str, str] = field(default_factory=dict)
     _begun: set[asyncio.Future[Any]] = field(default_factory=set)
+
+    def begin(self) -> None:
+        """A page is loaded now. The same mistake in it is a new one."""
+        self.loaded.clear()
+        self.answer = None
+        for log in (self.console, self.network, self.lost, self.blocked):
+            log.begun = len(log.lines)
 
     def soon(self, work: Coroutine[Any, Any, Any] | asyncio.Future[Any]) -> None:
         """Begin something without waiting for it, and hold on to it so that it is not dropped half done."""
@@ -311,13 +367,22 @@ class _Page:
             if len(self._requests) > 500:
                 self._requests.pop(next(iter(self._requests)))
         elif name == "Network.responseReceived":
-            answer = data.get("response", {})
-            if int(answer.get("status", 0)) >= 400:
-                self.network.add(f"{answer['status']} {self.shown(answer.get('url', ''))}")
+            answer, kind = data.get("response", {}), data.get("type")
+            status, url, holds = int(answer.get("status", 0)), answer.get("url", ""), str(answer.get("mimeType", ""))
+            if kind == "Document" and self.answer is None:
+                self.answer = status, holds
+            if status >= 400 and not is_unasked(url):
+                # An address that only gives data, such as JSON, is no page
+                self._failed(f"{status} {self.shown(url)}", kind in _NEEDED and (kind != "Document" or not holds or "html" in holds))
         elif name == "Network.loadingFailed" and not data.get("canceled"):
             url = self._requests.get(data.get("requestId", ""), "")
-            if url and "ERR_BLOCKED_BY_CLIENT" not in str(data.get("errorText")):
-                self.network.add(f"failed {self.shown(url)}: {data.get('errorText', '')}")
+            if url and "ERR_BLOCKED_BY_CLIENT" not in str(data.get("errorText")) and not is_unasked(url):
+                self._failed(f"failed {self.shown(url)}: {data.get('errorText', '')}", data.get("type") in _NEEDED)
+
+    def _failed(self, line: str, needed: bool) -> None:
+        self.network.add(line)
+        if needed:
+            self.lost.add(line)
 
     async def _decide(self, data: dict[str, Any]) -> None:
         url = data.get("request", {}).get("url", "")
@@ -326,6 +391,8 @@ class _Page:
                 await self.tab.send("Fetch.continueRequest", requestId=data["requestId"])
                 return
             self.network.add(f"blocked {url[:200]}: only the project and allowed local servers can be reached")
+            if data.get("resourceType") not in ("Stylesheet", "Font") and not is_unasked(url):  # no mistake follows from these
+                self.blocked.add(urlsplit(url).netloc or url[:60])
             await self.tab.send("Fetch.failRequest", requestId=data["requestId"], errorReason="BlockedByClient")
 
     def _where(self, url: str, line: int | None) -> str:
@@ -353,6 +420,11 @@ class _Open:
     def page(self) -> _Page:
         return self.pages[self.current]
 
+    def place_of(self, url: str) -> str:
+        """An address as `open` takes it. That of the project's files is another one in every browser."""
+        own = f"{self.address}/"
+        return (url[len(own) :] or "index.html") if self.address and url.startswith(own) else "" if url == "about:blank" else url
+
     def shown(self, url: str) -> str:
         if self.address and url.startswith(self.address + "/"):
             return unquote(urlsplit(url).path).lstrip("/") or "index.html"
@@ -369,11 +441,13 @@ class BrowserTools:
         self,
         allowed_ports: Callable[[str], set[int]] = lambda session_id: set(),
         *,
+        own_port: Callable[[str], int | None] = lambda session_id: None,
         enabled: Callable[[], bool] = lambda: True,
         idle_seconds: float = IDLE_SECONDS,
         gpu: Callable[[], bool] = lambda: False,
     ) -> None:
         self._allowed_ports = allowed_ports
+        self.own_port = own_port  # of the dev server that a session started last
         self._enabled = enabled
         self._gpu = gpu
         self.idle_seconds = idle_seconds
@@ -395,10 +469,6 @@ class BrowserTools:
 
     def enabled(self) -> bool:
         return self._enabled()
-
-    def dev_ports(self, session_id: str) -> set[int]:
-        """The ports of the dev servers that the browser of this session may open."""
-        return set(self._allowed_ports(session_id))
 
     def profile_of(self, session_id: str) -> Path | None:
         """The temporary profile folder of a running browser, for tests."""
@@ -500,8 +570,15 @@ class BrowserTools:
         found = self._found.setdefault(session_id, Findings())
         console = [line for page in opened.pages for line in page.console.take()]
         network = [line for page in opened.pages for line in page.network.take()]
+        lost = [line for page in opened.pages for line in page.lost.take()]
+        blocked = [line for page in opened.pages for line in page.blocked.take()]
         if loaded:
             found.opened()
+        if opened.pages and (loaded or found.used):
+            shown = opened.page
+            found.place, found.answer = opened.place_of(shown.url), shown.answer
+            found.late = shown.url != "about:blank" and not shown.loaded.is_set()
+        found.lost, found.blocked = [*found.lost, *lost][-20:], list(dict.fromkeys([*found.blocked, *blocked]))[-20:]
         found.console = [*found.console, *(line for line in console if line.startswith(("error", "exception")))][-20:]
         found.network = [*found.network, *network][-20:]
         self._network[session_id] = [*self._network.get(session_id, []), *network][-60:]
@@ -516,7 +593,8 @@ class BrowserTools:
         """A new message of the user begins. What the pages said up to now stays with the panel."""
         if opened := self._open.get(session_id):
             for page in opened.pages:
-                page.console.taken, page.network.taken = len(page.console.lines), len(page.network.lines)
+                for log in (page.console, page.network, page.lost, page.blocked):
+                    log.taken = len(log.lines)
         self._found[session_id] = Findings()
 
     def note_verdict(self, session_id: str, text: str) -> None:
@@ -580,7 +658,9 @@ class BrowserTools:
         started = time.time()
         action = str(tc.argument("action") or "").strip().lower()
         attachments: list[Attachment] = []
-        shot = ""
+        shot, broken = "", ""
+        verdict: bool | None = None
+        loads = action in _LOADS and (action != "new_tab" or bool(tc.argument("url")))  # an empty tab is no page
         try:
             if not self._enabled():
                 raise BrowserRefused("The browser is switched off in the settings.")
@@ -589,38 +669,45 @@ class BrowserTools:
                 closed = await self.close(session.id)
                 output = "Closed the browser and its profile." if closed else "No browser was open."
             else:
+                if action == "open" and (old := self._open.get(session.id)) and old.gpu != self._gpu():
+                    await self.close(session.id, "Closed, because what draws the pages was changed in the settings.")
                 opened = self._open.get(session.id) or await self._start(session)
                 async with opened.lock:
                     opened.last_used = time.monotonic()
                     self._take(session.id, opened)  # what came up before this action
                     run = _Run(self, opened, tc.arguments, vision=vision, save_dir=save_dir)
                     output = await run.do(action)
-                    attachments, shot = run.attachments, run.shot
+                    attachments, shot, verdict = run.attachments, run.shot, run.verdict
                     opened.last_used = time.monotonic()
                     if self._open.get(session.id) is opened:
-                        self._take(session.id, opened, loaded=action in _LOADS)
                         await _remember_place(opened)
+                        self._take(session.id, opened, loaded=loads)
                         self._console[session.id] = [line for p in opened.pages for line in p.console.lines][-60:]
             ok, error = True, None
         except BrowserRefused as refused:
             ok, output, error = False, "", str(refused)
+            broken = str(refused) if loads and str(refused).startswith(_NOT_OPENED) else ""
         except asyncio.CancelledError:
             self._later(self.close(session.id, "Closed because the answer was stopped."))
             raise
         except StartError as exc:
             await self.close(session.id)
             ok, output, error = False, "", f"The browser did not start: {exc}."
+            broken = error
         except (BrowserError, OSError, TimeoutError) as exc:
             # A browser that does not answer is no use to anyone. The next call starts a fresh one
             await self.close(session.id)
             ok, output, error = False, "", f"The browser stopped answering ({exc}). It was closed; the next call starts a new one."
+            broken = f"The browser stopped answering ({exc})."
         if shot:
             self._shots[session.id] = shot
         if ok and action in ("assert", "measure"):
             checks = self._checks.setdefault(session.id, [])
             checks.append(output.replace(DATA_NOTE, "").strip())
             del checks[:-20]
-        self._found_after(session.id, action, ok, output, tc)
+        if broken:
+            self._found_nothing(session.id, broken, loads)
+        self._found_after(session.id, action, ok, output, tc, verdict)
         detail = next((str(v) for k in ("url", "target", "text", "key", "code", "value") if (v := tc.arguments.get(k))), "")
         said = (output or error or "").strip().split("\n", 1)[0]
         self._note(
@@ -631,8 +718,16 @@ class BrowserTools:
             tool_call_id=tc.id, tool_name=tc.name, ok=ok, output=output, error=error, attachments=attachments
         )
 
+    def _found_nothing(self, session_id: str, why: str, loads: bool) -> None:
+        """The newest look saw no page, so nobody can say that all is well."""
+        if opened := self._open.get(session_id):
+            self._take(session_id, opened)
+        found = self._found.setdefault(session_id, Findings())
+        if loads:
+            found.opened()
+        found.used, found.at, found.broken = True, time.time(), why
 
-    def _found_after(self, session_id: str, action: str, ok: bool, output: str, tc: ToolCall) -> None:
+    def _found_after(self, session_id: str, action: str, ok: bool, output: str, tc: ToolCall, verdict: bool | None) -> None:
         """Keep the result of an assert or a measurement for the checks of finished work."""
         if not ok or action == "close":
             return
@@ -641,12 +736,30 @@ class BrowserTools:
         if action == "assert":
             code = str(tc.argument("code") or "").strip()
             found.asserts.pop(code, None)  # the newest last
-            found.asserts[code] = output.startswith("PASSED")
+            if verdict:  # the same question, asked rightly now
+                found.asserts = {old: passed for old, passed in found.asserts.items() if passed or not _put_right(old, code)}
+            if verdict is not None:  # else it only read a value
+                found.asserts[code] = verdict
+            if verdict and checks_something(code):
+                found.proofs[code] = found.at
         elif action == "measure":
             found.measures = [*found.measures, output][-3:]
             found.gl = [line for line in output.splitlines() if line.startswith("WebGL:") and ("errors:" in line or " lost." in line)]
 
 
+_COMPARED_RE = re.compile(r"[=!]==?|[<>]=?")
+
+
+def _put_right(old: str, new: str) -> bool:
+    """Whether an assert is an earlier one with a slip in it repaired, such as a wrong selector.
+
+    One that now expects something else is another one: a page with 3 cards does not have 5.
+    """
+    before, after = (_COMPARED_RE.split(" ".join(code.split())) for code in (old, new))
+    return before[1:] == after[1:] and difflib.SequenceMatcher(None, before[0], after[0]).ratio() >= 0.75
+
+
+_NOT_OPENED = "Could not open it"
 # Actions after which the page is a new one
 _LOADS = frozenset({"open", "reload", "back", "forward", "new_tab"})
 
@@ -696,6 +809,7 @@ class _Run:
         self.vision, self.save_dir = vision, save_dir
         self.attachments: list[Attachment] = []
         self.shot = ""  # the screenshot this action took
+        self.verdict: bool | None = None  # of an assert. None when it gave something else than true or false
 
     @property
     def page(self) -> _Page:
@@ -749,13 +863,12 @@ class _Run:
         return said.get("result", {}).get("value")
 
     async def go(self, url: str) -> str:
-        page = self.page
-        page.loaded.clear()
+        self.page.begin()
         said = await self.ask("Page.navigate", url=url, wait=_LOAD_SECONDS + 5)
         if error := said.get("errorText"):
             if "BLOCKED_BY_CLIENT" in error:
                 raise BrowserRefused("That address is blocked: only the project and allowed local servers can be reached.")
-            raise BrowserRefused(f"Could not open it: {error}.")
+            raise BrowserRefused(f"{_NOT_OPENED}: {error}.")
         return await self.settle()
 
     async def settle(self, seconds: float = _LOAD_SECONDS) -> str:
@@ -858,7 +971,7 @@ class _Run:
         index = history["currentIndex"] + step
         if not 0 <= index < len(history["entries"]):
             return "There is no page to go " + ("back" if step < 0 else "forward") + " to."
-        self.page.loaded.clear()
+        self.page.begin()
         await self.ask("Page.navigateToHistoryEntry", entryId=history["entries"][index]["id"])
         return await self.settle(3.0)
 
@@ -869,7 +982,7 @@ class _Run:
         return await self._history(1)
 
     async def _reload(self) -> str:
-        self.page.loaded.clear()
+        self.page.begin()
         await self.ask("Page.reload", ignoreCache=True)
         return await self.settle()
 
@@ -1116,8 +1229,10 @@ class _Run:
         if "exceptionDetails" in said:
             facts = said["exceptionDetails"]
             text = facts.get("exception", {}).get("description") or facts.get("text", "")
+            self.verdict = False
             return f"FAILED: {code}\nIt threw: {_first_line(text)}"
         value = said.get("result", {}).get("value", said.get("result", {}).get("description"))
+        self.verdict = value if isinstance(value, bool) else None
         if value is True:
             return f"PASSED: {code}"
         return f"FAILED: {code}\nIt gave {json.dumps(value, ensure_ascii=False, default=str)[:300]}, not true."
