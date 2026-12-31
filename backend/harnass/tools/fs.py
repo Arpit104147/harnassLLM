@@ -1305,6 +1305,8 @@ async def _search_with_rg(root: Path, pattern: str, *, in_harness_dir: bool) -> 
         ".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx",
         "**/.ssh/**", "**/.gnupg/**", "**/.aws/**", "**/.kube/**", "**/graphify-out/**",
         *([] if in_harness_dir else ["**/.harness/**"]),
+        # ripgrep leaves these out only when a .gitignore says so, the search without it always does
+        *(f"**/{name}/**" for name in sorted(_IGNORED_DIRS) if name != ".git"),
     ]  # fmt: skip
     arguments = ["--line-number", "--no-heading", "--with-filename", "--color", "never", "--sort", "path"]
     arguments += ["--max-count", str(_MAX_HITS_PER_FILE)] if root.is_dir() else []
