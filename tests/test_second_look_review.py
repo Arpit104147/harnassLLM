@@ -198,6 +198,9 @@ async def test_a_proven_mistake_goes_back_once_and_its_test_runs_again(code: Job
     assert checks[-1]["for_user"].endswith("sub subtracts the wrong way round, and it is repaired.")
     assert stream[-1][0] == "done" and _leftovers(code) == []
     assert (code.root / "test_calc.py").read_text() == TESTS
+    # The proven and repaired mistake is kept for the project, linked to its file (0.9.4)
+    fixes = (await code.http.get("/memories")).json()
+    assert [(m["category"], m["files"], m["stale"]) for m in fixes] == [("bug", ["calc.py"], False)]
 
 
 async def test_a_repair_that_does_not_work_is_said_and_not_asked_for_again(code: JobServer) -> None:
