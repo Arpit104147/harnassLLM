@@ -5174,6 +5174,23 @@ button.row-button:hover {
   color: var(--err);
   background: var(--err-subtle);
 }
+/* 0.9.4: a memory whose linked files changed since */
+.mem-row.stale .mem-text {
+  color: var(--text-secondary);
+}
+.mem-badge.mem-stale {
+  color: var(--warn);
+  border-style: dashed;
+}
+.mem-files {
+  display: block;
+  font-size: 11.5px;
+  font-family: var(--font-mono);
+}
+.mem-edit-input {
+  flex: 1;
+  min-width: 0;
+}
 .space-dialog-form {
   display: flex;
   flex-direction: column;
@@ -5613,7 +5630,7 @@ button.row-button:hover {
 }
 .v049-artifact-console {
   padding: 10px 12px;
-  font-family: var(--font-mono, monospace);
+  font-family: var(--font-mono);
   font-size: 12px;
   display: flex;
   flex-direction: column;
