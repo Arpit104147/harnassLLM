@@ -293,7 +293,7 @@ async def test_a_stopped_answer_closes_the_browser(project: Path, fake_browser: 
     tools.close_on("s1", stop)
     stop.set()
     for _ in range(100):
-        if not tools.is_open("s1"):
+        if not tools.is_open("s1") and profile and not profile.exists():  # the profile goes just after
             break
         await asyncio.sleep(0.05)
     assert not tools.is_open("s1") and profile and not profile.exists() and process and await _ended(process)
@@ -321,7 +321,7 @@ async def test_a_browser_nobody_uses_closes_by_itself(project: Path, fake_browse
     await tools.run(_session(project), _call("open", url="index.html"))
     profile = tools.profile_of("s1")
     for _ in range(60):
-        if not tools.is_open("s1"):
+        if not tools.is_open("s1") and profile and not profile.exists():  # the profile goes just after
             break
         await asyncio.sleep(0.05)
     assert not tools.is_open("s1") and profile and not profile.exists()
@@ -396,14 +396,18 @@ def test_the_measure_report() -> None:
         "lost": 0,
         "heap": [12 * 2**20, 16 * 2**20, 2**31],
         "resources": 4,
+        "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero) (0x0000C0DE)), SwiftShader driver)",
     }
     text = report(raw, 2000)
     lines = text.splitlines()
-    assert lines[0] == SOFTWARE_NOTE and "not on a real graphics card" in SOFTWARE_NOTE
+    assert lines[0].startswith(f"{SOFTWARE_NOTE} (ANGLE (Google") and "not a real graphics card" in lines[0]
     assert lines[1] == "Load: DOM ready 120 ms, load 180 ms, first contentful paint 95 ms, 4 files, 20 KB"
     assert lines[2].startswith("Frames over 2.0 s: 100 frames, 56.6 fps on average; frame time p50 16.7 ms, p95 16.7 ms, p99 60.0 ms")
     assert "longest 70.0 ms; 2 frames over 50 ms." in lines[2]
-    assert lines[3] == "Main thread: 2 long tasks over 50 ms since the page opened, 1 of them while measuring; longest 120 ms, 200 ms blocked in all."
+    assert lines[3] == (
+        "Main thread: 2 long tasks over 50 ms since the page opened, 1 of them while measuring; longest 120 ms, "
+        "200 ms blocked in all, 70 ms of blocking time while measuring."
+    )
     assert lines[4] == "JS heap: 12.0 MB used of 16.0 MB."
     assert lines[5] == "WebGL: 1 context, errors: INVALID_OPERATION x12."
     assert "fps" not in report({"frames": [], "long": []}, 1000) or "drew 0 frames" in report({"frames": [], "long": []}, 1000)
@@ -455,7 +459,7 @@ async def test_with_the_real_browser(project: Path, real_browser: None) -> None:
         styles = await tools.run(session, _call("styles", target="#out", value="display,color"))
         assert "display: block" in styles.output
         measured = await tools.run(session, _call("measure", ms=1500))
-        assert measured.output.startswith(SOFTWARE_NOTE)
+        assert measured.output.startswith(SOFTWARE_NOTE), measured.output.splitlines()[0]
         fps = float(measured.output.split(" fps on average")[0].rsplit(" ", 1)[1])
         assert fps > 5
         read = await tools.run(session, _call("screenshot"), vision=False)

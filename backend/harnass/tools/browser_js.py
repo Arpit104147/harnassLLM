@@ -223,7 +223,15 @@ MEASURE = r"""(async (ms) => {
     setTimeout(done, ms + 1500);
   });
   const mem = performance.memory;
+  let renderer = null;
+  try {  // what really draws: a graphics card, or software such as SwiftShader. Not a canvas of the page's own
+    const gl = new OffscreenCanvas(1, 1).getContext("webgl");
+    const info = gl && gl.getExtension("WEBGL_debug_renderer_info");
+    renderer = gl ? String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)) : null;
+    if (gl) gl.getExtension("WEBGL_lose_context")?.loseContext();
+  } catch (e) {}
   return {
+    renderer,
     nav: nav ? { dom: nav.domContentLoadedEventEnd, load: nav.loadEventEnd, response: nav.responseEnd, bytes: nav.transferSize || 0 } : null,
     paint, frames, start,
     long: h.long, glContexts: h.gl.length, glErrors: gl, lost: h.gl.filter((c) => c.isContextLost()).length,

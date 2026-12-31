@@ -17,6 +17,8 @@ const STATE: BrowserState = {
   screenshot_id: "abc123abc123",
   console: ["exception: ReferenceError: missing is not defined (game.js line 3)"],
   checks: ["PASSED: document.title === 'My game'"],
+  network: ["failed gone.js: net::ERR_FILE_NOT_FOUND"],
+  verdict: "Checked in the browser: 1 problem\n- request failed gone.js: net::ERR_FILE_NOT_FOUND",
 };
 
 function harness(state: BrowserState) {
@@ -47,6 +49,9 @@ describe("the Browser tab", () => {
     expect(did.getByText("failed")).toBeInTheDocument();
     expect(screen.getByText(/ReferenceError: missing is not defined/)).toBeInTheDocument();
     expect(screen.getByText("PASSED: document.title === 'My game'")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Failed requests" })).getByText(/gone\.js/)).toBeInTheDocument();
+    const verdict = within(screen.getByRole("region", { name: "Checks of finished work" }));
+    expect(verdict.getByText(/Checked in the browser: 1 problem/)).toHaveClass("browser-failed");
     expect(await screen.findByAltText("The latest screenshot of the browser")).toHaveAttribute("src", "blob:shot");
     expect(readAttachment).toHaveBeenCalledWith("s", "abc123abc123");
   });

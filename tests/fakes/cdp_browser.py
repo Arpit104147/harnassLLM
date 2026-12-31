@@ -31,6 +31,12 @@ def one_colour_png(size: int = 8) -> bytes:
 
 OUTLINE = {"lines": ['[1] button "Start"', 'h1 "Fake page"'], "cut": False, "refs": 1, "title": "Fake", "scroll": [0, 0, 1280, 720], "view": [1280, 720]}
 LAYOUT = {"title": "Fake", "view": [1280, 720], "scroll": [0, 0], "boxes": ["div#app at 0,0 1280x720"]}
+# What the page itself measures: software drawing, and no `performance.memory`, so the heap comes from the browser
+MEASURED = {
+    "nav": {"dom": 50, "load": 80, "response": 10, "bytes": 1024}, "paint": {}, "frames": [16.7] * 30, "start": 0,
+    "long": [[10.0, 90.0]], "glContexts": 1, "glErrors": {"1282": 3}, "lost": 0, "heap": None, "resources": 2,
+    "renderer": "ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device (Subzero)), SwiftShader driver)",
+}  # fmt: skip
 
 
 class Page:
@@ -68,6 +74,10 @@ class Page:
             if "broken" in url:
                 details = {"exceptionDetails": {"text": "Uncaught", "exception": {"description": "ReferenceError: missing is not defined"}, "url": url, "lineNumber": 2}}
                 self.send({"method": "Runtime.exceptionThrown", "params": details})
+            if "lost" in url:  # a page that asks for a file that is not there
+                gone = url.rsplit("/", 1)[0] + "/gone.js"
+                self.send({"method": "Network.requestWillBeSent", "params": {"requestId": "n1", "request": {"url": gone}}})
+                self.send({"method": "Network.loadingFailed", "params": {"requestId": "n1", "errorText": "net::ERR_FILE_NOT_FOUND"}})
             self.send({"method": "Page.loadEventFired", "params": {}})
             return
         result: dict[str, Any] = {}
@@ -78,7 +88,13 @@ class Page:
         elif method == "Runtime.evaluate":
             code = params.get("expression", "")
             value: Any = OUTLINE if "__hRefs = []" in code else LAYOUT if "boxes" in code else True if code == "1 + 1 === 2" else None
+            if "requestAnimationFrame(step)" in code:  # only a game has WebGL mistakes here
+                value = {**MEASURED, "glErrors": MEASURED["glErrors"] if "game" in self.url else {}}
             result = {"result": {"type": "object", "value": value}}
+        elif method == "Performance.getMetrics":
+            result = {"metrics": [{"name": "JSHeapUsedSize", "value": 3 * 2**20}, {"name": "JSHeapTotalSize", "value": 4 * 2**20}]}
+        elif method == "SystemInfo.getInfo":
+            result = {"gpu": {"devices": [{"deviceString": "Intel(R) Iris(R) Xe Graphics"}]}}
         self.send({"id": number, "result": result})
 
 

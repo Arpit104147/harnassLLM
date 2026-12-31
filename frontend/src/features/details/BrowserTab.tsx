@@ -98,6 +98,12 @@ export function BrowserTab({ h }: { h: Harness }) {
           ))}
         </ul>
       )}
+      {state.verdict && (
+        <section aria-label="Checks of finished work">
+          <h3 className="list-label">Checks of finished work</h3>
+          <pre className={`v049-server-logs ${state.verdict.includes("problem") ? "browser-failed" : ""}`}>{state.verdict}</pre>
+        </section>
+      )}
       {state.screenshot_id && (
         <section aria-label="Latest screenshot">
           <h3 className="list-label">Latest screenshot</h3>
@@ -118,6 +124,12 @@ export function BrowserTab({ h }: { h: Harness }) {
         <section aria-label="Console">
           <h3 className="list-label">Console</h3>
           <pre className="v049-server-logs">{state.console.join("\n")}</pre>
+        </section>
+      )}
+      {(state.network ?? []).length > 0 && (
+        <section aria-label="Failed requests">
+          <h3 className="list-label">Failed requests</h3>
+          <pre className="v049-server-logs">{(state.network ?? []).join("\n")}</pre>
         </section>
       )}
       <section aria-label="What the model did">

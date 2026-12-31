@@ -546,6 +546,26 @@ class RuleBook:
         self.save()
         return True
 
+    def attach_browser(self, asserts: dict[str, bool]) -> list[str]:
+        """Link browser asserts to the requirements they are about, as with test names. Returns the ids it changed.
+
+        An assert is about a requirement when its code names the id (a comment such as `/* R2 */`), or has two of
+        its words beside the names of the page's own functions.
+        """
+        changed: list[str] = []
+        for rule in self.rules:
+            fitting = [(code, passed) for code, passed in asserts.items() if _assert_fits(rule, code)]
+            if not fitting:
+                continue
+            bad = [code for code, passed in fitting if not passed]
+            code = bad[0] if bad else fitting[-1][0]
+            text = f"Browser assert {'failed' if bad else 'passed'}: {code}"
+            rule.evidence = [*rule.evidence, Evidence("browser", _one_line(text, _EVIDENCE_LETTERS), not bad)][-_MOST_EVIDENCE:]
+            changed.append(rule.id)
+        if changed:
+            self.save()
+        return changed
+
     def block(self, rule_id: str, why: str) -> bool:
         """Say that nothing can be done for a requirement now, and why. An empty reason takes it back."""
         rule = self.find(rule_id)
@@ -705,6 +725,20 @@ def _short_test(name: str) -> str:
 def _same_test(found: str, failing: str) -> bool:
     short = _short_test(found)
     return short == _short_test(failing) or (len(short) > 4 and short in failing)
+
+
+# Words of nearly every browser assert, which say nothing about what it checks
+_DOM_WORDS = frozenset(
+    """document window query selector get element elements text content inner outer length value style computed
+    class list contain contains true false null undefined number string json parse html node child children attribute
+    dataset trim include math round width height""".split()
+)
+
+
+def _assert_fits(rule: Rule, code: str) -> bool:
+    if rule.id and re.search(rf"(?<![A-Za-z0-9]){re.escape(rule.id)}(?![0-9])", code):
+        return True
+    return len((_words(code) - _DOM_WORDS) & _words(rule.text)) >= 2
 
 
 def _fits(rule: Rule, test: str) -> bool:

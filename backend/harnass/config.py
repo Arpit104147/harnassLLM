@@ -152,6 +152,8 @@ USER_SETTINGS = (
     "mutation_testing",
     "mutation_max_mutants",
     "mutation_max_seconds",
+    # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
+    "browser_gpu",
 )
 
 
@@ -402,6 +404,9 @@ class HarnessConfig(BaseModel):
     mutation_testing: Literal["off", "deep", "extreme"] = "off"
     mutation_max_mutants: int = Field(default=20, ge=1, le=500)  # small mistakes tried in one run
     mutation_max_seconds: int = Field(default=300, ge=10, le=3_600)  # for the whole run, the first test run included
+    # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
+    browser_evidence: bool = False  # what the browser found counts in the checks of finished work; Deep and Extreme turn it on
+    browser_gpu: bool = False  # the model's hidden browser draws with the graphics card, not the processor
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
