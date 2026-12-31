@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 
 from harnass.providers.at_work import model_is_working
 
-_LOOK_S = 0.2  # how often it looks whether the model is done
+_LOOK_S = 0.05  # how often it looks whether the model is done
 _MOST_WAIT_S = 600.0  # then it goes on, slowly, also while a model works: an agent can keep one busy for hours
 _PIECE_S = 0.01
 _MOST_REST_S = 0.05

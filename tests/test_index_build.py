@@ -91,7 +91,9 @@ async def test_a_message_does_not_wait_for_the_index(repo: Path, slow_disk: list
     assert "looked at" not in await _explored(repo, config, "feed_lions")
 
 
-async def test_what_a_question_names_is_found_before_the_rest_is_read(repo: Path, slow_disk: list[str]) -> None:
+async def test_what_a_question_names_is_found_before_the_rest_is_read(
+    repo: Path, slow_disk: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     if shutil.which("git") is None:
         pytest.skip("no git here")
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
@@ -100,6 +102,18 @@ async def test_what_a_question_names_is_found_before_the_rest_is_read(repo: Path
     note = await _in_time(repo, config, "Why does feed_lions return the meat?")
     assert note.splitlines()[1:] == ["- zoo.py:1-2 feed_lions"]
     assert slow_disk[0] == "zoo.py"
+    # Git is only asked while the index does not know all files
+    asked = []
+    monkeypatch.setattr(retrieval, "_files_with", lambda root, names: asked.append(names) or [])
+    whole = repo.parent / "small"
+    whole.mkdir()
+    (whole / "one.py").write_text("def one():\n    return 1\n", encoding="utf-8")
+    small = CodeIndex(whole, _config(whole))
+    small.update()
+    asked.clear()
+    small._last_update = 0.0
+    assert small.retrieve("Why does feed_lions return the meat?", max_tokens=500) == [] and asked == []
+    monkeypatch.undo()
     # Also a file that is left out because there are too many
     assert _until(lambda: code_index(repo, config)._build.ended)
     code_index(repo, config)._last_update = 0.0

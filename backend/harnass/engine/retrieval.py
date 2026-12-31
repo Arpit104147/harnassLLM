@@ -697,7 +697,7 @@ class CodeIndex:
         found: list[_Read] = []
         todo, kept_at = [*(rel for rel in listed if rel in known), *reversed(new)], time.monotonic()
         while todo and not build.stopped:
-            if len(build.questions) > asked:
+            if (new or too_many) and len(build.questions) > asked:
                 asked = len(build.questions)
                 words = set(_query_terms(" ".join(build.questions)))
                 self._read_named(build, known)
