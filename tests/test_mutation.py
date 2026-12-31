@@ -369,7 +369,9 @@ async def test_tests_that_fail_without_a_mutant_mean_not_run(shop: Project) -> N
     assert report.for_user.startswith("Mutation testing did not run: the tests do not all pass in a copy")
 
 
-async def test_a_mistake_never_deletes_the_users_files(shop: Project) -> None:
+async def test_a_mistake_never_deletes_the_users_files(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
+    if sys.platform != "linux":  # there, a name in the home folder would be reason enough, and this is about the code
+        monkeypatch.setattr(walls, "available", lambda: True)
     kept = shop.write("data/photos.txt", "the user's real file\n")
     away = shop.root.parent / "photos"  # outside of the project, so that its name alone is no reason to stop
     away.mkdir()
@@ -469,7 +471,8 @@ async def test_a_project_that_names_its_real_folder_is_not_run(tmp_path: Path, m
     assert (await said()).startswith("conf/data.toml names a real folder")
 
 
-def test_a_folder_beside_it_and_what_is_no_text_do_not_name_the_project(tmp_path: Path) -> None:
+def test_a_folder_beside_it_and_what_is_no_text_do_not_name_the_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(walls, "available", lambda: True)
     root = _project(tmp_path)
     (root / "a.txt").write_text(f"{root}-old and {root}2\n", "utf-8")
     (root / ".coverage").write_bytes(b"SQLite\0" + str(root).encode())
@@ -478,6 +481,17 @@ def test_a_folder_beside_it_and_what_is_no_text_do_not_name_the_project(tmp_path
     mutation.copy_project(root, tmp_path / "beside" / "project")
     copied = {path.name for path in (tmp_path / "beside" / "project").iterdir()}
     assert {"a.txt", ".coverage", "people.py"} <= copied and not copied & {".env", ".env.local", "server.pem"}
+
+
+def test_without_walls_the_home_folder_counts_as_a_real_folder(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = _project(tmp_path)
+    (root / "conf.py").write_text(f"PHOTOS = {str(tmp_path / 'me' / 'photos')!r}\n", "utf-8")
+    monkeypatch.setattr(mutation.Path, "home", lambda: tmp_path / "me")
+    monkeypatch.setattr(walls, "available", lambda: True)
+    mutation.copy_project(root, tmp_path / "one" / "project")
+    monkeypatch.setattr(walls, "available", lambda: False)
+    with pytest.raises(mutation.CannotRun, match="conf.py names a real folder"):
+        mutation.copy_project(root, tmp_path / "two" / "project")
 
 
 async def test_tests_that_never_load_the_copy_say_nothing_about_it(tmp_path: Path) -> None:
