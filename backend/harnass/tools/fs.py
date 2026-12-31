@@ -1075,6 +1075,8 @@ class FileSystemTools:
                 out_parts.append(f"Fresh anchors:\n{fresh_anchors}")
         before = old_text if exists else None
         found = await asyncio.to_thread(syntax_check.note_for, abs_path, ws_root, before, new_text, session.id)
+        if not found:  # an installed language server may see more, like a call with too few arguments
+            found = await syntax_check.lsp_note(abs_path, ws_root, self.config, before, new_text)
         if found:
             out_parts.append(found)
         craft = await asyncio.to_thread(code_craft.note_for, abs_path, before, new_text)

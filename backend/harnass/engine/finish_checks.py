@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
 from harnass.config import HarnessConfig
-from harnass.engine import name_check, page_check
+from harnass.engine import name_check, page_check, syntax_check
 from harnass.engine.checks import CheckResult
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
@@ -40,6 +40,8 @@ _MAX_IDLE = 2
 _MAX_TASK_FILES = 60
 _MAX_OPEN = 12
 _MOST_UNUSED = 15  # in one note
+_MAX_LSP_FILES = 20
+_LSP_SECONDS = 5  # a language server that starts now answers at the next look
 
 
 class _Found(NamedTuple):
@@ -119,6 +121,7 @@ class FinishChecks:
             return ""
         files = await asyncio.to_thread(self._files)
         missing = await asyncio.to_thread(self._missing, files)
+        missing += await self._lsp_missing(missing)
         unused = [str(item) for item in await asyncio.to_thread(self._unused, files) if item.surely][:_MAX_OPEN // 2]
         rules = [f"{rule.text} ({rule.why})" if rule.why else rule.text for rule in self.book.open if rule.seen]
         lines = [*missing, *self.book.page, *unused, *rules][:_MAX_OPEN]
@@ -196,6 +199,7 @@ class FinishChecks:
     async def _look(self) -> AsyncIterator[StreamEvent | _Found]:
         files = await asyncio.to_thread(self._files)
         missing = await asyncio.to_thread(self._missing, files)
+        missing += await self._lsp_missing(missing)
         names = None
         if missing:
             count = "1 mistake" if len(missing) == 1 else f"{len(missing)} mistakes"
@@ -284,6 +288,30 @@ class FinishChecks:
     def _missing(self, files: list[str]) -> list[str]:
         try:
             return name_check.missing_names(self.root, files, self.changed, self._before)
+        except Exception:  # the check must never get in the way of the work
+            return []
+
+    async def _lsp_missing(self, said: list[str]) -> list[str]:
+        """What an installed language server finds in the changed files: names that exist nowhere, calls with the
+        wrong number of arguments. Only on changed lines. Nothing without such a server."""
+        if os.environ.get(syntax_check.OFF_ENV) or len(said) >= name_check._MAX_SAID:
+            return []
+        try:
+            from harnass.tools import lsp  # here, because the tools import this module
+
+            manager = lsp.get_lsp(self.root, self.config)
+            names = [name for name in sorted(self.changed) if manager is not None and manager.handles(name)]
+            if manager is None or not names:
+                return []
+            names = names[:_MAX_LSP_FILES]
+            found = await self._unless_stopped(manager.diagnostics(names, wait_s=_LSP_SECONDS))
+            changed: dict[str, set[int] | None] = {}
+            for name in names:
+                old = self._before.get(name)
+                new = (self.root / name).read_text("utf-8", "replace") if old is not None else ""
+                changed[name] = None if old is None else syntax_check._changed_lines(old, new)
+            semantic = [item for item in found or [] if lsp.is_semantic(item)]
+            return name_check.lsp_missing(semantic, changed, said)[: name_check._MAX_SAID - len(said)]
         except Exception:  # the check must never get in the way of the work
             return []
 
