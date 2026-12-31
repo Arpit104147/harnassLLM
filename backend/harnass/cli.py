@@ -36,6 +36,7 @@ from harnass.engine.analytics import to_csv as analytics_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.engine.loop import AgentLoop
+from harnass.engine.reasoning_budget import is_auto
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
 from harnass.models import AnswerTiming, ModelPrice, SessionInfo
@@ -225,7 +226,8 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--effort",
         default="",
-        help="How much the model thinks, such as low, high or max, sent as reasoning_effort. auto: the app chooses",
+        help="How much the model thinks, such as low, high or max, sent as reasoning_effort. auto: the app chooses. "
+        "An OpenAI-compatible server gets no effort with auto unless you add --think",
     )
     p_run.add_argument(
         "--temperature",
@@ -1050,6 +1052,8 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         ours["max_output_tokens"] = args.max_output
     # With --think, the app itself switches the thinking on, which only some servers understand
     ours["plain_server"] = provider == ProviderType.OPENAI_COMPAT and not args.think
+    if ours["plain_server"] and is_auto(args.effort):
+        print("[effort] auto: this server gets no effort, only a longer answer for big tasks. Add --think, or name an effort.", file=sys.stderr)
     if eff_cfg.benchmark_mode:  # no task may learn from another one
         ours["memory_enabled"] = False
     eff_cfg = eff_cfg.model_copy(update=ours)
