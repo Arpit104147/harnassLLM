@@ -595,6 +595,26 @@ class SessionStore:
         ) as cur:
             return [dict(row) for row in await cur.fetchall()]
 
+    async def session_agent_use(self, session_id: str) -> list[dict[str, Any]]:
+        """Return what each role of Multi-Agent Mode took in one chat, by currency. Empty while no record names one.
+
+        The rows are a part of `session_cloud_use`, split by the role that the usage record names.
+        """
+        async with self._require_conn().execute("PRAGMA table_info(cloud_use)") as cur:
+            columns = {row["name"] for row in await cur.fetchall()}
+        role = next((c for c in ("agent_role", "agent", "role") if c in columns), None)
+        if role is None:
+            return []
+        async with self._require_conn().execute(
+            f"SELECT {role} AS role, currency, SUM(requests) AS requests, SUM(estimated_requests) AS estimated_requests,"
+            " SUM(read_tokens) AS read_tokens, SUM(cached_tokens) AS cached_tokens,"
+            " SUM(written_tokens) AS written_tokens, SUM(cost) AS cost"
+            f" FROM cloud_use WHERE session_id = ? AND COALESCE({role}, '') != '' GROUP BY {role}, currency"
+            f" ORDER BY {role}, currency",
+            (session_id,),
+        ) as cur:
+            return [dict(row) for row in await cur.fetchall()]
+
     async def add_check_result(self, session_id: str, turn_index: int, *, outcome: str, good: bool) -> None:
         """Keep what the project's tests said after the work of a message."""
         async with self._tx() as conn:

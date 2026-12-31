@@ -30,19 +30,21 @@ from harnass.config import (
 from harnass.engine.analytics import SessionAnalytics, build_analytics, comparison_csv
 from harnass.engine.analytics import compare as compare_analytics
 from harnass.engine.analytics import from_file as analytics_from_file
+from harnass.engine.analytics import price_as_paid
 from harnass.engine.analytics import to_csv as analytics_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.engine.loop import AgentLoop
 from harnass.engine.skills import SkillRegistry
 from harnass.engine.worklog import EnginePreflightCheck
-from harnass.models import AnswerTiming, SessionInfo
+from harnass.models import AnswerTiming, ModelPrice, SessionInfo
 from harnass.permissions.broker import (
     ApprovalScope,
     PermissionDecision,
     PermissionPromptRequest,
 )
 from harnass.providers import ProviderError, create_provider_adapter
+from harnass.runtime.ram_use import RamSampler
 from harnass.server import create_app
 from harnass.storage import ProjectGone, SessionStore, WorkspaceLayout
 from harnass.text_files import read_text, text_of
@@ -287,6 +289,14 @@ def _build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="With --compare: end with 1 when model, reasoning settings or task differ",
     )
+    p_use.add_argument(
+        "--paid-price",
+        default="",
+        metavar="READ,WRITE[,CACHED]",
+        help="Also show what the same tokens would cost at this price for a million tokens, as paid_equivalent. "
+        "Never added to the real cost, which stays 0 for a free or local model",
+    )
+    p_use.add_argument("--paid-currency", default="USD", metavar="CODE", help="The currency of --paid-price")
 
     p_eval = sub.add_parser("eval", help="Measure how well a model solves 21 small tasks")
     p_eval.add_argument(
@@ -922,8 +932,26 @@ async def _cmd_eval(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     return 0 if suite_rep.pass_rate == 1.0 else 1
 
 
+def _paid_price(text: str, currency: str) -> ModelPrice | None:
+    """Read `READ,WRITE[,CACHED]`, prices for a million tokens. Raises ValueError for anything else."""
+    parts = [float(p) for p in text.replace(" ", "").split(",")]
+    if len(parts) not in (2, 3) or any(p < 0 for p in parts):
+        raise ValueError("--paid-price wants READ,WRITE or READ,WRITE,CACHED: prices for a million tokens, 0 or more.")
+    return ModelPrice(
+        currency=currency.strip().upper() or "USD", read=parts[0], write=parts[1], cached=parts[2] if len(parts) == 3 else None
+    )
+
+
 async def _cmd_analytics(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     """Print the analytics of a chat, or of two side by side."""
+    price: ModelPrice | None = None
+    if args.paid_price.strip():
+        try:
+            price = _paid_price(args.paid_price, args.paid_currency)
+        except ValueError as exc:
+            message = str(exc) if "--paid-price" in str(exc) else f"--paid-price: {exc}"
+            print(f"harnassllm: {message}", file=sys.stderr)
+            return 1
     db_path = WorkspaceLayout(Path.cwd(), cfg.global_config_dir).sessions_db_path
     store: SessionStore | None = None
 
@@ -952,6 +980,10 @@ async def _cmd_analytics(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             await store.close()
     if first is None or (args.compare and second is None):
         return 1
+    if price is not None:
+        for found in (first, second):
+            if found is not None:
+                price_as_paid(found, price)
     code = 0
     if second is not None:
         both = compare_analytics(first, second)
@@ -1082,6 +1114,8 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
     created_graph_dir = False
     atif: AtifLog | None = None
     session: SessionInfo | None = None
+    ram = RamSampler()  # what the app's own process takes, measured, not the model server's
+    ram.start()
 
     def _write_trajectory() -> None:
         if not args.trajectory_out:
@@ -1314,10 +1348,14 @@ async def _cmd_run(args: argparse.Namespace, cfg: HarnessConfig) -> int:
         print(f"harnassllm: {exc}", file=sys.stderr)
         return 1
     finally:
-        if session is not None and args.trajectory_out:
+        ram_use = await ram.stop()
+        trajectory["process_ram"] = ram_use.model_dump()
+        if session is not None and (args.trajectory_out or atif is not None):
             try:  # a record of what the run used must never make it fail
-                used = await build_analytics(store, session, reasoning_effort=args.effort.strip())
+                used = await build_analytics(store, session, reasoning_effort=args.effort.strip(), ram=ram_use)
                 trajectory["analytics"] = used.model_dump(mode="json")
+                if atif is not None:
+                    atif.add_analytics(used)
             except Exception as exc:
                 print(f"[harnassllm run] analytics skipped ({type(exc).__name__}: {exc})", file=sys.stderr)
         _write_trajectory()

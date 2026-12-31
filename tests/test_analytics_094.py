@@ -1,0 +1,301 @@
+"""What 0.9.4 adds to the analytics: shortenings with their size, repairs, checks, memory, agents and paid prices."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+from unittest.mock import patch
+
+import pytest
+
+from harnass import cli
+from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.analytics import analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.atif import AtifLog
+from harnass.models import (
+    JOB_TASK,
+    TEST_CHECK,
+    ArchiveChunkRecord,
+    ChatMessage,
+    CloudUse,
+    ModelPrice,
+    ReportedUsage,
+)
+from harnass.runtime.ram_use import RamSampler, RamUse, peak_bytes
+from harnass.storage import SessionStore
+from tests.test_session_analytics import ASK, _answer, _session, _stored, _Thinker
+
+
+@pytest.fixture
+async def store(tmp_path: Path) -> AsyncIterator[SessionStore]:
+    store = SessionStore(tmp_path / "sessions.db")
+    await store.initialize()
+    yield store
+    await store.close()
+
+
+def _chunk(n: int, record_kind: str = "rollover", **metadata: Any) -> ArchiveChunkRecord:
+    return ArchiveChunkRecord(
+        session_id="s_a", chunk_name=f"chunk_{n:03d}.md", kind=record_kind, turn_start=n, turn_end=n, file_path=f"/x/{n}.md",
+        line_count=1, summary="", metadata={"topic": "t", **metadata},
+    )  # fmt: skip
+
+
+# ---------------------------------------------------------------------------------------------- shortenings
+
+
+def test_each_shortening_keeps_its_kind_its_size_and_who_started_it(tmp_path: Path) -> None:
+    chunks = [
+        _chunk(1, record_kind="rollover", **{"kind": "archive", "tokens_before": 9_000, "tokens_after": 3_000, "automatic": True}),
+        _chunk(2, **{"kind": "smart_compress", "tokens_before": 8_000, "tokens_after": 2_000, "automatic": False}),
+        _chunk(3, **{"kind": "fast_compress", "tokens_before": 7_000, "tokens_after": 2_500, "automatic": True}),
+        _chunk(4, record_kind="checkpoint"),  # a checkpoint is no shortening
+    ]
+    record = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=chunks)
+    found = record.compressions
+    assert record.context_compressions.value == 3
+    assert found.by_kind == {"archive": 1, "fast_compress": 1, "smart_compress": 1, "unknown": 0}
+    assert (found.automatic, found.manual, found.trigger_unknown) == (2, 1, 0)
+    assert (found.tokens_before.value, found.tokens_after.value) == (24_000, 7_500)
+    assert found.tokens_before.source == "estimated" and "3 of 3" in found.tokens_before.note
+    assert [e.kind for e in found.events] == ["archive", "smart_compress", "fast_compress"]
+
+
+def test_older_shortenings_say_unknown_and_never_guess(tmp_path: Path) -> None:
+    old = [_chunk(1), _chunk(2, manual=True)]  # as 0.9.3 kept them
+    record = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=old)
+    found = record.compressions
+    assert record.context_compressions.value == 2
+    assert found.by_kind["unknown"] == 2 and found.trigger_unknown == 2
+    assert all((e.kind, e.tokens_before, e.tokens_after, e.automatic) == ("unknown", None, None, None) for e in found.events)
+    assert (found.tokens_before.value, found.tokens_before.source) == (None, "unknown")
+    lines = {row["metric"]: row for row in csv.DictReader(io.StringIO(to_csv(record)))}
+    assert lines["compression_tokens_before"]["value"] == "" and lines["compression_tokens_before"]["source"] == "unknown"
+    assert lines["compressions_unknown"]["value"] == "2"
+
+
+def test_a_shortening_with_half_its_sizes_is_left_out_of_the_sums(tmp_path: Path) -> None:
+    chunks = [
+        _chunk(1, **{"kind": "archive", "tokens_before": 5_000, "tokens_after": 1_000, "automatic": True}),
+        _chunk(2, **{"kind": "archive", "tokens_before": 4_000, "automatic": "yes"}),  # broken: no size after
+    ]
+    found = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=chunks).compressions
+    assert (found.tokens_before.value, found.tokens_after.value) == (5_000, 1_000)
+    assert "1 of 2" in found.tokens_before.note and found.trigger_unknown == 1
+
+
+# ---------------------------------------------------------------------------------------------- repairs and checks
+
+
+def test_correction_rounds_count_only_repairs_the_model_worked_on(tmp_path: Path) -> None:
+    fix = ChatMessage(role="user", name=TEST_CHECK, content="1 failed")
+    task = ChatMessage(role="user", name=JOB_TASK, content="Next task.")
+    messages = _stored(ASK, _answer(), fix, _answer(), fix, _answer(), task, _answer(), fix, _answer(), fix)
+    record = analyse(_session(tmp_path), messages)
+    assert record.repair_requests.value == 4  # every repair the app asked for
+    assert (record.correction_rounds.value, record.most_correction_rounds.value) == (3, 2)  # the last one has no answer
+
+
+def test_verification_splits_every_check_into_five_words(tmp_path: Path) -> None:
+    said = ["passed", "failed", "failed_before", "not_checked", "skipped", "unavailable", "something_new"]
+    checks = [{"outcome": o, "good": o == "passed"} for o in said]
+    record = analyse(_session(tmp_path), _stored(ASK, _answer()), checks=checks)
+    found = record.verification
+    assert (found.passed, found.failed, found.skipped, found.unavailable, found.unverified) == (1, 2, 1, 1, 2)
+    assert found.source == "counted"
+    assert record.tests.runs["failed_before"] == 1  # the tests keep the outcome as it was said
+    nothing = analyse(_session(tmp_path), _stored(ASK, _answer())).verification
+    assert nothing.source == "unknown" and nothing.passed == 0
+
+
+# ---------------------------------------------------------------------------------------------- memory
+
+
+def test_memory_is_measured_only_where_a_run_measured_it(tmp_path: Path) -> None:
+    plain = analyse(_session(tmp_path), _stored(ASK, _answer()))
+    assert (plain.ram_peak_mb.value, plain.ram_peak_mb.source) == (None, "unknown")
+    use = RamUse(peak_mb=512.5, average_mb=400.0, samples=10, note="The app's own process only.")
+    measured = analyse(_session(tmp_path), _stored(ASK, _answer()), ram=use)
+    assert (measured.ram_peak_mb.value, measured.ram_peak_mb.source) == (512.5, "measured")
+    assert (measured.ram_average_mb.value, measured.ram_average_mb.source) == (400.0, "measured")
+    no_average = analyse(_session(tmp_path), _stored(ASK, _answer()), ram=RamUse(peak_mb=300.0))
+    assert no_average.ram_average_mb.source == "unknown"
+
+
+async def test_the_sampler_measures_this_process(tmp_path: Path) -> None:
+    sampler = RamSampler(every_s=0.01)
+    sampler.start()
+    use = await sampler.stop()
+    if peak_bytes() is None:  # a system that does not say it
+        assert use.peak_mb is None and use.note
+    else:
+        assert use.peak_mb is not None and use.peak_mb > 1
+        assert use.average_mb is None or use.average_mb <= use.peak_mb
+
+
+# ---------------------------------------------------------------------------------------------- agents and cost
+
+
+def test_agents_split_the_numbers_and_are_never_added_again(tmp_path: Path) -> None:
+    session = _session(tmp_path, provider=ProviderType.OPENAI_COMPAT)
+    cloud = [{"model_id": "cloud/x/m", "currency": "USD", "requests": 3, "estimated_requests": 0,
+              "read_tokens": 300, "cached_tokens": 0, "written_tokens": 30, "cost": 0.3}]  # fmt: skip
+    agents = [
+        {"role": "developer", "currency": "USD", "requests": 2, "read_tokens": 200, "cached_tokens": 50,
+         "written_tokens": 20, "cost": 0.2, "estimated_requests": 0},
+        {"role": "reviewer", "currency": "USD", "requests": 1, "read_tokens": 100, "cached_tokens": 0,
+         "written_tokens": 10, "cost": 0.1, "estimated_requests": 1},
+    ]  # fmt: skip
+    record = analyse(session, _stored(ASK, _answer()), cloud_rows=cloud, agent_rows=agents)
+    assert record.cost.amounts == {"USD": 0.3}  # not 0.6
+    assert [(a.role, a.requests, a.cost, a.source) for a in record.agents] == [
+        ("developer", 2, {"USD": 0.2}, "provider"), ("reviewer", 1, {"USD": 0.1}, "mixed"),
+    ]  # fmt: skip
+    assert any("not added" in n for n in record.notes)
+    lines = {row["metric"]: row for row in csv.DictReader(io.StringIO(to_csv(record)))}
+    assert lines["agents_used"]["value"] == "2" and lines["agent_developer_cached_input_tokens"]["value"] == "50"
+    without = analyse(session, _stored(ASK, _answer()), cloud_rows=cloud)
+    assert without.agents == [] and "agent_developer_requests" not in to_csv(without)
+
+
+async def test_the_store_reads_roles_only_when_usage_records_have_them(store: SessionStore, tmp_path: Path) -> None:
+    session = await store.create_session(workspace_root=tmp_path, provider=ProviderType.OPENAI_COMPAT, active_model_id="m")
+    await store.add_cloud_use(CloudUse(session_id=session.id, model_id="m", currency="USD", read_tokens=10, cost=0.1))
+    assert await store.session_agent_use(session.id) == []  # 0.9.3 and today: no role in the records
+    conn = store._require_conn()
+    await conn.execute("ALTER TABLE cloud_use ADD COLUMN agent_role TEXT NOT NULL DEFAULT ''")
+    await conn.execute(
+        "INSERT INTO cloud_use (day, session_id, model_id, currency, requests, read_tokens, cached_tokens,"
+        " written_tokens, cost, estimated_requests, agent_role) VALUES ('2027-01-01', ?, 'm', 'USD', 2, 40, 0, 4, 0.4, 0, 'tester')",
+        (session.id,),
+    )
+    await conn.commit()
+    rows = await store.session_agent_use(session.id)
+    assert [(r["role"], r["requests"], r["cost"]) for r in rows] == [("tester", 2, 0.4)]
+    record = await build_analytics(store, session)
+    assert [a.role for a in record.agents] == ["tester"]
+    assert record.cost.amounts == {"USD": 0.5}  # every record once, with or without a role
+
+
+def test_a_free_model_costs_nothing_and_its_paid_equivalent_stays_apart(tmp_path: Path) -> None:
+    session = _session(tmp_path, provider=ProviderType.OPENAI_COMPAT)
+    free = [{"model_id": "cloud/openrouter/m:free", "currency": "USD", "requests": 2, "estimated_requests": 0,
+             "read_tokens": 2_000, "cached_tokens": 0, "written_tokens": 500, "cost": 0.0}]  # fmt: skip
+    told = ReportedUsage(prompt_tokens=1_000_000, cached_tokens=200_000, completion_tokens=100_000, reasoning_tokens=60_000)
+    record = analyse(session, _stored(ASK, _answer(told)), cloud_rows=free)
+    assert (record.cost.amounts, record.cost.free_requests) == ({"USD": 0.0}, 2)
+    assert "no price" in record.cost.note and record.paid_equivalent.amounts == {}
+    price_as_paid(record, ModelPrice(currency="USD", read=1.0, write=10.0, cached=0.1))
+    # 800k unread at 1, 200k cached at 0.1, 100k written at 10. The 60k of thinking are in the 100k already
+    assert record.paid_equivalent.amounts == {"USD": round(0.8 + 0.02 + 1.0, 6)}
+    assert record.paid_equivalent.source == "estimated" and "Never charged" in record.paid_equivalent.note
+    assert record.cost.amounts == {"USD": 0.0}  # the real charge is untouched
+    lines = {row["metric"]: row for row in csv.DictReader(io.StringIO(to_csv(record)))}
+    assert (lines["paid_equivalent_USD"]["value"], lines["cost_USD"]["value"]) == ("1.82", "0.0")
+    assert lines["free_service_requests"]["value"] == "2"
+
+
+# ---------------------------------------------------------------------------------------------- export and compare
+
+
+def test_the_new_csv_lines_and_compare(tmp_path: Path) -> None:
+    chunks = [_chunk(1, **{"kind": "archive", "tokens_before": 9_000, "tokens_after": 3_000, "automatic": True})]
+    a = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=chunks, checks=[{"outcome": "passed"}])
+    b = analyse(
+        _session(tmp_path), _stored(ASK, _answer()), checks=[{"outcome": "failed"}], ram=RamUse(peak_mb=100.0, average_mb=90.0)
+    )
+    header, *body = list(csv.reader(io.StringIO(to_csv(a))))
+    assert header == ["metric", "value", "source", "note"]
+    names = [row[0] for row in body]
+    for name in (
+        "compressions_archive", "compressions_fast_compress", "compressions_smart_compress", "compressions_unknown",
+        "compressions_automatic", "compressions_manual", "compression_tokens_before", "compression_tokens_after",
+        "correction_rounds", "most_correction_rounds", "verification_passed", "verification_failed",
+        "verification_skipped", "verification_unavailable", "verification_unverified", "ram_peak_mb", "ram_average_mb",
+        "agents_used", "free_service_requests", "paid_equivalent",
+    ):  # fmt: skip
+        assert name in names, name
+    assert len(names) == len(set(names))
+    both = compare(a, b)
+    change = {d.metric: d for d in both.differences}
+    assert (change["compressions_archive"].a, change["compressions_archive"].b, change["compressions_archive"].change) == (1, 0, -1.0)
+    assert change["verification_failed"].change == 1.0
+    assert (change["ram_peak_mb"].a_source, change["ram_peak_mb"].b_source) == ("unknown", "measured")
+    assert any("only one side measured" in w for w in both.warnings)
+    assert both.equivalent  # what was measured says nothing about the task or the model
+    sheet = {row["metric"]: row for row in csv.DictReader(io.StringIO(comparison_csv(both)))}
+    assert sheet["compression_tokens_before"]["a"] == "9000" and sheet["compression_tokens_before"]["b"] == ""
+
+
+def test_a_record_from_0_9_3_still_loads_with_the_new_fields_unknown(tmp_path: Path) -> None:
+    record = analyse(_session(tmp_path), _stored(ASK, _answer()))
+    old = record.model_dump(mode="json")
+    for name in ("compressions", "correction_rounds", "most_correction_rounds", "verification", "ram_peak_mb",
+                 "ram_average_mb", "agents", "paid_equivalent"):  # fmt: skip
+        del old[name]
+    old["cost"].pop("free_requests")
+    path = tmp_path / "old.json"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    loaded = from_file(path)
+    assert loaded.ram_peak_mb.source == "unknown" and loaded.compressions.events == [] and loaded.agents == []
+    assert compare(loaded, record).equivalent
+
+
+# ---------------------------------------------------------------------------------------------- headless runs and ATIF
+
+
+async def test_a_headless_run_measures_its_memory_and_writes_the_new_numbers_to_atif(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ws = tmp_path / "repo"
+    ws.mkdir()
+    out, atif = tmp_path / "trajectory.json", tmp_path / "run.atif.json"
+    cfg = HarnessConfig(workspace_root=ws, global_config_dir=tmp_path / "cfg")
+    args = cli._build_parser().parse_args(
+        [
+            "run", "--workspace", str(ws), "--prompt", "Create hello.txt with 'done'.", "--full-access",
+            "--benchmark-mode", "--no-graph", "--model", "demo-model", "--base-url", "http://127.0.0.1:8000/v1",
+            "--trajectory-out", str(out), "--atif", str(atif),
+        ]
+    )  # fmt: skip
+    with patch("harnass.cli.create_provider_adapter", return_value=_Thinker()):
+        assert await cli._cmd_run(args, cfg) == 0
+
+    trajectory = json.loads(out.read_text(encoding="utf-8"))
+    record = from_file(out)
+    if peak_bytes() is not None:
+        assert record.ram_peak_mb.source == "measured" and record.ram_peak_mb.value
+        assert trajectory["process_ram"]["peak_mb"] == record.ram_peak_mb.value
+    extra = json.loads(atif.read_text(encoding="utf-8"))["final_metrics"]["extra"]["harnassllm"]
+    assert extra["process_ram_peak_mb"] == record.ram_peak_mb.value
+    assert extra["context_compressions"] == [] and extra["agents"] == []
+    assert set(extra["verification"]) == {"passed", "failed", "skipped", "unavailable", "unverified", "source"}
+    assert "paid_equivalent" not in extra  # nothing that was not asked for
+
+    capsys.readouterr()
+    priced = cli._build_parser().parse_args(["analytics", str(out), "--csv", "--paid-price", "1,10"])
+    assert await cli._cmd_analytics(priced, cfg) == 0
+    lines = {row[0]: row for row in csv.reader(io.StringIO(capsys.readouterr().out))}
+    # 2 200 read at 1, 210 written at 10, for a million
+    assert lines["paid_equivalent_USD"][1:3] == [str(round((2_200 * 1 + 210 * 10) / 1e6, 6)), "estimated"]
+    wrong = cli._build_parser().parse_args(["analytics", str(out), "--paid-price", "cheap"])
+    assert await cli._cmd_analytics(wrong, cfg) == 1
+    assert "--paid-price" in capsys.readouterr().err
+
+
+def test_atif_keeps_the_new_numbers_apart_from_its_own(tmp_path: Path) -> None:
+    log = AtifLog(tmp_path / "a.json", task="t", model="m")
+    chunks = [_chunk(1, **{"kind": "fast_compress", "tokens_before": 9_000, "tokens_after": 3_000, "automatic": True})]
+    record = analyse(_session(tmp_path), _stored(ASK, _answer()), chunks=chunks)
+    log.add_analytics(price_as_paid(record, ModelPrice(read=1.0, write=2.0)))
+    document = log.document()
+    extra = document["final_metrics"]["extra"]["harnassllm"]
+    assert extra["compressions_by_kind"]["fast_compress"] == 1
+    assert extra["context_compressions"][0]["tokens_before"] == 9_000
+    assert extra["paid_equivalent"]["source"] == "estimated"
+    assert "total_prompt_tokens" in document["final_metrics"] and "input_tokens" not in extra  # tokens only once
+    assert "harnassllm" not in AtifLog(tmp_path / "b.json", task="t", model="m").document()["final_metrics"]["extra"]
