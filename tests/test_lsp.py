@@ -583,6 +583,10 @@ async def test_rust_starts_without_downloads_and_without_programs_of_the_project
         await manager.shutdown()
 
 
+def test_the_go_server_gets_no_flag_that_lets_it_write_go_mod() -> None:
+    assert lsp._ENVIRONMENT["go"] == {"GOPROXY": "off", "GOTOOLCHAIN": "local"}
+
+
 # ------------------------------------------------------------------------- paths and addresses
 
 

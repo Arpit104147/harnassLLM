@@ -60,7 +60,8 @@ SERVERS: dict[str, tuple[tuple[str, ...], ...]] = {
 }
 # The servers must not fetch anything from the internet, nor run code of the project to learn about it
 _ENVIRONMENT: dict[str, dict[str, str]] = {
-    "go": {"GOPROXY": "off", "GOTOOLCHAIN": "local", "GOFLAGS": "-mod=mod"},
+    # No GOFLAGS: go's own way reads a vendor folder and never writes go.mod
+    "go": {"GOPROXY": "off", "GOTOOLCHAIN": "local"},
     # rustup would download the version that a project asks for, some hundred MB, only to answer that it is there
     "rust": {"CARGO_NET_OFFLINE": "true", "RUSTUP_AUTO_INSTALL": "0"},
 }
