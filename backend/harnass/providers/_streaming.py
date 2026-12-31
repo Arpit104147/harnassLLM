@@ -13,6 +13,7 @@ import httpx
 
 from harnass.letters import Joiner, whole_in
 from harnass.models import IMAGE_TOKENS
+from harnass.providers.at_work import at_work
 from harnass.providers.base import (
     EngineTiming,
     PromptProgress,
@@ -431,7 +432,7 @@ async def stream_openai_chat(
     if timeout is not None:
         stream_kwargs["timeout"] = timeout
     try:
-        async with client.stream("POST", url, **stream_kwargs) as resp:
+        async with at_work(url), client.stream("POST", url, **stream_kwargs) as resp:
             await _raise_for_stream_status(resp, url)
             async for event_name, data in _iter_sse_json(resp, cancel_event):
                 sse_err = _extract_sse_error(event_name, data)
@@ -523,7 +524,7 @@ async def stream_anthropic_messages(
     if timeout is not None:
         stream_kwargs["timeout"] = timeout
     try:
-        async with client.stream("POST", url, **stream_kwargs) as resp:
+        async with at_work(url), client.stream("POST", url, **stream_kwargs) as resp:
             await _raise_for_stream_status(resp, url)
 
             async for chunk in read_anthropic_events(_iter_sse_json(resp, cancel_event)):

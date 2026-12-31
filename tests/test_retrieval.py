@@ -94,6 +94,13 @@ def _repo(root: Path) -> Path:
     return root
 
 
+@pytest.fixture(autouse=True)
+def time_enough(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A message waits only a moment for the index. How long a busy machine takes is not what is tested here."""
+    monkeypatch.setattr(retrieval, "_NOTE_WAIT_S", 20.0)
+    monkeypatch.setattr(retrieval, "_NOTE_SECONDS", 30.0)
+
+
 @pytest.fixture
 def repo(tmp_path: Path) -> Path:
     return _repo(tmp_path / "repo")
@@ -474,14 +481,14 @@ def test_links_only_to_what_is_really_meant(repo: Path) -> None:
 
 def test_one_odd_file_does_not_switch_the_search_off(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     index = _index(repo)
-    read = CodeIndex._update_one
+    read = CodeIndex._look_at
 
     def breaks(self: CodeIndex, rel: str, known: object) -> str:
         if rel == "app/shop.py":
             raise RecursionError("too deep")
         return read(self, rel, known)
 
-    monkeypatch.setattr(CodeIndex, "_update_one", breaks)
+    monkeypatch.setattr(CodeIndex, "_look_at", breaks)
     assert index.retrieve("apply_discount", max_tokens=2_000)[0].path == "app/cart.py"
     monkeypatch.undo()
     try:

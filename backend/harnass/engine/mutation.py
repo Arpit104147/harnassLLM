@@ -502,11 +502,11 @@ def is_test(name: str) -> bool:
 def linked_files(root: Path, config: object, changed: list[str]) -> list[str]:
     """Files linked to the changed ones by imports, where the code index of the app knows them."""
     try:
-        from harnass.engine.retrieval import CodeIndex  # type: ignore[import-not-found]
+        from harnass.engine.retrieval import code_index  # type: ignore[import-not-found]
     except ImportError:
         return []
     try:
-        index = CodeIndex(root, config)
+        index = code_index(root, config)  # the one that the search uses, so that the files are read once
         index.update()
         return [str(name).replace("\\", "/") for name in index.affected_by(changed)]
     except Exception:  # the index only helps; without it, the changed files are enough

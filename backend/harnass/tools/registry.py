@@ -15,6 +15,7 @@ from harnass.engine.explore import ExploreStepCallback, run_explore
 from harnass.engine.extra_tools import EXTRA_TOOLS
 from harnass.engine.finish_checks import FinishChecks
 from harnass.engine.loop import AgentLoop
+from harnass.engine.retrieval import close_indexes
 from harnass.engine.session_start import SessionStart
 from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import ApprovalCallback, PermissionManager
@@ -62,7 +63,8 @@ class Phase2ToolBundle:
         await self.permissions.initialize()
 
     async def close(self) -> None:
-        """End browsers, dev servers, MCP servers, and close the SQLite permission rule store."""
+        """End browsers, dev servers, MCP servers and the reading for the code search, and close the store of the rules."""
+        await asyncio.to_thread(close_indexes)
         await self.browsers.close_all()
         await self.dev_servers.close_all()
         await self.mcp.close()
