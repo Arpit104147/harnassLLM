@@ -134,6 +134,10 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 09: mutation testing
+    "mutation_testing",
+    "mutation_max_mutants",
+    "mutation_max_seconds",
 )
 
 
@@ -368,6 +372,10 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 09: mutation testing. Off by default; "deep" runs it at Deep and Extreme, "extreme" only at Extreme
+    mutation_testing: Literal["off", "deep", "extreme"] = "off"
+    mutation_max_mutants: int = Field(default=20, ge=1, le=500)  # small mistakes tried in one run
+    mutation_max_seconds: int = Field(default=300, ge=10, le=3_600)  # for the whole run, the first test run included
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
