@@ -446,9 +446,16 @@ def _verification(checks: list[dict[str, Any]]) -> Verification:
     return found
 
 
-def _ram(use: RamUse | None) -> tuple[Figure, Figure]:
+def _ram(use: RamUse | None, answers: Sequence[ChatMessage] = ()) -> tuple[Figure, Figure]:
+    """What a headless run measured the whole time, or else what the app saw after each answer."""
+    seen = [a.timing.ram_mb for a in answers if a.timing is not None and a.timing.ram_mb is not None]
+    if use is None and seen:
+        use = RamUse(
+            peak_mb=max(seen), average_mb=round(sum(seen) / len(seen), 1), samples=len(seen),
+            note="The app's own process only, not the model server, as it was after each answer.",
+        )
     if use is None:
-        note = "Measured only in a headless run (`harnassllm run`)."
+        note = "Not measured. Chats from before 0.9.4 do not keep it, and not every system says it."
         return Figure(note=note), Figure(note=note)
     peak = Figure(value=use.peak_mb, source="measured" if use.peak_mb is not None else "unknown", note=use.note)
     average = Figure(value=use.average_mb, source="measured" if use.average_mb is not None else "unknown", note=use.note)
@@ -640,7 +647,7 @@ def analyse(
     record.correction_rounds, record.most_correction_rounds = _corrections(messages)
     record.tests = _tests(list(checks))
     record.verification = _verification(list(checks))
-    record.ram_peak_mb, record.ram_average_mb = _ram(ram)
+    record.ram_peak_mb, record.ram_average_mb = _ram(ram, answers)
     record.agents = _agents(list(agent_rows))
     root = None if session.chat_only else Path(session.workspace_root)
     record.files = _files(everyone, root, agent_folders)
@@ -889,8 +896,8 @@ def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
     outcomes = [{"outcome": e["outcome"]} for e in data.get("events") or [] if e.get("type") == "test_check" and e.get("outcome")]
     if outcomes and not record.tests.runs:
         record.tests, record.verification = _tests(outcomes), _verification(outcomes)
-    if record.ram_peak_mb.value is None and isinstance(data.get("process_ram"), dict):
-        record.ram_peak_mb, record.ram_average_mb = _ram(RamUse.model_validate(data["process_ram"]))
+    if (use := RamUse.model_validate(data.get("process_ram") or {})).peak_mb is not None:  # it looked all the time
+        record.ram_peak_mb, record.ram_average_mb = _ram(use)
     return record
 
 

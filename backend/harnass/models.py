@@ -230,6 +230,8 @@ class AnswerTiming(BaseModel):
     usage: ReportedUsage | None = None
     # How much the model was asked to think for this answer, as it was sent. Empty: nothing was said. None in older chats
     effort: str | None = None
+    # The memory of the app's own process when the answer was there. None in older chats, and where the system does not say it
+    ram_mb: float | None = None
 
     @property
     def read_speed(self) -> float | None:

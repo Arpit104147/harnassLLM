@@ -72,6 +72,10 @@ def peak_bytes() -> int | None:
     if sys.platform == "win32":
         counters = _windows_counters()
         return counters[1] if counters else None
+    if sys.platform == "linux":  # there, `getrusage` also counts the program that started this one, before it became this one
+        with contextlib.suppress(OSError, ValueError, StopIteration, IndexError):
+            status = Path("/proc/self/status").read_text(encoding="utf-8").splitlines()
+            return int(next(line for line in status if line.startswith("VmHWM:")).split()[1]) * 1024
     try:
         import resource
     except ImportError:

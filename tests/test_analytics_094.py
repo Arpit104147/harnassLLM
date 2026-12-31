@@ -6,8 +6,10 @@ import csv
 import io
 import json
 import sqlite3
+import sys
 from collections.abc import AsyncIterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import patch
 
@@ -15,7 +17,7 @@ import pytest
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.analytics import COMPRESSION_KINDS, SessionAnalytics, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.analytics import COMPRESSION_KINDS, SessionAnalytics, add_run, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.models import (
@@ -28,7 +30,7 @@ from harnass.models import (
     ReportedUsage,
 )
 from harnass.providers.base import ProviderRequest, ProviderStreamChunk
-from harnass.runtime.ram_use import RamSampler, RamUse, peak_bytes
+from harnass.runtime.ram_use import RamSampler, RamUse, current_bytes, peak_bytes
 from harnass.storage import SessionStore, WorkspaceLayout
 from tests.fakes.jobs import JobServer, ScriptedModel, edit, events
 from tests.test_session_analytics import ASK, _answer, _session, _stored, _Thinker
@@ -177,6 +179,34 @@ def test_memory_is_measured_only_where_a_run_measured_it(tmp_path: Path) -> None
     assert (measured.ram_average_mb.value, measured.ram_average_mb.source) == (400.0, "measured")
     no_average = analyse(_session(tmp_path), _stored(ASK, _answer()), ram=RamUse(peak_mb=300.0))
     assert no_average.ram_average_mb.source == "unknown"
+
+
+def test_the_memory_of_a_chat_is_known_from_its_answers(tmp_path: Path) -> None:
+    record = analyse(_session(tmp_path), _stored(ASK, _answer(ram_mb=200.0), _answer(ram_mb=320.0), _answer()))
+    assert (record.ram_peak_mb.value, record.ram_average_mb.value) == (320.0, 260.0)
+    assert record.ram_peak_mb.source == "measured" and "Looked at 2 times" in record.ram_average_mb.note
+    run = {"process_ram": RamUse(peak_mb=400.0, average_mb=300.0, samples=50).model_dump()}
+    assert add_run(record, run).ram_peak_mb.value == 400.0  # a run looked the whole time
+
+
+async def test_the_app_keeps_its_memory_with_every_answer(tmp_path: Path) -> None:
+    async with JobServer(tmp_path, verify_after_edit=False) as server:
+        server.model.script += ["Hello."]
+        await server.http.post(f"/sessions/{server.id}/chat", json={"message": "Hello"})
+        record = (await server.http.get(f"/sessions/{server.id}/analytics")).json()
+    if current_bytes() is None:  # a system that only says the largest size
+        assert record["ram_peak_mb"]["value"] is None
+    else:
+        assert record["ram_peak_mb"]["source"] == "measured" and record["ram_peak_mb"]["value"] > 1
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Only Linux hands the peak of a program on to the one it starts")
+def test_the_peak_is_not_that_of_the_program_that_started_this_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    import resource
+
+    monkeypatch.setattr(resource, "getrusage", lambda _who: SimpleNamespace(ru_maxrss=900 * 1024 * 1024))  # 900 GB
+    peak, now = peak_bytes(), current_bytes()
+    assert peak is not None and now is not None and now * 0.5 < peak < 900 * 2**30
 
 
 async def test_the_sampler_measures_this_process(tmp_path: Path) -> None:

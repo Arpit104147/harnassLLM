@@ -25,6 +25,7 @@ from harnass.models import (
     TelemetrySnapshot,
     ToolCall,
 )
+from harnass.runtime.ram_use import current_bytes
 
 # IDs made up by the inline tool-call parsers, which count from zero on every step
 _PARSER_CALL_ID_RE = re.compile(r"call_(?:gemma_|qwen_xml_|glm_)?\d+")
@@ -110,7 +111,8 @@ def _measure(turn: Turn) -> AnswerTiming:
     reply, now = turn.reply, time.perf_counter()
     first_ms = (reply.t_first_token - reply.t_start) * 1000 if reply.t_first_token else None
     timing = reply.timing = AnswerTiming(
-        first_token_ms=first_ms, prompt_estimate=turn.assembled.estimated_tokens, effort=_effort_sent(turn)
+        first_token_ms=first_ms, prompt_estimate=turn.assembled.estimated_tokens, effort=_effort_sent(turn),
+        ram_mb=round(taken / 2**20, 1) if (taken := current_bytes()) else None,
     )
     usage = ReportedUsage(
         prompt_tokens=reply.usage_prompt,
