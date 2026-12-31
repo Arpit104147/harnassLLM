@@ -346,7 +346,7 @@ class HarnessConfig(BaseModel):
     profile_work: str = ""
     chat_instructions: str = ""  # how to answer, and what else the model should know
     profile_in_code: bool = True
-    second_look: bool = True  # look over finished tasks of a long job again
+    second_look: bool = True  # look over finished work again: a task of a long job, a Code answer that changed code
     test_after_answer: bool = False  # run the project's tests after an answer that changed files
     verify_after_edit: bool = True  # prompt once to verify code edits with `run` when no tests ran
     explore_tool: bool = True  # expose the isolated read-only `explore` sub-agent in Code mode

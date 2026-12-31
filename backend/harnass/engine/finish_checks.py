@@ -156,6 +156,18 @@ class FinishChecks:
         if self.changed:
             self.book.note_files(self.changed, [name for name in self.changed if self._before.get(name) is None])
 
+    def edits(self) -> list[tuple[str, bytes | None, bytes | None]]:
+        """The code files changed in this message: what each held before, and what it holds now."""
+        found: list[tuple[str, bytes | None, bytes | None]] = []
+        for name in sorted(self.changed):
+            before = self._before.get(name)
+            try:
+                after: bytes | None = (self.root / name).read_bytes()
+            except OSError:
+                after = None
+            found.append((name, None if before is None else before.encode("utf-8"), after))
+        return found
+
     # ------------------------------------------------------------------ the code
 
     async def look(self) -> AsyncIterator[StreamEvent | Note]:

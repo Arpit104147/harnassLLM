@@ -22,6 +22,7 @@ ToolHandler = Callable[[ToolCall], Awaitable[ToolExecutionResult]]
 if TYPE_CHECKING:  # it needs the tools, which need this module
     from harnass.engine.answer_tests import AnswerTests
     from harnass.engine.finish_checks import FinishChecks
+    from harnass.engine.second_look import Reviewer
 
 
 class AgentLoop:
@@ -44,6 +45,7 @@ class AgentLoop:
         self.archiver = ChunkArchiver(config=config, store=store)
         self.answer_tests: AnswerTests | None = None  # set where the tests run after an answer
         self.finish_checks: FinishChecks | None = None  # set where the app looks at finished work itself
+        self.reviewer: Reviewer | None = None  # set where an answer that changed code gets a second look
         # Tells whether a session has a dev server, which the user can also start by hand
         self.has_server: Callable[[str], bool] = lambda _: False
 

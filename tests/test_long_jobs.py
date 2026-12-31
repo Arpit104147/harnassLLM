@@ -850,3 +850,58 @@ async def test_long_job_checkpoints_without_confirmation(server: JobServer) -> N
     tasks = [chunk for chunk in archived["chunks"] if chunk["kind"] == "checkpoint"]
     assert len(tasks) == 3  # the plan, then each of the two tasks
     assert not archived["compressed_summary"]
+
+
+# --------------------------------------------------------------------------- a second look at a Node project
+
+NODE_CALC = "export const add = (a, b) => a + b;\n"
+NODE_SUB_WRONG = NODE_CALC + "export const sub = (a, b) => b - a;\n"
+NODE_SUB = NODE_CALC + "export const sub = (a, b) => a - b;\n"
+NODE_TESTS = (
+    "import test from 'node:test';\nimport assert from 'node:assert/strict';\nimport { add } from '../calc.mjs';\n\n"
+    "test('add', () => { assert.equal(add(1, 2), 3); });\n"
+)
+NODE_FOUND = {
+    "file": "calc.mjs", "line": 2, "what": "sub subtracts the wrong way round", "severity": "high",
+    "confidence": "high", "evidence": "b - a", "asked": "sub gives a minus b",
+    "test": NODE_TESTS.replace("{ add }", "{ sub }").split("\n\n")[0] + "\n\ntest('sub', () => { assert.equal(sub(3, 1), 2); });\n",
+}  # fmt: skip
+needs_node = pytest.mark.skipif(not __import__("shutil").which("node"), reason="Node.js is not installed")
+
+
+@pytest.fixture
+async def node_job(tmp_path: Path) -> AsyncIterator[JobServer]:
+    async with JobServer(tmp_path, second_look=True) as running:
+        running.write("calc.mjs", NODE_CALC)
+        running.write("test/calc.test.mjs", NODE_TESTS)
+        await running.plan("Add sub", ("Add sub", "In calc.mjs. sub gives a minus b."), check="node --test")
+        yield running
+
+
+def _own_tests(server: JobServer) -> list[Path]:
+    return list(server.root.rglob("harness-second-look-*"))
+
+
+@needs_node
+async def test_a_failing_node_test_proves_a_mistake_of_a_job(node_job: JobServer) -> None:
+    stream = await node_job.run(edit("calc.mjs", NODE_SUB_WRONG), "Added sub.", json.dumps({"mistakes": [NODE_FOUND]}),
+                                edit("calc.mjs", NODE_SUB), "Turned it round.")  # fmt: skip
+    job = await node_job.job()
+    assert job["status"] == "done" and node_job.files()["calc.mjs"] == NODE_SUB
+    assert job["tasks"][0]["check"].endswith("sub subtracts the wrong way round, and it is repaired.")
+    assert "assert.equal(sub(3, 1), 2)" in node_job.model.read(-2)
+    assert only("job_check", stream)[-1]["for_user"].startswith("A second look found a mistake")
+    assert _own_tests(node_job) == [] and node_job.files()["test/calc.test.mjs"] == NODE_TESTS
+
+
+@needs_node
+async def test_a_node_test_that_does_not_load_or_checks_nothing_proves_nothing(node_job: JobServer) -> None:
+    no_export = {**NODE_FOUND, "test": NODE_FOUND["test"].replace("{ sub }", "{ nothing as sub }")}
+    always = {**NODE_FOUND, "test": NODE_FOUND["test"].replace("assert.equal(sub(3, 1), 2)", "assert.ok(true)")}
+    stream = await node_job.run(edit("calc.mjs", NODE_SUB_WRONG), "Added sub.", json.dumps({"mistakes": [no_export, always]}))
+    job = await node_job.job()
+    assert (job["status"], job["tasks"][0]["check"]) == ("done", "All tests pass.")
+    assert node_job.files()["calc.mjs"] == NODE_SUB_WRONG and _own_tests(node_job) == []
+    doubts = only("test_check", stream)[-1]
+    assert doubts["for_user"] == "A second look has 2 doubts that no test proves"
+    assert "its test did not load" in doubts["detail"] and "its test checks nothing" in doubts["detail"]

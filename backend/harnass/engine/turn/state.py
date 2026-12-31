@@ -42,6 +42,7 @@ if TYPE_CHECKING:  # they need the loop, which needs this module
     from harnass.engine.chat_grounding import CalcCheck
     from harnass.engine.finish_checks import FinishChecks
     from harnass.engine.loop import AgentLoop
+    from harnass.engine.second_look import Proof
     from harnass.models import ArchiveChunkRecord
 
 # Why the app ended a message before the model was done. The user reads this below the answer
@@ -205,6 +206,9 @@ class Turn:
     craft_reviewed: bool = False
     craft_changed_files: set[str] = field(default_factory=set)
     craft_changed_lines: int = 0
+    tests_good: bool | None = None  # what the project's tests said last, if they ran
+    second_looked: bool = False  # once in a message
+    proven: list[Proof] = field(default_factory=list)  # by the second look, to try again after the repair
 
     # ---------------------------------------------------------------- this step
     rollover: RolloverOutcome = field(init=False)

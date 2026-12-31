@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
+import os
 from collections.abc import AsyncIterator
 from contextlib import aclosing
+from pathlib import Path
 from typing import Any
 
 from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, doc_text
 from harnass.engine.kept_thoughts import MOST, end_of_thought
+from harnass.engine.rule_check import Note
 from harnass.engine.skill_choice import orders_change
 from harnass.engine.turn import stuck
 from harnass.engine.turn.state import Then, Turn
@@ -41,6 +45,8 @@ _CRAFT_REVIEW_TEXT = (
 )
 _CRAFT_REVIEW_MIN_FILES = 2
 _CRAFT_REVIEW_MIN_LINES = 40
+_REPAIR_TEXT = "Change the code so that this test passes. Do not change the task or the project's tests."
+_TASK_LETTERS = 1_500  # of the user's message, for the second look
 
 
 async def _say_and_go_on(turn: Turn, kind: str, text: str) -> StreamEvent:
@@ -116,6 +122,7 @@ async def run_checks(turn: Turn) -> AsyncIterator[StreamEvent]:
         if turn.stop_wanted:
             yield turn.end_stopped()
             return
+        turn.tests_good = verdict.good
         seen = {"good": verdict.good, "outcome": verdict.outcome.value, "for_user": verdict.for_user}
         yield StreamEvent(type="test_check", data=seen)
         if verdict.good:
@@ -180,6 +187,72 @@ async def compare_with_task(turn: Turn) -> AsyncIterator[StreamEvent]:
             return
     if left_over := turn.finishing.left_over:
         yield await turn.end_because("rules_left", turn.parsed.content, left_over)
+
+
+async def look_again(turn: Turn) -> AsyncIterator[StreamEvent]:
+    """Once at the end of an answer that changed code: a fresh look, whose mistakes count only if a test proves them."""
+    from harnass.engine import second_look  # it needs the tools, which need the loop
+
+    reviewer = turn.loop.reviewer
+    if reviewer is None or turn.finishing is None:
+        return
+    cancel = turn.cancel or asyncio.Event()
+    if turn.proven:  # after the one repair: did it work?
+        proofs, turn.proven = turn.proven, []
+        yield StreamEvent(type="status", data={"stage": "tests", "label": "Running the test of the second look"})
+        results = [await reviewer.run_one(turn.session, p.placed, p.mistake.test, cancel) for p in proofs]
+        if turn.stop_wanted:
+            yield turn.end_stopped()
+            return
+        repaired = all(result.ok for result in results)
+        said = second_look.repair_text(proofs)[0]
+        end = "and it is repaired" if repaired else "which is not repaired"
+        yield StreamEvent(type="test_check", data={"good": repaired, "for_user": f"{said}, {end}."})
+        return
+    if (
+        turn.second_looked
+        or turn.in_job
+        or turn.plan_mode
+        or turn.session.chat_only
+        or not turn.config.second_look
+        or os.environ.get(second_look.OFF_ENV)
+        or turn.tests_good is False
+        or turn.step >= turn.very_last_step
+    ):
+        return
+    turn.second_looked = True
+    diff = second_look.diff_of(turn.finishing.edits())
+    if not diff:
+        return
+    root = Path(turn.session.workspace_root)
+    command = await reviewer.command(turn.session, turn.checking)
+    runner = second_look.find_runner(command, root) if command else None
+    sample = await asyncio.to_thread(second_look.find_sample, root, runner) if runner else None
+    if runner is None or sample is None:
+        return
+    yield StreamEvent(type="status", data={"stage": "tests", "label": "Looking over the answer again"})
+    look = await reviewer.look(
+        turn.adapter,
+        turn.session,
+        task=turn.user_text.strip()[:_TASK_LETTERS],
+        diff=diff,
+        runner=runner,
+        sample=sample,
+        cancel=cancel,
+        tests="all pass." if turn.tests_good else "",
+        context_length=turn.context_length,
+        ask_rules=True,
+    )
+    if turn.stop_wanted:
+        yield turn.end_stopped()
+        return
+    if doubts := second_look.doubts_event(look.doubts):
+        yield doubts
+    if look.proofs:
+        said, text = second_look.repair_text(look.proofs)
+        turn.proven = look.proofs
+        yield await turn.give_back(Note(said, f"{text}\n\n{_REPAIR_TEXT}"))
+        turn.work_again()
 
 
 async def finish(turn: Turn) -> AsyncIterator[StreamEvent]:

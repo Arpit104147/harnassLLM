@@ -1205,7 +1205,7 @@ describe("settings", () => {
   it("turns the two checks of Code mode on and off", async () => {
     const h = setup();
     fireEvent.click(screen.getByRole("tab", { name: "General" }));
-    const look = screen.getByRole("switch", { name: "Look over finished tasks again (long jobs)" });
+    const look = screen.getByRole("switch", { name: "Look over finished work again" });
     const tests = screen.getByRole("switch", { name: "Run the project's tests after an answer that changed files" });
     expect(look).toBeChecked();
     expect(tests).not.toBeChecked();

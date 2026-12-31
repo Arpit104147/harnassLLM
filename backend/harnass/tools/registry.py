@@ -356,7 +356,11 @@ def wire_code_loop(
         return
     session = session_or_getter() if callable(session_or_getter) else session_or_getter
     if not session.chat_only and session.terminal_mode != TerminalMode.BASIC:
-        loop.finish_checks = FinishChecks(loop.config, bundle.for_workspace(session.workspace_root).layout, session, cancel_event)
+        from harnass.engine.second_look import Reviewer  # it needs the tools, which need this module
+
+        place = bundle.for_workspace(session.workspace_root)
+        loop.finish_checks = FinishChecks(loop.config, place.layout, session, cancel_event)
+        loop.reviewer = Reviewer(place.pty_runner, place.layout, terminal_mode=terminal_mode)
     if loop.config.test_after_answer and not session.chat_only:
         runner = bundle.for_workspace(session.workspace_root).pty_runner
         effective_session = (
