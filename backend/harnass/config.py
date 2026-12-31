@@ -134,6 +134,9 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 03: code retrieval
+    "retrieval_context",
+    "retrieval_embeddings",
 )
 
 
@@ -368,6 +371,9 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 03: one search over the code (words, names, the map, a language server), see engine/retrieval.py
+    retrieval_context: bool = True  # in Code, name the few places in the code that fit a question, behind it
+    retrieval_embeddings: bool = False  # also compare meanings, only with an embedding model the user already has
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
