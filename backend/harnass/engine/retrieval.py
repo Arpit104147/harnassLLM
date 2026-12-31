@@ -7,7 +7,8 @@ ones that fit a budget come back, as short references such as `cart.py:1-2 total
 can open with `read`. Nothing here asks a model.
 
 The index lives in `.harness/code_index.sqlite`. It keeps what it found per file, with the file's
-hash, so after a change only that file is read again.
+hash, so after a change only that file is read again. The files are read beside the answer
+(engine/index_build.py): a question waits for that only a moment, and takes what is known by then.
 """
 
 from __future__ import annotations
@@ -28,34 +29,55 @@ import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 from harnass.config import HarnessConfig
+from harnass.engine.code_words import FILLING, is_about_tests, other_words, told_and_code
+from harnass.engine.index_build import IndexBuild, IndexUpdate
 from harnass.engine.prompt import _IGNORED_SCAN_DIRS, _blocked_non_code_roots, estimate_tokens, workspace_has_code
 from harnass.engine.recall import _COMMON
 
 
 INDEX_NAME = "code_index.sqlite"
 CODE_HEAD = "[Places in the code that may fit, found by the app. Read the ones you need]"
-_INDEX_VERSION = "2"  # another number: what older versions kept is read again
+_INDEX_VERSION = "3"  # another number: what older versions kept is read again
 _MAX_FILE_BYTES = 400_000
 _WINDOW_LINES = 60  # code outside of functions and classes, and very long ones, in parts of this size
 _MAX_SYMBOL_LINES = 120
-_UPDATE_SECONDS = 3.0  # one update reads files this long at most. The rest comes the next time
+_UPDATE_SECONDS = 3.0  # a tool of the model waits this long at most until the changed files are read
+_NOTE_WAIT_S = 0.2  # and a message before it goes to the model. The rest is read beside the answer
+_NOTE_SECONDS = 0.3  # with the search itself. A disk that takes longer gives no places
+_KEEP_AFTER_S = 0.1  # what was read comes into the index in portions, so that nobody waits long for it
+_GREP_SECONDS = 1.0  # git looks for a name in the files that the index does not know yet
+_MOST_NAMED = 20  # files for the names in one question
+_MOST_KEPT = 100  # and of such files in an index that has room for no others
+_LOOK_AGAIN_AT = 6  # of the best files, when the look at all files is not done yet,
+_LOOK_AGAIN_S = 0.05  # as far as it gets in this time
 _FRESH_SECONDS = 2.0  # a search right after another one does not look at the files again
 _MAX_QUERY_TERMS = 12
 _MIN_SHARE = 0.2  # places with less than this share of the best score are left out
+_FULL_SCORE = 2.0  # a better one says that the name is exact, not that the other places fit less
 _MOST_HITS = 8
+_OF_ONE_FILE = 1  # a question that names nothing is better served with places in several files
 _NOTE_REFS = 4
 _NOTE_TOKENS = 1_500  # what the model would read if it opened every place named behind a question
 _SERVER_SECONDS = 5.0  # a language server that needs longer is left out
 _USES_NAMED = 12
+_FEW_WORDS = 5  # a question as short as "where is total defined" is about names
 _LONG_WORD = 7  # letters of an ordinary word that may be the name of a function too, if only one has it
+_TOP_LINES = 40  # of a file, where a text says what it is for
 _MOST_COMMENT_LINES = 10  # above a function, that count as a part of it
-_WEIGHTS = {"bm25": 1.0, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "changed": 0.3}
+# What a word counts in the name and path, in the comments, and in the code or, of a file, in the names in it
+_IN_PLACE = "3.0, 2.0, 1.0"
+_IN_FILE = "3.0, 2.0, 1.0"
+_OTHER_WORDS = 0.3  # what a word counts that only means the same as one of the question
+_MEANT_NAME = 1.7  # what the name of a function or a class counts that the question means
+_EVERYDAY_NAME = 0.1  # and the name of a function that is an ordinary word of the question
+_TEST_SHARE = 0.5  # and a test, unless the question is about tests
+_WEIGHTS = {"bm25": 1.0, "about": 0.7, "symbol": 0.9, "graph": 0.6, "lsp": 0.6, "file": 0.5, "changed": 0.3}
 _EXTRA_WEIGHT = 0.5
 _USES = frozenset({"calls", "indirect_call", "inherits", "imports", "imports_from", "references", "uses"})
 _SKIPPED_NAMES = frozenset({"package-lock.json", "pnpm-lock.yaml", "yarn.lock", "composer.lock", "Cargo.lock"})
@@ -75,12 +97,21 @@ _KIND_RE = re.compile(
     r"\b(?:function|method|class|component|hook|struct|interface)\s+([A-Za-z_$][\w$]*)"
     r"|\b([A-Za-z_$][\w$]*)\s+(?:function|method|class|component|hook|struct|interface)\b"
 )
+# An ordinary word that is used like a name, without "the" or "a": "what does total do", "make checkout quicker"
+_BARE_RE = re.compile(
+    r"\bdoes\s+(\w+)\s+(?:do|return|work|take|need|mean|expect|raise|throw|call|use)\b"
+    r"|\b(?:make|fix|change|rename|refactor|rewrite|simplify|extend|explain|optimi[sz]e|speed up|document|test|call|calls"
+    r"|calling|who uses)\s+(\w+)",
+    re.IGNORECASE,
+)
 _LINE_RE = re.compile(r"\d+")
 _TEST_NAME_RE = re.compile(r"(?:test_.*|.*_test|.*\.(?:test|spec)|.*Test|.*Tests)\.\w+")
 _HASH_COMMENTS = frozenset({".py", ".pyi", ".rb", ".sh", ".bash", ".jl", ".ex", ".exs", ".ps1", ".toml", ".yaml", ".yml"})
 # The files that a script or a web page loads from the project itself
 _JS_IMPORT_RE = re.compile(r"""(?:\brequire\s*\(\s*|\bimport\s*\(\s*|\bfrom\s+|^\s*import\s+)(['"])([^'"\n]+)\1""", re.MULTILINE)
 _JS_TRIES = ("", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", "/index.js", "/index.ts")
+# What stands before the name of a function or a class where it is defined
+_DEFINING = ("def", "class", "function", "const", "let", "var", "interface", "struct", "type", "enum", "fn", "func", "trait")
 # Parts of a tree-sitter tree that hold more definitions inside
 _BODY_TYPES = ("class", "impl", "interface", "trait", "struct", "object", "module", "namespace")
 _DEF_WORDS = ("function", "class", "method", "interface", "struct", "impl", "enum", "trait", "type_alias", "module")
@@ -108,15 +139,15 @@ class RetrievalHit:
 
 
 @dataclass
-class IndexUpdate:
-    """What one update of the index did."""
+class _Read:
+    """What one file gives to the index, worked out without holding it."""
 
-    indexed: list[str] = field(default_factory=list)  # new or changed files, read again
-    removed: list[str] = field(default_factory=list)
-    unchanged: int = 0
-    complete: bool = True  # False when the time ran out; the rest comes the next time
-    left_out: int = 0  # code files that the search does not know, because there are too many, or not yet
-    total: int = 0
+    path: str
+    digest: str
+    facts: tuple[int, int]  # time and size
+    places: list[tuple[int, int, str, str, int, str, str, str]] | None = None  # None: the text is the same as before
+    words: tuple[str, str, str] = ("", "", "")  # of the file: its path, the text at its top, and the names in it
+    imports: set[str] = field(default_factory=set)
 
 
 @dataclass
@@ -127,12 +158,13 @@ class _Candidate:
     symbol: str
     tokens: int
     scores: dict[str, float] = field(default_factory=dict)
+    share: float = 1.0  # what is left of the score
 
     def add(self, source: str, value: float) -> None:
         self.scores[source] = max(self.scores.get(source, 0.0), value)
 
     def total(self) -> float:
-        return sum(_WEIGHTS.get(name, _EXTRA_WEIGHT) * value for name, value in self.scores.items())
+        return self.share * sum(_WEIGHTS.get(name, _EXTRA_WEIGHT) * value for name, value in self.scores.items())
 
 
 # ---------------------------------------------------------------------------------------------- words
@@ -155,7 +187,7 @@ def terms(text: str) -> list[str]:
 def _query_terms(query: str) -> list[str]:
     seen: list[str] = []
     for term in terms(query):
-        if term not in seen and term not in _COMMON and term not in _CODE_WORDS and (len(term) > 2 or term.isdigit()):
+        if term not in seen and term not in _COMMON | FILLING | _CODE_WORDS and (len(term) > 2 or term.isdigit()):
             seen.append(term)
     # Names such as `compute_total` are the best signs, then the longer words
     named = {w.lower().replace("_", "") for w in _IDENT_RE.findall(query) if "_" in w or re.search(r"[a-z][A-Z]", w)}
@@ -266,9 +298,13 @@ def _chunks(path: PurePosixPath, text: str) -> list[tuple[int, int, str]]:
     return _with_their_comments(found, lines, path.suffix.lower())
 
 
+def _comment_marks(suffix: str) -> tuple[str, ...]:
+    return ("#",) if suffix in _HASH_COMMENTS else ("//", "/*", "*", "<!--")
+
+
 def _with_their_comments(places: list[tuple[int, int, str]], lines: list[str], suffix: str) -> list[tuple[int, int, str]]:
     """Give the comments between two functions to the one that follows, so that they are no places of their own."""
-    marks = ("#",) if suffix in _HASH_COMMENTS else ("//", "/*", "*", "<!--")
+    marks = _comment_marks(suffix)
     kept: list[tuple[int, int, str]] = []
     above: tuple[int, int] | None = None  # comments that wait for what they are about
     for start, end, name in places:
@@ -346,6 +382,28 @@ def _git_files(root: Path) -> list[str] | None:
     return [name for name in done.stdout.decode("utf-8", "replace").split("\0") if name]
 
 
+def _files_with(root: Path, names: set[str]) -> list[str]:
+    """The files of a project with git that hold one of these names, first those that define it. Quicker than the index."""
+    git, names = shutil.which("git"), {name for name in names if re.fullmatch(r"\w+", name)}
+    if git is None or not names or not (root / ".git").exists():
+        return []
+    asked = [word for name in sorted(names) for word in ("-e", name)]
+    try:
+        done = subprocess.run(
+            [git, "-C", str(root), "-c", "core.fsmonitor=false", "grep", "-zwFI", "--untracked", *asked],
+            capture_output=True, timeout=_GREP_SECONDS, check=False, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):  # such as a slow disk
+        return []
+    defines = re.compile(rf"\b(?:{'|'.join(_DEFINING)})\s+(?:{'|'.join(names)})\b")
+    first: dict[str, bool] = {}
+    for line in done.stdout.decode("utf-8", "replace").splitlines():
+        rel, _, text = line.partition("\0")
+        first[rel] = first.get(rel, False) or defines.search(text) is not None
+    usable = [rel for rel in first if _belongs(root, rel)]
+    return sorted(usable, key=lambda rel: not first[rel])[:_MOST_NAMED]
+
+
 def _ignore_patterns(root: Path) -> list[str]:
     try:
         text = (root / ".gitignore").read_text("utf-8", "replace")
@@ -375,14 +433,24 @@ def _walked_files(root: Path, most_seen: int) -> list[str]:
     return found
 
 
-def _all_code_files(root: Path, most_seen: int) -> tuple[list[str], bool]:
-    """The code files of a project as paths with /, without generated, ignored and secret ones and links that lead out
-    of it, and whether that is all of them."""
+def _belongs(root: Path, name: str) -> bool:
+    """Whether a file is code of the project, and no generated or secret one and no link that leads out of it."""
     from harnass.tools.fs import _may_search  # here, because the tools load this module themselves
 
+    return not _skipped(name) and _is_text(name) and _may_search(root / name, root)
+
+
+def _all_code_files(root: Path, most_seen: int, give_way: Callable[[], None] = lambda: None) -> tuple[list[str], bool]:
+    """The code files of a project as paths with /, and whether that is all of them."""
+    if not root.is_dir():
+        return [], True
     names = _git_files(root)
     every = names is not None or len(names := _walked_files(root, most_seen)) <= most_seen
-    kept = {n for n in names or () if not _skipped(n) and _is_text(n) and _may_search(root / n, root)}
+    kept = set()
+    for name in names or ():
+        if _belongs(root, name):
+            kept.add(name)
+        give_way()
     return sorted(kept), every
 
 
@@ -395,7 +463,7 @@ def _is_text(name: str) -> bool:
     return True
 
 
-def _fair_share(root: Path, names: list[str], most: int) -> list[str]:
+def _fair_share(root: Path, names: list[str], most: int, give_way: Callable[[], None] = lambda: None) -> list[str]:
     """The files to read where there are too many: some of every folder, in each the ones that changed last.
 
     By their names alone, a folder full of generated pages would push out the code behind it in the alphabet."""
@@ -407,6 +475,7 @@ def _fair_share(root: Path, names: list[str], most: int) -> list[str]:
             when[name] = (root / name).stat().st_mtime_ns
         except OSError:
             when[name] = 0
+        give_way()
     place: dict[str, int] = {}
     seen: dict[str, int] = {}
     for name in sorted(names, key=lambda n: (-when[n], n)):
@@ -480,7 +549,8 @@ CREATE INDEX IF NOT EXISTS chunks_path ON chunks(path);
 CREATE INDEX IF NOT EXISTS chunks_name ON chunks(name_key);
 CREATE TABLE IF NOT EXISTS imports(path TEXT, module TEXT);
 CREATE INDEX IF NOT EXISTS imports_path ON imports(path);
-CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(name, body, tokenize='unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(name, told, body, tokenize='porter unicode61 remove_diacritics 2');
+CREATE VIRTUAL TABLE IF NOT EXISTS file_fts USING fts5(name, told, parts, tokenize='porter unicode61 remove_diacritics 2');
 """
 
 
@@ -496,6 +566,8 @@ class CodeIndex:
             self._sources[name] = functools.partial(fn, workspace_root=self.root) if name in _ROOTED else fn
         self._lock = threading.RLock()
         self._last_update = 0.0
+        self._build: IndexBuild | None = None
+        self._starting = threading.Lock()
         self.partial = ""  # says so when the search does not know all code files
         self._depth = 0
         self._target = self._where()
@@ -542,16 +614,21 @@ class CodeIndex:
 
     @staticmethod
     def _prepared(db: sqlite3.Connection) -> sqlite3.Connection:
-        db.executescript(_SCHEMA)
+        db.execute("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)")
         row = db.execute("SELECT value FROM meta WHERE key = 'version'").fetchone()
-        if row is None or row[0] != _INDEX_VERSION:
-            db.executescript("DELETE FROM files; DELETE FROM chunks; DELETE FROM imports; DELETE FROM chunk_fts;")
+        if row is not None and row[0] == _INDEX_VERSION:
+            db.executescript(_SCHEMA)
+        else:
+            db.executescript("DROP TABLE IF EXISTS chunk_fts; DROP TABLE IF EXISTS file_fts;")
+            db.executescript(_SCHEMA + "DELETE FROM meta; DELETE FROM files; DELETE FROM chunks; DELETE FROM imports;")
             db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('version', ?)", (_INDEX_VERSION,))
             db.commit()
         return db
 
-    def close(self) -> None:
-        """Let go of an index kept in memory. One in a file is closed after each use."""
+    def close(self, *, wait: bool = True) -> None:
+        """Stop reading files, and let go of an index kept in memory. One in a file is closed after each use."""
+        if self._build is not None:
+            self._build.end(wait=wait)
         with self._lock:
             if self._db is not None and self._depth == 0:
                 self._db.close()
@@ -564,41 +641,108 @@ class CodeIndex:
     # ------------------------------------------------------------------ update
 
     def update(self) -> IndexUpdate:
-        """Read again the files that changed since the last time, by their hash, and forget removed ones."""
-        with self._session():
-            result = IndexUpdate()
-            known = {row[0]: (row[1], row[2], row[3]) for row in self._db.execute("SELECT path, hash, mtime_ns, size FROM files")}
-            files, every = _all_code_files(self.root, self.config.graph_max_total_files) if self.root.is_dir() else ([], True)
-            listed = _fair_share(self.root, files, self.config.graph_max_code_files)
-            gone = set(known) - set(listed)
-            for rel in sorted(gone):
-                self._forget(rel)
-                self._db.execute("DELETE FROM files WHERE path = ?", (rel,))
-            result.removed = sorted(gone)
-            result.total, result.left_out = len(files), len(files) - len(listed)
-            started = time.monotonic()
-            for number, rel in enumerate(listed):
-                if time.monotonic() - started > _UPDATE_SECONDS:
-                    result.complete = False
-                    result.left_out += sum(later not in known for later in listed[number:])
-                    break
-                try:
-                    state = self._update_one(rel, known.get(rel))
-                except Exception:  # one odd file must not take the search away from the whole project
-                    continue
-                if state == "indexed":
-                    result.indexed.append(rel)
-                elif state == "unchanged":
-                    result.unchanged += 1
-            self._db.commit()
-            self._last_update = time.monotonic()
-            self.partial = ""
-            if result.left_out or not every:
-                some, whole = f"{result.total - result.left_out:,}", f"{result.total:,}" if every else f"more than {result.total:,}"
-                self.partial = f"Only {some} of {whole} code files were looked at, so something can be missing here. `search` looks at all"
-            return result
+        """Read again the files that changed until now, by their hash, and forget removed ones. Waits for that at
+        most `_UPDATE_SECONDS`; the rest is read beside."""
+        self._last_update = 0.0
+        self._refresh()
+        return self._build.result
 
-    def _update_one(self, rel: str, known: tuple[str, int, int] | None) -> str:
+    def _begin(self, question: str) -> tuple[bool, IndexBuild]:
+        """Start to look through the files, unless that is under way. What the question is about comes first."""
+        with self._starting:
+            if began := self._build is None or self._build.ended:
+                self._build = IndexBuild(self._read_files)
+            if question:
+                self._build.questions.append(question)
+            if began:
+                self._build.start()
+            return began, self._build
+
+    def _refresh(self, wait_s: float | None = None, question: str = "") -> bool:
+        """Look at the files again, and wait for it at most so long. Returns whether the index knows them as they are."""
+        until = time.monotonic() + (_UPDATE_SECONDS if wait_s is None else wait_s)
+        while time.monotonic() - self._last_update > _FRESH_SECONDS or self._build is None:
+            began, build = self._begin(question)
+            if not build.wait(until - time.monotonic()):
+                return False
+            if began:
+                return build.result.complete
+            self._last_update = 0.0  # it may have passed a file before that changed, so once more
+        return True
+
+    def _read_files(self, build: IndexBuild) -> None:
+        """One look through all files, in the thread of `build`. The index is held only while something comes into it."""
+        with self._session() as db:
+            known = {row[0]: (row[1], row[2], row[3]) for row in db.execute("SELECT path, hash, mtime_ns, size FROM files")}
+            whole = db.execute("SELECT 1 FROM meta WHERE key = 'whole'").fetchone() is not None
+        result, asked = build.result, 0
+        if not whole:
+            self.partial = _STILL_READING
+        if not whole or len(known) >= self.config.graph_max_code_files:
+            asked = len(build.questions)
+            self._read_named(build, known)
+        files, every = _all_code_files(self.root, self.config.graph_max_total_files, build.give_way)
+        listed = _fair_share(self.root, files, self.config.graph_max_code_files, build.give_way)
+        others = set(files).difference(listed)  # over the limit, but a question named them
+        listed += [rel for rel in reversed(known) if rel in others][:_MOST_KEPT]
+        result.total, too_many = len(files), len(files) - len(listed)
+        new = [rel for rel in listed if rel not in known]
+        result.left_out = too_many + len(new)
+        self.partial = _left_out(result, every)
+        if gone := sorted(set(known) - set(listed)):
+            with self._session():
+                for rel in gone:
+                    self._forget(rel)
+        result.removed = gone
+        found: list[_Read] = []
+        todo, kept_at = [*(rel for rel in listed if rel in known), *reversed(new)], time.monotonic()
+        while todo and not build.stopped:
+            if (new or too_many) and len(build.questions) > asked:
+                asked = len(build.questions)
+                words = set(_query_terms(" ".join(build.questions)))
+                self._read_named(build, known)
+                todo = sorted(todo, key=lambda rel: rel not in known and not words.isdisjoint(terms(rel)))
+            began, rel = time.monotonic(), todo.pop()
+            try:
+                state = self._look_at(rel, known.get(rel))
+            except Exception:  # one odd file must not take the search away from the whole project
+                state = "skipped"
+            result.left_out -= rel not in known
+            if isinstance(state, _Read):
+                found.append(state)
+                result.indexed += [rel] if state.places is not None else []
+            result.unchanged += state == "unchanged" or isinstance(state, _Read) and state.places is None
+            if found and (not todo or began - kept_at > _KEEP_AFTER_S):
+                self._keep(found)
+                found, kept_at = [], time.monotonic()
+                self.partial = _left_out(result, every)
+            build.give_way()
+        if build.stopped:
+            return
+        self._keep(found)
+        with self._session() as db:
+            db.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('whole', '1')")
+        result.complete = True
+        self._last_update = time.monotonic()
+
+    def _read_named(self, build: IndexBuild, known: dict[str, tuple[str, int, int]]) -> None:
+        """Read the files that have a name from a question at once, before the others are even listed."""
+        names = {re.split(r"[./]", name)[-1] for question in build.questions for name in _named_in(question)[0]}
+        with self._session() as db:
+            marks = ",".join("?" * len(names))
+            rows = db.execute(f"SELECT name_key FROM chunks WHERE name_key IN ({marks})", [name.lower() for name in names])
+            there = {row[0] for row in rows}
+        found = []
+        for rel in _files_with(self.root, {name for name in names if len(name) > 2 and name.lower() not in there}):
+            with suppress(Exception):
+                if rel not in known and isinstance(read := self._look_at(rel, None), _Read):
+                    found.append(read)
+        self._keep(found)
+        known |= {read.path: (read.digest, *read.facts) for read in found}
+        build.result.indexed += [read.path for read in found]
+
+    def _look_at(self, rel: str, known: tuple[str, int, int] | None) -> _Read | str:
+        """Read a file that is new or changed. "unchanged" or "skipped" when there is nothing to keep."""
         path = self.root / rel
         try:
             facts = path.stat()
@@ -610,56 +754,97 @@ class CodeIndex:
             return "unchanged"
         if facts.st_size > _MAX_FILE_BYTES:
             if known is not None:
-                self._forget(rel)
-                self._db.execute("DELETE FROM files WHERE path = ?", (rel,))
+                with self._session():
+                    self._forget(rel)
             return "skipped"
         try:
             raw = path.read_bytes()
         except OSError:
             return "skipped"
-        digest = hashlib.sha256(raw).hexdigest()
-        stem = PurePosixPath(rel).stem.lower()
-        if known is not None and known[0] == digest:
-            self._db.execute("UPDATE files SET mtime_ns = ?, size = ? WHERE path = ?", (facts.st_mtime_ns, facts.st_size, rel))
-            return "unchanged"
+        read = _Read(rel, hashlib.sha256(raw).hexdigest(), (facts.st_mtime_ns, facts.st_size))
+        if known is not None and known[0] == read.digest:
+            return read
         if b"\0" in raw[:8000]:
             return "skipped"
-        self._forget(rel)
-        self._index_text(rel, raw.decode("utf-8", "replace"))
-        self._db.execute(
-            "INSERT OR REPLACE INTO files(path, hash, mtime_ns, size, stem) VALUES (?, ?, ?, ?, ?)",
-            (rel, digest, facts.st_mtime_ns, facts.st_size, stem),
-        )
-        return "indexed"
+        self._cut(read, raw.decode("utf-8", "replace"))
+        return read
+
+    def _keep(self, found: list[_Read]) -> None:
+        """Put what was read into the index."""
+        if not found:
+            return
+        with self._session() as db:
+            for read in found:
+                if read.places is None:
+                    db.execute("UPDATE files SET mtime_ns = ?, size = ? WHERE path = ?", (*read.facts, read.path))
+                    continue
+                self._forget(read.path)
+                first = 0
+                for start, end, symbol, key, tokens, *words in read.places:
+                    cur = db.execute(
+                        "INSERT INTO chunks(path, start_line, end_line, symbol, name_key, tokens) VALUES (?, ?, ?, ?, ?, ?)",
+                        (read.path, start, end, symbol, key, tokens),
+                    )
+                    db.execute("INSERT INTO chunk_fts(rowid, name, told, body) VALUES (?, ?, ?, ?)", (cur.lastrowid, *words))
+                    first = first or cur.lastrowid
+                if first:  # the words of the file go under the number of its first place
+                    db.execute("INSERT INTO file_fts(rowid, name, told, parts) VALUES (?, ?, ?, ?)", (first, *read.words))
+                db.executemany("INSERT INTO imports(path, module) VALUES (?, ?)", [(read.path, m) for m in read.imports])
+                db.execute(
+                    "INSERT OR REPLACE INTO files(path, hash, mtime_ns, size, stem) VALUES (?, ?, ?, ?, ?)",
+                    (read.path, read.digest, *read.facts, PurePosixPath(read.path).stem.lower()),
+                )
 
     def _forget(self, rel: str) -> None:
-        self._db.execute("DELETE FROM chunk_fts WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)", (rel,))
+        for table in ("chunk_fts", "file_fts"):
+            self._db.execute(f"DELETE FROM {table} WHERE rowid IN (SELECT id FROM chunks WHERE path = ?)", (rel,))
         self._db.execute("DELETE FROM chunks WHERE path = ?", (rel,))
         self._db.execute("DELETE FROM imports WHERE path = ?", (rel,))
+        self._db.execute("DELETE FROM files WHERE path = ?", (rel,))
 
-    def _index_text(self, rel: str, text: str) -> None:
-        pure = PurePosixPath(rel)
+    @staticmethod
+    def _cut(read: _Read, text: str) -> None:
+        """Work out the places of a file, with the words that they are found by."""
+        pure = PurePosixPath(read.path)
         lines = text.splitlines()
-        path_terms = " ".join(terms(rel.replace("/", " ")))
-        named: set[str] = set()
+        path_terms = " ".join(terms(read.path.replace("/", " ")))
+        named: dict[str, None] = {}
+        marks = _comment_marks(pure.suffix.lower())
+        read.places = []
         for start, end, symbol in _chunks(pure, text):
             body = "\n".join(lines[start - 1 : end])
             # A long function or a class with methods is several places. Asked for by its name, the first one is meant
             key = "" if symbol in named else symbol.rpartition(".")[2].lower()
-            named.add(symbol)
-            cur = self._db.execute(
-                "INSERT INTO chunks(path, start_line, end_line, symbol, name_key, tokens) VALUES (?, ?, ?, ?, ?, ?)",
-                (rel, start, end, symbol, key, estimate_tokens(body)),
-            )
-            self._db.execute(
-                "INSERT INTO chunk_fts(rowid, name, body) VALUES (?, ?, ?)",
-                (cur.lastrowid, f"{' '.join(terms(symbol))} {path_terms}", " ".join(terms(body))),
-            )
-        self._db.executemany("INSERT INTO imports(path, module) VALUES (?, ?)", [(rel, m) for m in set(_imports(pure, text))])
+            named[symbol] = None
+            told, code = told_and_code(lines[start - 1 : end], marks)
+            words = (f"{' '.join(terms(symbol))} {path_terms}", " ".join(terms(told)), " ".join(terms(code)))
+            read.places.append((start, end, symbol, key, estimate_tokens(body), *words))
+        top = told_and_code(lines[:_TOP_LINES], marks)[0]
+        read.words = (path_terms, " ".join(terms(top)), " ".join(terms(" ".join(named))))
+        read.imports = set(_imports(pure, text))
 
-    def _refresh(self) -> None:
-        if time.monotonic() - self._last_update > _FRESH_SECONDS:
-            self.update()
+    def _look_again(self, found: dict[tuple[str, int], _Candidate]) -> bool:
+        """Whether one of the best files is not as the index knows it. It is read again now.
+
+        For a search that did not wait until all files were looked at: what it names has to be right."""
+        best = sorted(found.values(), key=lambda c: -c.total())
+        news, until = False, time.monotonic() + _LOOK_AGAIN_S
+        for path in list(dict.fromkeys(c.path for c in best))[:_LOOK_AGAIN_AT]:
+            if time.monotonic() > until:
+                break
+            known = self._db.execute("SELECT hash, mtime_ns, size FROM files WHERE path = ?", (path,)).fetchone()
+            if not (self.root / path).is_file():
+                self._forget(path)
+                news = True
+                continue
+            try:
+                state = self._look_at(path, known)
+            except Exception:
+                continue
+            if isinstance(state, _Read):
+                self._keep([state])
+                news = True
+        return news
 
     # ------------------------------------------------------------------ sources
 
@@ -672,49 +857,79 @@ class CodeIndex:
         return _Candidate(*row) if row else None
 
     def _from_words(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
+        """The places whose words fit: those of the place itself, and those of its file."""
         words = _query_terms(query)
         if not words:
             return
-        expr = " OR ".join(f'"{w}"' for w in words)
-        rows = self._db.execute(
-            "SELECT c.path, c.start_line, c.end_line, c.symbol, c.tokens, bm25(chunk_fts, 4.0, 1.0) FROM chunk_fts "
-            "JOIN chunks c ON c.id = chunk_fts.rowid WHERE chunk_fts MATCH ? ORDER BY bm25(chunk_fts, 4.0, 1.0) LIMIT 40",
-            (expr,),
-        ).fetchall()
-        best = max((-row[5] for row in rows), default=0.0)
-        for *place, rank in rows:
-            if best > 0:
-                _put(found, _Candidate(*place)).add("bm25", -rank / best)
+        others = other_words(words)
+        places = self._ranked("chunk_fts", _IN_PLACE, words, others)
+        files = self._ranked("file_fts", _IN_FILE, words, others)
+        of_file: dict[str, float] = {}
+        for number, share in files.items():
+            row = self._db.execute("SELECT path FROM chunks WHERE id = ?", (number,)).fetchone()
+            of_file[row[0]] = share
+        for number, share in places.items():
+            cand = _put(found, self._chunk(number))
+            cand.add("bm25", share)
+            cand.add("about", of_file.get(cand.path, 0.0))
+        seen = {c.path for c in found.values()}
+        for number, share in sorted(files.items(), key=lambda item: -item[1])[:_MOST_HITS]:
+            if (cand := self._chunk(number)).path not in seen:
+                cand = _put(found, self._best_in_file(cand.path, [*words, *others]) or cand)
+                cand.add("about", share)
+
+    def _chunk(self, number: int) -> _Candidate:
+        return _Candidate(*self._db.execute("SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE id = ?", (number,)).fetchone())
+
+    def _best_in_file(self, path: str, words: list[str]) -> _Candidate | None:
+        first, last = self._db.execute("SELECT MIN(id), MAX(id) FROM chunks WHERE path = ?", (path,)).fetchone()
+        row = self._db.execute(
+            f"SELECT rowid FROM chunk_fts WHERE chunk_fts MATCH ? AND rowid BETWEEN ? AND ? ORDER BY bm25(chunk_fts, {_IN_PLACE}) LIMIT 1",
+            (" OR ".join(f'"{w}"' for w in words), first, last),
+        ).fetchone()
+        return self._chunk(row[0]) if row else None
+
+    def _ranked(self, table: str, weights: str, words: list[str], others: list[str]) -> dict[int, float]:
+        """The rows that fit best, each with its share of the best score."""
+        score: dict[int, float] = {}
+        for some, weight in ((words, 1.0), (others, _OTHER_WORDS)):
+            if some and weight:
+                rows = self._db.execute(
+                    f"SELECT rowid, bm25({table}, {weights}) FROM {table} WHERE {table} MATCH ? ORDER BY 2 LIMIT 80",
+                    (" OR ".join(f'"{w}"' for w in some),),
+                ).fetchall()
+                for number, rank in rows:
+                    score[number] = score.get(number, 0.0) - weight * rank
+        best = max(score.values(), default=0.0)
+        return {number: value / best for number, value in score.items()} if best > 0 else {}
 
     def _from_names(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
         names = _names_in(query)
         if not names:
             return
-        marks = ",".join("?" * len(names))
-        rows = self._db.execute(
-            f"SELECT path, start_line, end_line, symbol, tokens, name_key FROM chunks WHERE name_key IN ({marks}) LIMIT 30",
-            names,
-        ).fetchall()
-        for *place, _key in rows:
-            _put(found, _Candidate(*place)).add("symbol", 1.0)
-        for name in names[:6]:
-            if len(name) < 4:
-                continue
-            for *place, _key in self._db.execute(
-                "SELECT path, start_line, end_line, symbol, tokens, name_key FROM chunks WHERE name_key LIKE ? LIMIT 10",
-                (f"%{name}%",),
+        sure = _meant_as_names(query)
+        for some, value in ([n for n in names if n in sure], _MEANT_NAME), ([n for n in names if n not in sure], _EVERYDAY_NAME):
+            marks = ",".join("?" * len(some))
+            for place in self._db.execute(
+                f"SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key IN ({marks}) LIMIT 30", some
+            ):
+                _put(found, _Candidate(*place)).add("symbol", value)
+        for name in [name for name in names if name in sure and len(name) > 3][:6]:
+            for place in self._db.execute(
+                "SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key LIKE ? LIMIT 10", (f"%{name}%",)
             ):
                 _put(found, _Candidate(*place)).add("symbol", 0.5)
 
     def _from_file_names(self, query: str, found: dict[tuple[str, int], _Candidate]) -> None:
         named = {p.strip("./") for p in _PATH_IN_TEXT_RE.findall(query)}
         stems = set(_names_in(query))
+        sure = _meant_as_names(query)
         rows = self._db.execute("SELECT path, stem FROM files").fetchall()
         for path, stem in rows:
             if path in named or any(path.endswith(f"/{n}") for n in named):
                 value = 1.0
             elif stem in stems:
-                value = 0.7
+                value = 0.7 if stem in sure else _EVERYDAY_NAME
             else:
                 continue
             mine = [c for c in found.values() if c.path == path]
@@ -741,9 +956,10 @@ class CodeIndex:
         graph = self._graph()
         if graph is None:
             return
-        names = _names_in(query)
+        # Everyday words of a question would lead to whatever happens to have that name
+        names = sorted(_meant_as_names(query))[:6]
         best = sorted(found.values(), key=lambda c: -c.total())[:4]
-        names += [c.symbol.rpartition(".")[2].lower() for c in best if c.symbol]
+        names += [f"{c.path}:{c.symbol.rpartition('.')[2]}" for c in best if c.symbol]
         seen: set[str] = set()
         for name in dict.fromkeys(names):
             for rank, node_id in enumerate(self._graph_manager._resolve_nodes(graph, name, limit=3)):
@@ -788,17 +1004,33 @@ class CodeIndex:
             if first:
                 _put(found, _Candidate(*first)).add("changed", 1.0 if path in mine else 0.5)
 
-    def _candidates(self, query: str, changed: list[str] | None) -> dict[tuple[str, int], _Candidate]:
+    def _candidates(
+        self, query: str, changed: list[str] | None, wait_s: float | None = None, links: bool = True
+    ) -> dict[tuple[str, int], _Candidate]:
+        current = self._refresh(wait_s, query)
         with self._session():
-            self._refresh()
-            found: dict[tuple[str, int], _Candidate] = {}
-            self._from_words(query, found)
-            self._from_names(query, found)
-            self._from_file_names(query, found)
-            self._from_graph(query, found)
+            found = self._look_up(query, links)
+            if not current and self._look_again(found):
+                found = self._look_up(query, links)
             if changed:
                 self._from_changes(changed, found)
             return found
+
+    def _look_up(self, query: str, links: bool) -> dict[tuple[str, int], _Candidate]:
+        found: dict[tuple[str, int], _Candidate] = {}
+        self._from_words(query, found)
+        self._from_names(query, found)
+        self._from_file_names(query, found)
+        if links:
+            self._from_graph(query, found)
+        if not is_about_tests(query):
+            from harnass.engine.verification import is_test_file
+
+            sure = _meant_as_names(query)
+            for cand in found.values():
+                if is_test_file(cand.path) and cand.symbol.rpartition(".")[2].lower() not in sure:
+                    cand.share = _TEST_SHARE
+        return found
 
     # ------------------------------------------------------------------ searching
 
@@ -817,15 +1049,17 @@ class CodeIndex:
                     got.close()  # only `aretrieve` can wait for it
                 continue
             extra.append((name, got))
-        return self._finish(found, extra, max_tokens, shown_lines)
+        return self._finish(query, found, extra, max_tokens, shown_lines)
 
     async def aretrieve(
-        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, servers: bool = True,
+        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, quick: bool = False,
         keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
     ) -> list[RetrievalHit]:  # fmt: skip
-        """The same as `retrieve`, for code that runs in the event loop. It also asks async sources and, unless
-        `servers` is off, a language server. `keep` leaves places out before the best ones are chosen."""
-        found = await asyncio.to_thread(self._candidates, query, changed)
+        """The same as `retrieve`, for code that runs in the event loop. It also asks async sources and a language
+        server. `quick` leaves that one and the map out, and waits only a moment for files that are still to be read.
+        `keep` leaves places out before the best ones are chosen."""
+        wait_s = _NOTE_WAIT_S if quick else None
+        found = await asyncio.to_thread(self._candidates, query, changed, wait_s, not quick)
         extra = []
         for name, fn in self._sources.items():
             got = _safe_call(fn, query)
@@ -835,9 +1069,9 @@ class CodeIndex:
                 except Exception:
                     continue
             extra.append((name, got))
-        if servers:
+        if not quick:
             await self._from_lsp(found)
-        return await asyncio.to_thread(self._finish, found, extra, max_tokens, shown_lines, keep)
+        return await asyncio.to_thread(self._finish, query, found, extra, max_tokens, shown_lines, keep)
 
     async def _from_lsp(self, found: dict[tuple[str, int], _Candidate]) -> None:
         """The places that use the best function or class, as a language server sees them, if one is installed."""
@@ -922,8 +1156,8 @@ class CodeIndex:
 
     def _places_of(self, name: str, whole: str) -> tuple[_Candidate | None, tuple[str, int, int] | None]:
         """Where the code defines a name, and if it does not, one place that uses it: path, line and column."""
+        self._refresh()
         with self._session():
-            self._refresh()
             rows = self._db.execute(
                 "SELECT path, start_line, end_line, symbol, tokens FROM chunks WHERE name_key = ? LIMIT 30", (name.lower(),)
             ).fetchall()
@@ -938,14 +1172,16 @@ class CodeIndex:
                     return None, (cand.path, number, match.start() + 1)
         return None, None
 
-    def rare_names(self, words: set[str]) -> set[str]:
-        """Those of these words that are exactly the name of one function or class. `publish` in five places means none."""
-        found = set()
+    def rare_names(self, words: set[str]) -> list[RetrievalHit]:
+        """The places of those words that are exactly the name of one function or class. `publish` in five places means none."""
+        found = []
         with self._session():
-            for word in words:
-                rows = self._db.execute("SELECT symbol FROM chunks WHERE name_key = ? LIMIT 2", (word.lower(),)).fetchall()
-                if len(rows) == 1 and rows[0][0].rpartition(".")[2] == word:
-                    found.add(word)
+            for word in sorted(words):
+                rows = self._db.execute(
+                    "SELECT path, start_line, end_line, symbol FROM chunks WHERE name_key = ? LIMIT 2", (word.lower(),)
+                ).fetchall()
+                if len(rows) == 1 and rows[0][3].rpartition(".")[2] == word:
+                    found.append(RetrievalHit(*rows[0]))
         return found
 
     def _lines(self, path: str) -> list[str]:
@@ -959,8 +1195,8 @@ class CodeIndex:
             return [self._chunk_at(path, line) for path, line in places]
 
     def _finish(
-        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int, shown_lines: int = 0,
-        keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
+        self, query: str, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int,
+        shown_lines: int = 0, keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
     ) -> list[RetrievalHit]:  # fmt: skip
         hits = [
             RetrievalHit(c.path, c.start, c.end, c.symbol, round(c.total(), 4), sorted(c.scores), c.tokens)
@@ -970,7 +1206,8 @@ class CodeIndex:
         if others:
             with self._session():
                 hits += [self._located(name, hit) for name, hit in others]
-        return choose(keep(hits) if keep else hits, max_tokens, shown_lines=shown_lines)
+        of_one_file = 0 if _meant_as_names(query) else _OF_ONE_FILE
+        return choose(keep(hits) if keep else hits, max_tokens, shown_lines=shown_lines, of_one_file=of_one_file)
 
     def _located(self, source: str, hit: RetrievalHit) -> RetrievalHit:
         """A hit of another source. One that knows only the file, or a name in it, gets the lines from the index."""
@@ -993,10 +1230,11 @@ class CodeIndex:
     def affected_by(self, paths: list[str], *, seconds: float = 0.0) -> list[str]:
         """Files and tests that use these files, through the map or their imports, up to two steps away.
 
-        With `seconds`, only what was found by then. Other chats can use the index meanwhile."""
+        With `seconds`, only what was found by then, in the files as the last search knew them. Other chats can use
+        the index meanwhile."""
         until = time.monotonic() + seconds if seconds else float("inf")
+        self._refresh(0.0 if seconds else None)
         with self._session():
-            self._refresh()
             files = {row[0] for row in self._db.execute("SELECT path FROM files")}
             imports = self._db.execute("SELECT path, module FROM imports").fetchall()
         users: dict[str, set[str]] = {}
@@ -1041,6 +1279,19 @@ class CodeIndex:
 # ---------------------------------------------------------------------------------------------- helpers
 
 
+_STILL_READING = (
+    "The files of the project are still being read for the first time, so something can be missing here. `search` looks at all"
+)
+
+
+def _left_out(result: IndexUpdate, every: bool) -> str:
+    """Says so when the search does not know all code files."""
+    if not result.left_out and every:
+        return ""
+    some, whole = f"{result.total - result.left_out:,}", f"{result.total:,}" if every else f"more than {result.total:,}"
+    return f"Only {some} of {whole} code files were looked at, so something can be missing here. `search` looks at all"
+
+
 def _put(found: dict[tuple[str, int], _Candidate], cand: _Candidate) -> _Candidate:
     return found.setdefault((cand.path, cand.start), cand)
 
@@ -1068,11 +1319,12 @@ def _safe_call(fn: Source, query: str) -> Any:
 
 
 def choose(
-    hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS, shown_lines: int = 0
+    hits: list[RetrievalHit], max_tokens: int, *, most: int = _MOST_HITS, shown_lines: int = 0, of_one_file: int = 0
 ) -> list[RetrievalHit]:
     """Merge places that are the same or overlap, then keep the best ones that fit the budget.
 
-    With `shown_lines`, only that many lines of a place are shown and count, and the best place always stays."""
+    With `shown_lines`, only that many lines of a place are shown and count, and the best place always stays.
+    After `of_one_file` places of a file, the best ones of the other files come first."""
     hits = sorted(hits, key=lambda h: (-h.score, h.path, h.start_line))
     kept: list[RetrievalHit] = []
     for hit in hits:
@@ -1085,11 +1337,18 @@ def choose(
         kept.append(hit)
     if not kept:
         return []
-    floor = kept[0].score * _MIN_SHARE
+    floor = min(kept[0].score, _FULL_SCORE) * _MIN_SHARE
+    seen: dict[str, int] = {}
+    place: dict[int, int] = {}
+    for hit in kept:
+        seen[hit.path] = seen.get(hit.path, 0) + 1
+        place[id(hit)] = seen[hit.path]
     chosen: list[RetrievalHit] = []
     room = max_tokens
-    for hit in kept:
-        if hit.score < floor or len(chosen) >= most:
+    for hit in sorted(kept, key=lambda h: 0 < of_one_file < place[id(h)]):
+        if hit.score < floor:
+            continue
+        if len(chosen) >= most:
             break
         cost = hit.tokens or estimate_tokens(hit.ref)
         if 0 < shown_lines < (lines := hit.end_line - hit.start_line + 1):
@@ -1159,12 +1418,21 @@ def code_index(workspace_root: Path | str, config: HarnessConfig, *, graph_manag
         index = _INDEXES.get(root)
         if index is None:
             while len(_INDEXES) >= 4:
-                _INDEXES.pop(next(iter(_INDEXES))).close()
+                _INDEXES.pop(next(iter(_INDEXES))).close(wait=False)
             index = _INDEXES[root] = CodeIndex(root, config, graph_manager=graph_manager)
         index.config = config
         if graph_manager is not None:
             index._graph_manager = graph_manager
         return index
+
+
+def close_indexes(folder: Path | None = None) -> None:
+    """Stop reading files for the projects in a folder that goes away, or for all when the app ends."""
+    with _INDEXES_LOCK:
+        roots = [root for root in _INDEXES if folder is None or root.is_relative_to(folder.resolve())]
+        closed = [_INDEXES.pop(root) for root in roots]
+    for index in closed:
+        index.close()
 
 
 def _named_in(question: str) -> tuple[set[str], set[str]]:
@@ -1182,6 +1450,13 @@ def _named_in(question: str) -> tuple[set[str], set[str]]:
         elif len(word) >= _LONG_WORD and word.lower() not in _COMMON | _CODE_WORDS:
             maybe.add(word)
     return sure, maybe
+
+
+def _meant_as_names(question: str) -> set[str]:
+    """The words of a question, in small letters, that are the name of something in the code and not everyday words."""
+    sure = {name.lower() for named in _named_in(question)[0] for name in re.split(r"[./]", named)}
+    sure |= {word.lower() for pair in _BARE_RE.findall(question) for word in pair if word}
+    return sure | set(_names_in(question) if len(question.split()) <= _FEW_WORDS else ())
 
 
 def _is_named(hit: RetrievalHit, names: set[str]) -> bool:
@@ -1206,12 +1481,15 @@ async def code_note(workspace_root: Path | str, config: HarnessConfig, question:
     try:
         if not await asyncio.to_thread(workspace_has_code, root):
             return ""
-        index = code_index(root, config)
-        # Without the language server: it would only add places that are not named, and seconds before every answer
-        hits = await index.aretrieve(question, max_tokens=_NOTE_TOKENS, shown_lines=_MAX_SYMBOL_LINES, servers=False)
-        rare = await asyncio.to_thread(index.rare_names, maybe) if maybe and len(question.split()) > 3 else set()
+        # Without the language server and the map: they would only add places that are not named, and time before
+        # every answer
+        async with asyncio.timeout(_NOTE_SECONDS):
+            index = code_index(root, config)
+            hits = await index.aretrieve(question, max_tokens=_NOTE_TOKENS, shown_lines=_MAX_SYMBOL_LINES, quick=True)
+            rare = await asyncio.to_thread(index.rare_names, maybe) if maybe and len(question.split()) > 3 else []
     except Exception:  # the question is answered without it
         return ""
     # Only places whose name or file the question names: words alone would bring too much that does not fit
-    named = [h for h in hits if _is_named(h, sure | rare)][:_NOTE_REFS]
-    return f"{CODE_HEAD}\n{format_refs(named)}" if named else ""
+    named = [h for h in hits if _is_named(h, sure)]
+    named += [h for h in rare if h.ref not in {other.ref for other in named}]
+    return f"{CODE_HEAD}\n{format_refs(named[:_NOTE_REFS])}" if named else ""

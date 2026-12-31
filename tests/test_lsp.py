@@ -1,6 +1,7 @@
 """The language servers that are already installed: found on PATH, started on the first question, ended when idle."""
 
 import asyncio
+import json
 import os
 import shutil
 import subprocess
@@ -18,6 +19,7 @@ from harnass.engine.finish_checks import FinishChecks
 from harnass.engine.rule_check import Note
 from harnass.tools import git_ops, lsp
 from harnass.tools.lsp import LspDiagnostic, LspLocation, LspManager, LspSymbol
+from harnass.tools.project_python import package_folders
 from tests.fakes import fake_lsp
 from tests.fakes.project import Project
 
@@ -585,6 +587,177 @@ async def test_rust_starts_without_downloads_and_without_programs_of_the_project
 
 def test_the_go_server_gets_no_flag_that_lets_it_write_go_mod() -> None:
     assert lsp._ENVIRONMENT["go"] == {"GOPROXY": "off", "GOTOOLCHAIN": "local"}
+
+
+# ------------------------------------------------------------------------- not too many at once
+
+
+async def _projects(folder: Path, monkeypatch: pytest.MonkeyPatch, count: int, *words: str) -> list[LspManager]:
+    _use_fake(monkeypatch, *words)
+    found = []
+    for number in range(count):
+        root = folder / f"p{number}"
+        root.mkdir(parents=True)
+        (root / "a.py").write_text(CODE, encoding="utf-8")
+        manager = lsp.get_lsp(root, HarnessConfig(workspace_root=root))
+        assert manager is not None
+        found.append(manager)
+    return found
+
+
+async def test_only_three_servers_run_for_all_projects(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    one, two, three, four = await _projects(project, monkeypatch, 4)
+    for manager in (one, two, three):
+        assert await manager.symbols("a.py")
+    assert await one.symbols("a.py")  # so the second one is unused for the longest time
+    pid = two._running["python"].pid
+    assert await four.symbols("a.py")
+    assert [m.running() for m in (one, two, three, four)] == [["python"], [], ["python"], ["python"]]
+    assert pid is not None and not _alive(pid) and len(lsp._live) == 3
+    assert await two.symbols("a.py")  # it starts again with the next question
+    assert three.running() == [] and len(lsp._live) == 3
+    # Several that start at the same moment do not all see the same free place
+    await lsp.shutdown_all()
+    at_once = await _projects(project / "more", monkeypatch, 5)
+    most = [0]
+
+    async def look() -> None:
+        while True:
+            most[0] = max(most[0], len(lsp._live))
+            await asyncio.sleep(0.005)
+
+    looking = asyncio.create_task(look())
+    answers = await asyncio.gather(*(m.symbols("a.py") for m in at_once))
+    looking.cancel()
+    assert most[0] == 3 and sum(map(bool, answers)) >= 3
+    assert not any(m._failures.get("python") for m in at_once)  # to be ended for another one is no failure
+
+
+async def test_a_server_that_answers_keeps_its_place(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lsp, "_PLACE_S", 0.3)
+    one, two, three, four = await _projects(project, monkeypatch, 4, "slow-hover")
+    asking = asyncio.create_task(one.hover("a.py", 1, 5))
+    while not (server := one._running.get("python")) or not server.busy:
+        await asyncio.sleep(0.01)
+    assert await two.symbols("a.py") and await three.symbols("a.py")
+    assert await four.symbols("a.py")
+    assert one.running() == ["python"] and two.running() == []  # the first is the oldest, but it is just answering
+    # When all of them are, a new one is not started, and nobody waits for it for long
+    more = [asyncio.create_task(m.hover("a.py", 1, 5)) for m in (three, four)]
+    while not all(m._running["python"].busy for m in (three, four)):
+        await asyncio.sleep(0.01)
+    assert await two.symbols("a.py") == [] and "answering" in two.problem
+    assert [m.running() for m in (one, two, three, four)] == [["python"], [], ["python"], ["python"]]
+    for task in (asking, *more):
+        task.cancel()
+    await asyncio.gather(asking, *more, return_exceptions=True)
+    assert await two.symbols("a.py") and not two._failures.get("python")
+
+
+async def test_chats_in_worktrees_do_not_each_keep_a_server(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _use_fake(monkeypatch)
+    tree = project / ".harness" / "worktrees" / "chat-1"
+    tree.mkdir(parents=True)
+    (tree / "a.py").write_text(CODE, encoding="utf-8")
+    config = HarnessConfig(workspace_root=project)
+    main, chat = lsp.get_lsp(project, config), lsp.get_lsp(tree, config)
+    assert main is not None and chat is not None
+    assert await main.symbols("a.py") and await chat.symbols("a.py")
+    assert main.running() == chat.running() == ["python"]  # both are in use
+    await main.shutdown()
+    lsp._managers.clear()
+    main = lsp.get_lsp(project, config)
+    monkeypatch.setattr(lsp, "_ANOTHER_S", 0.0)  # as if a minute had passed
+    assert main is not None and await main.symbols("a.py")
+    assert main.running() == ["python"] and chat.running() == []
+
+
+# ------------------------------------------------------------------------- the Python of the project
+
+
+def _environment(folder: Path, log: Path | None = None) -> Path:
+    """An environment whose Python writes down that it was started. Returns the folder of its packages."""
+    programs = folder / ("Scripts" if sys.platform == "win32" else "bin")
+    programs.mkdir(parents=True)
+    for name in ("python.exe",) if sys.platform == "win32" else ("python", "python3"):
+        (programs / name).write_text(f"#!/bin/sh\necho started >> '{log}'\nexec '{sys.executable}' \"$@\"\n", encoding="utf-8")
+        (programs / name).chmod(0o755)
+    packages = folder / "Lib" / "site-packages" if sys.platform == "win32" else folder / "lib" / "python3.13" / "site-packages"
+    (packages / "parcels").mkdir(parents=True)
+    (packages / "parcels" / "__init__.py").write_text("def send(weight: int, to: str) -> int:\n    return weight\n", encoding="utf-8")
+    return packages
+
+
+def test_the_packages_of_a_project_are_found(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):
+        monkeypatch.delenv(name, raising=False)
+    root = project.resolve()
+    tree = root / ".harness" / "worktrees" / "chat-1"
+    tree.mkdir(parents=True)
+    assert package_folders(root) == []
+    mine = _environment(root / ".venv")
+    assert package_folders(root) == package_folders(tree) == [str(mine)]  # a worktree has the packages of its project
+    # What the project's settings say comes first, but only for a place in the project
+    named, outside = _environment(root / "envs" / "work"), _environment(root.parent / "elsewhere")
+    settings = root / ".vscode" / "settings.json"
+    settings.parent.mkdir()
+    program = "Scripts/python.exe" if sys.platform == "win32" else "bin/python"
+    settings.write_text(
+        '{\n  // which one\n  "a": "http://x", /* and */\n  "python.defaultInterpreterPath": "${workspaceFolder}/envs/work/' + program + '",\n}',
+        encoding="utf-8",
+    )
+    assert package_folders(root) == [str(named)]
+    elsewhere = root.parent / "elsewhere"
+    for text in (f'{{"python.pythonPath": "{elsewhere.as_posix()}"}}', "[1]", "{", '{"python.pythonPath": 3}'):
+        settings.write_text(text, encoding="utf-8")
+        assert package_folders(root) == [str(mine)], text
+    settings.unlink()
+    shutil.rmtree(root / ".venv")
+    assert package_folders(root) == []
+    monkeypatch.setenv("VIRTUAL_ENV", str(elsewhere))  # unless it is the active one
+    assert package_folders(root) == [str(outside)]
+
+
+async def test_a_python_server_is_told_the_packages_and_not_the_program(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = project.parent / "started.txt"
+    folder = project.resolve() / ".venv"
+    monkeypatch.setenv("VIRTUAL_ENV", str(folder))  # the app was started in the active environment of the project
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder / "bin"), str(folder / "Scripts"), os.environ["PATH"]]))
+    manager = LspManager(project, HarnessConfig(workspace_root=project), _fake("asks", "where"))
+    try:
+        assert await manager.symbols("a.py")
+        assert any(line.startswith("settings ") and '"result": [null]' in line for line in _log(project))
+        packages = _environment(folder, log)  # made while the server runs
+        assert await manager.symbols("a.py")
+        assert await manager.symbols("a.py")
+        said = next(json.loads(line.removeprefix("answer ask-2 ")) for line in _log(project) if line.startswith("answer ask-2 "))
+        assert said == [{"analysis": {"extraPaths": [str(packages)], "autoSearchPaths": True}}]  # and no "pythonPath"
+        assert _log(project).count("workspace/didChangeConfiguration") == 1
+        place = next(line for line in _log(project) if line.startswith("runs in ")).partition("PATH=")[2]
+        assert str(folder).lower() not in place.lower() and "environment None" in _log(project)
+    finally:
+        await manager.shutdown()
+
+
+async def test_pyright_knows_the_packages_and_starts_nothing_of_the_project(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """With the real one, where it is installed. It starts a Python that it is given or finds on PATH."""
+    if sys.platform == "win32" or (pyright := shutil.which("pyright-langserver")) is None:
+        pytest.skip("no pyright here")
+    log = project.parent / "started.txt"
+    folder = project.resolve() / ".venv"
+    _environment(folder, log)
+    monkeypatch.setenv("VIRTUAL_ENV", str(folder))
+    monkeypatch.setenv("PATH", os.pathsep.join([str(folder / "bin"), os.environ["PATH"]]))
+    (project / "src" / "shop").mkdir(parents=True)
+    (project / "src" / "shop" / "cart.py").write_text("def total(price: int) -> int:\n    return price\n", encoding="utf-8")
+    (project / "a.py").write_text("import parcels\nfrom shop.cart import total\n\nparcels.send(1)\ntotal()\n", encoding="utf-8")
+    manager = LspManager(project, HarnessConfig(workspace_root=project), {"python": [pyright, "--stdio"]})
+    try:
+        found = await manager.diagnostics(["a.py"], wait_s=60)
+        assert [d.line for d in found if lsp.is_semantic(d)] == [4, 5], found
+        assert not log.exists()
+    finally:
+        await manager.shutdown()
 
 
 # ------------------------------------------------------------------------- paths and addresses

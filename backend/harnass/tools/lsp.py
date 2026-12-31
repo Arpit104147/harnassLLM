@@ -1,8 +1,9 @@
 """Asks a language server that is already installed: where a name is defined, who uses it, what it is, and what is wrong.
 
 Nothing is downloaded or installed. A server starts on the first question for its language, at most one per
-language and project, and ends when nobody asked it anything for a while, or when the app ends. Without an
-installed server `get_lsp` returns None and every check behaves as before.
+language and project and `_MOST_SERVERS` for all projects together, and ends when nobody asked it anything for a
+while, when another one needs its place, or when the app ends. Without an installed server `get_lsp` returns None
+and every check behaves as before.
 
 Lines and columns are counted from 1 here, in what goes in and what comes out. The servers count from 0.
 """
@@ -31,6 +32,7 @@ from urllib.parse import unquote, urlsplit
 
 from harnass import __version__
 from harnass.end_program import end_with_children
+from harnass.tools.project_python import main_folder, package_folders
 
 #: Set to "off" to never start a language server. The tests do, so that the servers of the machine change nothing
 OFF_ENV = "HARNASS_LSP"
@@ -81,6 +83,9 @@ _OPTIONS: dict[str, dict[str, Any]] = {
     "rust": _RUST_SETTINGS,
 }
 
+_MOST_SERVERS = 3  # at once, for all projects together: one takes 300 MB and more
+_PLACE_S = 5.0  # how long a new one waits for a place, when all others are answering
+_ANOTHER_S = 60.0  # one of another chat in the same project ends for a new one when it was not asked for so long
 _FOUND_FOR_S = 60.0  # how long what is on PATH is believed
 _START_S = 30.0  # a big project can take a while before the server answers its greeting
 _ASK_S = 10.0
@@ -284,6 +289,7 @@ def forget_installed() -> None:
 # ------------------------------------------------------------------------- one server
 
 _live: set[int] = set()  # programs that run now, ended when Python ends however it ends
+_places: dict[LspServer, LspManager] = {}  # the servers that start, run or end now
 
 
 @atexit.register
@@ -324,6 +330,7 @@ class LspServer:
         self.last_used = time.monotonic()
         self.busy = 0  # questions under way
         self.problem = ""
+        self.packages: list[str] = []  # where the packages of the project's Python lie, as far as the server knows
         self._process: asyncio.subprocess.Process | None = None
         self._readers: list[asyncio.Task[None]] = []
         self._ids = itertools.count(1)
@@ -363,7 +370,7 @@ class LspServer:
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
                 cwd=self._folder(),
-                env={**os.environ, "PATH": os.pathsep.join(_path_entries()), **_ENVIRONMENT.get(self.language, {})},
+                env=self._environment(),
                 limit=64 * 1024,
                 **spawn,  # type: ignore[arg-type]
             )
@@ -386,6 +393,18 @@ class LspServer:
             if self.language in _AT_HOME and (home := Path.home()).is_dir():
                 return home
         return self.root
+
+    def _environment(self) -> dict[str, str]:
+        """The environment of the app, without the programs of the project. Python servers start the first Python that
+        they find, which would be that of the project when the app runs in its active environment."""
+        folders = (self.root, main_folder(self.root))
+        env = {
+            name: value
+            for name, value in os.environ.items()
+            if name not in ("VIRTUAL_ENV", "CONDA_PREFIX") or not any(_lies_in(Path(value), folder) for folder in folders)
+        }
+        entries = [entry for entry in _path_entries() if not any(_lies_in(Path(entry), folder) for folder in folders)]
+        return {**env, "PATH": os.pathsep.join(entries), **_ENVIRONMENT.get(self.language, {})}
 
     def _greeting(self) -> dict[str, Any]:
         uri = path_to_uri(self.root)
@@ -414,6 +433,12 @@ class LspServer:
 
     async def stop(self) -> None:
         """Ask the server to end, then end it and what it started. Never leaves a program behind."""
+        try:
+            await self._stop()
+        finally:
+            _places.pop(self, None)
+
+    async def _stop(self) -> None:
         process = self._process
         if process is None:
             return
@@ -557,7 +582,7 @@ class LspServer:
         result: Any = None
         if method == "workspace/configuration":
             items = (params or {}).get("items") or []
-            result = [_RUST_SETTINGS if item.get("section") == "rust-analyzer" else None for item in items]
+            result = [self._settings(str(item.get("section") or "")) for item in items]
         elif method == "workspace/workspaceFolders":
             result = [{"uri": path_to_uri(self.root), "name": self.root.name or str(self.root)}]
         elif method not in ("client/registerCapability", "client/unregisterCapability", "window/workDoneProgress/create"):
@@ -567,6 +592,19 @@ class LspServer:
             return
         with contextlib.suppress(Exception):
             self._write({"jsonrpc": "2.0", "id": number, "result": result})
+
+    def _settings(self, section: str) -> Any:
+        if section == "rust-analyzer":
+            return _RUST_SETTINGS
+        if not self.packages or self.language != "python":
+            return None
+        # Not `pythonPath`: pyright starts that program to ask it for these folders. With any setting here, it looks
+        # into a `src` folder only when it is told to
+        analysis = {"extraPaths": self.packages, "autoSearchPaths": True}
+        return {
+            "python": {"analysis": analysis}, "basedpyright": {"analysis": analysis},
+            "python.analysis": analysis, "basedpyright.analysis": analysis,
+        }.get(section)  # fmt: skip
 
     def _take_diagnostics(self, params: dict[str, Any]) -> None:
         try:
@@ -603,6 +641,10 @@ class LspServer:
         async with self._looking:
             open_now = [*(document.path for document in self._documents.values()), *map(str, files)]
             now = await asyncio.to_thread(_on_disk, root, self.language, open_now)
+            packages = await asyncio.to_thread(package_folders, root) if self.language == "python" else []
+            if other_packages := packages != self.packages:  # such as a new `.venv`. The server asks for its settings again
+                self.packages = packages
+                await self.notify("workspace/didChangeConfiguration", {"settings": {}})
             before, self.on_disk = self.on_disk, now
             changes = [(facts[0], 2 if key in before else 1) for key, facts in now.items() if before.get(key) != facts]
             changes += [(facts[0], 3) for key, facts in before.items() if key not in now]
@@ -620,7 +662,7 @@ class LspServer:
                     await self.sync(Path(document.path), text, document.language_id)
                 elif self._documents.pop(key, None):
                     await self.notify("textDocument/didClose", {"textDocument": {"uri": path_to_uri(document.path)}})
-            return bool(changes)
+            return bool(changes) or other_packages
 
     async def sync(self, path: Path, text: str, language_id: str, *, again: bool = False) -> int:
         """Tell the server what the file holds now, if that is news to it. Returns the version that it has then.
@@ -995,7 +1037,12 @@ class LspManager:
             if language == "rust" and not await asyncio.to_thread(_cargo_is_harmless, self.root):
                 self.problem = "The project's own cargo settings can start other programs."
                 return None
+            if not await _take_place(server, self):
+                self.problem = "All other language servers are answering."
+                return None
             server.on_disk = await asyncio.to_thread(_on_disk, self.root, language)  # what comes later is news to it
+            if language == "python":
+                server.packages = await asyncio.to_thread(package_folders, self.root)
             await server.start()
         except LspError as exc:
             self.problem = str(exc)
@@ -1003,6 +1050,8 @@ class LspManager:
             return None
         finally:
             self._starting.pop(language, None)
+            if not server.running:
+                _places.pop(server, None)
         if self._closed:
             await self._end(server)
             return None
@@ -1020,6 +1069,11 @@ class LspManager:
                 if not server.running or (server.busy == 0 and now - server.last_used >= self.idle_s):
                     self._running.pop(language, None)
                     await self._end(server)
+
+    async def give_up(self, server: LspServer) -> None:
+        """End a server whose place another one needs. The next question starts it again."""
+        self._running.pop(server.language, None)
+        await self._end(server)
 
     async def _end(self, server: LspServer) -> None:
         """Stop a server. Being called off does not interrupt that, and `shutdown` waits for it."""
@@ -1045,6 +1099,32 @@ class LspManager:
 # ------------------------------------------------------------------------- one manager per project
 
 _managers: dict[Path, LspManager] = {}
+
+
+async def _take_place(server: LspServer, manager: LspManager) -> bool:
+    """Wait until a server may start, and end the one for it that was not asked for the longest time.
+
+    One that is just answering never ends for another one. Returns False when all are, for too long."""
+    for gone in {m for m in _places.values() if m.loop.is_closed()}:
+        _end_the_hard_way(gone)
+    until = manager.loop.time() + _PLACE_S
+    while True:
+        idle = [s for s, m in _places.items() if m._running.get(s.language) is s and not s.busy and m.loop is manager.loop]
+        # Each chat in a worktree has a folder of its own, and would keep one for the same project
+        project, now = main_folder(manager.root), time.monotonic()
+        others = [
+            s for s in idle
+            if s.language == server.language and main_folder(s.root) == project and now - s.last_used >= _ANOTHER_S
+        ]  # fmt: skip
+        if not others and len(_places) < _MOST_SERVERS:
+            _places[server] = manager  # nothing waits between the look and this, so no two take the same place
+            return True
+        if chosen := min(others or idle, key=lambda s: (s.running, s.last_used), default=None):
+            await _places[chosen].give_up(chosen)
+        elif manager.loop.time() >= until:
+            return False
+        else:
+            await asyncio.sleep(0.05)
 
 
 def get_lsp(workspace_root: Path, config: Any) -> LspManager | None:
@@ -1075,6 +1155,8 @@ def get_lsp(workspace_root: Path, config: Any) -> LspManager | None:
 
 def _end_the_hard_way(manager: LspManager) -> None:
     """End the programs of a manager whose event loop is gone."""
+    for server in [s for s, m in _places.items() if m is manager]:
+        _places.pop(server, None)
     for server in manager._running.values():
         if server.pid is not None and server.pid in _live:
             _signal_group(server.pid, getattr(signal, "SIGKILL", signal.SIGTERM))

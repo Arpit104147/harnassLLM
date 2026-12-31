@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from harnass.config import HarnessConfig
 from harnass.engine.prompt import PromptAssembler, estimate_tokens
+from harnass.engine.retrieval import close_indexes
 from harnass.engine.session_start import read_project_notes
 from harnass.letters import whole
 from harnass.runtime.manager import EngineManager
@@ -179,6 +180,7 @@ def build_workspaces_router(
         target = normalize_workspace(workspace_root)
         target_path = Path(target)
         files_seen.pop(target_path, None)
+        await asyncio.to_thread(close_indexes, target_path)
         if delete_sessions:
             ws_sessions = await store.list_sessions(workspace_root=target_path)
             for s in ws_sessions:

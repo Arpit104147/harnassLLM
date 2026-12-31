@@ -5,7 +5,8 @@ It finds one kind of mistake: a line with `nothere` uses a name that is not defi
 Words after its name change what it does:
   "silent"     never answers the greeting
   "slow-hover" never answers a hover question
-  "asks"       asks the app for its settings before it answers the greeting, and waits for that answer
+  "asks"       asks the app for its settings before it answers the greeting, and waits for that answer. Asks again when
+               it hears that they changed
   "no-hover"   says that it cannot answer hover questions
   "links"      answers definition questions in the newer form, with links
   "late"       says what is wrong half a second later, and about which version of the text
@@ -119,12 +120,13 @@ def handle(message: dict) -> bool:
     """Do what a message asks. Returns False to end."""
     global root
     method, number, params = message.get("method"), message.get("id"), message.get("params") or {}
-    log(str(method or f"answer {number}"))
+    log(str(method or f"answer {number} {json.dumps(message.get('result'))}"))
     if method == "initialize":
         root = params["rootPath"]
         listing.update(path.as_uri() for path in Path(root).rglob("*.py"))
         if "where" in WORDS:
             log(f"runs in {os.getcwd()} with RUSTUP_AUTO_INSTALL={os.environ.get('RUSTUP_AUTO_INSTALL')} PATH={os.environ['PATH']}")
+            log(f"environment {os.environ.get('VIRTUAL_ENV')}")
         if "silent" in WORDS:
             return True
         if "asks" in WORDS:
@@ -146,6 +148,8 @@ def handle(message: dict) -> bool:
         publish(params["textDocument"]["uri"], params["textDocument"]["version"])
     elif method == "textDocument/didClose":
         documents.pop(params["textDocument"]["uri"], None)
+    elif method == "workspace/didChangeConfiguration" and "asks" in WORDS:
+        write({"jsonrpc": "2.0", "id": "ask-2", "method": "workspace/configuration", "params": {"items": [{"section": "python"}]}})
     elif method == "workspace/didChangeWatchedFiles":
         for change in params["changes"]:
             (listing.discard if change["type"] == 3 else listing.add)(change["uri"])
