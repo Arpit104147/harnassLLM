@@ -445,7 +445,8 @@ async def test_a_status_for_every_run(shop: Project) -> None:
     assert (await check(shop, cancel_event=stop)).status is TestStatus.STOPPED
     # One part that did not run is no pass of the whole command
     # Written with / as Windows also takes it: a \\ in a command keeps it from being split
-    both = await check(shop, f"{Path(sys.executable).as_posix()} -m pytest -q && gradlew test")
+    posix = f"{Path(sys.executable).as_posix()} -m pytest -q"
+    both = await check(shop, f"{posix} && gradlew test")
     assert both.ran and both.status is TestStatus.COULD_NOT_START
     assert judge(None, both).outcome is not Outcome.PASSED
-    assert _test_runs(f"{PYTEST} && node --test") == [PYTEST, "node --test"]
+    assert _test_runs(f"{posix} && node --test") == [posix, "node --test"]
