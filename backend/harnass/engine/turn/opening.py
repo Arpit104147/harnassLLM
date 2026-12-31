@@ -119,8 +119,9 @@ async def find_context(turn: Turn) -> None:
         await _open_space(turn)
     if turn.config.memory_enabled and not turn.in_job:
         await _remember(turn)
-    if not turn.session.chat_only and turn.name != JOB_CHECK:
-        # Only short references the model can open with `read`, in the note behind the question
+    if not turn.session.chat_only and not turn.in_job:
+        # Only short references the model can open with `read`, in the note behind the question. A task of a long
+        # job has its own short message, which ends with what to do, as for the memories above
         turn.from_code = await code_note(turn.session.workspace_root, turn.config, turn.about or turn.user_text)
 
 

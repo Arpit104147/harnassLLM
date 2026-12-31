@@ -193,7 +193,7 @@ describe("v0.6.4 Code-mode UI upgrades", () => {
     render(<GeneralPage draft={draft} set={set} updates={updates} />);
     expect(screen.getByText("Code verification & accuracy")).toBeInTheDocument();
     const verify = screen.getByRole("switch", { name: "Prompt to verify code edits with a command" });
-    const explore = screen.getByRole("switch", { name: "Allow read-only Explore sub-agent" });
+    const explore = screen.getByRole("switch", { name: "Let the model explore the project" });
     expect(verify).toBeChecked();
     expect(explore).toBeChecked();
     fireEvent.click(verify);

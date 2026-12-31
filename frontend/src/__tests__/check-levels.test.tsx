@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { Composer, justText } from "../features/composer/Composer";
 import { TaskList } from "../features/job/TaskList";
@@ -60,9 +60,9 @@ describe("how carefully the work is checked", () => {
       <SettingsDialog h={h} updates={updates} section="general" onClose={vi.fn()} onEnginePage={vi.fn()} onVoiceModels={vi.fn()} />,
     );
     const levels = screen.getByRole("radiogroup", { name: "How carefully finished work is checked" });
-    expect(screen.getByRole("radio", { name: "Balanced" })).toHaveAttribute("aria-checked", "true");
+    expect(within(levels).getByRole("radio", { name: "Balanced" })).toHaveAttribute("aria-checked", "true");
     expect(levels).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("radio", { name: "Auto" }));
+    fireEvent.click(within(levels).getByRole("radio", { name: "Auto" }));
     expect(screen.getByText(/With an online model, the app only suggests more/)).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Most tries for a task of a long job"), { target: { value: "4" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
