@@ -996,9 +996,11 @@ async def test_an_agent_begins_with_the_work_it_waited_for(repo: Path, tmp_path:
     def act(request: ProviderRequest) -> object:
         title, done = task_of(request), steps_done(request)
         if title == "last":
-            return call("read", path=("one.py", "two.py")[done]) if done < 2 else "Done."
+            return call("read", path=("one.py", "three.py")[done]) if done < 2 else "Done."
         if title == "one":
             return (edit("one.py", "ONE = 1\n"), edit("a.txt", "ONE", "one"), "Done.")[done]
+        if title == "three":
+            return (edit("three.py", "THREE = 3\n"), "Done.")[done]
         # It changes the same line of the same file again
         return (edit("two.py", "TWO = 2\n"), edit("a.txt", "TWO", "ONE"), "Done.")[done] if title == "two" else "Done."
 
@@ -1006,17 +1008,39 @@ async def test_an_agent_begins_with_the_work_it_waited_for(repo: Path, tmp_path:
     async with App(repo, model, tmp_path / "home") as app:
         await app.on()
         await app.chat()
-        order = [{"title": "last", "depends_on": ["two", "one"]}, {"title": "two", "depends_on": ["one"]}, {"title": "one"}]
+        order = [{"title": "last", "depends_on": ["two", "three"]}, {"title": "two", "depends_on": ["one"]}, *tasks("one", "three")]
         assert (await app.start(tasks=order)).status_code == 200
         run = await app.end()
         assert run["status"] == "done", run
         assert {a["title"]: (a["status"], a["changed"]) for a in run["agents"]} == {
-            "one": ("merged", ["a.txt", "one.py"]), "two": ("merged", ["a.txt", "two.py"]), "last": ("done", []),
+            "one": ("merged", ["a.txt", "one.py"]), "two": ("merged", ["a.txt", "two.py"]),
+            "three": ("merged", ["three.py"]), "last": ("done", []),
         }  # fmt: skip
         last = seen([r for r in model.requests if task_of(r) == "last"][-1])
-        assert "ONE = 1" in last and "TWO = 2" in last
+        assert "ONE = 1" in last and "THREE = 3" in last
         assert (repo / "a.txt").read_text(encoding="utf-8") == "TWO\ntwo\nthree\n"
-        assert git(repo, "log", "--format=%s").splitlines()[:2] == ["Agent 2 (developer): two", "Agent 3 (developer): one"]
+        said = git(repo, "log", "--format=%s").splitlines()
+        assert len(said) == 4 and said.index("Agent 2 (developer): two") < said.index("Agent 3 (developer): one")  # the newest first
+
+
+async def test_worktrees_are_made_one_after_the_other(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Git writes half a file when it makes two at the same moment, and then one of the agents has nowhere to work."""
+    making, at_once, make = 0, 0, git_ops.create_worktree
+
+    async def watched(*args: object, **more: object) -> git_ops.WorktreeInfo:
+        nonlocal making, at_once
+        making += 1
+        at_once = max(at_once, making)
+        try:
+            return await make(*args, **more)  # type: ignore[arg-type]
+        finally:
+            making -= 1
+
+    monkeypatch.setattr(git_ops, "create_worktree", watched)
+    run = parallel(repo, {title: {f"{title}.txt": "x\n"} for title in "abc"})
+    run.limits.max_parallel = 3
+    await run.run_parallel("Build it", [AgentTask(title=title) for title in "abc"])
+    assert run.status == "done" and at_once == 1
 
 
 async def test_agents_stay_inside_the_project_of_the_chat(repo: Path, tmp_path: Path) -> None:
@@ -1092,6 +1116,7 @@ async def test_what_ends_the_agents(repo: Path, tmp_path: Path, how: str) -> Non
             assert await app.server.state.store.agent_sessions() == []
         elif how == "turn the mode off":
             await app.http.put("/settings/multi-agent", json={"enabled": False})
+            assert run.cancelled.is_set()  # at once
         elif how == "take a local model":
             await app.http.patch(f"/sessions/{app.id}", json={"provider": "lmstudio", "active_model_id": "qwen3-8b"})
         elif how == "press Stop":
@@ -1144,7 +1169,8 @@ async def test_the_chat_and_its_folder_belong_to_the_agents_while_they_work(repo
         await app.start(roles=["developer"])
         await app.until(lambda: model.live == 1)
         for chat in (first, second):
-            answer = await app.http.post(f"/sessions/{chat}/chat", json={"message": "Change a.txt"})
+            async with asyncio.timeout(20):
+                answer = await app.http.post(f"/sessions/{chat}/chat", json={"message": "Change a.txt"})
             assert answer.status_code == 409 and "gents" in answer.json()["detail"], answer.text
             started = await app.http.post(f"/sessions/{chat}/agents", json={"window_key": app.key, "goal": "g", "roles": ["developer"]})
             assert started.status_code == 409
