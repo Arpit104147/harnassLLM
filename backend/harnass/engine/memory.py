@@ -469,6 +469,18 @@ def links_after_edit(root: Path, old: MemoryEntry, text: str) -> dict[str, Any]:
     )
 
 
+def changed_files(root: Path, entry: MemoryEntry) -> dict[str, str]:
+    """The files of a memory whose code is no longer what it was then, each with its hash now, which is "" when it is gone."""
+    changed: dict[str, str] = {}
+    for name, saved in (entry.file_hashes or dict.fromkeys(entry.files, "")).items():
+        path = _inside(root, name)
+        names = saved.rpartition("@")[0]
+        now = file_hash(path, names.split(",") if names else ()) if path is not None else ""
+        if not now or (saved and now != saved):
+            changed[name] = now
+    return changed
+
+
 def is_stale(root: Path, entry: MemoryEntry) -> bool:
     """True when the code that a fact is about is gone or is no longer what it was when the memory was made.
 
@@ -477,14 +489,7 @@ def is_stale(root: Path, entry: MemoryEntry) -> bool:
     """
     if entry.pinned or entry.category not in CODE_CATEGORIES or not root.is_dir():
         return False
-    hashes = entry.file_hashes or dict.fromkeys(entry.files, "")
-    for name, saved in hashes.items():
-        path = _inside(root, name)
-        names = saved.rpartition("@")[0]
-        now = file_hash(path, names.split(",") if names else ()) if path is not None else ""
-        if not now or (saved and now != saved):
-            return True
-    return False
+    return bool(changed_files(root, entry))
 
 
 def _places_of(root: Path, entry: MemoryEntry) -> list[tuple[str, int, int, str]]:
@@ -623,9 +628,19 @@ def named_in_project(root: Path, text: str, config: HarnessConfig) -> tuple[bool
 
 
 async def remember_said(
-    store: SessionStore, root: Path, content: str, config: HarnessConfig, *, session_id: str = "", files_root: Path | None = None
+    store: SessionStore,
+    root: Path,
+    content: str,
+    config: HarnessConfig,
+    *,
+    session_id: str = "",
+    files_root: Path | None = None,
+    rows: list[dict[str, Any]] | None = None,
 ) -> bool:
-    """Keep "Remember that ..." for this project when it names something of its code. Else the caller keeps it for all."""
+    """Keep "Remember that ..." for this project when it names something of its code. Else the caller keeps it for all.
+
+    What was kept is added to `rows`.
+    """
     look_in = files_root or root
     try:
         named, files, symbols = await asyncio.to_thread(named_in_project, look_in, content, config)
@@ -633,9 +648,11 @@ async def remember_said(
         return False
     if not named:
         return False
-    await remember_in_project(
+    row = await remember_in_project(
         store, root, category="fact", content=content, files=files, symbols=symbols, session_id=session_id, files_root=files_root
     )
+    if row and rows is not None:
+        rows.append(row)
     return True
 
 
@@ -646,12 +663,19 @@ def _one_sentence(text: str, most: int = 120) -> str:
 
 
 async def remember_fixes(
-    store: SessionStore, root: Path, fixes: list[tuple[str, str]], *, session_id: str = "", files_root: Path | None = None
+    store: SessionStore,
+    root: Path,
+    fixes: list[tuple[str, str]],
+    *,
+    session_id: str = "",
+    files_root: Path | None = None,
+    rows: list[dict[str, Any]] | None = None,
 ) -> int:
     """Keep each bug that a test proved and that the repair made pass: (file, what was wrong). No model is asked.
 
     What was wrong is in the words of a model, and is marked so. The memory goes stale as soon as its code changes
-    again. Of the repairs, only the ones made or used last are kept.
+    again. Of the repairs, only the ones made or used last are kept. What was kept is added to `rows`, each with the
+    older repairs that had to go for it as "dropped".
     """
     kept = 0
     for file, what in fixes:
@@ -659,12 +683,15 @@ async def remember_fixes(
             continue  # a fix that is linked to no file could never be found out of date
         text = f"Fixed and tested: {file}: {_one_sentence(what)}"
         try:
-            if await remember_in_project(
+            row = await remember_in_project(
                 store, root, category="bug", content=text, files=[file], session_id=session_id, files_root=files_root,
                 author=MODEL_AUTHOR,
-            ):
+            )
+            dropped = await store.trim_repairs(f"project:{root}", MAX_REPAIR_MEMORIES)
+            if row:
                 kept += 1
-            await store.trim_repairs(f"project:{root}", MAX_REPAIR_MEMORIES)
+                if rows is not None:
+                    rows.append({**row, "dropped": dropped})
         except Exception:  # the repair itself is what counts; a memory that cannot be kept changes nothing
             continue
     return kept

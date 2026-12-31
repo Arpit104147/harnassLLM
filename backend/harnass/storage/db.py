@@ -26,6 +26,7 @@ from harnass.models import (
     CloudSpending,
     CloudUse,
     FtsHit,
+    MemoryNote,
     SessionInfo,
     StepRecord,
     StoredMessage,
@@ -93,6 +94,8 @@ CREATE TABLE IF NOT EXISTS messages (
     sources_json TEXT NOT NULL DEFAULT '[]',
     routed_skill TEXT NOT NULL DEFAULT '',
     compact_content TEXT NOT NULL DEFAULT '',
+    -- What the app kept in its memory from this message, for the line below it and its Undo (`MemoryNote`)
+    memory_notes_json TEXT NOT NULL DEFAULT '[]',
     is_archived INTEGER NOT NULL DEFAULT 0,
     created_at TEXT NOT NULL,
     FOREIGN KEY (session_id) REFERENCES sessions(id) ON DELETE CASCADE
@@ -178,6 +181,8 @@ CREATE TABLE IF NOT EXISTS memories (
     kind TEXT NOT NULL DEFAULT '',
     author TEXT NOT NULL DEFAULT '', -- 'model' when a model wrote the text, empty when the user did
     last_used TEXT NOT NULL DEFAULT '',
+    -- What the files of a pinned memory were like when the user was told that they changed. Empty when they did not
+    told TEXT NOT NULL DEFAULT '',
     UNIQUE(scope, content_key)
 );
 
@@ -410,6 +415,8 @@ class SessionStore:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN routed_skill TEXT NOT NULL DEFAULT ''")
         if "compact_content" not in msg_cols:
             await self._conn.execute("ALTER TABLE messages ADD COLUMN compact_content TEXT NOT NULL DEFAULT ''")
+        if "memory_notes_json" not in msg_cols:
+            await self._conn.execute("ALTER TABLE messages ADD COLUMN memory_notes_json TEXT NOT NULL DEFAULT '[]'")
         await self._migrate_memories()
         async with self._conn.execute("PRAGMA table_info(cloud_use)") as cur:
             if "estimated_requests" not in {r["name"] for r in await cur.fetchall()}:
@@ -461,6 +468,7 @@ class SessionStore:
             ("kind", "TEXT NOT NULL DEFAULT ''"),
             ("author", "TEXT NOT NULL DEFAULT ''"),
             ("last_used", "TEXT NOT NULL DEFAULT ''"),
+            ("told", "TEXT NOT NULL DEFAULT ''"),
         ):
             if name not in mem_cols:
                 await conn.execute(f"ALTER TABLE memories ADD COLUMN {name} {kind}")
@@ -844,8 +852,9 @@ class SessionStore:
                 INSERT INTO messages (
                     session_id, turn_index, role, content, thinking, thinking_tokens,
                     tool_calls_json, tool_call_id, tool_name, model_id,
-                    skill_note, attachments_json, timing_json, diff, is_archived, created_at, sources_json, routed_skill
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
+                    skill_note, attachments_json, timing_json, diff, is_archived, created_at, sources_json, routed_skill,
+                    memory_notes_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -865,6 +874,7 @@ class SessionStore:
                     message.created_at,
                     json.dumps([s.model_dump() for s in message.sources], ensure_ascii=False),
                     message.routed_skill,
+                    json.dumps([n.to_store() for n in message.memory_notes], ensure_ascii=False),
                 ),
             )
             await conn.execute(
@@ -906,6 +916,7 @@ class SessionStore:
                 if "routed_skill" in row.keys() and row["routed_skill"]
                 else ""
             ),
+            memory_notes=[MemoryNote.model_validate(n) for n in json.loads(row["memory_notes_json"])],
             created_at=row["created_at"],
         )
         return StoredMessage(
@@ -1082,8 +1093,8 @@ class SessionStore:
                         session_id, turn_index, role, content, thinking, thinking_tokens,
                         tool_calls_json, tool_call_id, tool_name, model_id,
                         skill_note, attachments_json, timing_json, diff, is_archived,
-                        created_at, sources_json, routed_skill, compact_content
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)
+                        created_at, sources_json, routed_skill, compact_content, memory_notes_json
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)
                     """,
                     (
                         new_id,
@@ -1104,6 +1115,7 @@ class SessionStore:
                         row["sources_json"],
                         routed_skill,
                         compact_content,
+                        row["memory_notes_json"],
                     ),
                 )
                 msg = ChatMessage(
@@ -1121,6 +1133,7 @@ class SessionStore:
                     diff=row["diff"],
                     sources=[DocumentSource.model_validate(s) for s in json.loads(row["sources_json"] or "[]")],
                     routed_skill=routed_skill,
+                    memory_notes=[MemoryNote.model_validate(n) for n in json.loads(row["memory_notes_json"])],
                     created_at=row["created_at"],
                 )
                 copied_rows.append(
@@ -1648,6 +1661,7 @@ class SessionStore:
 
         New links replace the old ones, and the memory is then current again. Without links the old ones stay.
         What the user wrote stays theirs, also when a model (`author`) says the same.
+        The row it returns has the one that stood there before as "replaced".
         """
         category, kind = self._memory_kind(category)
         cleaned = " ".join(content.strip().split())
@@ -1708,8 +1722,8 @@ class SessionStore:
                     ),
                 )
                 mem_id = int(cur.lastrowid or 0)
-            row = await self._index_memory(conn, mem_id)
-        return row if row is not None else {"id": mem_id, "scope": scope, "category": category, "content": cleaned}
+            row = await self._index_memory(conn, mem_id) or {"id": mem_id, "scope": scope, "category": category, "content": cleaned}
+        return {**row, "replaced": dict(existing) if existing is not None else None}
 
     async def list_memories(
         self,
@@ -1779,7 +1793,10 @@ class SessionStore:
         file_hashes: dict[str, str] | None = None,
         stale: bool | None = None,
     ) -> dict[str, object] | None:
-        """Edit an existing memory row and keep memories_fts in sync. A new text is the user's own."""
+        """Edit an existing memory row and keep memories_fts in sync. A new text is the user's own.
+
+        The row it returns has the one that stood there before as "replaced".
+        """
         files_json, symbols_json, hashes_json = self._memory_links(files, symbols, file_hashes)
         async with self._tx() as conn:
             async with conn.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)) as cur:
@@ -1823,7 +1840,7 @@ class SessionStore:
                     memory_id,
                 ),
             )
-            return await self._index_memory(conn, memory_id)
+            return {**(await self._index_memory(conn, memory_id) or {}), "replaced": dict(existing)}
 
     async def get_memory(self, memory_id: int) -> dict[str, object] | None:
         """One memory row by ID, or None."""
@@ -1845,19 +1862,84 @@ class SessionStore:
             marks = ",".join("?" for _ in ids)
             await conn.execute(f"UPDATE memories SET last_used = ? WHERE id IN ({marks})", (utc_now_iso(), *ids))
 
-    async def trim_repairs(self, scope: str, keep: int) -> int:
-        """Keep the `keep` repairs of a project that were made or used last. Nothing the user wrote or pinned goes."""
+    async def note_memories_told(self, told: dict[int, str]) -> None:
+        """Remember what the files of pinned memories were like when the user was told that they changed."""
+        async with self._tx() as conn:
+            await conn.executemany("UPDATE memories SET told = ? WHERE id = ?", [(state, i) for i, state in told.items()])
+
+    async def put_memories_back(self, memory_id: int, before: list[dict[str, Any]]) -> None:
+        """Take out one memory, and bring back the rows that it replaced, unless there is a memory with their text by now."""
+        async with self._tx() as conn:
+            await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (memory_id,))
+            await conn.execute("DELETE FROM memories WHERE id = ?", (memory_id,))
+            async with conn.execute("PRAGMA table_info(memories)") as cur:
+                known = {r["name"] for r in await cur.fetchall()}
+            for row in before:
+                columns = [c for c in row if c in known]
+                cur = await conn.execute(
+                    f"INSERT OR IGNORE INTO memories ({', '.join(columns)}) VALUES ({', '.join('?' for _ in columns)})",
+                    tuple(row[c] for c in columns),
+                )
+                if cur.rowcount > 0:
+                    await self._index_memory(conn, int(row["id"]))
+
+    # The lines about memories below a message (`MemoryNote`)
+
+    async def _memory_notes_of(self, conn: aiosqlite.Connection, message_id: int) -> list[MemoryNote]:
+        async with conn.execute("SELECT memory_notes_json FROM messages WHERE id = ?", (message_id,)) as cur:
+            row = await cur.fetchone()
+        return [MemoryNote.model_validate(n) for n in json.loads(row["memory_notes_json"])] if row is not None else []
+
+    @staticmethod
+    async def _set_memory_notes(conn: aiosqlite.Connection, message_id: int, notes: list[MemoryNote]) -> None:
+        stored = json.dumps([n.to_store() for n in notes], ensure_ascii=False)
+        await conn.execute("UPDATE messages SET memory_notes_json = ? WHERE id = ?", (stored, message_id))
+
+    async def memory_note(self, message_id: int, memory_id: int) -> MemoryNote | None:
+        """What a message says about a memory, or None when the user has answered it already."""
+        notes = await self._memory_notes_of(self._require_conn(), message_id)
+        return next((n for n in notes if n.memory_id == memory_id), None)
+
+    async def says_memory(self, session_id: str, memory_id: int) -> bool:
+        """Whether a message of the chat has a line about this memory."""
+        sql = "SELECT 1 FROM messages WHERE session_id = ? AND memory_notes_json LIKE ? LIMIT 1"
+        async with self._require_conn().execute(sql, (session_id, f'%"memory_id": {memory_id},%')) as cur:
+            return await cur.fetchone() is not None
+
+    async def add_memory_notes(self, session_id: str, notes: list[MemoryNote]) -> int:
+        """Put lines about memories below the last answer of a chat. Returns the ID of that message, or 0 without one."""
         async with self._tx() as conn:
             async with conn.execute(
-                "SELECT id FROM memories WHERE scope = ? AND author = 'model' AND pinned = 0"
+                "SELECT id FROM messages WHERE session_id = ? AND role = 'assistant' ORDER BY id DESC LIMIT 1", (session_id,)
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return 0
+            await self._set_memory_notes(conn, int(row["id"]), [*await self._memory_notes_of(conn, int(row["id"])), *notes])
+        return int(row["id"])
+
+    async def drop_memory_note(self, message_id: int, memory_id: int) -> None:
+        """Take away the line about a memory, once the user has answered it."""
+        async with self._tx() as conn:
+            notes = await self._memory_notes_of(conn, message_id)
+            await self._set_memory_notes(conn, message_id, [n for n in notes if n.memory_id != memory_id])
+
+    async def trim_repairs(self, scope: str, keep: int) -> list[dict[str, Any]]:
+        """Keep the `keep` repairs of a project that were made or used last. Nothing the user wrote or pinned goes.
+
+        Returns those that went.
+        """
+        async with self._tx() as conn:
+            async with conn.execute(
+                "SELECT * FROM memories WHERE scope = ? AND author = 'model' AND pinned = 0"
                 " ORDER BY MAX(updated_at, last_used) DESC, id DESC LIMIT -1 OFFSET ?",
                 (scope, keep),
             ) as cur:
-                ids = [int(r["id"]) for r in await cur.fetchall()]
-            for mem_id in ids:
+                gone = [dict(r) for r in await cur.fetchall()]
+            for mem_id in (r["id"] for r in gone):
                 await conn.execute("DELETE FROM memories_fts WHERE memory_id = ?", (mem_id,))
                 await conn.execute("DELETE FROM memories WHERE id = ?", (mem_id,))
-        return len(ids)
+        return gone
 
     async def delete_memory(self, memory_id: int) -> bool:
         """Delete one memory row by ID."""

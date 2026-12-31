@@ -29,7 +29,7 @@ export const canBeSaved = (job: ListedJob) => job.tasks.every((task) => isBlank(
 /** The job is gone, or runs by now, so what this window shows is not true any more */
 const isOutdated = (err: unknown) => err instanceof Refused && [404, 409].includes(err.status);
 
-/** Take over what the server saved, but keep the text as it is typed at this moment. */
+/** Take over what the server saved, but keep what the user has written and set by this moment. */
 function mergeSaved(now: ListedJob, sent: ListedTask[], saved: Job): ListedJob {
   const known = new Set(sent.map((task) => task.id));
   const fresh = saved.tasks.filter((task) => !known.has(task.id));
@@ -44,6 +44,7 @@ function mergeSaved(now: ListedJob, sent: ListedTask[], saved: Job): ListedJob {
       key: keyOf(task),
       title: task.title,
       details: task.details,
+      depends_on: task.depends_on,
     })),
   };
 }
@@ -116,12 +117,14 @@ export function useJob({
         if (!job || !unsaved.current.has(id)) return true;
         if (!canBeSaved(job)) return false;
         const sent = job.tasks.filter((task) => !isBlank(task));
+        const inList = new Set(sent.map((task) => task.id));
         try {
           const saved = await now.current.client?.changeJob(id, {
             tasks: sent.map((t) => ({
               ...(t.id && { id: t.id }),
               title: t.title.trim(),
               details: t.details.trim(),
+              depends_on: (t.depends_on ?? []).filter((needed) => inList.has(needed)),
             })),
             check_command: job.check_command.trim(),
           });
@@ -184,7 +187,7 @@ export function useJob({
         const now = new Date().toISOString();
         const begun: ListedJob = {
           id: "", session_id: session.id, goal, status: "planning", tasks: [], check_command: "", note: "", most_tries: MAX_TRIES,
-          can_undo: false, worked_seconds: 0, created_at: now, updated_at: now,
+          can_undo: false, free_order: false, worked_seconds: 0, created_at: now, updated_at: now,
         };
         const body = { goal, engine_context_length: contextLength };
         setBeginning(false);
@@ -234,17 +237,23 @@ export function useJob({
     },
     [keep],
   );
-  /** Leave a task out and go on with the next one. */
-  const skip = useCallback(
-    async (taskId: string) => {
-      const { status } = await act(async (api, id) => {
+  /** Leave a task out. */
+  const leaveOut = useCallback(
+    (taskId: string) =>
+      act(async (api, id) => {
         const job = await api.skipJobTask(id, taskId);
         keep(id, job);
         return job;
-      });
+      }),
+    [act, keep],
+  );
+  /** Leave a task out and go on with the next one. */
+  const skip = useCallback(
+    async (taskId: string) => {
+      const { status } = await leaveOut(taskId);
       if (status !== "done") await run();
     },
-    [act, keep, run],
+    [leaveOut, run],
   );
   const previewBack = useCallback((taskId: string) => act((api, id) => api.previewJobBack(id, taskId)), [act]);
   const goBack = useCallback(
@@ -286,6 +295,6 @@ export function useJob({
 
   return {
     current, progress, beginning: beginning && live,
-    load, loadNewest, change, save, make, run, skip, previewBack, goBack, undoBack, remove,
+    load, loadNewest, change, save, make, run, skip, leaveOut, previewBack, goBack, undoBack, remove,
   };
 }

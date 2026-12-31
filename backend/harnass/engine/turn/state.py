@@ -24,6 +24,7 @@ from harnass.models import (
     Attachment,
     ChatMessage,
     DocumentSource,
+    MemoryNote,
     ModelDialect,
     ParsedModelOutput,
     RolloverOutcome,
@@ -154,6 +155,7 @@ class Turn:
     space_extra_docs: list[tuple[str, Attachment]] = field(default_factory=list)
     pinned_memory_block: str = ""
     matched_memory_block: str = ""
+    memory_notes: list[MemoryNote] = field(default_factory=list)  # what the chat says about it, only for the user
     attached: list[Attachment] = field(default_factory=list)
     rows_before: list[StoredMessage] = field(default_factory=list)
     from_files: str = ""

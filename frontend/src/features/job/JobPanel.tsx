@@ -5,6 +5,7 @@ import { type ListedJob, type ListedTask, canBeSaved, countOf, isBegun, isBlank,
 import { formatWorked } from "../../utils/describe";
 import { GoBackDialog } from "./GoBackDialog";
 import { TaskList } from "./TaskList";
+import { withoutIt } from "./waiting";
 
 const count = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
 
@@ -99,7 +100,7 @@ function RemoveList({ onRemove }: { onRemove: () => void }) {
 
 /** The tasks of a long job: a list to check before it starts, then how far it came. */
 export function JobPanel({ h }: { h: Harness }) {
-  const { current: job, change, save, run, skip, previewBack, goBack, undoBack, remove } = h.job;
+  const { current: job, change, save, run, skip, leaveOut, previewBack, goBack, undoBack, remove } = h.job;
   const [back, setBack] = useState<ListedTask | null>(null);
   /** What the server said about the last going back */
   const [went, setWent] = useState<{ job: string; text: string; note: string } | null>(null);
@@ -129,8 +130,8 @@ export function JobPanel({ h }: { h: Harness }) {
     );
   }
 
-  const attempt = (work: Promise<unknown>) =>
-    void work.catch((err) => h.setBanner(err instanceof Error ? err.message : String(err)));
+  const said = (err: unknown) => h.setBanner(err instanceof Error ? err.message : String(err));
+  const attempt = (work: Promise<unknown>) => void work.catch(said);
   const changeable = !running && job.status !== "done";
   const asksFirst = h.terminalMode === "advanced";
   const onlyReads = h.terminalMode === "basic";
@@ -141,6 +142,7 @@ export function JobPanel({ h }: { h: Harness }) {
   const note = job.status === "done" ? job.note.replace(/^(All|\d+ of \d+) tasks are done[^.]*\.\s*/, "") : job.note;
   const main = { running: pausing ? "Pausing" : "Pause", paused: "Continue", failed: "Try again" };
   const failed = job.tasks.flatMap((t, index) => (t.status === "failed" ? [{ id: t.id, number: index + 1 }] : []));
+  const skipping = job.status === "failed" && failed.length > 0 ? withoutIt(failed[0], job.tasks) : "";
   const nothingToDo = job.tasks.every((t) => isFinished(t) || isBlank(t));
   const act = () => {
     if (!running) return attempt(run());
@@ -184,7 +186,9 @@ export function JobPanel({ h }: { h: Harness }) {
           tasks={job.tasks}
           mostTries={job.most_tries}
           waitsForUser={Boolean(h.live?.permissionPrompt)}
+          freeOrder={job.free_order}
           onChange={changeable ? (next) => change({ tasks: next }) : undefined}
+          onSkip={changeable ? (task) => leaveOut(task.id).catch(said) : undefined}
           onGoBack={running || answering ? undefined : setBack}
         />
         {changeable && (
@@ -204,6 +208,7 @@ export function JobPanel({ h }: { h: Harness }) {
       {job.status !== "done" && (
         <div className="job-foot">
           {note && <p role="status">{note}</p>}
+          {skipping && <p className="hint">If you skip task {failed[0].number}, {skipping}.</p>}
           {!canBeSaved(job) && <p className="warn-text">Every task needs a title.</p>}
           {(asksFirst || onlyReads) && (
             <Notice

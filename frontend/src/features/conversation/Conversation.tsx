@@ -28,6 +28,7 @@ import { TurnStatus } from "./TurnStatus";
 import { type TaskItem, taskList, withoutTicks } from "../../state/tasks";
 import { Charts, WorkBlock, type WorkPart } from "./WorkBlock";
 import { CheckLine } from "./CheckLine";
+import { type AnswerMemoryNote, MemoryLines } from "./MemoryLines";
 import { asText } from "./OldAnimation";
 
 const PASTE_COLLAPSE_LINES = 10;
@@ -51,6 +52,8 @@ export interface ConversationActions {
   fork?: (messageId: number) => void;
   /** Jump to the parent chat of a branch */
   openParent?: (sessionId: string) => void;
+  /** Undo what the app kept in its memory, or say whether a pinned note is still true */
+  answerMemoryNote?: AnswerMemoryNote;
   resolvePermission: (scope: ApprovalScope, note?: string) => void;
   loadAttachment: (item: Attachment) => Promise<Blob>;
   /** Run a suggested command directly from a Chat message */
@@ -152,6 +155,7 @@ function UserMessage({
           </button>
         )}
       </div>
+      <MemoryLines notes={entry.memory} onAnswer={actions.answerMemoryNote} />
       <div className="message-actions">
         {canEdit && (
           <button
@@ -416,6 +420,7 @@ const Answer = memo(function Answer({
           )}
         </div>
       )}
+      <MemoryLines notes={entry.memory} onAnswer={actions.answerMemoryNote} />
       {entry.sources?.map((source) => <Source key={source.file} source={source} />)}
       {!live && <GroundingStrip grounding={entry.grounding} onCheckOnWeb={onCheckOnWeb} />}
       {!live && (text || onRetry || entry.timing) && (

@@ -19,6 +19,7 @@ from harnass.engine.memory import (
     project_root_of,
     refresh_staleness,
 )
+from harnass.engine.memory_notes import MemoryAnswer, MemoryDeed, answer
 from harnass.storage import SessionStore
 from harnass.storage.db import SameMemory
 
@@ -45,6 +46,13 @@ class UpdateMemoryRequest(BaseModel):
     pinned: bool | None = None
     # The user says a stale memory is still true: its files are hashed again and it is used again
     confirm: bool | None = None
+
+
+class MemoryNoteAnswer(BaseModel):
+    """The button that the user pressed on a line about a memory in the chat."""
+
+    message_id: int
+    do: MemoryDeed
 
 
 class DeleteMemoryResponse(BaseModel):
@@ -150,6 +158,11 @@ def build_memory_router(store: SessionStore) -> APIRouter:
         if row is None:
             raise HTTPException(status_code=404, detail="Memory not found")
         return entry_from_row(row)
+
+    @router.post("/memories/{memory_id}/answer", response_model=MemoryAnswer)
+    async def answer_memory_note(memory_id: int, body: MemoryNoteAnswer) -> MemoryAnswer:
+        """Undo what was kept from a message, or say about a pinned memory whether it is still true."""
+        return await answer(store, body.message_id, memory_id, body.do)
 
     @router.delete("/memories/{memory_id}", response_model=DeleteMemoryResponse)
     async def delete_memory(memory_id: int) -> DeleteMemoryResponse:

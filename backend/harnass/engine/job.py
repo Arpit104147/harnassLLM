@@ -7,6 +7,7 @@ what comes next, also after the app was closed in the middle.
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from pathlib import Path
 from typing import Literal
@@ -26,6 +27,7 @@ DETAILS_CHARS = 1_000
 _RESULT_CHARS = 160
 
 _NO_PLAN = "The planning was cut short. Describe the job again, or add the tasks yourself."
+_CANNOT_START_RE = re.compile(r"\s*Tasks? \d[\d, and]* cannot start yet\.")
 
 
 def numbered(numbers: list[int]) -> str:
@@ -74,6 +76,8 @@ class Job(BaseModel):
     note: str = ""  # one sentence for the user, such as why it stopped
     most_tries: int = MAX_TRIES  # for each task, as the level of checks allows, see `engine/verification.py`
     can_undo: bool = False
+    # After a failure, the user took away the last "Waits for", so that a task can go on without the failed one
+    free_order: bool = False
     worked_seconds: int = 0
     created_at: str = Field(default_factory=utc_now_iso)
     updated_at: str = Field(default_factory=utc_now_iso)
@@ -81,7 +85,7 @@ class Job(BaseModel):
     @property
     def has_dependencies(self) -> bool:
         """Whether any task says which tasks it waits for. Without, the tasks go one after the other, as before."""
-        return any(t.depends_on for t in self.tasks)
+        return self.free_order or any(t.depends_on for t in self.tasks)
 
     @property
     def next_task(self) -> JobTask | None:
@@ -105,6 +109,11 @@ class Job(BaseModel):
         return [
             t for t in self.tasks if t.status == "open" and all(d in finished or d not in known for d in t.depends_on)
         ]
+
+    def cannot_start(self) -> str:
+        """Which tasks are blocked, as the last sentence of a note, or nothing."""
+        blocked = [n for n, t in enumerate(self.tasks, start=1) if t.status == "blocked"]
+        return f"{numbered(blocked)} cannot start yet." if blocked else ""
 
     def waiting(self) -> list[tuple[str, str]]:
         """What each unfinished task is about, and why it cannot start, or nothing."""
@@ -322,6 +331,8 @@ class SavedJob(BaseModel):
         known = {t.id for t in past}
         rest: list[JobTask] = []
         given: set[str] = set()  # the tasks whose dependencies the user sent
+        listed = {item.id for item in wanted} | known
+        freed = False  # a task waits for fewer tasks of the list now
         for item in wanted:
             if item.id in known:
                 continue
@@ -335,6 +346,7 @@ class SavedJob(BaseModel):
             update: dict[str, object] = {"title": item.title, "details": item.details}
             if item.depends_on is not None:
                 update["depends_on"] = list(dict.fromkeys(item.depends_on))
+                freed = freed or bool((set(task.depends_on) & listed) - set(item.depends_on))
             rest.append(task := task.model_copy(update=update))
             if item.depends_on is not None:
                 given.add(task.id)
@@ -342,7 +354,11 @@ class SavedJob(BaseModel):
             raise JobError(f"A job has at most {MAX_TASKS} tasks.")
         _check_new_order(job, [*past, *rest], given)
 
-        if not any(t.depends_on for t in rest):  # one after the other: only the next one can go on where it stopped
+        # Without any dependency left, the freed task would still come after the failed one
+        freed = freed and any(t.status == "failed" for t in job.tasks)
+        job.free_order = (job.free_order or freed) and not any(t.depends_on for t in [*past, *rest])
+        # One after the other: only the next one can go on where it stopped
+        if not job.free_order and not any(t.depends_on for t in rest):
             for task in [t for t in rest if not t.finished][1:]:
                 task.status, task.tries, task.save_point = "open", 0, None
         if check_command.strip() != job.check_command:
@@ -406,6 +422,8 @@ class SavedJob(BaseModel):
     def _rest(self) -> None:
         self.undo, self.job.can_undo = None, False
         self.job.settle()
+        if self.job.status == "failed":  # the note still says why, but other tasks may be blocked now
+            self.job.note = f"{_CANNOT_START_RE.sub('', self.job.note)} {self.job.cannot_start()}".strip()
 
 
 def _check_new_order(job: Job, tasks: list[JobTask], given: set[str]) -> None:

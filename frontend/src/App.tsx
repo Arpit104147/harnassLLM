@@ -450,6 +450,9 @@ export function App() {
         const parent = h.sessions.find((s) => s.id === parentId);
         if (parent) void h.openSession(parent);
       },
+      answerMemoryNote: h.client
+        ? (note, deed) => h.client!.answerMemoryNote(note.memory_id, note.messageId, deed)
+        : undefined,
       resolvePermission: (scope, note) => void h.resolvePermission(scope, note),
       loadAttachment: h.loadAttachment,
       runCommand: mode === "chat" ? h.runChatCommand : undefined,
@@ -460,7 +463,7 @@ export function App() {
           : undefined,
       previewArtifact: (input) => setArtifact(input),
     }),
-    [h.undoEdit, h.project, openCodeFile, h.resend, h.checkOnWeb, h.send, h.archive, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
+    [h.undoEdit, h.client, h.project, openCodeFile, h.resend, h.checkOnWeb, h.send, h.archive, h.forkSession, h.sessions, h.openSession, h.resolvePermission, h.loadAttachment, h.runChatCommand, jobIsOpen, mode],
   );
 
   const research = mode === "research" && activeSession?.research ? h.research.current : null;

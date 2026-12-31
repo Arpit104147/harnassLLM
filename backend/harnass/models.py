@@ -270,6 +270,23 @@ ACT_NOW = "act_now"
 FRESH_START = "fresh_start"  # the model went in circles and begins again. The model itself does not see this message
 
 
+class MemoryNote(BaseModel):
+    """One thing that the chat says about the app's memory, under the message that it belongs to."""
+
+    memory_id: int
+    kind: Literal["kept", "changed"] = "kept"  # "changed": a pinned memory about code that may be out of date
+    project: bool = False  # only for this project, else for all of them
+    text: str
+    why: str = ""  # of a changed one, such as "calc.py changed"
+    # For Undo, and never sent to the screen: the memories as they were before, and what the kept one looks like
+    before: list[dict[str, Any]] = Field(default_factory=list, exclude=True)
+    seal: str = Field(default="", exclude=True)
+
+    def to_store(self) -> dict[str, Any]:
+        """Everything, also what is not for the screen."""
+        return {**self.model_dump(), "before": self.before, "seal": self.seal}
+
+
 class ChatMessage(BaseModel):
     """Single message stored in session history."""
 
@@ -290,6 +307,8 @@ class ChatMessage(BaseModel):
     sources: list[DocumentSource] = Field(default_factory=list)
     # On an assistant message: the skill automatically routed for this turn
     routed_skill: str = ""
+    # What the app kept in its memory from it. Only for the user: the model does not read it
+    memory_notes: list[MemoryNote] = Field(default_factory=list)
     created_at: str = Field(default_factory=utc_now_iso)
 
 
@@ -411,6 +430,7 @@ class StreamEvent(BaseModel):
         "content_delta",
         "content_recalled",
         "files",
+        "memory",
         "tool_writing",
         "tool_call",
         "tool_result",

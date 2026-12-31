@@ -1,6 +1,6 @@
 import type { components } from "./schema";
 import { type AgentsMethods, buildAgentsMethods } from "./agents";
-import { type V049Methods, buildV049Methods } from "./v049";
+import { type MemoryNote, type V049Methods, buildV049Methods } from "./v049";
 
 export type Schema = components["schemas"];
 export type SessionInfo = Schema["SessionInfo"];
@@ -259,6 +259,8 @@ export type SseEvent =
   | { type: "content_delta"; data: { delta: string } }
   | { type: "content_recalled"; data: { text: string } }
   | { type: "files"; data: { attachments: Attachment[]; sources: DocumentSource[] } }
+  /** What the app kept in its memory from the question or because of the answer, and pinned notes whose code changed */
+  | { type: "memory"; data: { message_id: number; of: "question" | "answer"; notes: MemoryNote[] } }
   /** A step that is still being written: which tool, which file, and how many lines so far */
   | { type: "tool_writing"; data: { tool: string; target: string; lines: number } }
   | { type: "tool_call"; data: ToolCallEventData }

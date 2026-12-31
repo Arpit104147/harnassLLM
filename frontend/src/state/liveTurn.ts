@@ -7,6 +7,7 @@ import {
   addTiming,
   appendText,
   firstLine,
+  notesOf,
   appendToolCall,
   removeTrailingText,
   setToolResult,
@@ -103,7 +104,7 @@ export function withAnswer(turn: LiveTurn, end: Partial<AssistantEntry> = {}): T
   const answer = { ...turn.answer, ...end };
   answer.notices = [...turn.answer.notices, ...(end.notices ?? [])];
   const empty =
-    !answer.parts.length && !answer.notices.length && !answer.gotLong && !answer.error && !answer.cutOff && !answer.stopped;
+    !answer.parts.length && !answer.notices.length && !answer.memory && !answer.gotLong && !answer.error && !answer.cutOff && !answer.stopped;
   return empty ? turn.timeline : [...turn.timeline, answer];
 }
 
@@ -223,6 +224,13 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
         ? turn.timeline.map((entry, idx) => (idx === at && entry.kind === "user" ? { ...entry, attachments } : entry))
         : turn.timeline;
       return { ...turn, timeline, answer: { ...answer, sources } };
+    }
+    case "memory": {
+      const memory = notesOf(ev.data.message_id, ev.data.notes);
+      if (ev.data.of === "answer") return { ...turn, answer: { ...answer, memory: [...(answer.memory ?? []), ...memory] } };
+      const at = turn.timeline.map((entry) => entry.kind).lastIndexOf("user");
+      const timeline = turn.timeline.map((entry, idx) => (idx === at && entry.kind === "user" ? { ...entry, memory } : entry));
+      return { ...turn, timeline };
     }
     case "tasks": {
       const at = turn.timeline.map((entry) => entry.kind).lastIndexOf("user");

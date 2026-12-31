@@ -7,7 +7,7 @@ from collections.abc import AsyncIterator
 from pathlib import Path
 
 from harnass.config import TerminalMode
-from harnass.engine import chat_grounding, doc_lookup, memory as mem, task_list
+from harnass.engine import chat_grounding, doc_lookup, memory as mem, memory_notes, task_list
 from harnass.engine.archive import context_budget
 from harnass.engine.compress import whole_lines
 from harnass.engine.dialects import ModelDialectRegistry
@@ -200,31 +200,37 @@ async def _remember(turn: Turn, most: int = mem.MAX_MEMORY_TOKENS) -> None:
         turn.matched_memory_block = mem.format_memory_block(matched, header="[Recalled memory]", token_cap=rem_budget)
         if notes := [m.id for m in matched if m.author == mem.MODEL_AUTHOR]:
             await turn.store.note_memories_used(notes)
-    await _keep_what_was_said(turn, project, files_root)
-
-
-async def _keep_what_was_said(turn: Turn, project: Path, files_root: Path) -> None:
-    in_project = not turn.session.chat_only and not turn.session.research and bool(turn.session.workspace_root)
-    said = mem.extract_memories(turn.user_text, in_project=in_project)
-    if not said or await turn.store.agent_role_of(turn.session.id):
+    if await turn.store.agent_role_of(turn.session.id):
         return  # the message to an agent is written by the app and by other models, not by the user
-    for cat, fact in said:
+    changed = await memory_notes.changed_pins(turn.store, active_scopes, files_root)
+    kept = await _keep_what_was_said(turn, project, files_root)
+    turn.memory_notes = [*await memory_notes.kept_notes(turn.store, turn.session.id, kept), *changed]
+
+
+async def _keep_what_was_said(turn: Turn, project: Path, files_root: Path) -> list[dict[str, object]]:
+    in_project = not turn.session.chat_only and not turn.session.research and bool(turn.session.workspace_root)
+    kept: list[dict[str, object]] = []
+    for cat, fact in mem.extract_memories(turn.user_text, in_project=in_project):
         if in_project and cat in mem.PROJECT_CATEGORIES:
-            await mem.remember_in_project(
+            row = await mem.remember_in_project(
                 turn.store, project, category=cat, content=fact, session_id=turn.session.id, files_root=files_root
             )
+            kept += [row] if row else []
             continue
         if in_project and cat == "fact" and await mem.remember_said(
-            turn.store, project, fact, turn.config, session_id=turn.session.id, files_root=files_root
+            turn.store, project, fact, turn.config, session_id=turn.session.id, files_root=files_root, rows=kept
         ):
             continue
-        await turn.store.upsert_memory(
-            scope="global",
-            category=cat,
-            content=fact,
-            source_session_id=turn.session.id,
-            pinned=False,
+        kept.append(
+            await turn.store.upsert_memory(
+                scope="global",
+                category=cat,
+                content=fact,
+                source_session_id=turn.session.id,
+                pinned=False,
+            )
         )
+    return kept
 
 
 async def take_files(turn: Turn) -> None:
@@ -367,6 +373,7 @@ async def save_question(turn: Turn) -> None:
         skill_note=turn.note_for_question(),
         attachments=turn.attached,
         sources=turn.sources,
+        memory_notes=turn.memory_notes,
     )
     turn.user_message_id = await turn.save(user_msg)
 

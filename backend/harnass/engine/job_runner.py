@@ -289,13 +289,11 @@ class JobRunner:
         """Say what failed, and what could not start because of it."""
         job = self.job
         job.settle()
-        waiting = [n for n, t in enumerate(job.tasks, start=1) if t.status == "blocked"]
         done = sum(t.status == "done" for t in job.tasks)
         parts = [self._failure, f"{done} of {len(job.tasks)} tasks are done."]
         if len(passed_over) > 1:
             parts.insert(1, f"{numbered(sorted(job.number_of(t.id) for t in passed_over[1:]))} failed too.")
-        if waiting:
-            parts.append(f"{numbered(waiting)} cannot start yet.")
+        parts.append(job.cannot_start())
         job.note = " ".join(p for p in parts if p)
 
     async def _choose_level(self) -> StreamEvent | None:
@@ -558,12 +556,10 @@ class JobRunner:
             repaired = True
             self.saved.before = _to_compare(after)
             if self.config.memory_enabled:
-                from harnass.engine.memory import project_of, remember_fixes
+                from harnass.engine.memory_notes import keep_fixes
 
-                fixes = [(p.mistake.file, p.mistake.what) for p in proofs]
-                place = self.layout.workspace_root
-                project = project_of(str(place), session.worktree_base_root)
-                await remember_fixes(self.store, project, fixes, session_id=session.id, files_root=place)
+                if kept := await keep_fixes(self.store, session, [(p.mistake.file, p.mistake.what) for p in proofs]):
+                    yield kept
         finally:
             state = changes.data.pop("look", None)
             if not repaired and state is not None:
