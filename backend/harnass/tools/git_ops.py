@@ -401,3 +401,49 @@ async def discard_worktree(base_root: Path, worktree_path: Path, branch: str) ->
         shutil.rmtree(worktree_path, ignore_errors=True)
     if branch.startswith("harnass/"):
         await _run_git(root, "branch", "-D", branch, check=False)
+
+
+# ---------------------------------------------------------------- the worktrees of Multi-Agent Mode (0.9.4 phase 11)
+
+_APP_FOLDER = ".harness"  # the app's own notes of a session, never part of an agent's work
+
+
+async def head_commit(folder: Path) -> str:
+    """The commit that a folder of a repository is at."""
+    return (await _run_git(folder, "rev-parse", "HEAD"))[1].strip()
+
+
+async def commit_agent_work(worktree_path: Path, message: str, start: str) -> list[str]:
+    """Commit what an agent changed in its worktree, and return the names changed since the commit `start`."""
+    await _run_git(worktree_path, "add", "-A")
+    await _run_git(worktree_path, "reset", "-q", "--", _APP_FOLDER, check=False)
+    if (await _run_git(worktree_path, "diff", "--cached", "--quiet", check=False))[0] != 0:
+        await _run_git(worktree_path, "commit", "-q", "--no-verify", "-m", message)
+    _, names, _ = await _run_git(worktree_path, "diff", "--name-only", "-z", start, "HEAD")
+    return sorted(name for name in names.split("\0") if name and not name.startswith(f"{_APP_FOLDER}/"))
+
+
+async def merge_conflicts(base_root: Path, branch: str) -> list[str]:
+    """The names that would conflict if `branch` were merged now. Nothing is changed. Needs Git 2.38 or newer."""
+    rc, out, err = await _run_git(base_root, "merge-tree", "--write-tree", "--name-only", "-z", "HEAD", branch, check=False)
+    if rc == 0:
+        return []
+    if rc != 1:
+        raise GitError(err or "Git cannot check this merge. Git 2.38 or newer is needed.")
+    parts = out.split("\0\0")[0].split("\0")
+    return sorted({name for name in parts[1:] if name})
+
+
+async def merge_agent_branch(base_root: Path, branch: str, message: str) -> None:
+    """Bring the work of one agent into the project as one commit. A merge that fails leaves the project as it was."""
+    if not branch.startswith("harnass/"):
+        raise GitError("Refusing to merge non-harnass worktree branch.")
+    rc, out, err = await _run_git(base_root, "merge", "--squash", branch, check=False)
+    if rc != 0:
+        await _run_git(base_root, "reset", "-q", "--merge", check=False)
+        raise GitError(err or out or "Merge reported conflicts.")
+    if (await _run_git(base_root, "diff", "--cached", "--quiet", check=False))[0] == 0:
+        return
+    rc, out, err = await _run_git(base_root, "commit", "-q", "-m", message, check=False, hooks=True)
+    if rc != 0:
+        raise GitError(f"The changes are staged in your project, but not committed. Git says: {(err or out).strip()[:600]}")

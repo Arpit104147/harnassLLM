@@ -11,6 +11,7 @@ import {
   ShieldCheck,
   SlidersHorizontal,
   UserRound,
+  Users,
 } from "lucide-react";
 import type { ProviderType, UpdateSettingsRequest } from "../../api/client";
 import { Dialog } from "../../components/Dialog";
@@ -19,6 +20,7 @@ import { withNewer } from "../../utils/typedOn";
 import { ReportProblem } from "../help/ReportProblem";
 import { McpPage } from "../mcp/McpPage";
 import type { AppUpdates } from "../updates/useAppUpdate";
+import { AgentsPage } from "./AgentsPage";
 import { DesignPage } from "./DesignPage";
 import { type Draft, editable } from "./draft";
 import { GeneralPage } from "./GeneralPage";
@@ -31,7 +33,7 @@ import { ServersPage } from "./ServersPage";
 import { VoicePage } from "./VoicePage";
 
 export type SettingsSection =
-  | "profile" | "design" | "general" | "memory" | "voice" | "servers" | "tools" | "project" | "length" | "permissions" | "help";
+  | "profile" | "design" | "general" | "memory" | "voice" | "servers" | "tools" | "project" | "length" | "permissions" | "agents" | "help";
 
 const SECTIONS: [SettingsSection, string, typeof Palette][] = [
   ["profile", "Profile", UserRound],
@@ -44,6 +46,7 @@ const SECTIONS: [SettingsSection, string, typeof Palette][] = [
   ["project", "This project", Folder],
   ["length", "Long chats", ScrollText],
   ["permissions", "Permissions", ShieldCheck],
+  ["agents", "Multi-Agent Mode", Users],
   ["help", "Help", LifeBuoy],
 ];
 
@@ -152,7 +155,7 @@ export function SettingsDialog({
   };
 
   const page = { draft, set };
-  const pages: Record<Exclude<SettingsSection, "design" | "tools" | "help">, ReactNode> = {
+  const pages: Record<Exclude<SettingsSection, "design" | "tools" | "agents" | "help">, ReactNode> = {
     profile: <ProfilePage {...page} tokens={h.settings?.profile_tokens ?? 0} />,
     general: <GeneralPage {...page} updates={updates} />,
     memory: <MemoryPage {...page} h={h} />,
@@ -192,7 +195,7 @@ export function SettingsDialog({
             </button>
           ))}
         </nav>
-        {section === "design" || section === "tools" || section === "help" ? (
+        {section === "design" || section === "tools" || section === "agents" || section === "help" ? (
           // Every change here counts at once, so there is nothing to save
           <div className="settings-page" role="tabpanel">
             <div className={`settings-fields ${section === "design" ? "rows" : ""}`}>
@@ -200,6 +203,8 @@ export function SettingsDialog({
                 <DesignPage />
               ) : section === "help" ? (
                 <ReportProblem client={h.client} />
+              ) : section === "agents" ? (
+                h.client && <AgentsPage client={h.client} />
               ) : (
                 h.client && <McpPage client={h.client} onRulesChanged={() => void h.refreshRules()} />
               )}

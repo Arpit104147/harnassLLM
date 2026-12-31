@@ -154,6 +154,15 @@ USER_SETTINGS = (
     "mutation_max_seconds",
     # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
     "browser_gpu",
+    # 0.9.4 phase 11: cloud-only Multi-Agent Mode
+    "multi_agent_enabled",
+    "multi_agent_confirmed",
+    "multi_agent_mode",
+    "multi_agent_max_agents",
+    "multi_agent_max_parallel",
+    "multi_agent_max_tokens",
+    "multi_agent_max_cost",
+    "multi_agent_max_minutes",
 )
 
 
@@ -407,6 +416,16 @@ class HarnessConfig(BaseModel):
     # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
     browser_evidence: bool = False  # what the browser found counts in the checks of finished work; Deep and Extreme turn it on
     browser_gpu: bool = False  # the model's hidden browser draws with the graphics card, not the processor
+    # 0.9.4 phase 11: cloud-only Multi-Agent Mode. Off until the user turns it on in Settings and accepts its warning.
+    # Only the route in server/routes_agents.py changes these; models never can, see engine/agent_policy.py
+    multi_agent_enabled: bool = False
+    multi_agent_confirmed: str = ""  # when the user accepted the warning, as an ISO time. Empty: never
+    multi_agent_mode: Literal["sequential", "parallel"] = "sequential"
+    multi_agent_max_agents: int = Field(default=4, ge=1, le=12)
+    multi_agent_max_parallel: int = Field(default=2, ge=1, le=6)  # agents at work at the same time
+    multi_agent_max_tokens: int = Field(default=200_000, ge=1_000, le=100_000_000)
+    multi_agent_max_cost: float = Field(default=1.0, ge=0.01, le=1_000.0)  # estimated, in the currency of the service
+    multi_agent_max_minutes: int = Field(default=30, ge=1, le=1_440)
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

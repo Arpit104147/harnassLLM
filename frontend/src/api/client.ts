@@ -1,4 +1,5 @@
 import type { components } from "./schema";
+import { type AgentsMethods, buildAgentsMethods } from "./agents";
 import { type V049Methods, buildV049Methods } from "./v049";
 
 export type Schema = components["schemas"];
@@ -396,7 +397,7 @@ function readableError(status: number, body: string): string {
   return body.slice(0, 300) || `The backend answered with error ${status}.`;
 }
 
-export interface HarnassClient extends V049Methods {}
+export interface HarnassClient extends V049Methods, AgentsMethods {}
 export class HarnassClient {
   constructor(private conn: BackendConnection) {
     const uploadRaw = async <T>(path: string, file: File): Promise<T> =>
@@ -411,6 +412,7 @@ export class HarnassClient {
         (path, init) => this.req(path, init),
         uploadRaw,
       ),
+      buildAgentsMethods((path, init) => this.req(path, init)),
     );
   }
 

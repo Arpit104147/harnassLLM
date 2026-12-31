@@ -8,6 +8,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harnass.config import HarnessConfig, TerminalMode
+from harnass.engine import explore as explore_module
+from harnass.engine.agent_policy import may_use_llm_agents
 from harnass.engine.answer_tests import BENCHMARK_SECONDS, AnswerTests
 from harnass.engine.explore import ExploreStepCallback, run_explore
 from harnass.engine.extra_tools import EXTRA_TOOLS
@@ -304,6 +306,10 @@ def attach_phase2_tools(
 
     async def _explore(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
+        # 0.9.4 phase 11: the Explore helper asks the model only where Multi-Agent Mode allows extra agents
+        allowed, why = may_use_llm_agents(loop.config, sess)
+        if not allowed:
+            return await _explore_without_model(tc, sess, why)
         tools = bundle.for_workspace(sess.workspace_root)
         has_map = SessionStart.of(tools.layout, sess.id).has_map
         res = await run_explore(
@@ -326,6 +332,24 @@ def attach_phase2_tools(
             output=res.output,
             error=res.error,
         )
+
+    async def _explore_without_model(tc: ToolCall, sess: SessionInfo, why: str) -> ToolExecutionResult:
+        """The Explore of phase 3 that asks no model. Without it, the model is told to look itself."""
+        without_model = getattr(explore_module, "_explore_without_model", None)
+        if without_model is None:
+            return ToolExecutionResult(
+                tool_call_id=tc.id, tool_name=tc.name, ok=False, output="", error=f"{why} Use search, map and read instead."
+            )
+        res = await without_model(
+            sess,
+            question=str(tc.argument("question") or "").strip(),
+            scope_path=str(tc.argument("path") or ""),
+            config=loop.config,
+            graph_manager=bundle.graph_manager,
+            call_id=tc.id,
+            on_step=on_explore_step,
+        )
+        return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=res.ok, output=res.output, error=res.error)
 
     loop.register_tool("read", _fs_read)
     loop.register_tool("search", _fs_search)

@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated, Literal
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field, field_validator
 
 from harnass import __version__
@@ -235,7 +235,11 @@ def build_settings_router(
         return _settings_response()
 
     @router.patch("/settings", response_model=RuntimeSettingsResponse)
-    async def update_settings(body: UpdateSettingsRequest) -> RuntimeSettingsResponse:
+    async def update_settings(body: UpdateSettingsRequest, request: Request) -> RuntimeSettingsResponse:
+        # 0.9.4 phase 11: Multi-Agent Mode changes only through its own route, with its warning
+        sent = await request.json()
+        if isinstance(sent, dict) and any(str(name).startswith("multi_agent") for name in sent):
+            raise HTTPException(status_code=403, detail="Multi-Agent Mode is changed only in its own part of Settings.")
         if body.download_folder:
             try:
                 body.download_folder = str(usable_folder(body.download_folder))

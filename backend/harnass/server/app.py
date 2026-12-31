@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse
 
 from harnass import __version__
 from harnass.config import HarnessConfig, ProviderType
+from harnass.engine.agents import AgentRuns
 from harnass.engine.research_runner import Web
 from harnass.providers import BaseProviderAdapter
 from harnass.runtime.app_installer import AppInstaller, own_appimage, own_helper
@@ -21,6 +22,7 @@ from harnass.runtime.problem_report import LastErrors
 from harnass.server.adapters import Adapters
 from harnass.server.guards import add_guards
 from harnass.server.live_turns import LiveTurns
+from harnass.server.routes_agents import LoopAgentRunner, build_agents_router
 from harnass.server.routes_analytics import build_analytics_router
 from harnass.server.routes_app_updates import build_app_updates_router
 from harnass.server.routes_browser import build_browser_router
@@ -82,6 +84,7 @@ def create_app(
     last_errors = LastErrors()
     adapters = Adapters(cfg, engine_manager, store, adapter_overrides)
     beginnings = Beginnings(cfg, store, bundle, turns, engine_manager, adapters.get)
+    agent_runs = AgentRuns()  # 0.9.4 phase 11: Multi-Agent Mode, cloud models only
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
@@ -97,6 +100,7 @@ def create_app(
         finally:
             await turns.stop_all("Server shutting down.")
             await lsp.shutdown_all()
+            await agent_runs.close()
             await app_installer.close()
             await first_setup.close()
             await voice.close()
@@ -132,6 +136,7 @@ def create_app(
         build_messages_router(cfg, store, turns, beginnings),
         build_chat_router(cfg, store, turns.is_running),
         build_job_router(cfg, store, bundle, beginnings.start_job, turns.busy_with),
+        build_agents_router(cfg, store, agent_runs, LoopAgentRunner(cfg, store, bundle, adapters.get), turns.is_running),
         build_requirements_router(cfg, store),
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),
         build_engine_router(engine_manager),
