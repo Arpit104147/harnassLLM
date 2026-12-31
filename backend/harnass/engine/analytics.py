@@ -635,6 +635,10 @@ def analyse(
     split them up. `agent_messages` are what the agents said in sessions of their own, and count as work of the chat.
     `ram` is what a headless run measured of its own process.
     """
+    task = _task_digest(messages)
+    is_branch = session.forked_from_message_id is not None
+    if is_branch:  # the messages it began with are copies, and count for the chat they came from
+        messages = [m for m in messages if m.message.created_at >= session.created_at]
     everyone = [*messages, *agent_messages]
     answers = [m.message for m in everyone if _is_model_answer(m.message)]
     times = sorted(m.message.created_at for m in everyone)
@@ -651,7 +655,7 @@ def analyse(
             effort=reasoning_effort,
             efforts=sorted({a.timing.effort for a in answers if a.timing is not None and a.timing.effort is not None}),
         ),
-        task_sha256=_task_digest(messages),
+        task_sha256=task,
         started_at=times[0] if times else session.created_at,
         ended_at=times[-1] if times else session.updated_at,
         api_requests=Figure(value=len(answers), source="counted", note="Answers of the model that were saved."),
@@ -678,6 +682,8 @@ def analyse(
     root = None if session.chat_only else Path(session.workspace_root)
     record.files = _files(everyone, root, agent_folders)
     record.cost = _cost(record, session, list(cloud_rows))
+    if is_branch:
+        record.notes.append("A branch of another chat. What it began with counts there, and not here.")
     if session.reasoning_level or reasoning_effort:
         record.notes.append("Reasoning settings are those of the chat now. They may have changed during it.")
     if record.agents:
@@ -792,11 +798,18 @@ def _rows_094(record: SessionAnalytics) -> list[tuple[str, Any, str, str]]:
     return out
 
 
+def _cell(value: Any) -> Any:
+    """A cell of the sheet. A text such as `=HYPERLINK(...)`, which a file can be called, must not become a formula."""
+    if isinstance(value, str) and value.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{value}"
+    return "" if value is None else value
+
+
 def _csv(header: tuple[str, ...], lines: list[tuple[Any, ...]]) -> str:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(header)
-    writer.writerows(tuple("" if v is None else v for v in line) for line in lines)
+    writer.writerows(tuple(_cell(v) for v in line) for line in lines)
     return buffer.getvalue()
 
 

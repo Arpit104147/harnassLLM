@@ -28,6 +28,7 @@ from harnass.models import (
     CloudUse,
     ModelPrice,
     ReportedUsage,
+    ToolCall,
 )
 from harnass.providers.base import ProviderRequest, ProviderStreamChunk
 from harnass.runtime.ram_use import RamSampler, RamUse, current_bytes, peak_bytes
@@ -341,6 +342,38 @@ def test_a_free_model_costs_nothing_and_its_paid_equivalent_stays_apart(tmp_path
 
 
 # ---------------------------------------------------------------------------------------------- export and compare
+
+
+def test_a_file_name_never_becomes_a_formula_in_the_sheet(tmp_path: Path) -> None:
+    name = '=HYPERLINK("evil.example","open").js'
+    call = ToolCall(id="c1", name="edit", arguments={"path": name})
+    wrote = ChatMessage(role="tool", name="edit", tool_call_id="c1", content="ok", diff="--- /dev/null\n+++ b\n+x\n")
+    answer = ChatMessage(role="assistant", content="", tool_calls=[call], model_id="m")
+    record = analyse(_session(tmp_path), _stored(ASK, answer, wrote))
+    assert record.files.created == [name]
+    lines = {row[0]: row for row in csv.reader(io.StringIO(to_csv(record)))}
+    assert lines["files_created"][3] == f"'{name}"
+    both = compare(record, analyse(_session(tmp_path), _stored(ASK, _answer())))
+    changes = [row[5] for row in csv.reader(io.StringIO(comparison_csv(both)))]
+    assert any(change.startswith("-") for change in changes)  # numbers below zero stay numbers
+
+
+async def test_a_branch_counts_only_what_was_asked_in_it(tmp_path: Path, store: SessionStore) -> None:
+    chat = await store.create_session(workspace_root=tmp_path, provider=ProviderType.LM_STUDIO, active_model_id="m")
+    usage = ReportedUsage(prompt_tokens=1_000, completion_tokens=100)
+    await store.append_message(chat.id, ASK.model_copy(update={"created_at": "2026-01-01T10:00:00+00:00"}), 1)
+    before = _answer(usage).model_copy(update={"created_at": "2026-01-01T10:00:05+00:00"})
+    last = await store.append_message(chat.id, before, 1)
+    branch, copied, _ = await store.fork_session(chat.id, last)
+    assert len(copied) == 2
+    empty = await build_analytics(store, branch)
+    assert (empty.api_requests.value, empty.input_tokens.value) == (0, None) and any("A branch" in n for n in empty.notes)
+    await store.append_message(branch.id, ChatMessage(role="user", content="And now?"), 2)
+    await store.append_message(branch.id, _answer(ReportedUsage(prompt_tokens=1_300, completion_tokens=20)), 2)
+    asked, whole = await build_analytics(store, branch), await build_analytics(store, chat)
+    assert (asked.api_requests.value, asked.input_tokens.value, asked.output_tokens.value) == (1, 1_300, 20)
+    assert (whole.api_requests.value, whole.input_tokens.value) == (1, 1_000)
+    assert asked.task_sha256 == whole.task_sha256  # it is still about the same
 
 
 def test_the_new_csv_lines_and_compare(tmp_path: Path) -> None:
