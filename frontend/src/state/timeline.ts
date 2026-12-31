@@ -64,6 +64,8 @@ export interface AssistantEntry {
   stopped?: string;
   /** The report of a research, which its screen shows in its own way */
   report?: boolean;
+  /** What came of the agents of Multi-Agent Mode, written by the app, and what they were asked for */
+  agents?: { goal: string };
   /** Reading and writing, summed up over all steps of the answer */
   timing?: AnswerTiming;
   /** Zero-LLM Chat accuracy / grounding checks computed on the server */
@@ -187,6 +189,8 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
   let lastModel = "";
   /** Of the task of a long job that the messages belong to */
   let failedTries = 0;
+  /** What the user asked the agents for. The result below shows it */
+  let agentsGoal = "";
 
   for (const row of messages) {
     const msg = row.message;
@@ -215,6 +219,10 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       const note = msg.skill_note ?? "";
       earlier = note.includes(EARLIER) ? note.slice(note.indexOf(EARLIER)) : "";
       sources = msg.sources ?? [];
+      if (msg.name === "agents_goal") {
+        agentsGoal = (msg.content ?? "").replace(/^Goal for the agents: /, "");
+        continue;
+      }
       if (msg.name === "test_check") {
         const line = firstLine(msg.content ?? "");
         const failed =
@@ -280,6 +288,24 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       continue;
     }
     if (msg.role !== "assistant") continue;
+
+    if (msg.name === "agents_result") {
+      // The first line only tells the model whose words these are
+      const text = (msg.content ?? "").replace(/^\[[^\n]*\]\n+/, "");
+      entries.push({
+        kind: "assistant",
+        id: `m_${row.id}`,
+        messageId: row.id,
+        agents: { goal: agentsGoal },
+        parts: [{ kind: "text", text }],
+        notices: [],
+        createdAt: msg.created_at,
+        archived: row.is_archived,
+      });
+      answer = null;
+      agentsGoal = "";
+      continue;
+    }
 
     if (msg.model_id && lastModel && msg.model_id !== lastModel) {
       answer = null;

@@ -12,6 +12,7 @@ import {
   readDiff,
   readableMessages,
 } from "../utils/describe";
+import { chatToMarkdown } from "../utils/exportChat";
 import { aJob } from "./samples";
 
 function row(id: number, message: Partial<StoredMessage["message"]>, archived = false) {
@@ -45,6 +46,25 @@ describe("saved messages", () => {
     expect(steps[1].result).toMatchObject({ ok: false, error: "gone" });
     expect(answerText(answer)).toBe("Found it.\n\nDone.");
     expect(entries[2]).toMatchObject({ messageId: 7 });
+  });
+
+  it("shows what came of the agents as one entry of the app, with their goal", () => {
+    const entries = buildTimeline([
+      row(1, { content: "Hi" }),
+      row(2, { role: "assistant", content: "Hello.", model_id: "cloud/openai/gpt-5" }),
+      row(3, { name: "agents_goal", content: "Goal for the agents: Build it" }),
+      row(4, { role: "assistant", name: "agents_result", content: "[Result of the agents, written by the app.]\n\n**Done.** [link](a)" }),
+      row(5, { content: "What did they do?" }),
+      row(6, { role: "assistant", content: "They built it.", model_id: "cloud/openai/gpt-5" }),
+    ]);
+    expect(entries.map((e) => [e.kind, e.id])).toEqual([
+      ["user", "m_1"], ["assistant", "m_2"], ["assistant", "m_4"], ["user", "m_5"], ["assistant", "m_6"],
+    ]);
+    expect(entries[2]).toMatchObject({ agents: { goal: "Build it" }, messageId: 4, parts: [{ kind: "text", text: "**Done.** [link](a)" }] });
+    expect(entries[1]).not.toHaveProperty("agents");
+    const saved = chatToMarkdown("Chat", entries);
+    expect(saved).toContain("## Agents\n\nGoal: Build it\n\n**Done.** [link](a)");
+    expect(saved).not.toContain("written by the app");
   });
 
   it("goes on with an answer after the app asked for the change that it only described", () => {

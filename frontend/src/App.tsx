@@ -446,6 +446,7 @@ export function App() {
       shorten: (way) => void h.archive(way),
       showPicture: () => void h.send(SHOW_IT, { skill: "show-it" }),
       fork: (messageId) => void h.forkSession(messageId),
+      openTasks: () => setPanel("tasks"),
       openParent: (parentId) => {
         const parent = h.sessions.find((s) => s.id === parentId);
         if (parent) void h.openSession(parent);

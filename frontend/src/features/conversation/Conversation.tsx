@@ -17,6 +17,7 @@ import { SHOW_IT, leavesOutItsPicture } from "../pictures/copied";
 import { worthShowing } from "../pictures/worthShowing";
 import { placeName, sourceLine } from "../composer/fileFacts";
 import type { ArtifactInput } from "../artifacts/ArtifactPane";
+import { AgentsResult } from "./AgentsResult";
 import { AnswerStats } from "./AnswerStats";
 import { ArtifactPreviewContext, CommandRunnerContext, CopyButton, Markdown } from "./Markdown";
 import { ReadAloud } from "../voice/ReadAloud";
@@ -49,6 +50,8 @@ export interface ConversationActions {
   showPicture?: () => void;
   /** Branch the chat from a non-archived message */
   fork?: (messageId: number) => void;
+  /** Show the tasks, where the agents and their work are */
+  openTasks?: () => void;
   /** Jump to the parent chat of a branch */
   openParent?: (sessionId: string) => void;
   resolvePermission: (scope: ApprovalScope, note?: string) => void;
@@ -611,6 +614,12 @@ export function Conversation({
                 />,
               );
             }
+            if (entry.agents) {
+              const id = entry.messageId;
+              const fork = actions.fork;
+              const onFork = forkable && id !== undefined && fork ? () => fork(id) : undefined;
+              return dated(<AgentsResult entry={entry} onFork={onFork} onOpenTasks={actions.openTasks} />);
+            }
             const isLast = idx === timeline.length - 1 && !live;
             const question = timeline[idx - 1];
             const canRetry = isLast && editable && question?.kind === "user" && question.messageId !== undefined;
@@ -627,7 +636,7 @@ export function Conversation({
               worthShowing(answerText(entry), asked);
             // Checks of the app part an answer into several. The list stands below the last one
             const next = timeline.slice(idx + 1).find((e) => e.kind !== "divider");
-            const endsHere = next ? next.kind === "user" : !live;
+            const endsHere = next ? next.kind === "user" || Boolean(next.agents) : !live;
             return dated(
               <Answer
                 entry={entry}

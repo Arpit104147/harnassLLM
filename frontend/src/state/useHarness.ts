@@ -33,6 +33,7 @@ import { applyTurnEvent, newTurn } from "./liveTurn";
 import {
   type AssistantEntry, type TimelineEntry, type UserEntry, buildTimeline, newQuestion, restingTelemetry,
 } from "./timeline";
+import { useAgentsRun } from "./useAgentsRun";
 import { useJob } from "./useJob";
 import { useResearch } from "./useResearch";
 import { type RunTurn, useTurns } from "./useTurns";
@@ -744,6 +745,12 @@ export function useHarness() {
     reloadChat,
   });
   const { loadNewest: loadResearches } = research;
+  // What came of the agents is a message of the chat, and the tasks they have done are ticked in its job
+  useAgentsRun(client, activeSession && !activeSession.chat_only ? activeSession.id : null, (id) => {
+    void reloadChat(id).catch((err) => report(id, err));
+    void loadJob(id);
+    if (now.current.provider === "openai_compat") void client?.cloudUse(id).then(ifViewed(id, setSpending), () => {});
+  });
 
   const stop = useCallback(async () => {
     const id = viewedId.current;
