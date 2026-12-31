@@ -52,6 +52,7 @@ from harnass.server.routes_sessions import build_sessions_router
 from harnass.server.routes_settings import build_settings_router
 from harnass.server.routes_setup import build_setup_router
 from harnass.server.routes_skills import build_skill_router
+from harnass.server.routes_small_mistakes import build_small_mistakes_router
 from harnass.server.routes_spaces import build_spaces_router
 from harnass.server.routes_voice import build_voice_router
 from harnass.server.routes_workspaces import all_known_workspaces, build_workspaces_router
@@ -150,6 +151,7 @@ def create_app(
         build_job_router(cfg, store, bundle, beginnings.start_job, turns.busy_with),
         build_agents_router(cfg, store, agent_runs, LoopAgentRunner(cfg, store, bundle, adapters.get, turns), turns, window_keys),
         build_requirements_router(cfg, store),
+        build_small_mistakes_router(cfg, store, bundle, turns),
         build_research_router(cfg, store, bundle, adapters.get, research_web, beginnings.start_research, turns.is_running),
         build_engine_router(engine_manager),
         build_cloud_router(cfg, store, adapters.forget),

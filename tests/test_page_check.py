@@ -12,6 +12,7 @@ from harnass.engine import page_check
 from harnass.engine.name_check import NameCheck
 from harnass.engine.page_check import PageReport, _one_colour, _points, _Visit, look, pages_to_open
 from harnass.runtime import devtools
+from tests.real_browser import missing
 
 
 def _pages(root: Path, changed: list[str], **files: str) -> list[str]:
@@ -163,8 +164,7 @@ def test_a_browser_from_the_snap_store_gets_a_folder_it_can_see(tmp_path: Path, 
         assert devtools._place_for("/snap/bin/chromium") == str(tmp_path / "snap/chromium/common")
 
 
-async def test_with_the_real_browser_of_this_computer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("HARNASS_BROWSER")
+async def test_with_the_real_browser_of_this_computer(tmp_path: Path, real_browser: str) -> None:
     draw = 'const c=document.querySelector("canvas").getContext("2d");c.fillRect(0,0,900,600);'
     (tmp_path / "index.html").write_text(
         f'<!doctype html><title>x</title><canvas width="900" height="600"></canvas><script type="module" src="a.js"></script><script>{draw}</script>'
@@ -172,7 +172,7 @@ async def test_with_the_real_browser_of_this_computer(tmp_path: Path, monkeypatc
     (tmp_path / "a.js").write_text('addEventListener("keydown", (e) => { if (e.key === "w") missing(); });\n')
     report = await look(tmp_path, "index.html")
     if report is None:
-        pytest.skip("no browser here that can be started hidden")
+        missing(f"{real_browser} cannot be started hidden here")
     assert [line.split(":")[0] for line in report.mistakes] == ["With a double click nothing starts", "a.js line 1", "The canvas is empty"]
     (tmp_path / "index.html").write_text(f'<!doctype html><title>x</title><h1>Hi</h1><canvas width="900" height="600"></canvas><script>{draw}c.clearRect(50,50,99,99)</script>')
     good = await look(tmp_path, "index.html")
@@ -196,15 +196,14 @@ async def test_with_the_real_browser_of_this_computer(tmp_path: Path, monkeypatc
         ("debugger;\ndocument.title = 'goes on';", ""),
     ],
 )
-async def test_where_a_page_hangs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, script: str, said: str) -> None:
-    monkeypatch.delenv("HARNASS_BROWSER")
+async def test_where_a_page_hangs(tmp_path: Path, real_browser: str, monkeypatch: pytest.MonkeyPatch, script: str, said: str) -> None:
     monkeypatch.setattr(page_check, "_ANSWER_SECONDS", 1.5)
     monkeypatch.setattr(page_check, "_LEAVES_SECONDS", 1.0)
     (tmp_path / "index.html").write_text("<!doctype html><title>x</title><h1>Hi</h1><script src=a.js></script>")
     (tmp_path / "a.js").write_text(script)
     report = await look(tmp_path, "index.html")
     if report is None:
-        pytest.skip("no browser here that can be started hidden")
+        missing(f"{real_browser} cannot be started hidden here")
     if not said:
         assert report.good, report
         return

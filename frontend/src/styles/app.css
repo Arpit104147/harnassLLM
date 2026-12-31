@@ -5995,6 +5995,24 @@ button.row-button:hover {
   gap: 8px;
   min-width: 0;
 }
+.small-mistakes {
+  margin-bottom: 8px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-hairline);
+  font-size: 13px;
+}
+.small-mistakes p,
+.small-mistakes ul {
+  margin: 6px 0 0;
+  overflow-wrap: anywhere;
+}
+.small-mistakes ul {
+  padding-left: 18px;
+}
+.small-mistakes li .text-link {
+  display: inline;
+  font-size: inherit;
+}
 .view-toggle {
   display: inline-flex;
   align-items: center;

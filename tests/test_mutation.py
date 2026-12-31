@@ -917,12 +917,23 @@ async def test_the_turn_asks_for_nothing_when_it_is_off(tmp_path: Path) -> None:
             yield SimpleNamespace(type="status")
 
     checking = SimpleNamespace(command="pytest", ready=True, terminal=None, session=None)
-    turn = SimpleNamespace(finishing=Finishing(), checking=checking, config=_config(tmp_path, verification_level="extreme"))
-    assert [e async for e in ending._mutation(turn)] == []  # type: ignore[arg-type]
+    turn = SimpleNamespace(
+        finishing=Finishing(), checking=checking, config=_config(tmp_path, verification_level="extreme"),
+        progress=SimpleNamespace(changed_files=1), tests_good=True, tests_passed=True, stop_wanted=False,
+    )  # fmt: skip
+    assert [e async for e in ending.try_small_mistakes(turn)] == []  # type: ignore[arg-type]
     assert called == []
     turn.config = _config(tmp_path, verification_level="deep", mutation_testing="deep")
-    assert len([e async for e in ending._mutation(turn)]) == 1  # type: ignore[arg-type]
+    assert len([e async for e in ending.try_small_mistakes(turn)]) == 1  # type: ignore[arg-type]
     assert called == ["pytest"]
+    turn.tests_passed = False  # such as when all were skipped
+    assert len([e async for e in ending.try_small_mistakes(turn)]) == 1  # type: ignore[arg-type]
+    turn.checking.ready = False
+    assert len([e async for e in ending.try_small_mistakes(turn)]) == 1  # type: ignore[arg-type]
+    assert called[1:] == ["pytestthe project's tests did not all run and pass.", "pytestthe project has no tests that the app can run."]
+    for changes in ({"tests_good": False}, {"progress": SimpleNamespace(changed_files=0), "tests_good": True}):
+        vars(turn).update(changes)
+        assert [e async for e in ending.try_small_mistakes(turn)] == []  # type: ignore[arg-type]
 
 
 async def test_finish_checks_report_survivors_once_per_message(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:

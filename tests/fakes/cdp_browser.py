@@ -111,6 +111,7 @@ class LoadingPage(Page):
 
     It runs no script. Of the text of a page it understands: `// LOG words` is a console error, `// GET address` a
     `fetch`, and `needs(NAME)` throws when a request to the internet was blocked. `// NEVER` keeps it from finishing.
+    In the page's own script files it understands `// LOG words`, and `// THROW words` for an error that nobody catches.
     """
 
     def __init__(self, writer: asyncio.StreamWriter, log: Path | None) -> None:
@@ -147,6 +148,15 @@ class LoadingPage(Page):
         answer = connection.getresponse()
         return answer.status, answer.headers.get_content_type(), answer.read().decode("utf-8", "replace")
 
+    def say(self, thrown: bool, words: str, url: str, line: int) -> None:
+        """An error that nobody caught, or one that a script wrote into the console. Lines count from 0 here."""
+        if thrown:
+            details = {"text": "Uncaught", "exception": {"description": f"{words}\n    at {url}:{line + 1}:1"}, "url": url, "lineNumber": line}
+            self.event("Runtime.exceptionThrown", exceptionDetails=details)
+        else:
+            frames = [{"url": url, "lineNumber": line}]
+            self.event("Runtime.consoleAPICalled", type="error", args=[{"type": "string", "value": words}], stackTrace={"callFrames": frames})
+
     async def load(self, call: int, url: str) -> None:
         status, html = await self.ask(url, "Document")
         if status in (0, 1):
@@ -154,18 +164,24 @@ class LoadingPage(Page):
             return
         self.url = url
         self.send({"id": call, "result": {"frameId": "1"}})
-        cut_off = False
+        cut_off, scripts = False, []
         for tag, address in re.findall(r"<(script|link|img)[^>]*?(?:src|href)=[\"']([^\"']+)", html):
             kind = {"script": "Script", "link": "Stylesheet", "img": "Image"}[tag]
-            cut_off |= not address.startswith("data:") and (await self.ask(urljoin(url, address), kind))[0] == 0
+            if address.startswith("data:"):
+                continue
+            answered, text = await self.ask(urljoin(url, address), kind)
+            cut_off |= answered == 0
+            if kind == "Script" and answered == 200:
+                scripts += [(urljoin(url, address), number, line) for number, line in enumerate(text.splitlines())]
         if cut_off and (name := re.search(r"needs\((\w+)\)", html)):
-            thrown = {"description": f"ReferenceError: {name[1]} is not defined"}
-            self.event("Runtime.exceptionThrown", exceptionDetails={"text": "Uncaught", "exception": thrown, "url": url, "lineNumber": 3})
+            self.say(True, f"ReferenceError: {name[1]} is not defined", url, 3)
         for address in re.findall(r"// GET (\S+)", html):
             await self.ask(urljoin(url, address), "Fetch")
         for said in re.findall(r"// LOG (.+)", html):
-            frame = {"url": url, "lineNumber": 1}
-            self.event("Runtime.consoleAPICalled", type="error", args=[{"type": "string", "value": said}], stackTrace={"callFrames": [frame]})
+            self.say(False, said, url, 1)
+        for place, number, line in scripts:
+            if said := re.search(r"// (LOG|THROW) (.+)", line):
+                self.say(said[1] == "THROW", said[2], place, number)
         if "// NEVER" not in html:
             self.event("Page.loadEventFired")
         if "rel=\"icon\"" not in html:

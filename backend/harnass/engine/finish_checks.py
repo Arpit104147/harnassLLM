@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, TypeVar
 
 from harnass.config import HarnessConfig
-from harnass.engine import mutation, name_check, page_check, syntax_check
+from harnass.engine import mutation, name_check, page_check, small_mistakes, syntax_check
 from harnass.engine.checks import CheckResult
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import parse_model_output
@@ -83,6 +83,7 @@ class FinishChecks:
     ) -> None:
         self.config = config
         self.cancel = cancel or asyncio.Event()
+        self.layout = layout
         self.root = layout.workspace_root.resolve()
         self.session = session
         self.browser = browser  # the model's own browser, whose findings count at Deep and above
@@ -495,15 +496,19 @@ class FinishChecks:
             if after is not None and mutation.can_mutate(name) and not mutation.is_test(name)
         }
 
-    async def mutate(self, command: str, run_tests: mutation.TestRun, why_not: str = "") -> AsyncIterator[StreamEvent]:
+    async def mutate(
+        self, command: str, run_tests: mutation.TestRun, why_not: str = "", *, asked_for: dict[str, set[int] | None] | None = None
+    ) -> AsyncIterator[StreamEvent]:
         """Try small mistakes in the changed code, in a copy of the project, once per message.
 
         What the tests did not notice goes to the user and to the requirements of those files. Nothing goes to the model.
-        With `why_not`, only say once why it cannot run now.
+        With `why_not`, only say once why it cannot run now. `asked_for` is the changed code of the whole chat, when the
+        user wants it tried now.
         """
-        if self._mutated or os.environ.get(OFF_ENV) or self.cancel.is_set() or (why_not and self._said_no_mutation):
+        done = self._mutated or os.environ.get(OFF_ENV) or (why_not and self._said_no_mutation)
+        if self.cancel.is_set() or (done and asked_for is None):
             return
-        changed = self.mutation_targets()
+        changed = self.mutation_targets() if asked_for is None else asked_for
         self._forget_mutants(changed)
         if not changed:
             return
@@ -533,6 +538,8 @@ class FinishChecks:
         if report is None or (report.stopped and not report.tried):
             return
         self._note_mutants(report)
+        if report.ran or asked_for is not None:
+            await asyncio.to_thread(small_mistakes.keep, self.layout, self.session.id, report)
         data: dict[str, Any] = {
             "good": True,  # a mistake that went unnoticed says something about the tests, not that the work is wrong
             "outcome": "passed" if report.good and not report.not_loaded else "not_checked",

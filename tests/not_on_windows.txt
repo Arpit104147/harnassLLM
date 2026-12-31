@@ -160,5 +160,7 @@ test_browser_finish.py::test_the_app_opens_the_dev_server_when_the_model_did_not
 test_browser_finish.py::test_with_the_browser_switched_off_the_app_does_not_drive_it
 test_browser_finish.py::test_stop_ends_the_browser_step
 test_browser_finish.py::test_a_cancelled_dev_server_look_closes_the_browser
+# nobody has seen yet whether Windows lets go of the files of a browser that was just ended
+test_in_a_real_browser.py::test_the_browser_ends_and_leaves_nothing
 # a copy of the project links to its own Python, and Windows often lets nobody make links
 test_mutation.py::test_after_tests_that_pass_the_turn_reports_what_no_test_caught

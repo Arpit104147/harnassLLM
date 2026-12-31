@@ -151,10 +151,10 @@ class LiveTurns:
             self.stop(turn, reason)
         await asyncio.gather(*self._stopping, return_exceptions=True)
 
-    async def start(self, session_id: str, begin: Begin, *, job: str = "") -> LiveTurn:
-        """Start answering, first letting a turn that was just stopped finish saving."""
-        if self.why_not and (why := await self.why_not(session_id)):
-            raise HTTPException(status_code=409, detail=why)
+    async def start(self, session_id: str, begin: Begin, *, job: str = "", why: str = "") -> LiveTurn:
+        """Start answering, first letting a turn that was just stopped finish saving. For `job` and `why`, see `LiveTurn`."""
+        if self.why_not and (refusal := await self.why_not(session_id)):
+            raise HTTPException(status_code=409, detail=refusal)
         while (previous := self.running.get(session_id)) is not None:
             if not previous.cancel.is_set():
                 raise HTTPException(
@@ -167,7 +167,7 @@ class LiveTurns:
             if self.running.get(session_id) is previous:
                 self.running.pop(session_id)
         # No await from the check above to here, so two requests cannot both get through
-        turn = LiveTurn(session_id=session_id, job=job)
+        turn = LiveTurn(session_id=session_id, job=job, why=why)
         turn.task = asyncio.create_task(self._drive(turn, begin))
         self.running[session_id] = turn
         return turn

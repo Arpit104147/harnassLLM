@@ -9,6 +9,8 @@ import pytest
 
 import harnass
 from harnass.engine import token_scale
+from harnass.runtime.devtools import find_browser
+from tests import real_browser as browsers
 from tests.fakes.project import Project
 
 
@@ -40,6 +42,17 @@ def keys_stay_in_the_file(monkeypatch: pytest.MonkeyPatch) -> None:
 def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
     """No test starts the browser of the person who runs it, unless it says so."""
     monkeypatch.setenv("HARNASS_BROWSER", "off")
+
+
+@pytest.fixture
+def real_browser(no_real_browser: None, monkeypatch: pytest.MonkeyPatch) -> str:
+    """The browser of this computer, or the one that HARNASS_BROWSER names, for the tests that need a real one."""
+    if browsers.CHOSEN is None:
+        monkeypatch.delenv("HARNASS_BROWSER")
+    else:
+        monkeypatch.setenv("HARNASS_BROWSER", browsers.CHOSEN)
+    program = None if os.environ.get("HARNASS_NO_PAGE_CHECK") else find_browser()
+    return program or browsers.missing()
 
 
 @pytest.fixture(autouse=True)

@@ -64,6 +64,8 @@ The pictures in the README come from the same demo server: `npm --prefix fronten
 
 No model is needed. The tests use a scripted model and a stand-in for llama.cpp. GitHub runs all of them on every pull request.
 
+Tests of the model's browser use the Chrome, Chromium, Edge or Brave of your computer, or the one that `HARNASS_BROWSER` names, and are left out without one. With `HARNASS_BROWSER_TESTS=required`, as on GitHub, that is a failure.
+
 ## What makes a change easy to accept
 
 - **One thing per pull request.** Mention other problems you find instead of fixing them on the way.

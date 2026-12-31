@@ -50,6 +50,8 @@ export interface LiveTurn {
   research?: boolean;
   /** The chat gets shorter. The server ends that itself after a stop, so its answer is waited for */
   shortens?: boolean;
+  /** Small mistakes are tried in a copy of the project. After a stop, the server still says what it has found */
+  mistakes?: boolean;
   /** What the model reads first, if it is not a message of the user */
   reads?: "the task" | "the results";
   /** What the app does while the stage is "app", and what is written while it is "drafting" */
@@ -126,6 +128,9 @@ export function applyTurnEvent(turn: LiveTurn, ev: SseEvent, now: number): LiveT
     case "status": {
       if (["task_list", "save_point", "tests", "research", "waiting"].includes(ev.data.stage)) {
         return { ...turn, stage: "app", stageStartedAt: now, label: ev.data.label };
+      }
+      if (ev.data.stage === "small_mistakes") {
+        return { ...turn, stage: "app", stageStartedAt: now, label: ev.data.label, mistakes: true };
       }
       if (ev.data.stage !== "prefill") return turn;
       const timeline = ev.data.user_message_id

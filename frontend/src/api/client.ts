@@ -67,6 +67,8 @@ export type Job = Complete<Schema["Job"]>;
 export type JobTask = Job["tasks"][number];
 /** One sentence of the user's task, with its status and what showed it */
 export type Requirement = Complete<Schema["Requirement"]>;
+/** What the last run of mutation testing in a chat found */
+export type SmallMistakes = Complete<Schema["SmallMistakes"]>;
 /** What going back to before a task would do */
 export type BackPreview = Schema["JobBackPreview"];
 export type WentBack = Complete<Schema["WentBackResponse"]>;
@@ -236,6 +238,8 @@ export type SseEvent =
           // In a long job, what the app does itself between the answers
           | "task_list" | "save_point" | "tests"
           | "research"
+          // Mutation testing that the user has started, see `LiveTurn.mistakes`
+          | "small_mistakes"
           // The service or the internet is not there right now, or the model sums up older messages first
           | "waiting";
         label: string;
@@ -1137,6 +1141,16 @@ export class HarnassClient {
 
   getRequirements(sessionId: string) {
     return this.req<{ items: Requirement[] }>(`/sessions/${sessionId}/requirements`);
+  }
+
+  /** What the last run of mutation testing found in this chat, or null */
+  getSmallMistakes(sessionId: string) {
+    return this.req<SmallMistakes | null>(`/sessions/${sessionId}/small-mistakes`);
+  }
+
+  /** Try small mistakes in the code that the chat has changed, in a copy, to see whether the tests notice them. */
+  trySmallMistakes(sessionId: string, onEvent: (ev: SseEvent) => void, signal: AbortSignal) {
+    return this.follow(`/sessions/${sessionId}/small-mistakes`, {}, onEvent, signal);
   }
 
   /** Let the model look at the project and write the task list. */

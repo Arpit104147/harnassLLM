@@ -745,13 +745,19 @@ export function useHarness() {
   });
   const { loadNewest: loadResearches } = research;
 
+  /** Try small mistakes in the code that this chat has changed, to see whether its tests notice them. */
+  const trySmallMistakes = useCallback(
+    () => runTurn(null, ({ api, session, signal, onEvent }) => api.trySmallMistakes(session.id, onEvent, signal)),
+    [runTurn],
+  );
+
   const stop = useCallback(async () => {
     const id = viewedId.current;
     if (!id) return;
     const turn = liveTurns.current.get(id);
     const abort = async () => (await now.current.client?.abortSession(id).catch(() => null))?.aborted;
     // A job says how far it came until it is paused. Without a turn, another window runs it
-    if ((!turn || turn.job || turn.research || turn.shortens) && (await abort())) return;
+    if ((!turn || turn.job || turn.research || turn.shortens || turn.mistakes) && (await abort())) return;
     turn?.controller.abort();
     // The server also notices the closed connection; this only makes it faster
     await abort();
@@ -1201,7 +1207,7 @@ export function useHarness() {
     terminalMode: activeSession?.terminal_mode ?? drafts.terminalMode,
     telemetry, spending, modelContext, longFrom, snapshots, worklog, graph, archives, scratch, terminal,
     changeMode, newConversation, openSession, labelSession, deleteSession, forkSession, openProject, deleteProject,
-    send, stop, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
+    send, stop, trySmallMistakes, resend, checkOnWeb, resolvePermission, undoEdit, archive, clearCompressedSummary,
     checkpointPending: Boolean(checkpoint && checkpoint.id === activeSession?.id),
     finishCheckpoint: (confirmed: boolean) => {
       setCheckpoint(null);

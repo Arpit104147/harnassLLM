@@ -213,6 +213,7 @@ class Turn:
     craft_changed_files: set[str] = field(default_factory=set)
     craft_changed_lines: int = 0
     tests_good: bool | None = None  # what the project's tests said last, if they ran
+    tests_passed: bool = False  # and whether they really all passed
     second_looked: bool = False  # once in a message
     proven: list[Proof] = field(default_factory=list)  # by the second look, to try again after the repair
 
