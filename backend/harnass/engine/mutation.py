@@ -591,7 +591,8 @@ def _walk(root: Path, needed: Collection[str]) -> Iterator[tuple[Path, list[str]
             elif name not in _LEFT_OUT or place.relative_to(root).as_posix() in needed:
                 go.append(name)
         folders[:] = go
-        yield here, go, [name for name in files if not is_sensitive_path(Path(name))], installed
+        # In a worktree `.git` is a file that leads to the real repository
+        yield here, go, [name for name in files if name != ".git" and not is_sensitive_path(Path(name))], installed
 
 
 def _full_names(*folders: Path) -> re.Pattern[bytes]:

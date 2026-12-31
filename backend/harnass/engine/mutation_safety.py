@@ -14,7 +14,7 @@ import itertools
 import re
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 CHANGES, DESTROYS = 1, 2  # writes or talks to something outside | deletes, moves or starts programs
@@ -37,6 +37,7 @@ class Unit:
     decides: set[str] = field(default_factory=set)  # names in its conditions, and in where it writes to
     risk: int = 0
     makes: set[str] = field(default_factory=set)  # the names that a statement outside of functions gives a value
+    passes: list[tuple[set[str], set[str]]] = field(default_factory=list)  # what it calls with other names in brackets
     test: bool = False
     code: bool = True  # False: only says where a value comes from
 
@@ -61,6 +62,9 @@ class CodeMap:
             found = max([unit.risk, *(risk.get(name, 0) for name in unit.uses)])
             if found:
                 helpers |= unit.uses if found == DESTROYS and not unit.test else unit.decides
+                for called, given in unit.passes:  # `each(files, delete)`: now `each` decides
+                    if any(name in risk for name in given):
+                        helpers |= called | given
         helpers = _with_all_they_use(own, helpers)
         self.risky = {id(u) for u in own if u.risk or any(name in risk for name in u.uses)}
         self.risky |= {id(u) for u in own if u.name in helpers}
@@ -129,16 +133,22 @@ def read_code(files: Iterable[tuple[str, Path]]) -> CodeMap:
     total = 0
     for count, (name, path) in enumerate(files):
         try:
-            text = path.read_bytes().decode("utf-8-sig")
-        except (OSError, UnicodeDecodeError):
+            text = path.read_bytes().decode("utf-8-sig", "replace")
+        except OSError:
             continue
-        if len(text) > _MAX_FILE_CHARS or ".min." in name:
-            continue
-        total += len(text)
+        python = path.suffix.lower() == ".py"
+        if ".min." in name or (len(text) > _MAX_FILE_CHARS and not python):
+            continue  # a library in one file
+        total += min(len(text), _MAX_FILE_CHARS)
         if count >= _MAX_FILES or total > _MAX_CHARS:
             raise TooMuchCode
-        units += units_of(name, text)
+        units += units_of(name, text) if len(text) <= _MAX_FILE_CHARS else _unknown(name, text)
     return CodeMap(units)
+
+
+def _unknown(name: str, text: str) -> list[Unit]:
+    """Nobody knows what this code does, so nothing that uses it may be changed."""
+    return [Unit(n, name, risk=DESTROYS) for n in re.findall(r"\b(?:def|class|function)\s+(\w+)", text)]
 
 
 def units_of(name: str, text: str) -> list[Unit]:
@@ -148,8 +158,8 @@ def units_of(name: str, text: str) -> list[Unit]:
     test = is_test_file(name) or Path(name).name == "conftest.py"
     try:
         found = _python_units(name, text, test=test) if suffix == ".py" else _script_units(name, text, suffix)
-    except (SyntaxError, ValueError, RecursionError):  # nobody knows what it does, so nothing that uses it is changed
-        found = [Unit(n, name, risk=DESTROYS) for n in re.findall(r"\b(?:def|class|function)\s+(\w+)", text)]
+    except (SyntaxError, ValueError, RecursionError):
+        found = _unknown(name, text)
     for unit in found:
         unit.test = test
     return found
@@ -217,7 +227,6 @@ _PY_METHODS = {
         CHANGES,
     ),
 }  # fmt: skip
-_AT_ONCE = frozenset({"__init__", "__new__", "__post_init__", "__call__", "__enter__", "__exit__", "__aenter__", "__aexit__", "__del__"})
 _DEFS = (ast.FunctionDef, ast.AsyncFunctionDef)
 
 
@@ -237,7 +246,7 @@ def _python_units(file: str, text: str, *, test: bool) -> list[Unit]:
         """Every function below `node`, also those inside another one."""
         for child in ast.iter_child_nodes(node):
             if isinstance(child, _DEFS):
-                add(owner if owner and child.name in _AT_ONCE else child.name, child)
+                add(owner if owner and child.name.startswith("__") else child.name, child)  # nobody calls `__init__` by name
                 inside(child, "")
             else:
                 inside(child, child.name if isinstance(child, ast.ClassDef) else owner)
@@ -246,7 +255,14 @@ def _python_units(file: str, text: str, *, test: bool) -> list[Unit]:
     for statement in tree.body:
         if not isinstance(statement, _DEFS):
             add(statement.name if isinstance(statement, ast.ClassDef) else "", statement)
-    return found
+    return found + [Unit(new, file, uses={old}, code=False) for new, old in _python_other_names(tree)]
+
+
+def _python_other_names(tree: ast.AST) -> Iterable[tuple[str, str]]:
+    """`from store import clear as wipe`"""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            yield from ((item.asname, item.name) for item in node.names if item.asname)
 
 
 def _python_imports(tree: ast.AST) -> dict[str, str]:
@@ -322,8 +338,9 @@ def _python_risk(node: ast.AST, imports: dict[str, str]) -> int:
 def _call_risk(node: ast.Call, imports: dict[str, str]) -> int:
     """What only the arguments tell: `open` to write, and `replace` of a file and not of letters."""
     called = node.func
-    if isinstance(called, ast.Name) and called.id == "getattr" and len(node.args) > 1 and not isinstance(node.args[1], ast.Constant):
-        return DESTROYS  # it can be anything
+    if isinstance(called, ast.Name) and called.id == "getattr" and len(node.args) > 1:
+        if not isinstance(node.args[1], ast.Constant) or (isinstance(node.args[0], ast.Name) and node.args[0].id in imports):
+            return DESTROYS  # it can be anything
     if isinstance(called, ast.Attribute) and called.attr == "replace" and len(node.args) + len(node.keywords) == 1:
         return DESTROYS
     plain = isinstance(called, ast.Name) and called.id == "open"
@@ -382,8 +399,11 @@ def _read_python(unit: Unit, top: ast.AST, imports: dict[str, str], *, test: boo
             value(node.target, node.value)
         elif isinstance(node, ast.withitem) and node.optional_vars is not None:
             value(node.optional_vars, node.context_expr)
-        elif isinstance(node, ast.Call) and (risk or _python_risk(node.func, imports)):  # and where it writes to
-            decides |= _names(node.func, *node.args[:1])
+        elif isinstance(node, ast.Call):
+            if node.args or node.keywords:
+                unit.passes.append((_names(node.func), _names(*node.args, *(k.value for k in node.keywords))))
+            if risk or _python_risk(node.func, imports):  # and where it writes to
+                decides |= _names(node.func, *node.args[:1])
     unit.uses -= {"self", "cls"}
     unit.decides = _through_values(decides, values)
     if isinstance(top, ast.stmt) and not isinstance(top, (*_DEFS, ast.ClassDef)):  # `client = redis.Redis()` for the whole file
@@ -520,7 +540,36 @@ def _script_units(file: str, text: str, suffix: str) -> list[Unit]:
         if inner is None or inner.type not in _JS_DECLARED:
             named = inner is not None and inner.type in ("class_declaration", "abstract_class_declaration")
             add(_said(inner.child_by_field_name("name")) if named else "", statement)
-    return found
+    return found + [Unit(new, file, uses=old, risk=risk, code=False) for new, old, risk in _script_other_names(root, file, imports)]
+
+
+def _script_other_names(root: Any, file: str, imports: dict[str, str]) -> Iterable[tuple[str, set[str], int]]:
+    """`import { clear as wipe }`, and what a file gives without a name, for which every other file has a name of its own."""
+
+    def default_of(path: PurePosixPath) -> str:
+        return f"default of {path.parent.name if path.stem == 'index' else path.name.split('.')[0]}"
+
+    for node in below(root):
+        if node.type in ("import_specifier", "export_specifier") and (alias := node.child_by_field_name("alias")) is not None:
+            yield _said(alias), {_said(node.child_by_field_name("name"))}, 0
+        elif node.type == "pair_pattern":
+            yield _said(node.child_by_field_name("value")), {_said(node.child_by_field_name("key"))}, 0
+        elif node.type == "import_statement" and (source := _js_module(node.child_by_field_name("source"))).startswith("."):
+            clause = next((child for child in node.children if child.type == "import_clause"), None)
+            for child in clause.children if clause is not None else ():
+                if child.type == "identifier":
+                    yield _said(child), {default_of(PurePosixPath(source))}, 0
+        elif node.type == "variable_declarator" and node.child_by_field_name("name").type == "identifier":
+            if found := re.match(r"require\s*\(\s*['\"`](\.[^'\"`]*)['\"`]\s*\)\s*$", _said(node.child_by_field_name("value"))[:300]):
+                yield _said(node.child_by_field_name("name")), {default_of(PurePosixPath(found[1]))}, 0
+        given = None
+        if node.type == "export_statement" and any(child.type == "default" for child in node.children):
+            given = node
+        elif node.type == "assignment_expression" and _said(node.child_by_field_name("left")) == "module.exports":
+            given = node.child_by_field_name("right")
+        if given is not None:
+            uses = {_said(part) for part in below(given) if part.type in _JS_NAMES}
+            yield default_of(PurePosixPath(file)), uses, max(_js_risk(part, imports) for part in below(given))
 
 
 def _js_module(node: Any) -> str:
@@ -634,8 +683,10 @@ def _read_script(unit: Unit, top: Any, imports: dict[str, str]) -> list[Unit]:
             value(node.child_by_field_name("left"), node.child_by_field_name("right"))
         elif kind in ("call_expression", "new_expression"):
             called = node.child_by_field_name("function") or node.child_by_field_name("constructor")
+            given = node.child_by_field_name("arguments")
+            if called is not None and given is not None and given.named_children:
+                unit.passes.append((names(called), names(given)))
             if called is not None and (risk or any(_js_risk(part, imports) for part in below(called))):
-                given = node.child_by_field_name("arguments")
                 decides |= names(called) | names(given.named_children[0] if given is not None and given.named_children else None)
         for child in node.children:
             function = _js_function(child)

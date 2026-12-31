@@ -313,6 +313,28 @@ def test_code_that_could_do_harm_never_gets_a_mistake() -> None:
     assert {u.name for u in both.units if u.name and both.may_change(u)} == {"pure"}  # over two files, too
 
 
+def _may_change_in(**files: str) -> set[str]:
+    code = mutation_safety.CodeMap(
+        [unit for name, text in files.items() for unit in mutation_safety.units_of(name.replace("__", "/").replace("_js", ".js").replace("_py", ".py"), text)]
+    )
+    return {unit.name for unit in code.units if unit.code and unit.name and code.may_change(unit)}
+
+
+def test_harm_is_found_under_another_name() -> None:
+    wipe = "import os\n\ndef clear(f):\n    os.remove(f)\n"
+    assert _may_change_in(store_py=wipe, app_py="from store import clear as wipe\n\ndef go(a):\n    if a:\n        wipe(a)\n") == set()
+    assert _may_change_in(app_py="import os\n\ndef go(a):\n    if a:\n        getattr(os, 'remove')(a)\n") == set()
+    each = "def each(rows, do):\n    for row in rows:\n        if row.new:\n            do(row)\n\ndef plus(a):\n    return a + 1\n"
+    save = "def save(row):\n    open('x', 'w')\n\ndef go(rows):\n    each(rows, save)\n"
+    assert _may_change_in(a_py=each, b_py=save) == {"plus"}
+    gone = 'import { rmSync } from "fs";\n'
+    go = "export function go(a) { if (a) { wipe(a); } }\nexport const plus = (a) => { return a + 1; };\n"
+    assert _may_change_in(store_js=gone + "export function clear(f) { rmSync(f); }", app_js='import { clear as wipe } from "./store.js";\n' + go) == {"plus"}
+    assert _may_change_in(lib__store_js=gone + "export default (f) => { rmSync(f); };", app_js='import wipe from "./lib/store";\n' + go) == {"plus"}
+    old = 'const fs = require("fs");\nfunction clear(f) { fs.rmSync(f); }\nmodule.exports = clear;\n'
+    assert _may_change_in(store__index_js=old, app_js='const wipe = require("./store");\n' + go) == {"plus"}
+
+
 def test_code_that_nobody_can_read_counts_as_harmful() -> None:
     broken = mutation_safety.units_of("old.py", "def wipe():\n    print 'x'\n")
     user = mutation_safety.units_of("a.py", "from old import wipe\n\ndef go(a):\n    if a:\n        wipe()\n")
@@ -793,10 +815,12 @@ def test_the_copy_links_what_is_installed_and_never_follows_links_out(tmp_path: 
     root = _project(tmp_path)
     (root / ".git").mkdir()
     (root / ".git" / "HEAD").write_text("ref\n", "utf-8")
+    (root / "part").mkdir()
+    (root / "part" / ".git").write_text("gitdir: ../.git/worktrees/part\n", "utf-8")
     copy = tmp_path / "beside" / "project"
     mutation.copy_project(root, copy)
     assert (copy / "people.py").read_text("utf-8") == ADULT
-    assert not (copy / ".git").exists()
+    assert not (copy / ".git").exists() and not (copy / "part" / ".git").exists()
     assert (copy / "node_modules" / "lib").resolve() == (root / "node_modules" / "lib").resolve()
     with pytest.raises(PermissionError):
         mutation._write(copy, "node_modules/lib/index.js", "changed")
