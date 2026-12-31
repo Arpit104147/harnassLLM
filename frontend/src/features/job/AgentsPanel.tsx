@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   AGENT_ROLES,
+  AGENTS_CHANGED,
   type AgentProgress,
   type AgentRole,
   type AgentsStatus,
@@ -9,6 +10,7 @@ import {
 } from "../../api/agents";
 import { Field } from "../../components/Field";
 import type { Harness } from "../../state/useHarness";
+import { AgentWorkList } from "./AgentWorkList";
 
 const ENDED = new Set(["done", "failed", "cancelled", "blocked", "stopped", "conflict", "merged"]);
 const STATUS: Record<string, string> = {
@@ -36,7 +38,7 @@ export function readTasks(text: string): AgentTaskRequest[] {
     });
 }
 
-function AgentRow({ agent, onCancel }: { agent: AgentProgress; onCancel?: () => void }) {
+function AgentRow({ agent, priced, onCancel }: { agent: AgentProgress; priced: boolean; onCancel?: () => void }) {
   return (
     <li className="agent-row">
       <div className="field-row">
@@ -46,7 +48,7 @@ function AgentRow({ agent, onCancel }: { agent: AgentProgress; onCancel?: () => 
         <span className="muted">{STATUS[agent.status] ?? agent.status}</span>
         <span className="grow" />
         <span className="muted">
-          {agent.tokens.toLocaleString()} tokens · {agent.cost.toFixed(4)} · {agent.requests} requests
+          {agent.tokens.toLocaleString()} tokens · {priced ? agent.cost.toFixed(4) : "price unknown"} · {agent.requests} requests
           {agent.in_flight > 0 ? `, ${agent.in_flight} running` : ""}
         </span>
         {onCancel && !ENDED.has(agent.status) && (
@@ -57,6 +59,12 @@ function AgentRow({ agent, onCancel }: { agent: AgentProgress; onCancel?: () => 
       </div>
       {agent.title && <small className="muted">{agent.title}</small>}
       {agent.note && <p className="hint">{agent.note}</p>}
+      {!!agent.refused && (
+        <p className="hint">
+          {agent.refused === 1 ? "1 action was" : `${agent.refused} actions were`} refused, because the permission mode of this
+          chat asks first and nobody can answer for an agent.
+        </p>
+      )}
     </li>
   );
 }
@@ -81,8 +89,13 @@ export function AgentsPanel({ h }: { h: Harness }) {
     }
   }, [client, sessionId]);
   useEffect(() => {
-    void refresh();
-    client?.getMultiAgent?.().then(setSettings, () => setSettings(null));
+    const look = () => {
+      void refresh();
+      client?.getMultiAgent?.().then(setSettings, () => setSettings(null));
+    };
+    look();
+    window.addEventListener(AGENTS_CHANGED, look);
+    return () => window.removeEventListener(AGENTS_CHANGED, look);
   }, [refresh, client]);
   useEffect(() => {
     if (!status?.running) return;
@@ -90,7 +103,7 @@ export function AgentsPanel({ h }: { h: Harness }) {
     return () => window.clearInterval(timer);
   }, [status?.running, refresh]);
 
-  if (!client || !sessionId || !status || (!status.allowed && !status.run)) return null;
+  if (!client || !sessionId || !status || (!status.allowed && !status.run && !status.kept?.length)) return null;
   const attempt = (work: Promise<AgentsStatus>) =>
     void work.then(setStatus, (err: unknown) => setError(err instanceof Error ? err.message : String(err)));
   const run = status.run;
@@ -112,7 +125,7 @@ export function AgentsPanel({ h }: { h: Harness }) {
             <span className="grow" />
             <span className="muted">
               {run.used_tokens.toLocaleString()} of {run.limits.max_tokens.toLocaleString()} tokens ·{" "}
-              {run.used_cost.toFixed(4)} of {run.limits.max_cost} ({run.spend_note})
+              {run.price_note ? "price unknown" : `${run.used_cost.toFixed(4)} of ${run.limits.max_cost} (${run.spend_note})`}
               {run.in_flight > 0 ? ` · ${run.in_flight} requests running` : ""}
             </span>
             {status.running && (
@@ -122,19 +135,23 @@ export function AgentsPanel({ h }: { h: Harness }) {
             )}
           </div>
           {run.note && <p className="hint">{run.note}</p>}
+          {run.price_note && <p className="hint">{run.price_note}</p>}
           <ol className="agent-list">
             {run.agents.map((agent) => (
               <AgentRow
                 key={agent.id}
                 agent={agent}
+                priced={!run.price_note}
                 onCancel={status.running ? () => attempt(client.cancelAgents(sessionId, agent.id)) : undefined}
               />
             ))}
           </ol>
         </>
       )}
+      <AgentWorkList client={client} work={status.kept ?? []} onDecided={() => void refresh()} />
       {status.allowed && !status.running && (
         <div className="job-list">
+          {status.price_note && <p className="hint">{status.price_note}</p>}
           <Field label="Goal for the agents" hint="Uses the model of this chat. Each agent's requests count against the limits in Settings.">
             <textarea className="input-line" rows={3} value={goal} onChange={(e) => setGoal(e.target.value)} />
           </Field>

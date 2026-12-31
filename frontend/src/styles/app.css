@@ -582,6 +582,10 @@ textarea.input-line {
   background: var(--err-subtle);
   font-size: 13px;
 }
+.banner.plain {
+  border-color: var(--border-strong);
+  background: var(--bg-surface);
+}
 .banner span {
   flex: 1;
   white-space: pre-wrap;
