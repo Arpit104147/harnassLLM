@@ -21,7 +21,7 @@ from harnass.engine.context_budget import split
 from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.loop import AgentLoop
 from harnass.engine.turn.asking import make_sure_it_fits
-from harnass.models import ChatMessage, LoadedModelInfo, RolloverOutcome, StreamEvent, ToolCall, ToolExecutionResult
+from harnass.models import JOB_TASK, ChatMessage, LoadedModelInfo, RolloverOutcome, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
@@ -344,15 +344,156 @@ async def test_a_stopped_or_failed_smart_compress_keeps_everything(tmp_path: Pat
         chat.session = await chat.store.update_session_settings(chat.session.id, compressed_summary="Goal:\n- earlier work")
         everything = await chat.store.get_all_messages(chat.session.id, include_archived=True)
         out = await chat.shorten(protect, model, cancel)
-        assert out.triggered and out.kind == "rollover" and out.archived_messages > 0
-        assert out.stopped == (how == "stop") and "only archived" in out.reason
-        assert (await chat.compression())[-1]["kind"] == "archive"
+        assert out.triggered and out.archived_messages > 0 and out.stopped == (how == "stop") and out.fallback_note
         session = await chat.store.get_session(chat.session.id)
-        assert session is not None and session.compressed_summary == "Goal:\n- earlier work"
+        assert session is not None
+        if how == "stop":
+            assert out.kind == "rollover" and "only archived" in out.reason and (await chat.compression())[-1]["kind"] == "archive"
+            assert session.compressed_summary == "Goal:\n- earlier work"
+        else:  # what the app wrote itself stays, or no later summary would know of these messages
+            assert out.kind == "fast_compress" and "service is busy" in out.reason
+            assert (await chat.compression())[-1]["kind"] == "fast_compress"
+            assert session.compressed_summary_mode == "fast" and "earlier work" in session.compressed_summary
+            assert "Check order" in session.compressed_summary
         assert len(await chat.store.get_all_messages(chat.session.id, include_archived=True)) == len(everything)
         chunks = await chat.store.list_archive_chunks(chat.session.id)
         assert all(Path(c.file_path).exists() for c in chunks)
         assert "Check order 1." in Path(chunks[0].file_path).read_text(encoding="utf-8")
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("in_job", [False, True], ids=["normal", "long-job"])
+@pytest.mark.parametrize("cloud", [False, True], ids=["local", "cloud"])
+@pytest.mark.parametrize("choice", ["archive", "fast_compress", "smart_compress"])
+async def test_the_choice_counts_inside_one_long_message(tmp_path: Path, choice: str, cloud: bool, in_job: bool) -> None:
+    """A coding chat mostly gets long within one message, and in a long job always."""
+    chat = await Chat(tmp_path, 6_000, cloud=cloud).start(strategy=choice)
+    model = Working(steps=25, away=cloud)
+    try:
+        events = await chat.ask(model, "Write 25 parts of the shop, one file each.", name=JOB_TASK if in_job else None)
+        assert events[-1].type == "done" and len(model.questions) == 26
+        shortened = [e.data for e in events if e.type == "rollover"]
+        assert len(shortened) >= 2 and all(d["after_tokens"] < d["before_tokens"] and d["automatic"] for d in shortened)
+        assert [row["kind"] for row in await chat.compression()] == [choice] * len(shortened)
+        assert len(model.asked) == (len(shortened) if choice == "smart_compress" else 0)
+        last = model.questions[-1].messages
+        assert max(len(json.dumps(request.messages)) for request in model.questions) < 45_000
+        question = next(m["content"] for m in last if m["role"] == "user")
+        assert question.count("PUT AWAY TO SAVE ROOM") == 1 and "part3.js" in question
+        assert ("port 8443" in question) == (choice == "smart_compress")  # what only the model's summary says
+        if choice == "smart_compress":
+            first, second = (str(request.messages[1]["content"]) for request in model.asked[:2])
+            # Each step is summed up once. Of the ones before, only the summary goes along
+            assert "part1.js" in first and "part1.js" not in second and "port 8443" in second
+            assert all(request.tools == [] and request.model_id == "m" for request in model.asked)
+        everything = await chat.store.get_all_messages(chat.session.id, include_archived=True)
+        assert len(everything) == 2 + 2 * 25 and await chat.store.search_archive_fts(chat.session.id, "part3")
+        calls = [c["id"] for m in last for c in m.get("tool_calls") or []]
+        assert calls == [m["tool_call_id"] for m in last if m["role"] == "tool"]
+    finally:
+        await chat.store.close()
+
+
+async def test_fast_compress_says_what_was_decided_in_the_steps(tmp_path: Path) -> None:
+    chat = await Chat(tmp_path, 6_000, cloud=False).start(strategy="fast_compress")
+    try:
+        await chat.turn(1, "Write the shop.")
+        for step in range(8):
+            call = ToolCall(id=f"d{step}", name="run", arguments={"command": f"echo {step} {'part ' * 700}"})
+            said = "The shop must always use port 8443 for payments." if step == 0 else ""
+            await chat.store.append_message(chat.session.id, ChatMessage(role="assistant", content=said, tool_calls=[call]), 1)
+            await chat.store.append_message(chat.session.id, ChatMessage(role="tool", name="run", tool_call_id=call.id, content="ok"), 1)
+        out = await chat.archiver.put_away_steps(session=chat.session, layout=chat.layout, turn_index=1)
+        assert (out.kind, out.summary_mode) == ("fast_compress", "fast") and "port 8443" in out.summary
+        note = (await chat.store.get_active_messages(chat.session.id))[0].skill_note
+        assert "Decisions & Constraints:\n- The shop must always use port 8443" in note
+        assert note.count("Commands") == 1 and "Goal:" not in note  # nothing twice, and the question itself is in sight
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("how", ["stop", "failure"])
+async def test_a_stopped_or_failed_summary_of_steps_loses_nothing(tmp_path: Path, how: str) -> None:
+    chat = await Chat(tmp_path, 6_000, cloud=False).start(strategy="smart_compress")
+    model, cancel = Working(steps=25, fail=how == "failure"), asyncio.Event()
+
+    async def press_stop() -> None:
+        cancel.set()
+        await asyncio.sleep(5)
+
+    if how == "stop":
+        model.while_asked = press_stop
+    try:
+        events = await chat.ask(model, "Write 25 parts of the shop, one file each.", cancel=cancel)
+        assert len(model.asked) == 1  # not again in this message
+        first = next(e.data for e in events if e.type == "rollover")
+        kinds = [row["kind"] for row in await chat.compression()]
+        note = next(m.skill_note for m in await chat.store.get_active_messages(chat.session.id) if m.role == "user")
+        assert "part1.js" in note and "PUT AWAY TO SAVE ROOM" in note
+        if how == "stop":
+            assert events[-1].type == "aborted" and first["stopped"] and first["kind"] == "rollover" and kinds == ["archive"]
+        else:
+            assert events[-1].type == "done" and first["kind"] == "fast_compress" and "service is busy" in first["reason"]
+            assert kinds[0] == "fast_compress" and set(kinds[1:]) == {"archive"}
+    finally:
+        await chat.store.close()
+
+
+async def test_steps_that_stay_large_are_not_summed_up_after_every_step(tmp_path: Path) -> None:
+    """The newest three steps always stay. When they alone nearly fill the chat, every new one crosses the limit again."""
+    chat = await Chat(tmp_path, 4_000, cloud=False).start(strategy="smart_compress")
+    model = Working(steps=20)
+    try:
+        events = await chat.ask(model, "Write 20 parts of the shop, one file each.")
+        assert events[-1].type == "done" and sum(e.type == "rollover" for e in events) >= 5
+        assert len(model.asked) == 1
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("long", [False, True], ids=["older messages", "steps"])
+async def test_the_screen_says_that_the_model_sums_up_before_it_does(tmp_path: Path, long: bool) -> None:
+    chat = await Chat(tmp_path, 6_000, cloud=False).start(strategy="smart_compress")
+    model = Working(steps=12 if long else 0)
+    try:
+        if not long:
+            await chat.long_history(8, in_job=False)
+        events = await chat.ask(model, "Write 12 parts." if long else "And my last order?")
+        told = [e.type if e.type == "rollover" else e.data["label"] for e in events if e.type in ("status", "rollover")]
+        at = told.index("rollover")
+        assert len(model.asked) == 1 and "summarizing older messages" in told[at - 1]
+        assert sum("summarizing" in label for label in told) == 1  # and only then
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize("settings", [RolloverMode.OFF, RolloverMode.ASK])
+async def test_a_way_left_in_the_settings_is_no_choice_with_do_nothing(tmp_path: Path, settings: RolloverMode) -> None:
+    """Chats of 0.9.3 and of the command line have no choice of their own. They would go on asking the model."""
+    chat = await Chat(tmp_path, 6_000, cloud=True).start()
+    chat.cfg.rollover_mode, chat.cfg.auto_rollover_strategy = settings, "smart_compress"
+    model = Scripted(away=True)
+    try:
+        out = await chat.shorten(await chat.long_history(8, in_job=False), model)
+        assert model.asked == [] and out.kind == "rollover"
+        chat.session = await chat.store.update_session_settings(chat.session.id, auto_rollover_strategy="smart_compress")
+        assert strategy_of(chat.cfg, chat.session) == "smart_compress"  # what the user chose for this chat counts
+    finally:
+        await chat.store.close()
+
+
+async def test_the_built_in_engine_loads_the_model_for_the_summary(tmp_path: Path) -> None:
+    """The question loads it a moment later anyway. Without it, the first message after a start never was summed up."""
+    chat = await Chat(tmp_path, 6_000, cloud=False).start(strategy="smart_compress")
+    model = Scripted()
+    model.manager = SimpleNamespace(status=lambda: SimpleNamespace(state="empty", model_id=""))  # type: ignore[attr-defined]
+    try:
+        out = await chat.shorten(await chat.long_history(8, in_job=False), model)
+        assert out.kind == "compress" and [request.model_id for request in model.asked] == ["m"]
+        # By the button, nothing is loaded only for that
+        out = await chat.archiver.llm_compress(session=chat.session, layout=chat.layout, adapter=model)
+        assert "no local model" in out.fallback_note and len(model.asked) == 1
     finally:
         await chat.store.close()
 

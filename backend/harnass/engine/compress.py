@@ -610,6 +610,17 @@ def steps_done(rows: list[StoredMessage]) -> list[str]:
     return lines
 
 
+def card_of_steps(rows: list[StoredMessage]) -> str:
+    """The card of the app for steps of a message in progress, without what `steps_done` and the message itself say."""
+    kept: list[str] = []
+    for block in build_fast_summary(rows).split("\n\n"):
+        head, *lines = block.splitlines()
+        lines = [ln for ln in lines if not ln.startswith(("- Edited files:", "- Commands run:", "- Unresolved error", "- Ready for next"))]
+        if lines and head not in ("Goal:", ""):
+            kept.append("\n".join([head, *lines]))
+    return "\n\n".join(kept)
+
+
 def _clean_llm_summary(raw: str, *, max_tokens: int = 550) -> str:
     cleaned = _THINK_TAG_RE.sub("", raw or "").strip()
     cleaned = SecretScrubber.scrub(cleaned)
@@ -643,6 +654,7 @@ def _size_of_summary(turns: list[StoredMessage], detailed: bool, context_length:
 
 
 STOPPED = "Used fast 0-LLM summary (stopped)."
+_TO_LOAD_S = 300.0  # how much longer a summary may take when the model has to be loaded for it
 
 
 async def synthesize_summary_llm(
@@ -659,11 +671,13 @@ async def synthesize_summary_llm(
     detailed: bool = False,
     context_length: int | None = None,
     cancel_event: asyncio.Event | None = None,
+    may_load: bool = False,
 ) -> tuple[str, Literal["llm", "fast"], str]:
     """Option B (`/compress`): Stage 1 pre-shrink -> 1 tiny no-thinking LLM synthesis pass.
 
     Returns `(summary_text, mode_used, fallback_note)`. Never raises on provider failure. `detailed` is for a
-    model that reads fast, such as one at a service: it gets more to read and may write more.
+    model that reads fast, such as one at a service: it gets more to read and may write more. With `may_load`, the
+    built-in engine loads the model first, because a question to the same model follows anyway.
     """
     fast_card = build_fast_summary(
         turns,
@@ -680,9 +694,12 @@ async def synthesize_summary_llm(
     effective_model_id = model_id
     if mgr is not None and callable(getattr(mgr, "status", None)):
         status = mgr.status()
-        if getattr(status, "state", "") != "ready":
+        there = getattr(status, "state", "") == "ready"
+        if may_load:
+            timeout_s += 0 if there and getattr(status, "model_id", "") == model_id else _TO_LOAD_S
+        elif not there:
             return fast_card, "fast", "Used fast 0-LLM summary (no local model currently loaded)."
-        if getattr(status, "model_id", ""):
+        elif getattr(status, "model_id", ""):
             effective_model_id = status.model_id
     else:
         try:

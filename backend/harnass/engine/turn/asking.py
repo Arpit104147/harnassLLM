@@ -33,6 +33,10 @@ from harnass.storage import TranscriptLogger
 # Tokens per second each model last read prompts with, to estimate the next wait
 READ_SPEED: dict[str, float] = {}
 
+# Said before the model writes a summary, because nothing else is to be seen for a minute or two
+_SUMS_UP = StreamEvent(
+    type="status", data={"stage": "waiting", "label": "The model is summarizing older messages. Stop leaves them in the archive"}
+)
 _MAX_BROKEN_OFF = 5
 _TELL_EVERY_S = 0.4  # how often the screen hears how far a file is
 
@@ -50,6 +54,10 @@ async def stop_if_wanted(turn: Turn) -> AsyncIterator[StreamEvent]:
 
 async def shorten_chat(turn: Turn) -> AsyncIterator[StreamEvent]:
     """Put old messages away when the chat has become too long, and say at the first step what was found for the question."""
+    if not turn.in_job and await turn.archiver.will_sum_up(
+        turn.session, turn.adapter, turn.index, context_length=turn.context_length
+    ):
+        yield _SUMS_UP
     turn.rollover = await turn.archiver.compress_turns(
         session=turn.session,
         layout=turn.ws_layout,
@@ -181,8 +189,11 @@ async def _shorten_this_turn(
         await turn.archiver.note(turn.session, prune_outcome, "archive", automatic=True)
         yield StreamEvent(type="rollover", data=prune_outcome.model_dump())
     if _size(turn, turn.assembled) > turn.long_from:  # what the model wrote itself can be the largest part
+        if await turn.archiver.will_sum_up(turn.session, turn.adapter, turn.index, steps=True):
+            yield _SUMS_UP
         fewer = await turn.archiver.put_away_steps(
-            session=turn.session, layout=turn.ws_layout, turn_index=turn.index, context_length=turn.context_length
+            session=turn.session, layout=turn.ws_layout, turn_index=turn.index, context_length=turn.context_length,
+            adapter=turn.adapter, cancel_event=turn.cancel,
         )
         if fewer.triggered:
             turn.forget_prefix()
