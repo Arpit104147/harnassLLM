@@ -11,6 +11,7 @@ import shutil
 import signal
 import socket
 import sys
+from contextlib import suppress
 from enum import StrEnum
 from pathlib import Path
 from typing import Any, TypeVar
@@ -516,7 +517,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
             cancel_ev = asyncio.Event()
             # Ctrl-C stops the answer, not the whole chat
             running = asyncio.get_running_loop()
-            running.add_signal_handler(signal.SIGINT, cancel_ev.set)
+            with suppress(NotImplementedError):  # Windows has no such handlers, and there it ends the chat
+                running.add_signal_handler(signal.SIGINT, cancel_ev.set)
             wire_code_loop(
                 loop,
                 lambda: session,
@@ -582,7 +584,8 @@ async def _cmd_chat(args: argparse.Namespace, cfg: HarnessConfig) -> int:
                     elif ev.type == "error":
                         print(f"\n[ERROR] {ev.data.get('message')}", file=sys.stderr)
             finally:
-                running.remove_signal_handler(signal.SIGINT)
+                with suppress(NotImplementedError):
+                    running.remove_signal_handler(signal.SIGINT)
 
         if args.message:
             await run_one(args.message)
