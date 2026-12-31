@@ -3,6 +3,9 @@
 Runs a short, strictly read-only mini-loop (`read`, `search`, optional `map`) in an
 ephemeral in-memory context so broad repository exploration never pollutes the main
 coding trajectory or disturbs its KV prefix.
+
+A model on this computer or in the same network does not get a second model call for it: the app
+answers from its code index (engine/retrieval.py), the map and a language server, in the same shape.
 """
 
 from __future__ import annotations
@@ -19,9 +22,12 @@ from harnass.config import HarnessConfig, ProviderType
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.parser import StreamSegmenter, parse_model_output
 from harnass.engine.prompt import estimate_tokens
+from harnass.engine.retrieval import RetrievalHit, code_index
 from harnass.engine.tool_schemas import tool_name
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest
+from harnass.providers.cloud_services import PREFIX
+from harnass.providers.openai_compat import is_nearby
 from harnass.tools.fs import FileSystemTools
 from harnass.engine.constitution import with_constitution
 from harnass.tools.graph import GraphManager
@@ -39,6 +45,9 @@ EXPLORE_TIMEOUT_S = 90.0
 EXPLORE_TIMEOUT_LOCAL_S = 300.0  # a laptop needs up to 45 seconds for one step
 EXPLORE_NORMAL_STEPS = 6
 EXPLORE_BENCHMARK_STEPS = 8
+EXPLORE_APP_TOKENS = 700  # what the app shows of the code itself when it explores without a model
+_APP_SNIPPETS = 3
+_APP_SNIPPET_LINES = 30
 
 _EXPLORE_READ_SCHEMA: dict[str, Any] = {
     "type": "function",
@@ -241,6 +250,80 @@ def _describe_action(calls: list[ToolCall]) -> str:
     return f"Checking {name}"
 
 
+def explores_with_model(config: HarnessConfig, session: SessionInfo) -> bool:
+    """Whether `explore` asks the model of a service. A model on this computer or in the same network never does."""
+    if session.provider != ProviderType.OPENAI_COMPAT:
+        return False  # LM Studio, Unsloth Studio and the built-in engine run here
+    if session.active_model_id.startswith(PREFIX):
+        return True  # a service connected with a key
+    return bool(config.custom_url) and not is_nearby(config.custom_url)
+
+
+def _numbered(path: Path, hit: RetrievalHit) -> str:
+    try:
+        lines = path.read_text("utf-8", "replace").splitlines()
+    except OSError:
+        return ""
+    end = min(hit.end_line, hit.start_line + _APP_SNIPPET_LINES - 1)
+    shown = [f"{n:>4}| {lines[n - 1]}" for n in range(hit.start_line, min(end, len(lines)) + 1)]
+    if end < hit.end_line:
+        shown.append(f"     ... to line {hit.end_line}")
+    return "\n".join(shown)
+
+
+def _in_scope(hits: list[RetrievalHit], scope_path: str) -> list[RetrievalHit]:
+    scope = scope_path.strip().replace("\\", "/").strip("./")
+    if not scope:
+        return hits
+    inside = [h for h in hits if h.path == scope or h.path.startswith(f"{scope.rstrip('/')}/")]
+    return inside or hits
+
+
+async def _explore_without_model(
+    session: SessionInfo,
+    *,
+    question: str,
+    scope_path: str,
+    config: HarnessConfig,
+    graph_manager: GraphManager,
+    call_id: str,
+    on_step: ExploreStepCallback | None,
+) -> ExploreResult:
+    """Answer `explore` from the code index, the map and a language server, with no model call."""
+    result = ExploreResult(output="", steps=1)
+    step = {"tool_call_id": call_id, "question": question[:120], "step": 1, "reads": 0, "searches": 0, "maps": 0}
+    await _emit(on_step, {**step, "current_action": f"Searching {question[:60]}", "done": False})
+    root = Path(session.workspace_root).resolve()
+    try:
+        index = code_index(root, config, graph_manager=graph_manager)
+        hits = _in_scope(await index.aretrieve(f"{question} {scope_path}".strip(), max_tokens=EXPLORE_APP_TOKENS), scope_path)
+        result.searches = 1
+        users = await asyncio.to_thread(index.affected_by, [hits[0].path]) if hits else []
+        if index._graph() is not None:
+            result.maps = 1
+    except Exception as exc:  # an index that cannot be read
+        result.ok = False
+        result.error = f"Explore failed: {exc}"
+        hits, users = [], []
+    parts: list[str] = []
+    for hit in hits[:_APP_SNIPPETS]:
+        text = await asyncio.to_thread(_numbered, root / hit.path, hit)
+        if text:
+            result.reads += 1
+            parts.append(f"{hit.ref}\n{text}")
+    if more := [h.ref for h in hits[_APP_SNIPPETS:]]:
+        parts.append("Also: " + "; ".join(more))
+    if users:
+        parts.append(f"Used by: {', '.join(users[:8])}")
+    result.output = result.format_output("\n\n".join(parts))
+    await _emit(
+        on_step,
+        {**step, "reads": result.reads, "searches": result.searches, "maps": result.maps, "current_action": "Done", "done": True,
+         "prompt_tokens": 0, "cached_tokens": 0, "completion_tokens": 0, "thinking_tokens": 0},
+    )  # fmt: skip
+    return result
+
+
 async def run_explore(
     adapter: BaseProviderAdapter,
     session: SessionInfo,
@@ -260,6 +343,12 @@ async def run_explore(
     cleaned_q = question.strip()
     if not cleaned_q:
         return ExploreResult(output="", ok=False, error="Missing required `question` argument.")
+
+    if not explores_with_model(config, session):
+        return await _explore_without_model(
+            session, question=cleaned_q, scope_path=scope_path, config=config, graph_manager=graph_manager,
+            call_id=call_id, on_step=on_step,
+        )  # fmt: skip
 
     ws_root = Path(session.workspace_root).resolve()
     dialect = ModelDialectRegistry.detect(session.active_model_id)
