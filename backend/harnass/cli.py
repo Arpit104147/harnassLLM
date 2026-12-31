@@ -221,7 +221,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p_run.add_argument(
         "--effort",
         default="",
-        help="How much the model thinks, such as low, high or max, sent as reasoning_effort",
+        help="How much the model thinks, such as low, high or max, sent as reasoning_effort. auto: the app chooses",
     )
     p_run.add_argument(
         "--temperature",

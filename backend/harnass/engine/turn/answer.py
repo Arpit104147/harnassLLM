@@ -9,7 +9,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 
 from harnass.config import ProviderType
-from harnass.engine import token_scale
+from harnass.engine import reasoning_budget, token_scale
 from harnass.engine.prompt import AssembledPrompt, estimate_tokens, scale_context_breakdown
 from harnass.engine.repeats import mend_call, without_repeats
 from harnass.engine.tool_schemas import EDIT_TOOLS
@@ -136,6 +136,8 @@ def _learn_sizes(turn: Turn) -> None:
     if (reply.timing.read_ms or 0) > 200 and reply.unread_tokens >= 100:
         # In the app's own token count, because the next wait is estimated in it
         READ_SPEED[model] = reply.unread_tokens / reply.timing.read_ms * 1000
+    if reply.timing.written_tokens >= 50 and not turn.adapter.is_away(model):
+        reasoning_budget.note_speed(model, reply.timing.write_speed)
 
 
 def _with_unique_ids(calls: list[ToolCall], *, turn: int, step: int, seen: set[str]) -> list[ToolCall]:
@@ -194,6 +196,9 @@ async def save_answer(turn: Turn) -> AsyncIterator[StreamEvent]:
         engine_context_length=turn.context_length,
         kv_cache_status=turn.kv_status,
         reasoning_level=turn.effective_level,
+        reasoning_suggested=turn.advice.suggested or turn.advice.effort if turn.advice else "",
+        reasoning_why=turn.advice.why if turn.advice else "",
+        reasoning_auto=turn.reasoning_auto,
         preserve_thinking=turn.session.preserve_thinking,
         context_breakdown=scale_context_breakdown(turn.assembled.breakdown, turn.prompt_toks, context_limit),
     )

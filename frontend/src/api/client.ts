@@ -130,6 +130,10 @@ export interface TelemetryEventData {
   engine_context_length: number | null;
   kv_cache_status: "Warm" | "Re-prefilled" | "Cold";
   reasoning_level?: string;
+  /** What the app suggests for this message, why, and whether it chose by itself (Auto) */
+  reasoning_suggested?: string;
+  reasoning_why?: string;
+  reasoning_auto?: boolean;
   preserve_thinking?: boolean;
   context_breakdown?: ContextBreakdown | null;
 }

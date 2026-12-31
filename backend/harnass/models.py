@@ -375,6 +375,10 @@ class TelemetrySnapshot(BaseModel):
     engine_context_length: int | None = None
     kv_cache_status: Literal["Warm", "Re-prefilled", "Cold"] = "Cold"
     reasoning_level: str = ""
+    # What the app suggests for this message (engine/reasoning_budget.py), and whether it chose by itself
+    reasoning_suggested: str = ""
+    reasoning_why: str = ""
+    reasoning_auto: bool = False
     preserve_thinking: bool = False
     context_breakdown: ContextBreakdown | None = None
 

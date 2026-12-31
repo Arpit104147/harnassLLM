@@ -48,6 +48,7 @@ export function currentEffort(
   const standard = model.default_reasoning_level ?? "";
   const highest = levels.includes("high") ? "high" : levels[levels.length - 1];
   if (!stored) return mode === "think" ? highest : standard;
+  if (stored === "auto") return "auto";
   if (levels.includes(stored)) return stored;
   if (stored === "off" || stored === "none") return levels[0];
   if (stored === "on") return highest;

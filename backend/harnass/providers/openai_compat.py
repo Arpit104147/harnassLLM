@@ -276,6 +276,7 @@ class OpenAICompatAdapter(BaseProviderAdapter):
                 yield chunk
             return
         effort = self._config.reasoning_effort
+        effort = "" if effort.strip().lower() == "auto" else effort  # the app's own word, unknown to servers
         request = replace(
             request,
             temperature=self._config.temperature,

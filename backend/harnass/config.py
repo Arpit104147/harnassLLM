@@ -146,6 +146,8 @@ USER_SETTINGS = (
     "retrieval_embeddings",
     # 0.9.4 phase 05: tool calls that the engine keeps to their schema
     "constrained_tool_calls",
+    # 0.9.4 phase 07: adaptive reasoning
+    "adaptive_reasoning",
 )
 
 
@@ -389,6 +391,9 @@ class HarnessConfig(BaseModel):
     # 0.9.4 phase 05: tool calls that the engine keeps to their schema, by a grammar made of the tools.
     # "auto" only for engines known to do it (the built-in engine and LM Studio). It can slow a small model
     constrained_tool_calls: Literal["off", "auto"] = "off"
+    # 0.9.4 phase 07: adaptive reasoning. Where no effort is picked, the app may choose one for each message.
+    # Off: an unset effort stays the model's usual one, and the app only suggests. Auto in the composer always lets it choose
+    adaptive_reasoning: bool = False
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)

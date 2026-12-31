@@ -168,6 +168,49 @@ _SMALL_CONTEXT = 16_384
 _LOW_BUDGET = 0.5  # what is left to spend at a service, in its currency
 
 
+_BIG_RE = re.compile(
+    r"\b(?:refactor\w*|rewrite|redesign|architecture|from scratch|whole (?:project|app|codebase)|entire|every file|"
+    r"all (?:the )?files|across (?:the )?(?:project|codebase|files)|full (?:app|website|stack)|end to end|migrat\w*)\b",
+    re.IGNORECASE,
+)
+_FILE_RE = re.compile(r"\b[\w./-]+\.(?:py|[cm]?[jt]sx?|go|rs|java|kt|cs|cpp|cc|c|h|hpp|rb|php|swift|html|css|sql|toml|ya?ml|json)\b")
+_LONG_TASK = 1_500
+_MANY_FILES = 3
+_CHAT = 60
+
+
+class Size(StrEnum):
+    """How big a request is, worked out from its words alone."""
+
+    QUESTION = "question"
+    SMALL = "small"
+    NORMAL = "normal"
+    BIG = "big"
+
+
+def size_of(task: str) -> tuple[Size, str]:
+    """How big a request is, and why, for the user without a full stop. Asks no model."""
+    text = task.strip()
+    changes = _CHANGE_RE.search(text)
+    if len(text) <= _SHORT and not changes and (_QUESTION_RE.match(text) or len(text) <= _CHAT):
+        return Size.QUESTION, "it is a question"
+    if len(text) <= _TINY and _TINY_RE.search(text):
+        return Size.SMALL, "it is a small change"
+    points = max(len(_POINT_RE.findall(text)), len(_MUST_RE.findall(text)))
+    files = len(set(_FILE_RE.findall(text)))
+    if points >= _MANY_POINTS:
+        return Size.BIG, f"the task has {points} requirements"
+    if files >= _MANY_FILES:
+        return Size.BIG, f"it names {files} files"
+    if _BIG_RE.search(text):
+        return Size.BIG, "it is a large change"
+    if len(text) > _LONG_TASK:
+        return Size.BIG, "the task is long"
+    if found := _RISKY_RE.search(text):
+        return Size.NORMAL, f"it touches {found[0].lower()}"
+    return Size.NORMAL, "it is a normal task"
+
+
 @dataclass(frozen=True)
 class Recommendation:
     level: Level

@@ -79,7 +79,7 @@ function resolveModel(models: LoadedModelInfo[], wanted: string, insisted: boole
 }
 
 function thinkingMode(level: string): "think" | "fast" {
-  return ["", "off", "none", "low", "minimal"].includes(level) ? "fast" : "think";
+  return ["", "off", "none", "low", "minimal", "auto"].includes(level) ? "fast" : "think";
 }
 
 /** The state of the whole app and everything the user can do with it. */
@@ -1148,8 +1148,12 @@ export function useHarness() {
         activeSession?.reasoning_level ?? drafts.effort,
         activeSession?.reasoning_mode ?? "fast",
       ),
+      // From the last answer of this model: what the app would pick, shown beside the choice
+      suggested: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_suggested ?? "") : "",
+      why: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_why ?? "") : "",
+      used: telemetry?.active_model_id === model.model_id ? (telemetry.reasoning_level ?? "") : "",
     };
-  }, [model, activeSession, drafts.effort]);
+  }, [model, activeSession, drafts.effort, telemetry]);
 
   /** What the project says about itself, if new sessions start with it */
   const notes = useMemo(() => {

@@ -75,6 +75,8 @@ describe("effort", () => {
     [named, "off", "fast", "low"],
     [named, "medium", "think", "high"],
     [levels(["off", "low", "xhigh"], "low"), "max", "think", "xhigh"],
+    [named, "auto", "fast", "auto"],
+    [onOff, "auto", "fast", "auto"],
   ] as const)("uses a level the model has (%#)", (m, stored, mode, expected) => {
     expect(currentEffort(m, stored, mode)).toBe(expected);
   });

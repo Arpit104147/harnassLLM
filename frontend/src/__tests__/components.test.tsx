@@ -66,6 +66,23 @@ describe("model menu", () => {
     expect(screen.queryByRole("menu")).toBeNull();
   });
 
+  it("offers Auto and marks the suggested effort without picking it", () => {
+    const props = setup({
+      effort: { levels: ["low", "high", "max"], current: "max", standard: "low", suggested: "high", why: "it is a large change" },
+    });
+    open();
+    fireEvent.click(screen.getByRole("menuitem", { name: /Effort/ }));
+    expect(screen.getByRole("menuitemradio", { name: /^High/ })).toHaveTextContent("Suggested");
+    expect(screen.getByRole("menuitemradio", { name: "Max" })).toHaveAttribute("aria-checked", "true");
+    fireEvent.click(screen.getByRole("menuitemradio", { name: /^Auto/ }));
+    expect(props.onSelectEffort).toHaveBeenCalledWith("auto");
+  });
+
+  it("shows what Auto used next to the model", () => {
+    setup({ effort: { levels: ["low", "high", "max"], current: "auto", standard: "low", used: "high" } });
+    expect(screen.getByRole("button", { name: /^Model:/ })).toHaveTextContent("Auto (High)");
+  });
+
   it("opens the load settings from the gear, or for every choice if wanted", () => {
     window.localStorage.clear();
     const own = ["a/one", "a/two"].map((id) => ({ ...model(id), provider: "llamacpp" }) as LoadedModelInfo);
