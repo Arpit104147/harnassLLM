@@ -1,0 +1,47 @@
+name: Measure typing
+
+# Only on this branch, which goes away again: how long typing takes in the versions before and after 0.9.4, in turns on one machine
+on:
+  push:
+    branches: [measure-typing]
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Prepare the three versions
+        run: |
+          for v in v093:796d319 before:3a49dc1 new:c46b5a7; do
+            git worktree add -q --detach "../${v%%:*}" "${v##*:}"
+            (cd "../${v%%:*}" && uv sync -q --locked && cd frontend && npm ci --silent --no-audit --no-fund && cp "$GITHUB_WORKSPACE/measure/measure.spec.ts" e2e/)
+          done
+      - run: npx playwright install --with-deps chromium
+        working-directory: ../new/frontend
+      - name: Type in each of them, in turns
+        run: |
+          for turn in 1 2 3 4 5 6; do
+            case $((turn % 3)) in 0) order="v093 before new" ;; 1) order="new v093 before" ;; 2) order="before new v093" ;; esac
+            for v in $order; do
+              (cd "../$v/frontend" && VERSION=$v npx playwright test e2e/measure.spec.ts --workers=1 --reporter=line 2>&1 | grep -oE "MEASURE .*|[0-9]+ failed|Error: .*" || true)
+            done
+          done
