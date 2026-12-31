@@ -3459,6 +3459,127 @@
         }
       }
     },
+    "/sessions/{session_id}/analytics": {
+      "get": {
+        "summary": "Analytics",
+        "description": "Return what one chat used and cost. Every number says where it comes from.",
+        "operationId": "analytics_sessions__session_id__analytics_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "With format=csv, one metric on each line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionAnalytics"
+                }
+              },
+              "text/csv": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/analytics/compare": {
+      "get": {
+        "summary": "Compare Sessions",
+        "description": "Put two chats side by side. `equivalent` is false when model, reasoning or task differ.",
+        "operationId": "compare_sessions_analytics_compare_get",
+        "parameters": [
+          {
+            "name": "a",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "A"
+            }
+          },
+          {
+            "name": "b",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "title": "B"
+            }
+          },
+          {
+            "name": "format",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "type": "string",
+              "default": "json",
+              "title": "Format"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "With format=csv, one metric on each line",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Comparison"
+                }
+              },
+              "text/csv": {}
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/setup": {
       "get": {
         "summary": "Setup Status",
@@ -6963,6 +7084,27 @@
             "type": "boolean",
             "title": "Estimated",
             "default": true
+          },
+          "prompt_estimate": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Estimate"
+          },
+          "usage": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReportedUsage"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "type": "object",
@@ -8025,6 +8167,61 @@
         "title": "CloudUseNow",
         "description": "What the services have cost so far, by the prices they publish and without taxes."
       },
+      "Comparison": {
+        "properties": {
+          "a": {
+            "$ref": "#/components/schemas/SessionAnalytics"
+          },
+          "b": {
+            "$ref": "#/components/schemas/SessionAnalytics"
+          },
+          "equivalent": {
+            "type": "boolean",
+            "title": "Equivalent"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Warnings"
+          },
+          "differences": {
+            "items": {
+              "$ref": "#/components/schemas/Difference"
+            },
+            "type": "array",
+            "title": "Differences"
+          },
+          "quality_and_cost": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QualityAndCost"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Quality And Cost"
+          },
+          "quality_note": {
+            "type": "string",
+            "title": "Quality Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "a",
+          "b",
+          "equivalent"
+        ],
+        "title": "Comparison",
+        "description": "Two records side by side. Only an equivalent pair says something about the models alone."
+      },
       "CompressRequest": {
         "properties": {
           "mode": {
@@ -8134,6 +8331,49 @@
         "type": "object",
         "title": "ContextBreakdown",
         "description": "Estimated token share of each prompt component plus free headroom."
+      },
+      "CostFigure": {
+        "properties": {
+          "amounts": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Amounts"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Source",
+            "default": "unknown"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          },
+          "service_requests": {
+            "type": "integer",
+            "title": "Service Requests",
+            "default": 0
+          },
+          "estimated_requests": {
+            "type": "integer",
+            "title": "Estimated Requests",
+            "default": 0
+          }
+        },
+        "type": "object",
+        "title": "CostFigure",
+        "description": "What the chat cost at services on the internet, by currency and without taxes."
       },
       "CreateMemoryRequest": {
         "properties": {
@@ -8454,6 +8694,75 @@
           "running"
         ],
         "title": "DevServerInfo"
+      },
+      "Difference": {
+        "properties": {
+          "metric": {
+            "type": "string",
+            "title": "Metric"
+          },
+          "a": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "A"
+          },
+          "a_source": {
+            "type": "string",
+            "title": "A Source",
+            "default": ""
+          },
+          "b": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B"
+          },
+          "b_source": {
+            "type": "string",
+            "title": "B Source",
+            "default": ""
+          },
+          "change": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Change"
+          }
+        },
+        "type": "object",
+        "required": [
+          "metric"
+        ],
+        "title": "Difference",
+        "description": "One number of two records side by side. `change` is b minus a, where both are numbers."
       },
       "DocumentSource": {
         "properties": {
@@ -9064,6 +9373,80 @@
         ],
         "title": "Fact",
         "description": "One statement that a page makes, with the words of the page."
+      },
+      "Figure": {
+        "properties": {
+          "value": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Source",
+            "default": "unknown"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "Figure",
+        "description": "One number and where it comes from. `value` is None when nothing is known."
+      },
+      "FileChanges": {
+        "properties": {
+          "created": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Created"
+          },
+          "modified": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Modified"
+          },
+          "missing": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missing"
+          },
+          "lines": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "bytes": {
+            "$ref": "#/components/schemas/Figure"
+          }
+        },
+        "type": "object",
+        "title": "FileChanges",
+        "description": "The files that the model's edits created or changed, and how large they are now."
       },
       "FileEntry": {
         "properties": {
@@ -12361,6 +12744,53 @@
         "title": "ProviderType",
         "description": "Supported local inference backends."
       },
+      "QualityAndCost": {
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "tests": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "failed_before",
+              "not_checked",
+              "not_run"
+            ],
+            "title": "Tests"
+          },
+          "cost": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "type": "object",
+            "title": "Cost"
+          },
+          "cost_source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Cost Source",
+            "default": "unknown"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id",
+          "tests"
+        ],
+        "title": "QualityAndCost",
+        "description": "What the tests said about one side, next to what it cost."
+      },
       "ReadChats": {
         "properties": {
           "engine_can": {
@@ -12398,6 +12828,33 @@
         ],
         "title": "ReasoningMode",
         "description": "User-selectable reasoning effort per message."
+      },
+      "ReasoningSettings": {
+        "properties": {
+          "mode": {
+            "type": "string",
+            "title": "Mode",
+            "default": ""
+          },
+          "level": {
+            "type": "string",
+            "title": "Level",
+            "default": ""
+          },
+          "preserve_thinking": {
+            "type": "boolean",
+            "title": "Preserve Thinking",
+            "default": false
+          },
+          "effort": {
+            "type": "string",
+            "title": "Effort",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "ReasoningSettings",
+        "description": "How much the model was asked to think, as the chat is set now."
       },
       "RenameRequest": {
         "properties": {
@@ -12437,6 +12894,57 @@
         "type": "object",
         "title": "ReportRequest",
         "description": "The mistakes that the interface noticed itself."
+      },
+      "ReportedUsage": {
+        "properties": {
+          "prompt_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Prompt Tokens"
+          },
+          "cached_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cached Tokens"
+          },
+          "completion_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Completion Tokens"
+          },
+          "reasoning_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Tokens"
+          }
+        },
+        "type": "object",
+        "title": "ReportedUsage",
+        "description": "What the server itself said about the tokens of one reply. None where it said nothing."
       },
       "Requirement": {
         "properties": {
@@ -13517,6 +14025,127 @@
         ],
         "title": "ServerStartResponse"
       },
+      "SessionAnalytics": {
+        "properties": {
+          "schema_version": {
+            "type": "string",
+            "title": "Schema Version",
+            "default": "harnassllm-analytics-1"
+          },
+          "session_id": {
+            "type": "string",
+            "title": "Session Id"
+          },
+          "title": {
+            "type": "string",
+            "title": "Title",
+            "default": ""
+          },
+          "provider": {
+            "type": "string",
+            "title": "Provider",
+            "default": ""
+          },
+          "model_id": {
+            "type": "string",
+            "title": "Model Id",
+            "default": ""
+          },
+          "models_used": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Models Used"
+          },
+          "service_models": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Service Models"
+          },
+          "reasoning": {
+            "$ref": "#/components/schemas/ReasoningSettings"
+          },
+          "task_sha256": {
+            "type": "string",
+            "title": "Task Sha256",
+            "default": ""
+          },
+          "started_at": {
+            "type": "string",
+            "title": "Started At",
+            "default": ""
+          },
+          "ended_at": {
+            "type": "string",
+            "title": "Ended At",
+            "default": ""
+          },
+          "input_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "output_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "cached_input_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "reasoning_tokens": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "cache_hit_rate": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "api_requests": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "tool_calls": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "failed_tool_calls": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "model_time_ms": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "wall_time_ms": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "context_compressions": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "repair_requests": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "review_requests": {
+            "$ref": "#/components/schemas/Figure"
+          },
+          "tests": {
+            "$ref": "#/components/schemas/TestResults"
+          },
+          "files": {
+            "$ref": "#/components/schemas/FileChanges"
+          },
+          "cost": {
+            "$ref": "#/components/schemas/CostFigure"
+          },
+          "notes": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Notes"
+          }
+        },
+        "type": "object",
+        "required": [
+          "session_id"
+        ],
+        "title": "SessionAnalytics",
+        "description": "What one chat used, and what came of it."
+      },
       "SessionInfo": {
         "properties": {
           "id": {
@@ -14443,6 +15072,51 @@
         ],
         "title": "TerminalMode",
         "description": "What the model may do without asking. Commands that could destroy the system never run."
+      },
+      "TestResults": {
+        "properties": {
+          "final": {
+            "type": "string",
+            "enum": [
+              "passed",
+              "failed",
+              "failed_before",
+              "not_checked",
+              "not_run"
+            ],
+            "title": "Final",
+            "default": "not_run"
+          },
+          "runs": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "type": "object",
+            "title": "Runs"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider",
+              "counted",
+              "measured",
+              "estimated",
+              "mixed",
+              "unknown",
+              "not_applicable"
+            ],
+            "title": "Source",
+            "default": "counted"
+          },
+          "note": {
+            "type": "string",
+            "title": "Note",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "title": "TestResults",
+        "description": "What the project's tests said, as the app ran them after the work."
       },
       "TextSliceResponse": {
         "properties": {

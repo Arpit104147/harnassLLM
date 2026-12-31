@@ -1250,6 +1250,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/analytics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Analytics
+         * @description Return what one chat used and cost. Every number says where it comes from.
+         */
+        get: operations["analytics_sessions__session_id__analytics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/analytics/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Compare Sessions
+         * @description Put two chats side by side. `equivalent` is false when model, reasoning or task differ.
+         */
+        get: operations["compare_sessions_analytics_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/setup": {
         parameters: {
             query?: never;
@@ -2580,6 +2620,9 @@ export interface components {
              * @default true
              */
             estimated: boolean;
+            /** Prompt Estimate */
+            prompt_estimate?: number | null;
+            usage?: components["schemas"]["ReportedUsage"] | null;
         };
         /**
          * AppInstall
@@ -3182,6 +3225,27 @@ export interface components {
             month: components["schemas"]["CloudSpending"];
         };
         /**
+         * Comparison
+         * @description Two records side by side. Only an equivalent pair says something about the models alone.
+         */
+        Comparison: {
+            a: components["schemas"]["SessionAnalytics"];
+            b: components["schemas"]["SessionAnalytics"];
+            /** Equivalent */
+            equivalent: boolean;
+            /** Warnings */
+            warnings?: string[];
+            /** Differences */
+            differences?: components["schemas"]["Difference"][];
+            /** Quality And Cost */
+            quality_and_cost?: components["schemas"]["QualityAndCost"][] | null;
+            /**
+             * Quality Note
+             * @default
+             */
+            quality_note: string;
+        };
+        /**
          * CompressRequest
          * @description Parameters for manual `/compress` or `/fast-compress` summarization + archive.
          */
@@ -3257,6 +3321,37 @@ export interface components {
              * @default 0
              */
             free_tokens: number;
+        };
+        /**
+         * CostFigure
+         * @description What the chat cost at services on the internet, by currency and without taxes.
+         */
+        CostFigure: {
+            /** Amounts */
+            amounts?: {
+                [key: string]: number;
+            };
+            /**
+             * Source
+             * @default unknown
+             * @enum {string}
+             */
+            source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+            /**
+             * Service Requests
+             * @default 0
+             */
+            service_requests: number;
+            /**
+             * Estimated Requests
+             * @default 0
+             */
+            estimated_requests: number;
         };
         /**
          * CreateMemoryRequest
@@ -3450,6 +3545,30 @@ export interface components {
              * @default 0
              */
             log_lines: number;
+        };
+        /**
+         * Difference
+         * @description One number of two records side by side. `change` is b minus a, where both are numbers.
+         */
+        Difference: {
+            /** Metric */
+            metric: string;
+            /** A */
+            a?: number | string | null;
+            /**
+             * A Source
+             * @default
+             */
+            a_source: string;
+            /** B */
+            b?: number | string | null;
+            /**
+             * B Source
+             * @default
+             */
+            b_source: string;
+            /** Change */
+            change?: number | null;
         };
         /**
          * DocumentSource
@@ -3805,6 +3924,39 @@ export interface components {
              * @default
              */
             column: string;
+        };
+        /**
+         * Figure
+         * @description One number and where it comes from. `value` is None when nothing is known.
+         */
+        Figure: {
+            /** Value */
+            value?: number | null;
+            /**
+             * Source
+             * @default unknown
+             * @enum {string}
+             */
+            source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
+        /**
+         * FileChanges
+         * @description The files that the model's edits created or changed, and how large they are now.
+         */
+        FileChanges: {
+            /** Created */
+            created?: string[];
+            /** Modified */
+            modified?: string[];
+            /** Missing */
+            missing?: string[];
+            lines?: components["schemas"]["Figure"];
+            bytes?: components["schemas"]["Figure"];
         };
         /**
          * FileEntry
@@ -5526,6 +5678,29 @@ export interface components {
          */
         ProviderType: "lmstudio" | "unsloth" | "openai_compat" | "llamacpp";
         /**
+         * QualityAndCost
+         * @description What the tests said about one side, next to what it cost.
+         */
+        QualityAndCost: {
+            /** Session Id */
+            session_id: string;
+            /**
+             * Tests
+             * @enum {string}
+             */
+            tests: "passed" | "failed" | "failed_before" | "not_checked" | "not_run";
+            /** Cost */
+            cost?: {
+                [key: string]: number;
+            };
+            /**
+             * Cost Source
+             * @default unknown
+             * @enum {string}
+             */
+            cost_source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+        };
+        /**
          * ReadChats
          * @description The read chats that the engine keeps on the disk.
          */
@@ -5548,6 +5723,32 @@ export interface components {
          * @enum {string}
          */
         ReasoningMode: "fast" | "think";
+        /**
+         * ReasoningSettings
+         * @description How much the model was asked to think, as the chat is set now.
+         */
+        ReasoningSettings: {
+            /**
+             * Mode
+             * @default
+             */
+            mode: string;
+            /**
+             * Level
+             * @default
+             */
+            level: string;
+            /**
+             * Preserve Thinking
+             * @default false
+             */
+            preserve_thinking: boolean;
+            /**
+             * Effort
+             * @default
+             */
+            effort: string;
+        };
         /** RenameRequest */
         RenameRequest: {
             /** Workspace Root */
@@ -5567,6 +5768,20 @@ export interface components {
              * @default []
              */
             in_window: string[];
+        };
+        /**
+         * ReportedUsage
+         * @description What the server itself said about the tokens of one reply. None where it said nothing.
+         */
+        ReportedUsage: {
+            /** Prompt Tokens */
+            prompt_tokens?: number | null;
+            /** Cached Tokens */
+            cached_tokens?: number | null;
+            /** Completion Tokens */
+            completion_tokens?: number | null;
+            /** Reasoning Tokens */
+            reasoning_tokens?: number | null;
         };
         /**
          * Requirement
@@ -6184,6 +6399,72 @@ export interface components {
             logs: string;
         };
         /**
+         * SessionAnalytics
+         * @description What one chat used, and what came of it.
+         */
+        SessionAnalytics: {
+            /**
+             * Schema Version
+             * @default harnassllm-analytics-1
+             */
+            schema_version: string;
+            /** Session Id */
+            session_id: string;
+            /**
+             * Title
+             * @default
+             */
+            title: string;
+            /**
+             * Provider
+             * @default
+             */
+            provider: string;
+            /**
+             * Model Id
+             * @default
+             */
+            model_id: string;
+            /** Models Used */
+            models_used?: string[];
+            /** Service Models */
+            service_models?: string[];
+            reasoning?: components["schemas"]["ReasoningSettings"];
+            /**
+             * Task Sha256
+             * @default
+             */
+            task_sha256: string;
+            /**
+             * Started At
+             * @default
+             */
+            started_at: string;
+            /**
+             * Ended At
+             * @default
+             */
+            ended_at: string;
+            input_tokens?: components["schemas"]["Figure"];
+            output_tokens?: components["schemas"]["Figure"];
+            cached_input_tokens?: components["schemas"]["Figure"];
+            reasoning_tokens?: components["schemas"]["Figure"];
+            cache_hit_rate?: components["schemas"]["Figure"];
+            api_requests?: components["schemas"]["Figure"];
+            tool_calls?: components["schemas"]["Figure"];
+            failed_tool_calls?: components["schemas"]["Figure"];
+            model_time_ms?: components["schemas"]["Figure"];
+            wall_time_ms?: components["schemas"]["Figure"];
+            context_compressions?: components["schemas"]["Figure"];
+            repair_requests?: components["schemas"]["Figure"];
+            review_requests?: components["schemas"]["Figure"];
+            tests?: components["schemas"]["TestResults"];
+            files?: components["schemas"]["FileChanges"];
+            cost?: components["schemas"]["CostFigure"];
+            /** Notes */
+            notes?: string[];
+        };
+        /**
          * SessionInfo
          * @description Persisted harness session metadata.
          */
@@ -6717,6 +6998,33 @@ export interface components {
          * @enum {string}
          */
         TerminalMode: "basic" | "advanced" | "accept_edits" | "bypass";
+        /**
+         * TestResults
+         * @description What the project's tests said, as the app ran them after the work.
+         */
+        TestResults: {
+            /**
+             * Final
+             * @default not_run
+             * @enum {string}
+             */
+            final: "passed" | "failed" | "failed_before" | "not_checked" | "not_run";
+            /** Runs */
+            runs?: {
+                [key: string]: number;
+            };
+            /**
+             * Source
+             * @default counted
+             * @enum {string}
+             */
+            source: "provider" | "counted" | "measured" | "estimated" | "mixed" | "unknown" | "not_applicable";
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /**
          * TextSliceResponse
          * @description Bounded line slice read from a scratch or archive file.
@@ -9798,6 +10106,74 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CloudService"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    analytics_sessions__session_id__analytics_get: {
+        parameters: {
+            query?: {
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With format=csv, one metric on each line */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionAnalytics"];
+                    "text/csv": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    compare_sessions_analytics_compare_get: {
+        parameters: {
+            query: {
+                a: string;
+                b: string;
+                format?: "json" | "csv";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description With format=csv, one metric on each line */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Comparison"];
+                    "text/csv": unknown;
                 };
             };
             /** @description Validation Error */
