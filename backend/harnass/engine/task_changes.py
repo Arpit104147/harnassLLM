@@ -18,6 +18,7 @@ from harnass.in_place import put_in_place
 from harnass.permissions.protected import is_sensitive_path
 from harnass.storage import WorkspaceLayout
 from harnass.tools.save_points import MAX_FILE_BYTES, _write
+from harnass.tools.snapshots import SnapshotManager
 
 _EXECUTABLE, _PLAIN = "100755", "100644"
 
@@ -155,6 +156,22 @@ class TaskChanges:
         """Keep the content of the files as they are now, to come back to."""
         return {name: self._keep(now) for name, _, now in self._ours()}
 
+    def take_back(self, snapshots: SnapshotManager, session_id: str) -> list[str]:
+        """Bring the files back as before the task, and keep each one first like an edit of the model.
+
+        So Undo in the Changes tab brings it back. Returns the names. Raises OSError if one cannot be kept, and then
+        nothing was changed.
+        """
+        names = [name for name, entry, now in self._ours() if digest(now) != (entry["orig"] or "")]
+        steps = snapshots.list_snapshots(session_id)
+        first = steps[-1].step_id + 1 if steps else 1
+        kept = [snapshots.save_before_write(session_id, first + n, self.root / name) for n, name in enumerate(names)]
+        self.bring_back()
+        for name, entry in zip(names, kept, strict=True):
+            with suppress(OSError):
+                snapshots.note_after(entry, self.read(name) or b"")
+        return names
+
     def bring_back(self, state: dict[str, str | None] | None = None) -> None:
         """Write the files as they were in `state`, and where it says nothing, as before the task."""
         for name, entry, now in self._ours():
@@ -176,11 +193,14 @@ class TaskChanges:
 
     # ------------------------------------------------------------------ the best try
 
-    def keep_if_best(self, attempt: int, failing: int, said: str) -> None:
-        """Remember the state after a try, if no earlier one had fewer failing tests."""
+    def keep_if_best(self, attempt: int, failing: int, said: str, proof: int = 0) -> None:
+        """Remember the state after a try, if no earlier one had fewer failing tests.
+
+        `proof` is the last evidence for a requirement at that time.
+        """
         best = self.data.get("best")
         if best is None or failing <= best["failing"]:
-            self.data["best"] = {"try": attempt, "failing": failing, "said": said, "files": self.state()}
+            self.data["best"] = {"try": attempt, "failing": failing, "said": said, "files": self.state(), "proof": proof}
             self.save()
 
     def back_to_best(self, failing: int) -> str:

@@ -105,6 +105,7 @@ class Evidence:
     text: str  # a test name and its result, a quoted line, a measured value
     passed: bool
     stale: bool = False  # the code it was about is gone
+    number: int = 0  # counted through the whole book, so that it is known what came first
 
 
 @dataclass
@@ -268,7 +269,18 @@ class RuleBook:
                 last += 1
                 rule.id = f"R{last}"
 
+    @property
+    def last_proof(self) -> int:
+        """The number of the newest evidence. Everything that comes later has a higher one."""
+        proofs = [proof for rule in self.rules for proof in rule.evidence]
+        last = max((proof.number for proof in proofs), default=0)
+        for proof in proofs:
+            if not proof.number:
+                last = proof.number = last + 1
+        return last
+
     def save(self) -> None:
+        _ = self.last_proof  # gives new evidence its number
         with suppress(OSError):
             self.path.parent.mkdir(parents=True, exist_ok=True)
             data = {"rules": [asdict(rule) for rule in self.rules]} | {k: getattr(self, k) for k in _LISTS}
@@ -574,6 +586,50 @@ class RuleBook:
             self.save()
         return rule is not None
 
+    def note_blocked(self, waiting: Iterable[tuple[str, str]]) -> None:
+        """Take over from a long job what cannot be done now.
+
+        `waiting` says of each unfinished task what it is about, and why it cannot start, or nothing. A requirement is
+        blocked when nothing was done for it yet and only such tasks are left for it.
+        """
+        tasks, changed = [(_words(about), why) for about, why in waiting], False
+        for rule in self.rules:
+            reasons = [why for words, why in tasks if _is_about(rule, words)]
+            before, rule.blocked = rule.blocked, ""
+            if reasons and all(reasons) and rule.own_status == "pending":
+                rule.blocked = _one_line(reasons[0], _EVIDENCE_LETTERS)
+            changed = changed or rule.blocked != before
+        if changed:
+            self.save()
+
+    def go_back(self, root: Path, start: int, until: int | None = None) -> dict[str, list[int]]:
+        """The files are as they were when the evidence number `start` was the newest, so what came later counts no more.
+
+        With `until` they are as they were a little later, and the evidence up to that number counts again.
+        Returns the numbers of what stopped counting, by requirement, for `count_again`.
+        """
+        gone: dict[str, list[int]] = {}
+        until = start if until is None else until
+        _ = self.last_proof
+        for rule in self.rules:
+            for proof in rule.evidence:
+                if proof.number > until and not proof.stale:
+                    proof.stale = True
+                    gone.setdefault(rule.id, []).append(proof.number)
+                elif start < proof.number <= until:
+                    proof.stale = False
+        self.due(root)  # a line of code that is not there any more proves nothing either
+        self.save()
+        return gone
+
+    def count_again(self, gone: dict[str, list[int]]) -> None:
+        """Take `go_back` back, because the files are there again."""
+        for rule in self.rules:
+            for proof in rule.evidence:
+                if proof.number in gone.get(rule.id, ()):
+                    proof.stale = False
+        self.save()
+
     def attach_test_run(self, root: Path, result: CheckResult, files: Iterable[str] = ()) -> list[str]:
         """Link a run of the tests to the requirements whose words a test name has. Returns the ids it changed.
 
@@ -649,7 +705,7 @@ class RuleBook:
         """The requirements that one task of a long job is about, which are not verified. The last task gets all."""
         words = _words(about)
         left = [rule for rule in self.rules if self.status_of(rule) != "verified"]
-        fit = [rule for rule in left if len(_words(rule.text) & words) >= max(1, min(2, len(_words(rule.text))))]
+        fit = [rule for rule in left if _is_about(rule, words)]
         return (fit + [rule for rule in left if rule not in fit]) if last else fit
 
     def for_task(self, about: str, last: bool = False, shown: str = "") -> str:
@@ -716,6 +772,12 @@ def _words(text: str) -> set[str]:
         if word not in _FILLER:
             found.add(word)
     return found
+
+
+def _is_about(rule: Rule, words: set[str]) -> bool:
+    """Whether a task with these words is about a requirement."""
+    own = _words(rule.text)
+    return len(own & words) >= max(1, min(2, len(own)))
 
 
 def _short_test(name: str) -> str:
