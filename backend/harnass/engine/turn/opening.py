@@ -12,6 +12,7 @@ from harnass.engine.archive import chat_limits
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, format_handoff_block
 from harnass.engine.recall import find_earlier
+from harnass.engine.retrieval import code_note
 from harnass.engine.skill_choice import asks_for_change, choose_skills
 from harnass.engine.skill_router import Situation, last_step_failed
 from harnass.engine.skills import SkillRegistry
@@ -111,13 +112,16 @@ async def _name_session(turn: Turn) -> None:
 
 
 async def find_context(turn: Turn) -> None:
-    """Look up what fits the question from earlier, from the space of the chat and from what the user wants remembered."""
+    """Look up what fits the question from earlier, from the space of the chat, from what the user wants remembered and in the code."""
     turn.chunks = await turn.store.list_archive_chunks(turn.session.id)
     turn.earlier = await look_up_earlier(turn) if (turn.chunks or turn.session.compressed_summary) else ""
     if turn.session.space_id:
         await _open_space(turn)
     if turn.config.memory_enabled and not turn.in_job:
         await _remember(turn)
+    if not turn.session.chat_only and turn.name != JOB_CHECK:
+        # Only short references the model can open with `read`, in the note behind the question
+        turn.from_code = await code_note(turn.session.workspace_root, turn.config, turn.about or turn.user_text)
 
 
 async def look_up_earlier(turn: Turn) -> str:
