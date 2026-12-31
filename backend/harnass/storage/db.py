@@ -255,10 +255,6 @@ _SESSIONS = """
 """
 
 
-# What 0.9.3 can read in `memories.category`. A newer kind is stored as "fact", with its name in `kind`
-_FIRST_CATEGORIES = ("preference", "fact", "setup", "decision")
-
-
 class SameMemory(Exception):
     """A memory would get the text of another one."""
 
@@ -1556,8 +1552,8 @@ class SessionStore:
 
     @staticmethod
     def _memory_kind(category: str) -> tuple[str, str]:
-        """A category as stored: one that 0.9.3 knows, and the newer kind beside it."""
-        return (category, "") if category in _FIRST_CATEGORIES else ("fact", category)
+        """A category as stored: one of the four that 0.9.3 can read, and the newer kind beside it."""
+        return (category, "") if category in ("preference", "fact", "setup", "decision") else ("fact", category)
 
     @staticmethod
     def _memory_fts_text(content: str, files_json: str, symbols_json: str) -> str:
