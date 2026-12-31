@@ -128,7 +128,7 @@ def build_phase2_bundle(
         mcp=McpServers(layout.global_config_dir, permissions),
         dev_servers=dev_servers,
         store=store,
-        browsers=BrowserTools(dev_servers.ports_for, enabled=lambda: config.browser_tool),
+        browsers=BrowserTools(dev_servers.ports_for, enabled=lambda: config.browser_tool, gpu=lambda: config.browser_gpu),
     )
 
 
@@ -374,7 +374,7 @@ def wire_code_loop(
         from harnass.engine.second_look import Reviewer  # it needs the tools, which need this module
 
         place = bundle.for_workspace(session.workspace_root)
-        loop.finish_checks = FinishChecks(loop.config, place.layout, session, cancel_event)
+        loop.finish_checks = FinishChecks(loop.config, place.layout, session, cancel_event, browser=bundle.browsers)
         loop.reviewer = Reviewer(place.pty_runner, place.layout, terminal_mode=terminal_mode)
     if loop.config.test_after_answer and not session.chat_only:
         runner = bundle.for_workspace(session.workspace_root).pty_runner

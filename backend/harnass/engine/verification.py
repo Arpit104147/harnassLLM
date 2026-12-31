@@ -44,6 +44,7 @@ class Knobs:
     edge_case_tests: bool  # ask for tests that try to break the work
     generated_inputs: bool  # ask for tests with many generated inputs
     measure_speed: bool  # ask to measure where speed matters
+    browser_evidence: bool | None  # what the browser found counts as a check, where a page or dev server is there
     extra_calls: int  # most questions to the model beside the work, for one task. -1: no limit of its own
     repair_minutes: int  # 0: no limit
     repair_tokens: int  # 0: no limit
@@ -52,22 +53,22 @@ class Knobs:
 KNOBS: dict[Level, Knobs] = {
     Level.FAST: Knobs(
         run_tests=None, review=False, review_rounds=0, repair_tries=2, rule_check=False, page_check=False,
-        structure_review=False, edge_case_tests=False, generated_inputs=False, measure_speed=False,
+        structure_review=False, edge_case_tests=False, generated_inputs=False, measure_speed=False, browser_evidence=False,
         extra_calls=0, repair_minutes=10, repair_tokens=0,
     ),
     Level.BALANCED: Knobs(
         run_tests=None, review=None, review_rounds=1, repair_tries=MAX_TRIES, rule_check=None, page_check=None,
-        structure_review=None, edge_case_tests=False, generated_inputs=False, measure_speed=False,
+        structure_review=None, edge_case_tests=False, generated_inputs=False, measure_speed=False, browser_evidence=None,
         extra_calls=-1, repair_minutes=0, repair_tokens=0,
     ),
     Level.DEEP: Knobs(
         run_tests=True, review=True, review_rounds=1, repair_tries=MAX_TRIES, rule_check=True, page_check=None,
-        structure_review=True, edge_case_tests=True, generated_inputs=False, measure_speed=True,
+        structure_review=True, edge_case_tests=True, generated_inputs=False, measure_speed=True, browser_evidence=True,
         extra_calls=6, repair_minutes=0, repair_tokens=0,
     ),
     Level.EXTREME: Knobs(
         run_tests=True, review=True, review_rounds=3, repair_tries=5, rule_check=True, page_check=None,
-        structure_review=True, edge_case_tests=True, generated_inputs=True, measure_speed=True,
+        structure_review=True, edge_case_tests=True, generated_inputs=True, measure_speed=True, browser_evidence=True,
         extra_calls=12, repair_minutes=0, repair_tokens=0,
     ),
 }  # fmt: skip
@@ -79,6 +80,7 @@ _SETTINGS = {
     "rule_check": "rule_check",
     "page_check": "page_check",
     "structure_review": "code_craft_review",
+    "browser_evidence": "browser_evidence",
 }
 
 

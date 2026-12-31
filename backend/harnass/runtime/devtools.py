@@ -57,12 +57,13 @@ _FLAGS = (
     "--password-store=basic",
     "--use-mock-keychain",
     "--window-size=1280,720",
-    # Pictures are drawn by the processor, so that it works the same without a graphics card
-    "--use-angle=swiftshader",
-    "--enable-unsafe-swiftshader",
     # No way to the internet: nothing of the user's work leaves this computer
     "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1",
 )
+# Pictures are drawn by the processor, so that it works the same without a graphics card
+SOFTWARE_FLAGS = ("--use-angle=swiftshader", "--enable-unsafe-swiftshader")
+# Or by the graphics card, where the user wants real frame numbers. A browser that cannot falls back by itself
+GPU_FLAGS = ("--enable-gpu", "--ignore-gpu-blocklist")
 
 
 class BrowserError(RuntimeError):
@@ -233,13 +234,17 @@ class Browser:
 
 @asynccontextmanager
 async def hidden_browser(
-    program: str, env: dict[str, str] | None = None, flags: Sequence[str] = ()
+    program: str, env: dict[str, str] | None = None, flags: Sequence[str] = (), *, gpu: bool = False
 ) -> AsyncIterator[Browser]:
-    """Start a browser with an empty profile of its own. Yields it; calling it opens a tab."""
+    """Start a browser with an empty profile of its own. Yields it; calling it opens a tab.
+
+    With `gpu` it draws with the graphics card. Which one really drew shows the WebGL renderer, see `tools/browser.py`.
+    """
     with tempfile.TemporaryDirectory(prefix="harnass-browser-", dir=_place_for(program), ignore_cleanup_errors=True) as profile:
         process = await asyncio.create_subprocess_exec(
             program,
             *_FLAGS,
+            *(GPU_FLAGS if gpu else SOFTWARE_FLAGS),
             *flags,
             f"--user-data-dir={profile}",
             "about:blank",

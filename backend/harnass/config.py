@@ -134,6 +134,8 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
+    "browser_gpu",
 )
 
 
@@ -368,6 +370,9 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 10: the browser as a step of the checks, and real frame numbers
+    browser_evidence: bool = False  # what the browser found counts in the checks of finished work; Deep and Extreme turn it on
+    browser_gpu: bool = False  # the model's hidden browser draws with the graphics card, not the processor
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
