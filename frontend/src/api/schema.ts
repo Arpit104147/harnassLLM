@@ -4561,7 +4561,14 @@ export interface components {
              * @default open
              * @enum {string}
              */
-            status: "open" | "running" | "done" | "failed" | "skipped";
+            status: "open" | "running" | "done" | "failed" | "skipped" | "blocked";
+            /** Depends On */
+            depends_on?: string[];
+            /**
+             * Blocked Reason
+             * @default
+             */
+            blocked_reason: string;
             /**
              * Result
              * @default
@@ -6967,6 +6974,8 @@ export interface components {
              * @default
              */
             details: string;
+            /** Depends On */
+            depends_on?: string[] | null;
         };
         /**
          * TemplateResponse

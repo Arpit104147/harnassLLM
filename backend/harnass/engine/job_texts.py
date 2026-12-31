@@ -30,6 +30,7 @@ Rules:
 - Each task changes at most about three files. After each one, the project works.
 - Tests belong to the task that they test. They are not a task of their own.
 - title: what to do, in at most 10 words.
+- A task that needs earlier ones done first ends its title with (after N), like (after 1, 3).
 - details: which files and exactly what. Every rule of the job (names, formats, limits) belongs into the details of the task it applies to, word for word.
 - Only what the job asks for.
 
@@ -146,16 +147,45 @@ def first_sentence(answer: str) -> str:
 
 
 def read_tasks(text: str) -> list[JobTask]:
-    """Read the tasks from JSON, or else from the longest numbered list in the text."""
+    """Read the tasks from JSON, or else from the longest numbered list in the text.
+
+    A task may end its title with "(after 2)": it waits for the second task of the list. Only earlier
+    tasks count, so the list can never wait in a circle.
+    """
     tasks = []
-    for title, details in [*_from_json(text)] or _from_numbers(text):
+    ids: dict[int, str] = {}  # the place of a task in the model's list, and its id
+    for number, (title, details) in enumerate([*_from_json(text)] or _from_numbers(text), start=1):
+        title, after = waits_for(title)
         details = details.strip()
+        if not after:
+            first, _, below = details.partition("\n")
+            first, after = waits_for(first)
+            details = f"{first}\n{below}".strip()
         title = " ".join(re.sub(r"^(?:(?:task|step) )?\d{1,2}[.):] ", "", _plain(title), flags=re.I).split())
         if len(title) > TITLE_CHARS:
             details = f"{title}\n{details}".strip()
         if title:
-            tasks.append(JobTask(title=one_line(title, TITLE_CHARS), details=details[:DETAILS_CHARS]))
+            depends_on = list(dict.fromkeys(ids[n] for n in after if n < number and n in ids))
+            task = JobTask(title=one_line(title, TITLE_CHARS), details=details[:DETAILS_CHARS], depends_on=depends_on)
+            ids[number] = task.id
+            tasks.append(task)
     return tasks
+
+
+# "(after 2)", "[after tasks 1 and 3]", ", after 2" or "- depends on 1, 2" at the end of a line, or the whole line
+_AFTER_RE = re.compile(
+    r"(?:^\s*|\s*[(\[]\s*|\s*[,;:\u2013\u2014-]\s*)(?:after|depends on)\s+(?:(?:tasks?|steps?)\s+)?"
+    r"(\d{1,2}(?:\s*(?:,|&|\band\b)\s*\d{1,2})*)\s*[)\]]?\s*\.?\s*$",
+    re.IGNORECASE,
+)
+
+
+def waits_for(line: str) -> tuple[str, list[int]]:
+    """Take "(after 1, 3)" off the end of a line. Return the line without it, and the numbers of the tasks."""
+    found = _AFTER_RE.search(line)
+    if found is None:
+        return line, []
+    return line[: found.start()].rstrip(), [int(n) for n in re.findall(r"\d+", found[1])]
 
 
 def _plain(text: str) -> str:

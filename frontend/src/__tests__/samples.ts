@@ -26,7 +26,8 @@ export function aSkill(name: string, extra: Partial<SkillDocument> = {}): SkillD
 export function aTask(id: string, extra: Partial<JobTask> = {}): JobTask {
   return {
     id, title: `Task ${id}`, details: "", status: "open", result: "", check: "", tries: 0, save_point: null,
-    started_at: extra.save_point ? "2026-12-23T09:00:00Z" : null, ended_at: null, ...extra,
+    started_at: extra.save_point ? "2026-12-23T09:00:00Z" : null, ended_at: null, depends_on: [], blocked_reason: "",
+    ...extra,
   };
 }
 
