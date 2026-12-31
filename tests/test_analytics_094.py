@@ -16,10 +16,11 @@ from unittest.mock import patch
 import pytest
 
 from harnass import cli
-from harnass.config import HarnessConfig, ProviderType
+from harnass.config import HarnessConfig, ProviderType, ReasoningMode
 from harnass.engine.analytics import COMPRESSION_KINDS, SessionAnalytics, add_run, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
+from harnass.engine.dialects import ModelDialectRegistry
 from harnass.models import (
     JOB_TASK,
     TEST_CHECK,
@@ -520,6 +521,18 @@ def test_the_efforts_of_all_answers_are_compared(tmp_path: Path) -> None:
     for effort in ("low", "high"):  # each reply says the one it was asked with
         log.see("telemetry", {"prompt_tokens": 1, "completion_tokens": 1, "timing": {"effort": effort}})
     assert [s.get("reasoning_effort") for s in log.document()["steps"]] == [None, "low", "high"]
+
+
+def test_an_effort_that_was_never_sent_is_not_compared(tmp_path: Path) -> None:
+    """With `--think --effort high`, 0.9.3 sent only that the model shall think, and wrote "high" into its file."""
+    usage = ReportedUsage(prompt_tokens=100, completion_tokens=10)
+    run = {"schema_version": "ATIF-v1.8", "steps": [{"reasoning_effort": "high", "metrics": {"prompt_tokens": 100, "completion_tokens": 10}}]}
+    for mode, model, sent in (("think", "qwen3-8b", None), ("fast", "qwen3-8b", "high")):
+        session = _session(tmp_path, provider=ProviderType.OPENAI_COMPAT, reasoning_mode=mode, active_model_id=model)
+        sent = sent or ModelDialectRegistry.resolve_reasoning_level(model, ReasoningMode.THINK)
+        old = add_run(analyse(session, _stored(ASK, _answer(read_tokens=40, written_tokens=10))), run)
+        new = analyse(session, _stored(ASK, _answer(usage, effort=sent)))
+        assert old.reasoning.efforts == [sent] and compare(old, new).equivalent, compare(old, new).warnings
 
 
 async def test_the_files_of_a_run_give_0_9_3_the_same_count(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

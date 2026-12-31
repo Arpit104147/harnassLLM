@@ -49,12 +49,13 @@ EOF
 
 ## 3. One run
 
-The same settings for both versions. Fill in your server and model:
+The same settings for both versions. Fill in your server and model. `--effort` only goes along without `--think`: with
+`--think`, the app switches the thinking on in its own way, which not every server understands.
 
 ```bash
 export OPENAI_BASE_URL="http://127.0.0.1:1234/v1" OPENAI_API_KEY="..."   # LM Studio, or your service
 MODEL="<model id>"
-SAME=(--full-access --benchmark-mode --model "$MODEL" --think --effort high --temperature 0
+SAME=(--full-access --benchmark-mode --model "$MODEL" --effort high --temperature 0
       --context-window 32768 --max-output 16000)
 
 bench_run() {  # bench_run <program> <name> <task> <run number>

@@ -19,7 +19,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from harnass.config import ProviderType
+from harnass.config import ProviderType, ReasoningMode
+from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.tool_schemas import EDIT_TOOLS
 from harnass.models import (
     JOB_GOAL,
@@ -921,8 +922,7 @@ def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
         replies = [s["metrics"] for s in data.get("steps") or [] if s.get("metrics")]
         cached = [int(m["cached_tokens"]) for m in replies if m.get("cached_tokens") is not None]
         if replies and not record.reasoning.efforts:
-            sent = {str(s.get("reasoning_effort") or "") for s in data["steps"] if s.get("metrics")}
-            record.reasoning.efforts = sorted(sent)
+            record.reasoning.efforts = _efforts_sent(record, data)
         if replies:
             read, written = (sum(int(m.get(name) or 0) for m in replies) for name in ("prompt_tokens", "completion_tokens"))
             _take_counts(record, read, written, sum(cached) if cached else None)
@@ -941,6 +941,15 @@ def add_run(record: SessionAnalytics, data: dict[str, Any]) -> SessionAnalytics:
     if (use := RamUse.model_validate(data.get("process_ram") or {})).peak_mb is not None:  # it looked all the time
         record.ram_peak_mb, record.ram_average_mb = _ram(use)
     return record
+
+
+def _efforts_sent(record: SessionAnalytics, data: dict[str, Any]) -> list[str]:
+    """What an ATIF file says about the effort. 0.9.3 wrote `--effort` there, which only goes along without `--think`."""
+    settings = record.reasoning
+    if settings.mode and (settings.mode == ReasoningMode.THINK or record.provider != ProviderType.OPENAI_COMPAT):
+        level = settings.level or None  # the same for every message there, worked out as it was then
+        return [ModelDialectRegistry.resolve_reasoning_level(record.model_id, ReasoningMode(settings.mode), level)]
+    return sorted({str(s.get("reasoning_effort") or "") for s in data["steps"] if s.get("metrics")})
 
 
 def _take_counts(record: SessionAnalytics, read: int, written: int, cached: int | None) -> None:
