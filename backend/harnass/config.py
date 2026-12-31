@@ -134,6 +134,9 @@ USER_SETTINGS = (
     "voice_cues",
     "voice_pause_ms",
     "voice_programs",
+    # 0.9.4 phase 02: language servers
+    "lsp_enabled",
+    "lsp_idle_seconds",
 )
 
 
@@ -368,6 +371,9 @@ class HarnessConfig(BaseModel):
     repair_max_minutes: int = Field(default=0, ge=0, le=1_440)
     repair_max_tokens: int = Field(default=0, ge=0, le=100_000_000)
     repair_max_cost: float = Field(default=0.0, ge=0.0, le=1_000.0)  # in the currency of the service
+    # 0.9.4 phase 02: language servers that are already installed (tools/lsp.py). Nothing is downloaded
+    lsp_enabled: bool = True
+    lsp_idle_seconds: int = Field(default=300, ge=10, le=86_400)  # a server nobody asked for this long ends
     disabled_skills: list[str] = Field(default_factory=list)
     ignored_notes: list[str] = Field(default_factory=list)  # projects whose AGENTS.md is not used
     # Cross-chat memory, data sandbox, and voice mode preferences (v0.4.9)
