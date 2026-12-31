@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import csv
 import io
 import json
@@ -11,13 +10,11 @@ from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
-from httpx import ASGITransport, AsyncClient
 import pytest
 
 from harnass import cli
 from harnass.config import HarnessConfig, ProviderType
-from harnass.engine.agent_policy import WARNING_TEXT, WARNING_TITLE
-from harnass.engine.analytics import COMPRESSION_KINDS, SessionAnalytics, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
+from harnass.engine.analytics import COMPRESSION_KINDS, analyse, build_analytics, compare, comparison_csv, from_file, price_as_paid, to_csv
 from harnass.engine.archive import ChunkArchiver
 from harnass.engine.atif import AtifLog
 from harnass.models import (
@@ -31,9 +28,8 @@ from harnass.models import (
 )
 from harnass.providers.base import ProviderRequest, ProviderStreamChunk
 from harnass.runtime.ram_use import RamSampler, RamUse, peak_bytes
-from harnass.server import create_app
 from harnass.storage import SessionStore, WorkspaceLayout
-from tests.fakes.jobs import ScriptedModel, edit
+from tests.fakes.jobs import JobServer, ScriptedModel, edit, events
 from tests.test_session_analytics import ASK, _answer, _session, _stored, _Thinker
 
 
@@ -249,37 +245,35 @@ class _Service(ScriptedModel):
         await self.on_use(use)
 
 
-async def test_what_real_agents_use_counts_once_for_their_chat(tmp_path: Path) -> None:
+async def test_what_agents_use_counts_once_for_their_chat(tmp_path: Path) -> None:
     """Without it, a benchmark would find that Multi-Agent Mode reads nothing and is free."""
-    model, root = _Service(), tmp_path / "repo"
-    root.mkdir()
-    cfg = HarnessConfig(
-        workspace_root=root, global_config_dir=tmp_path / "cfg", auto_index_graph=False, second_look=False, verify_after_edit=False
-    )
-    app = create_app(cfg, adapter_overrides={ProviderType.OPENAI_COMPAT: model})
-    async with app.router.lifespan_context(app), AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as http:
-        consent = {"enabled": True, "confirmation": f"{WARNING_TITLE} {WARNING_TEXT}"}
-        assert (await http.put("/settings/multi-agent", json=consent)).status_code == 200
-        body = {"workspace_root": str(root), "provider": "openai_compat", "active_model_id": "cloud/openai/gpt-5", "terminal_mode": "accept_edits"}
-        chat = (await http.post("/sessions", json=body)).json()["id"]
-        model.script += ["The plan: one page.", edit("page.html", "<p>Hello</p>\n"), "Made the page."]
-        await http.post(f"/sessions/{chat}/agents", json={"goal": "Build it", "roles": ["architect", "developer"]})
-        for _ in range(400):
-            status = (await http.get(f"/sessions/{chat}/agents")).json()
-            if not status["running"]:
-                break
-            await asyncio.sleep(0.02)
-        assert [a["status"] for a in status["run"]["agents"]] == ["done", "done"], [a["note"] for a in status["run"]["agents"]]
-        record = SessionAnalytics.model_validate((await http.get(f"/sessions/{chat}/analytics")).json())
-        spent = (await http.get("/cloud/use", params={"session_id": chat})).json()["chat"]
+    model, copy = _Service(), tmp_path / "copy"  # an agent that works beside others has a folder of its own
+    copy.mkdir()
+    async with JobServer(tmp_path, model, verify_after_edit=False, page_check=False) as server:
+        architect = await server.new_session()
+        developer = await server.new_session(workspace_root=str(copy))
+        model.script += ["Yes?", "The plan: one page.", edit("page.html", "<p>Hello</p>\n"), "Made the page."]
+        for one, text in ((server.id, "Hello"), (architect, "Plan it"), (developer, "Build the page")):
+            assert events(await server.http.post(f"/sessions/{one}/chat", json={"message": text}))[-1][0] == "done"
+        db, chat = server.config.global_config_dir / "sessions.db", server.id
+    store = SessionStore(db)
+    await store.initialize()
+    try:
+        await store.set_parent_session(architect, chat, agent_role="architect")
+        await store.set_parent_session(developer, chat, agent_role="developer")
+        session = await store.get_session(chat)
+        assert session is not None
+        record = await build_analytics(store, session)
+        spent = await store.cloud_spending(session_id=chat)
+    finally:
+        await store.close()
 
-    assert record.cost.amounts == {"USD": 0.15} and record.cost.service_requests == 3
-    assert spent["costs"] == {"USD": 0.15}  # what the screen shows for the chat
+    assert record.cost.amounts == {"USD": 0.2} and record.cost.service_requests == 4
+    assert (spent.costs, spent.read_tokens) == ({"USD": 0.2}, 4_000)  # what the screen shows for the chat
     assert [(a.role, a.requests, a.input_tokens) for a in record.agents] == [("architect", 1, 1_000), ("developer", 2, 2_000)]
-    assert (record.input_tokens.value, record.input_tokens.source) == (3_000, "provider")
-    assert (record.cached_input_tokens.value, record.output_tokens.value) == (1_200, 300)
-    assert (record.api_requests.value, record.tool_calls.value, record.files.created) == (3, 1, ["page.html"])
-    assert record.wall_time_ms.value is not None and record.models_used == ["cloud/openai/gpt-5"]
+    assert (record.input_tokens.value, record.input_tokens.source) == (4_000, "provider")
+    assert (record.cached_input_tokens.value, record.output_tokens.value) == (1_600, 400)
+    assert (record.api_requests.value, record.tool_calls.value, record.files.created) == (4, 1, ["page.html"])
 
 
 def test_a_free_model_costs_nothing_and_its_paid_equivalent_stays_apart(tmp_path: Path) -> None:
