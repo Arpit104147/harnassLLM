@@ -20,7 +20,7 @@ from harnass.engine.archive import (
 from harnass.engine.dialects import SHORT_THOUGHT, ModelDialectRegistry
 from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.parser import StreamSegmenter, take_written_calls, what_is_written
-from harnass.engine.prompt import AssembledPrompt, PromptAssembler
+from harnass.engine.prompt import AssembledPrompt, PromptAssembler, estimate_tokens
 from harnass.engine.repeats import Brake
 from harnass.engine.stopping import until_cancelled
 from harnass.engine.tool_schemas import constrained
@@ -160,6 +160,13 @@ async def assemble(turn: Turn) -> AsyncIterator[StreamEvent]:
     turn.pending_skill_note = ""
 
 
+def _results_that_stay(turn: Turn, messages: list[ChatMessage]) -> int:
+    """How many of the newest results stay whole: two, or in a small window only the newest when both take too much."""
+    newest = [estimate_tokens(m.content or "") for m in messages if m.role == "tool"][-2:]
+    most = turn.budget.limit(turn.budget.kept_tool_results)
+    return 1 if most is not None and sum(newest) > most else 2
+
+
 async def _shorten_this_turn(
     turn: Turn, active_messages: list[ChatMessage], archive_manifest: str
 ) -> AsyncIterator[StreamEvent]:
@@ -172,6 +179,7 @@ async def _shorten_this_turn(
         before_tokens=_size(turn, turn.assembled),
         soft_token_cap=turn.long_from,
         target_floor_tokens=turn.shorten_to,
+        keep_recent_tools=_results_that_stay(turn, active_messages),
     )
     if prune_outcome is not None:
         turn.forget_prefix()

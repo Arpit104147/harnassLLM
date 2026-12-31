@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 import sqlite3
 from collections.abc import AsyncIterator
@@ -17,10 +18,16 @@ from harnass.config import HarnessConfig, ProviderType, RolloverMode
 from harnass.engine import archive as archive_module
 from harnass.engine.analytics import build_analytics
 from harnass.engine.archive import ChunkArchiver, chat_limits, context_budget, strategy_of
+from harnass.engine.compress import REQUIREMENTS_HEAD, whole_lines
 from harnass.engine.context_budget import split
 from harnass.engine.kept_thoughts import letters_for
 from harnass.engine.loop import AgentLoop
+from harnass.engine.prompt import estimate_tokens
+from harnass.engine.rule_check import RuleBook
+from harnass.engine.task_list import TASKS_HEAD
+from harnass.engine.turn import run as run_module
 from harnass.engine.turn.asking import make_sure_it_fits
+from harnass.engine.turn.state import Turn
 from harnass.models import JOB_TASK, ChatMessage, LoadedModelInfo, RolloverOutcome, StreamEvent, ToolCall, ToolExecutionResult
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ProviderStreamChunk
 from harnass.server import create_app
@@ -553,13 +560,112 @@ def test_one_budget_shares_out_the_whole_window() -> None:
         budget.recent_turns, budget.kept_tool_results, budget.kept_thought_letters // 4,
     )
     assert sum(parts) == budget.chat == 30_000 and budget.reserved_output == 10_000
-    assert budget.memory == 250 and budget.skills == 350 and budget.retrieved_code == 1_500
+    assert budget.memory == 250 and budget.skills == 5 * 350 and budget.retrieved_code == 1_500
     tiny = split(2_000, 1_333, 4_096)
     assert tiny.memory == 100 and tiny.reserved_output == 2_096 and all(p >= 0 for p in vars(tiny).values() if isinstance(p, int))
+    for small in (tiny, split(3_072, 2_048, 4_096), split(6_144, 2_800, 8_192), split(9_000, 2_800, 12_000)):
+        parts = (
+            small.system, small.skills, small.retrieved_code, small.memory, small.requirements, small.task_state,
+            small.recent_turns, small.kept_tool_results, small.kept_thought_letters // 4,
+        )
+        assert sum(parts) == small.chat and small.small and small.kept_tool_results >= small.chat // 4
     # As before the budget: the answer gets the rest of the window, and never less than 512 tokens
     assert budget.room_for_answer(30_000) == 40_000 - 30_000 - 128 and budget.room_for_answer(39_900) == 512
     assert split(30_000, 8_400, None).room_for_answer(30_000) is None and split(30_000, 8_400, 300).window is None
     assert budget.fits(39_000) and not budget.fits(39_500)
+
+
+def test_the_shares_only_count_in_a_small_window() -> None:
+    """Nothing gets smaller than before where there is room, also when the user keeps the chats short."""
+    for normal in (split(10_000, 2_800, 16_384), split(10_000, 2_800, None), split(96_000, 26_880, 128_000), split(4_000, 2_666, 128_000)):
+        assert not normal.small and normal.limit(normal.requirements) is None and normal.limit(normal.memory, 250) == 250
+    small = split(3_072, 2_048, 4_096)
+    assert small.limit(small.requirements) == 153 and small.limit(small.memory, 250) == 153 and small.limit(small.skills) == 307
+    card = "Requirements:\n" + "\n".join(f"- R{n} [open] The page number {n} has a title of its own" for n in range(1, 40))
+    assert whole_lines(card, None, "- more") == card
+    cut = whole_lines(card, 100, "- more").splitlines()
+    assert cut[0] == "Requirements:" and cut[-1] == "- more" and 2 < len(cut) < 12 and all(line in card for line in cut[:-1])
+    assert whole_lines("Head\n" + "a very long line of words " * 40, 20) == ""  # a heading alone says nothing
+
+
+async def _first_question(chat: Chat, window: int) -> Turn:
+    """The first question of a chat with much of everything, as far as its prompt is put together."""
+    for n in range(14):
+        fact = f"The user wants the screen number {n} of the shop to show the price, the tax and the total in large letters"
+        await chat.store.upsert_memory(scope="global", category="preference", content=fact, source_session_id="", pinned=n % 2 == 0)
+    loop = AgentLoop(config=chat.cfg, layout=chat.layout, store=chat.store, adapter=Scripted())
+    text = (
+        "1. Fix the crash in the shop when the database query for the orders of one customer has no rows at all\n"
+        "2. Add a dark mode page with responsive css and a menu that opens on the left side of a small phone\n"
+        "3. Write unit tests for the login form with its password check and for the form to create an account\n"
+        "4. Create a docker file and a pipeline that deploys the app to the server of the shop every night\n"
+        "5. Add a users table with a migration and a foreign key to the orders and to the list of addresses\n"
+        "6. Update the readme with how to install and start it on Windows, on a Mac and on a Linux computer"
+    )
+    turn = Turn(loop=loop, session=chat.session, user_text=text, context_length=window)
+    for phase in run_module._BEGINNING:
+        work = phase(turn)
+        if inspect.isawaitable(work):
+            await work
+        else:
+            async for _ in work:
+                pass
+    return turn
+
+
+async def test_every_part_of_the_prompt_keeps_to_its_share(tmp_path: Path) -> None:
+    sizes = {}
+    for window in (32_768, 4_096):
+        (tmp_path / str(window)).mkdir()
+        chat = await Chat(tmp_path / str(window), 10_000, cloud=False).start()
+        try:
+            turn = await _first_question(chat, window)
+        finally:
+            await chat.store.close()
+        skills = [r for r in turn.routed if r.skill.name in turn.emitted_skill.split(",")]
+        tasks = turn.skill_note[turn.skill_note.index(TASKS_HEAD) :]
+        assert "\n6. Update the readme" in tasks and "Done: 1" in tasks  # every task keeps its number
+        # What is shared out here is what the model reads
+        assert turn.pinned_memory_block and tasks in turn.note_for_question() and turn.matched_memory_block in turn.note_for_question()
+        memory = estimate_tokens(turn.pinned_memory_block) + estimate_tokens(turn.matched_memory_block)
+        sizes[window] = (memory, estimate_tokens(tasks), sum(estimate_tokens(r.injected_block) for r in skills[1:]))
+    share = turn.budget
+    assert (share.memory, share.task_state, share.skills) == (153, 153, 307)
+    assert all(size <= most for size, most in zip(sizes[4_096], (153, 153, 307), strict=True)), sizes
+    assert all(size > most for size, most in zip(sizes[32_768], (153, 153, 307), strict=True)), sizes  # there is room for all of it
+
+
+@pytest.mark.parametrize("window", [4_096, 32_768])
+async def test_the_requirements_below_a_summary_keep_to_their_share(tmp_path: Path, window: int) -> None:
+    chat = await Chat(tmp_path, 10_000, cloud=False).start()
+    try:
+        path = RuleBook.path_of(chat.layout, chat.session.id)
+        book = RuleBook.load(path)
+        book.take_goal("\n".join(f"- The page number {n} must have a title of its own and a link to the next page" for n in range(1, 31)))
+        assert len(book.rules) == 30
+        await chat.turn(1, "Build the pages.", answer="They are built, and port 8443 is used.")
+        out = await chat.archiver.fast_compress(session=chat.session, layout=chat.layout, focus="pages", context_length=window)
+        card = out.summary[out.summary.index(REQUIREMENTS_HEAD) :]
+        if window == 4_096:
+            assert estimate_tokens(card) <= 153 and "- R1 " in card and "- R30 " not in card and path.name in card.splitlines()[-1]
+        else:
+            assert card == RuleBook.load(path).card()
+    finally:
+        await chat.store.close()
+
+
+@pytest.mark.parametrize(("window", "whole"), [(4_096, 1), (32_768, 2)])
+async def test_a_small_window_keeps_only_the_newest_large_result(tmp_path: Path, window: int, whole: int) -> None:
+    limit = 3_000
+    chat = await Chat(tmp_path, limit, cloud=False).start()
+    model = Working(steps=5, name="read")
+    try:
+        await chat.ask(model, "Read the five files.", output="a line of {id} with a value\n" * 75, context=window)
+        results = [m["content"] for m in model.questions[-1].messages if m["role"] == "tool"]
+        assert sum("a line of" in text for text in results) == whole
+        assert "a line of c5" in results[-1]
+    finally:
+        await chat.store.close()
 
 
 def test_the_budget_keeps_what_was_set_before() -> None:

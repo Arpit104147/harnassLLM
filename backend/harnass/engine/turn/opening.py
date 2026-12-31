@@ -9,13 +9,14 @@ from pathlib import Path
 from harnass.config import TerminalMode
 from harnass.engine import chat_grounding, doc_lookup, memory as mem, task_list
 from harnass.engine.archive import context_budget
+from harnass.engine.compress import whole_lines
 from harnass.engine.dialects import ModelDialectRegistry
 from harnass.engine.prompt import PromptAssembler, estimate_tokens, format_handoff_block
 from harnass.engine.recall import find_earlier
 from harnass.engine.retrieval import code_note
 from harnass.engine.skill_choice import asks_for_change, choose_skills
 from harnass.engine.skill_router import Situation, last_step_failed
-from harnass.engine.skills import SkillRegistry
+from harnass.engine.skills import RoutedSkill, SkillRegistry
 from harnass.engine.titles import derive_session_title
 from harnass.engine.turn.state import Turn
 from harnass.models import JOB_CHECK, JOB_TASK, Attachment, ChatMessage, DocumentSource, StoredMessage, StreamEvent
@@ -39,6 +40,7 @@ async def open_session(turn: Turn) -> AsyncIterator[StreamEvent]:
     turn.ws_layout = WorkspaceLayout(workspace_root, turn.loop.layout.global_config_dir)
     turn.paths = turn.ws_layout.session_paths(turn.session.id)
     turn.context_length = await turn.archiver.resolve_context(turn.session, turn.context_length)
+    turn.budget = context_budget(turn.config, turn.context_length, turn.session)
     turn.dialect = ModelDialectRegistry.detect(turn.session.active_model_id)
     turn.basis = PromptAssembler.basis(turn.config, turn.ws_layout, turn.session)
 
@@ -118,11 +120,12 @@ async def find_context(turn: Turn) -> None:
     if turn.session.space_id:
         await _open_space(turn)
     if turn.config.memory_enabled and not turn.in_job:
-        await _remember(turn)
+        await _remember(turn, turn.budget.limit(turn.budget.memory, mem.MAX_MEMORY_TOKENS) or 0)
     if not turn.session.chat_only and not turn.in_job:
         # Only short references the model can open with `read`, in the note behind the question. A task of a long
         # job has its own short message, which ends with what to do, as for the memories above
-        turn.from_code = await code_note(turn.session.workspace_root, turn.config, turn.about or turn.user_text)
+        found = await code_note(turn.session.workspace_root, turn.config, turn.about or turn.user_text)
+        turn.from_code = whole_lines(found, turn.budget.limit(turn.budget.retrieved_code))
 
 
 async def look_up_earlier(turn: Turn) -> str:
@@ -164,8 +167,8 @@ async def _open_space(turn: Turn) -> None:
             )
 
 
-async def _remember(turn: Turn) -> None:
-    """Find what the user wanted remembered, and keep what this message adds to it.
+async def _remember(turn: Turn, most: int = mem.MAX_MEMORY_TOKENS) -> None:
+    """Find what the user wanted remembered, at most so many tokens of it, and keep what this message adds to it.
 
     Only memories that fit the message go into the prompt, and none whose project files changed since.
     """
@@ -180,9 +183,9 @@ async def _remember(turn: Turn) -> None:
         scopes=active_scopes, pinned_only=True, limit=mem.MAX_PINNED_MEMORIES, include_stale=False
     )
     turn.pinned_memory_block = mem.format_memory_block(
-        [mem.entry_from_row(r) for r in pinned_rows], token_cap=160
+        [mem.entry_from_row(r) for r in pinned_rows], token_cap=min(160, most)
     )
-    rem_budget = max(0, mem.MAX_MEMORY_TOKENS - estimate_tokens(turn.pinned_memory_block))
+    rem_budget = max(0, most - estimate_tokens(turn.pinned_memory_block))
     matched = await mem.relevant_memories(
         turn.store, active_scopes, turn.about or turn.user_text, mem.MAX_MATCHED_MEMORIES, include_pinned=False, checked=current
     )
@@ -288,6 +291,8 @@ async def choose(turn: Turn) -> AsyncIterator[StreamEvent]:
     # What the model has read before in this conversation counts on
     before = "" if by_hand else "\n".join(m.skill_note or "" for m in turn.prior_messages if m.role == "user")
     fresh = [r for r in turn.routed if r.steps not in before]
+    if not by_hand:
+        fresh = _that_fit(fresh, turn.budget.limit(turn.budget.skills))
     turn.skill_note = "\n\n".join(r.injected_block for r in fresh)
     turn.emitted_skill = ",".join(r.skill.name for r in fresh)
     for r in fresh:
@@ -299,8 +304,30 @@ async def choose(turn: Turn) -> AsyncIterator[StreamEvent]:
     if tasks := [] if only_talks else task_list.tasks_of(turn.user_text):
         yield StreamEvent(type="tasks", data={"items": tasks})
     turn.skill_note = "\n\n".join(
-        part for part in (turn.skill_note, task_list.for_model(tasks), turn.closing) if part
+        part for part in (turn.skill_note, _short_list(tasks, turn.budget.limit(turn.budget.task_state)), turn.closing) if part
     )
+
+
+def _that_fit(routed: list[RoutedSkill], most: int | None) -> list[RoutedSkill]:
+    """The skills for which there is room. The first one, which fits the message best, always goes along."""
+    if most is None:
+        return routed
+    kept, left = routed[:1], most - sum(estimate_tokens(r.injected_block) for r in routed[:1])
+    for one in routed[1:]:
+        if (size := estimate_tokens(one.injected_block)) <= left:
+            kept.append(one)
+            left -= size
+    return kept
+
+
+def _short_list(tasks: list[str], most: int | None) -> str:
+    """The tasks as the model reads them. With little room, only how each one begins: the message has the whole words."""
+    listed = task_list.for_model(tasks)
+    for words in (10, 7, 4) if most is not None else ():
+        if estimate_tokens(listed) <= most:
+            break
+        listed = task_list.for_model([t if len(t.split()) <= words else f"{' '.join(t.split()[:words])} ..." for t in tasks])
+    return listed
 
 
 async def save_question(turn: Turn) -> None:
@@ -308,7 +335,8 @@ async def save_question(turn: Turn) -> None:
     turn.finishing = None if turn.in_job or turn.plan_mode or turn.session.chat_only else turn.loop.finish_checks
     if turn.finishing:
         turn.finishing.begin(turn.user_text, turn.index, turn.cancel)
-        turn.still_open = await turn.finishing.still_open()
+        found = await turn.finishing.still_open()
+        turn.still_open = whole_lines(found, turn.budget.limit(turn.budget.task_state))
 
     # Persist user message (with skill_note stored separately from display content)
     user_msg = ChatMessage(
@@ -335,5 +363,4 @@ async def save_question(turn: Turn) -> None:
     turn.call_ids = {tc.id for m in turn.prior_messages for tc in m.tool_calls}
     turn.most_steps = turn.last_step = turn.config.most_steps(online=turn.session.active_model_id.startswith(PREFIX))
     turn.very_last_step = turn.most_steps * _MOST_COUNTS
-    turn.budget = context_budget(turn.config, turn.context_length, turn.session)
     turn.long_from, turn.shorten_to = turn.budget.chat, turn.budget.floor

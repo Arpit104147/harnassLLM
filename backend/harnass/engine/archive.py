@@ -21,6 +21,7 @@ from harnass.engine.compress import (
     keep_requirements,
     steps_done,
     synthesize_summary_llm,
+    whole_lines,
 )
 from harnass.engine.context_budget import ContextBudget, split
 from harnass.engine.kept_thoughts import keeps_all_thoughts, letters_for
@@ -593,7 +594,7 @@ class ChunkArchiver:
             )
 
         if used:  # the requirements of the task, word for word, survive every compression
-            summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+            summary = self._with_requirements(summary, session, layout, context_length)
         handoff = session.active_handoff_note if preserve_handoff_note else ""
         # Project the largest possible file listing once. Re-scanning every tool output at
         # every binary search step is expensive, especially with a long run of file reads.
@@ -647,6 +648,13 @@ class ChunkArchiver:
         )
         kind = {"llm": "smart_compress", "fast": "fast_compress", "": "archive"}[used]
         return await self.note(session, done, kind, automatic=False), moved
+
+    def _with_requirements(self, summary: str, session: SessionInfo, layout: WorkspaceLayout, context_length: int | None) -> str:
+        """Put the requirements below a summary. In a small window only as many as have room, and where the others are."""
+        path = RuleBook.path_of(layout, session.id)
+        budget = context_budget(self.config, context_length, session)
+        rest = f"- The others are in `{_shown(path)}`. Read them before you finish"
+        return keep_requirements(summary, whole_lines(RuleBook.load(path).card(), budget.limit(budget.requirements), rest))
 
     def _estimate_active_tokens(
         self,
@@ -1296,7 +1304,7 @@ class ChunkArchiver:
             focus=focus,
             chat_only=session.chat_only,
         )
-        summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+        summary = self._with_requirements(summary, session, layout, context_length)
         now_iso = utc_now_iso()
         updated_session = await self.store.update_session_settings(
             session.id,
@@ -1453,7 +1461,7 @@ class ChunkArchiver:
             arch_out.reason = _with_summary(arch_out.reason, "", fallback)
             arch_out.fallback_note, arch_out.stopped = fallback, True
             return await self.note(session, arch_out, "archive", automatic=True)
-        summary = keep_requirements(summary, RuleBook.load(RuleBook.path_of(layout, session.id)).card())
+        summary = self._with_requirements(summary, session, layout, context_length)
         updated = await self.store.update_session_settings(
             session.id, compressed_summary=summary, compressed_summary_mode=used,
             compressed_summary_updated_at=utc_now_iso(), last_prefix_hash="", last_prefix_len=0,

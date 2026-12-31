@@ -91,6 +91,22 @@ _SUMMARY_SECTIONS = (
 REQUIREMENTS_HEAD = "Requirements of the user (their words, with status):"
 
 
+def whole_lines(text: str, most: int | None, rest: str = "") -> str:
+    """The lines of a list that fit into so many tokens, each of them whole, and `rest` in the place of the others.
+
+    The first line is the heading, which is nothing alone. Without a limit, all of them stay.
+    """
+    if most is None or estimate_tokens(text) <= most:
+        return text
+    left, kept = most - estimate_tokens(rest), []
+    for line in text.splitlines():
+        left -= estimate_tokens(line) + 1
+        if left < 0:
+            break
+        kept.append(line)
+    return "\n".join([*kept, rest] if rest else kept) if len(kept) > 1 or rest else ""
+
+
 def drop_requirements(summary: str) -> str:
     """A summary without its requirements, which are added again fresh after each compression."""
     at = summary.find(REQUIREMENTS_HEAD)
