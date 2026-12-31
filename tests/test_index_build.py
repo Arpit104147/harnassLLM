@@ -77,7 +77,7 @@ async def test_a_message_does_not_wait_for_the_index(repo: Path, slow_disk: list
     began = time.monotonic()
     await code_note(repo, config, "Why is part_number_7 so slow?")
     assert time.monotonic() - began < 1.5  # all files take 3 s and more, and it waited for them before
-    assert 0 < len(slow_disk) < 100
+    assert len(slow_disk) < 100 and _until(lambda: bool(slow_disk))  # a slow system lists the files a little longer
 
     # Explore can wait longer, but not until the end, and it says that it does not know all files
     monkeypatch.setattr(retrieval, "_UPDATE_SECONDS", 0.2)
@@ -159,8 +159,10 @@ async def test_it_waits_while_a_model_on_this_computer_works(repo: Path, slow_di
         time.sleep(0.5)
         waiting = len(slow_disk)
         assert waiting <= 1
-        index._refresh(0.3)  # a tool of the model waits for it, so the model does not work
-        assert len(slow_disk) > waiting
+        time.sleep(0.3)
+        assert len(slow_disk) == waiting
+        # A tool of the model waits for it, so the model does not work. A slow system may need more than one such wait
+        assert _until(lambda: index._refresh(0.3) or len(slow_disk) > waiting) and len(slow_disk) < 151
     async with at_work(AWAY):  # one on another computer needs nothing of this one
         seen = len(slow_disk)
         assert _until(lambda: len(slow_disk) > seen + 5)

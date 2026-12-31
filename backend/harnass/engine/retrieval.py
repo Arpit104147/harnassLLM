@@ -1370,12 +1370,18 @@ def lsp_places(result: Any, root: Path) -> list[tuple[str, int]]:
     found = []
     for item in result if isinstance(result, list) else []:
         get = item.get if isinstance(item, dict) else (lambda key, _item=item: getattr(_item, key, None))
-        path = get("path") or get("uri") or ""
+        path = str(get("path") or "")
+        if not path and get("uri"):
+            from harnass.tools.lsp import uri_to_path
+
+            try:
+                path = uri_to_path(str(get("uri")))
+            except ValueError:  # not a file, such as a text inside a library
+                continue
         line = get("line")
         if line is None and isinstance(get("range"), dict):
             line = (get("range").get("start") or {}).get("line")
             line = None if line is None else int(line) + 1  # the protocol counts from 0
-        path = str(path).removeprefix("file://")
         if not path or line is None:
             continue
         found.append((_rel(root, path), int(line)))

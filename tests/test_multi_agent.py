@@ -401,6 +401,7 @@ def repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q", "-b", "main")
+    git(root, "config", "core.autocrlf", "false")  # or the files count as changed where Git's own settings are left out
     git(root, "config", "user.name", "t")
     git(root, "config", "user.email", "t@localhost")
     (root / "a.txt").write_text("one\ntwo\nthree\n", encoding="utf-8")

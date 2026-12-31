@@ -255,6 +255,9 @@ async def test_a_language_server_adds_places_when_there_is_one(repo: Path, monke
     monkeypatch.undo()
     assert (await _index(repo).aretrieve("apply_discount", max_tokens=5_000))[0].symbol == "apply_discount"
     assert lsp_places([{"path": str(repo / "a.py"), "line": 3}, {"nothing": 1}], repo.resolve()) == [("a.py", 3)]
+    at = {"range": {"start": {"line": 1, "character": 0}}}
+    named = [{"uri": (repo.resolve() / "my shop.py").as_uri(), **at}, {"uri": "untitled:Untitled-1", **at}]
+    assert lsp_places(named, repo.resolve()) == [("my shop.py", 2)]
 
 
 async def test_the_search_and_the_map_tool_reach_an_installed_server(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -166,7 +166,9 @@ async def test_a_server_without_hover_is_not_asked(project: Path) -> None:
         await manager.shutdown()
 
 
-async def test_settings_question_during_the_greeting(project: Path) -> None:
+async def test_settings_question_during_the_greeting(project: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("VIRTUAL_ENV", "CONDA_PREFIX"):  # the packages of an active environment would be the answer
+        monkeypatch.delenv(name, raising=False)
     manager = LspManager(project, HarnessConfig(workspace_root=project), _fake("asks"))
     try:
         assert await manager.hover("a.py", 1, 5) == "at 0:4"
