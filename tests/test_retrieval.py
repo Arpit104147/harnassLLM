@@ -415,6 +415,9 @@ async def test_the_note_behind_a_question_names_only_named_places(repo: Path) ->
         assert "Cart.total" in await code_note(repo, config, question), question
     assert "Cart" in (await code_note(repo, config, "why has the Cart no limit")).splitlines()[1]
     assert "web/view.js" in await code_note(repo, config, "clean up view.js")
+    (repo / "web" / "my-view.js").write_text("export const wide = 1;\n", encoding="utf-8")
+    retrieval.code_index(repo, config)._last_update = 0.0
+    assert (await code_note(repo, config, "clean up my-view.js")).splitlines()[1:] == ["- web/my-view.js:1-1"]
     assert "checkout" in await code_note(repo, config, "please make the checkout faster than now")  # a long word, one function
     assert await code_note(repo, _config(repo, retrieval_context=False), "Make apply_discount round") == ""
     assert retrieval.estimate_tokens(note) < 60
@@ -562,6 +565,12 @@ async def test_a_local_model_explores_without_a_model_call(repo: Path, provider:
         graph_manager=GraphManager(config), has_map=False, config=config,
     )  # fmt: skip
     assert "web/format.js" in scoped.output and "app/" not in scoped.output.split("Used by")[0]
+    # Better places outside the folder take no room from those in it
+    (repo / "web" / "note.py").write_text("def page(cart):\n    return cart\n", encoding="utf-8")
+    for n in range(12):
+        (repo / "app" / f"part_{n}.py").write_text("def total(cart):\n    return sum(cart) + total(cart)\n", encoding="utf-8")
+    inside = await _index(repo).aretrieve("total cart", max_tokens=700, keep=lambda found: explore._in_scope(found, "web"))
+    assert "web/note.py" in [h.path for h in inside] and all(h.path.startswith("web/") for h in inside)
     assert adapter.requests == []
 
 

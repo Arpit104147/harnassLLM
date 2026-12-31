@@ -317,8 +317,9 @@ async def _explore_without_model(
     try:
         index = code_index(root, config, graph_manager=graph_manager)
         asked = f"{question} {scope_path}".strip()
-        found = await index.aretrieve(asked, max_tokens=EXPLORE_APP_TOKENS, shown_lines=_APP_SNIPPET_LINES)
-        hits = _in_scope(found, scope_path)
+        hits = await index.aretrieve(
+            asked, max_tokens=EXPLORE_APP_TOKENS, shown_lines=_APP_SNIPPET_LINES, keep=lambda found: _in_scope(found, scope_path)
+        )
         result.searches = 1
         users = await _users_of(index, hits[0].path) if hits else []
         if index._graph() is not None:

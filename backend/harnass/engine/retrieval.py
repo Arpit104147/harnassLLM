@@ -69,7 +69,7 @@ _CODE_WORDS = frozenset(
 _IDENT_RE = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*|\d{2,}")
 _PART_RE = re.compile(r"[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+|\d+")
 _PATH_IN_TEXT_RE = re.compile(r"[\w./-]+\.[A-Za-z]{1,6}")
-_NAME_RE = re.compile(r"[A-Za-z_$][\w$]*(?:[./][A-Za-z_$][\w$]*)*")  # also Cart.total and app/cart.py
+_NAME_RE = re.compile(r"(?<![\w$./-])[A-Za-z_$][\w$]*(?:[./][A-Za-z_$][\w$]*)*")  # also Cart.total and app/cart.py
 _QUOTED_RE = re.compile(r"`([A-Za-z_$][\w$./-]*(?:\(\))?)`")
 _KIND_RE = re.compile(
     r"\b(?:function|method|class|component|hook|struct|interface)\s+([A-Za-z_$][\w$]*)"
@@ -820,10 +820,11 @@ class CodeIndex:
         return self._finish(found, extra, max_tokens, shown_lines)
 
     async def aretrieve(
-        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, servers: bool = True
-    ) -> list[RetrievalHit]:
+        self, query: str, *, max_tokens: int, changed: list[str] | None = None, shown_lines: int = 0, servers: bool = True,
+        keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
+    ) -> list[RetrievalHit]:  # fmt: skip
         """The same as `retrieve`, for code that runs in the event loop. It also asks async sources and, unless
-        `servers` is off, a language server."""
+        `servers` is off, a language server. `keep` leaves places out before the best ones are chosen."""
         found = await asyncio.to_thread(self._candidates, query, changed)
         extra = []
         for name, fn in self._sources.items():
@@ -836,7 +837,7 @@ class CodeIndex:
             extra.append((name, got))
         if servers:
             await self._from_lsp(found)
-        return await asyncio.to_thread(self._finish, found, extra, max_tokens, shown_lines)
+        return await asyncio.to_thread(self._finish, found, extra, max_tokens, shown_lines, keep)
 
     async def _from_lsp(self, found: dict[tuple[str, int], _Candidate]) -> None:
         """The places that use the best function or class, as a language server sees them, if one is installed."""
@@ -958,8 +959,9 @@ class CodeIndex:
             return [self._chunk_at(path, line) for path, line in places]
 
     def _finish(
-        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int, shown_lines: int = 0
-    ) -> list[RetrievalHit]:
+        self, found: dict[tuple[str, int], _Candidate], extra: list[tuple[str, Any]], max_tokens: int, shown_lines: int = 0,
+        keep: Callable[[list[RetrievalHit]], list[RetrievalHit]] | None = None,
+    ) -> list[RetrievalHit]:  # fmt: skip
         hits = [
             RetrievalHit(c.path, c.start, c.end, c.symbol, round(c.total(), 4), sorted(c.scores), c.tokens)
             for c in found.values()
@@ -968,7 +970,7 @@ class CodeIndex:
         if others:
             with self._session():
                 hits += [self._located(name, hit) for name, hit in others]
-        return choose(hits, max_tokens, shown_lines=shown_lines)
+        return choose(keep(hits) if keep else hits, max_tokens, shown_lines=shown_lines)
 
     def _located(self, source: str, hit: RetrievalHit) -> RetrievalHit:
         """A hit of another source. One that knows only the file, or a name in it, gets the lines from the index."""
@@ -1169,6 +1171,7 @@ def _named_in(question: str) -> tuple[set[str], set[str]]:
     """The words of a question that can only be names in code, and the long ordinary words that may be one too."""
     sure: set[str] = {part.removesuffix("()") for part in _QUOTED_RE.findall(question)}
     sure |= {word for pair in _KIND_RE.findall(question) for word in pair if word}
+    sure |= {path.strip("./") for path in _PATH_IN_TEXT_RE.findall(question)}  # also my-file.ts
     maybe: set[str] = set()
     for match in _NAME_RE.finditer(question):
         word = match[0]
