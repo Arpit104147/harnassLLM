@@ -139,3 +139,5 @@ test_browser_tool.py::test_a_call_that_is_cancelled_closes_the_browser
 test_browser_tool.py::test_a_browser_nobody_uses_closes_by_itself
 test_browser_tool.py::test_the_panel_reads_what_the_browser_did_and_can_close_it
 test_browser_tool.py::test_a_model_drives_the_browser_in_an_answer
+# a copy of the project links to its own Python, and Windows often lets nobody make links
+test_mutation.py::test_after_tests_that_pass_the_turn_reports_what_no_test_caught
