@@ -44,6 +44,8 @@ _WINDOWS = (
     r"Chromium\Application\chrome.exe",
 )
 FLAGS = (
+    # Installed browsers from 112 to 131 need the word "new". The headless shell and newer ones only look whether the
+    # option is there (headless/lib/headless_content_main_delegate.cc, chrome/browser/headless/headless_mode_util.cc)
     "--headless=new",
     "--no-first-run",
     "--no-default-browser-check",
@@ -57,8 +59,9 @@ FLAGS = (
     "--password-store=basic",
     "--use-mock-keychain",
     "--window-size=1280,720",
-    # No way to the internet: nothing of the user's work leaves this computer. This computer has three names
-    "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1 , EXCLUDE [::1]",
+    # No way to the internet: nothing of the user's work leaves this computer. This computer has three names. Since Chrome
+    # 119 the word is "^NOTFOUND" (net/dns/mapped_host_resolver.cc), and "~NOTFOUND" is looked up like any other name
+    "--host-resolver-rules=MAP * ^NOTFOUND , EXCLUDE 127.0.0.1 , EXCLUDE localhost , EXCLUDE ::1 , EXCLUDE [::1]",
 )
 # Pictures are drawn by the processor, so that it works the same without a graphics card
 SOFTWARE_FLAGS = ("--use-angle=swiftshader", "--enable-unsafe-swiftshader")

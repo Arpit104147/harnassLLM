@@ -75,7 +75,7 @@ async def test_the_browser_draws_in_software_unless_the_graphics_card_is_wanted(
     assert set(devtools.GPU_FLAGS) <= set(card) and "--use-angle=swiftshader" not in card
     assert "--enable-unsafe-swiftshader" in card  # a computer whose card does not work still gets a picture
     rules = next(flag for flag in card if flag.startswith("--host-resolver-rules="))
-    assert rules.startswith("--host-resolver-rules=MAP * ~NOTFOUND , ")  # still no internet
+    assert rules.startswith("--host-resolver-rules=MAP * ^NOTFOUND , ")  # still no internet
     # The three names of this computer, as `allowed_request` knows them
     assert set(rules.split(" , ")[1:]) == {f"EXCLUDE {name}" for name in ("127.0.0.1", "localhost", "::1", "[::1]")}
 
