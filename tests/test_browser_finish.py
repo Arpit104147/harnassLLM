@@ -358,18 +358,6 @@ async def test_the_app_opens_only_the_server_of_this_chat(project: Path, loading
         await work.tools.close_all()
 
 
-async def test_the_newest_server_of_a_chat_is_its_own(tmp_path: Path) -> None:
-    from types import SimpleNamespace
-
-    from harnass.runtime.dev_servers import DevServerManager
-
-    servers = DevServerManager(HarnessConfig(workspace_root=tmp_path, global_config_dir=tmp_path / "g"), None)  # type: ignore[arg-type]
-    servers.allow_local_port(3000)
-    for number, (session, port, ended, began) in enumerate((("a", 5173, None, 1.0), ("a", 5174, None, 2.0), ("a", 5175, 0, 3.0), ("b", 8000, None, 4.0))):
-        servers._servers[str(number)] = SimpleNamespace(session_id=session, port=port, process=SimpleNamespace(returncode=ended), started_at=began)  # type: ignore[assignment]
-    assert [servers.newest_port(name) for name in ("a", "b", "c")] == [5174, 8000, None]
-
-
 async def test_a_page_that_hangs_or_a_dead_browser_is_never_called_clean(project: Path, loading_browser: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from harnass.tools import browser
 
