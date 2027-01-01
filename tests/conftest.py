@@ -15,15 +15,16 @@ from tests.fakes.project import Project
 
 
 def pytest_collection_modifyitems(items: list[pytest.Item]) -> None:
-    """On Windows, leave out the tests of things that only Linux has. The list says why."""
-    if sys.platform != "win32":
+    """On Windows and macOS, leave out the tests of things that only Linux has. The lists say why."""
+    listed = {"win32": "not_on_windows.txt", "darwin": "not_on_macos.txt"}.get(sys.platform)
+    if listed is None:
         return
-    lines = (Path(__file__).parent / "not_on_windows.txt").read_text("utf-8").splitlines()
+    lines = (Path(__file__).parent / listed).read_text("utf-8").splitlines()
     names = {line for line in lines if line and not line.startswith("#")}
     for item in items:
         file, _, test = item.nodeid.split("[")[0].rpartition("/")[2].partition("::")
         if file in names or f"{file}::{test}" in names:
-            item.add_marker(pytest.mark.skip(reason="see tests/not_on_windows.txt"))
+            item.add_marker(pytest.mark.skip(reason=f"see tests/{listed}"))
 
 
 @pytest.fixture(autouse=True)

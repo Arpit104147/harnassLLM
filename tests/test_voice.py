@@ -11,6 +11,7 @@ import tarfile
 import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import httpx
@@ -74,6 +75,7 @@ def audio(github: GitHub, tag: str, **options: Any) -> None:
 @pytest.fixture
 def github(monkeypatch: pytest.MonkeyPatch) -> GitHub:
     monkeypatch.setattr(builds, "machine_name", lambda: "x64")
+    monkeypatch.setattr(builds, "sys", SimpleNamespace(platform="linux"))  # the releases below are for such a computer
     fake = GitHub()
     audio(fake, "v0.9.9")
     fake.publish("ggml-org/whisper.cpp", "v1.9.6", program="")
