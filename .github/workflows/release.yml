@@ -182,14 +182,55 @@ jobs:
       - uses: actions/download-artifact@v8.0.2
         with:
           name: packages
+      # Ubuntu asks each program that builds the walls of a browser for a rule (AppArmor), which a container cannot bring.
+      # So it is switched off on this machine. The job "browser" shows that the package works where it is on
+      - run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
       # A container of the bare system: whatever is missing in the package is missing here too
       - run: >
           docker run --rm --shm-size 1g --device /dev/fuse --cap-add SYS_ADMIN --cap-add SYS_PTRACE --security-opt apparmor=unconfined
           --volume "$PWD:/files:ro" ${{ matrix.system }}
           /files/installer/check_app.sh ${{ matrix.package }}
 
+  # Each installed package gets the app's own browser and looks at a page with it, while the browsers of the machine are out
+  # of reach. On the machine itself, because only there the system's own rules for a browser hold
+  browser:
+    name: browser (${{ matrix.os }}, ${{ matrix.package }})
+    needs: [build, build-macos, build-windows]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, package: deb, artifact: packages }
+          - { os: ubuntu-24.04, package: deb, artifact: packages }
+          - { os: ubuntu-24.04, package: AppImage, artifact: packages }
+          - { os: macos-26, package: dmg, artifact: packages-macos }
+          - { os: windows-latest, package: exe, artifact: packages-windows }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: ${{ matrix.artifact }}
+      - name: Install the package
+        run: |
+          backend=$(installer/install_here.sh ${{ matrix.package }})
+          echo "BACKEND=$backend" >>"$GITHUB_ENV"
+      - name: Let the installed app get its browser and look at a page
+        run: uv run --no-sync python installer/check_browser.py "$BACKEND"
+        env:
+          PYTHONUTF8: "1"
+
   draft:
-    needs: [try, build-macos, build-windows]
+    needs: [try, browser, build-macos, build-windows]
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:
