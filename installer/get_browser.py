@@ -72,6 +72,7 @@ def main(words: list[str]) -> int:
         if exc.command:
             _say(f"This helps: {exc.command}")
         return 1
+    sys.stdout.reconfigure(newline="\n")  # type: ignore[union-attr]  a shell on Windows would take the other sign as part of the path
     print(program)
     return 0
 

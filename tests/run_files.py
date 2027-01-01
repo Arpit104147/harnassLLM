@@ -2,8 +2,9 @@
 
     python -m tests.run_files --part 0/4 --seconds 300
 
-For a system on which nobody knows yet what fails. A test that hangs or brings Python down there costs the rest of its own
-file and not that of all others. What fails is printed at once, with its short trace, and named again at the end.
+For a system on which nobody knows yet what fails, and for tests with a real browser. A test that hangs or brings Python
+down costs the rest of its own file there, and not that of all others. What fails is printed at once, with its short
+trace, and named again at the end.
 """
 
 from __future__ import annotations
@@ -56,6 +57,7 @@ def main(words: list[str]) -> int:
     asked.add_argument("files", nargs="*", type=Path, help="all of them unless named")
     asked.add_argument("--part", default="0/1", help="such as 1/4 for the second of four parts")
     asked.add_argument("--seconds", type=float, default=300, help="for one file")
+    asked.add_argument("--show", action="store_true", help="print what pytest said of the good ones too")
     options, more = asked.parse_known_args(words)
     number, parts = map(int, options.part.split("/"))
     files = sorted(options.files or (ROOT / "tests").glob("test_*.py"))[number::parts]
@@ -65,8 +67,9 @@ def main(words: list[str]) -> int:
         good, said = run(file, options.seconds, more)
         last = next((line for line in reversed(said.splitlines()) if re.search(r"\d+ (?:passed|failed|skipped|error)", line)), "no result")
         print(f"{'ok' if good else 'NOT OK'} {file.name} ({time.monotonic() - began:.0f} s): {last.strip('= ')}", flush=True)
-        if not good:
+        if not good or options.show:
             print(said, flush=True)
+        if not good:
             failed += _RESULT_RE.findall(_COLOUR_RE.sub("", said))
     print(f"\n{len(files)} files, {len(failed)} failures", *failed, sep="\n")
     return 1 if failed else 0
