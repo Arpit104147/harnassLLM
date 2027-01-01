@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import codecs
 import hashlib
-import ipaddress
 import re
 import socket
 import tempfile
@@ -20,6 +19,7 @@ from urllib.request import getproxies, proxy_bypass
 import httpx
 
 from harnass import __version__
+from harnass.addresses import BLOCKED_HOSTS, is_blocked_ip
 from harnass.config import HarnessConfig
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
@@ -35,35 +35,9 @@ _CHARSET_RE = re.compile(rb"""<meta[^>]{0,200}?charset\s*=\s*["']?\s*([\w.:-]{2,
 _NO_TEXT_RE = re.compile(r"\s*(image|audio|video|font)/|\s*application/(?:zip|gzip|x-tar|x-7z|x-rar|octet-stream|vnd\.|msword|java-archive|wasm)", re.I)
 _MAX_WINDOW_CHARS = 4_200
 _SCHEME_PREFIX_RE = re.compile(r"^([a-zA-Z][a-zA-Z0-9+.\-]*):/{0,2}")
-_BLOCKED_HOSTS = frozenset(
-    {
-        "localhost",
-        "localhost.localdomain",
-        "metadata.google.internal",
-        "169.254.169.254",
-    }
-)
 
 SearchFn = Callable[[str, int], list[dict[str, Any]]]
 FetchFn = Callable[[str], Awaitable[tuple[str, str]]]
-
-
-def _is_blocked_ip(ip_str: str) -> bool:
-    try:
-        addr = ipaddress.ip_address(ip_str)
-    except ValueError:
-        return False
-    if inner := getattr(addr, "ipv4_mapped", None):
-        return _is_blocked_ip(str(inner))
-    return (
-        not addr.is_global  # also what is shared inside of a network, such as the addresses of Tailscale
-        or addr.is_private
-        or addr.is_loopback
-        or addr.is_link_local
-        or addr.is_reserved
-        or addr.is_multicast
-        or addr.is_unspecified
-    )
 
 
 def validate_public_url(url: str) -> str | None:
@@ -76,7 +50,7 @@ def validate_public_url(url: str) -> str | None:
     host = (parsed.hostname or "").strip().lower()
     if not host:
         return "Malformed URL: missing hostname."
-    if host in _BLOCKED_HOSTS or host.endswith(".local") or _is_blocked_ip(host):
+    if host in BLOCKED_HOSTS or host.endswith(".local") or is_blocked_ip(host):
         return f"Blocked private/local URL host `{host}`."
     return None
 
@@ -107,7 +81,7 @@ class _PublicOnly(httpx.AsyncBaseTransport):
             found = []  # behind a proxy, often only the proxy can look up names
         addresses = list(dict.fromkeys(str(entry[4][0]) for entry in found))
         for address in addresses:
-            if _is_blocked_ip(address):
+            if is_blocked_ip(address):
                 raise httpx.ConnectError(f"Blocked URL resolving to private/local IP `{address}`.")
         if proxy is not None:
             return await proxy.handle_async_request(request)
