@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import shutil
+import stat
 import sys
 import tarfile
 import tempfile
@@ -38,6 +40,7 @@ _MAX_DOWNLOAD_BYTES = 900 * 1024 * 1024
 # A build takes about this many times its download while it is unpacked
 _ROOM_FOR_UNPACKING = 4
 _SPARE_BYTES = 500 * 1024 * 1024
+_LONGEST_LINK = 1024
 _KEEP_ANSWER_S = 24 * 3600
 _ASK_AGAIN_AFTER_FAILURE_S = 3600
 _BUILD_TAG_RE = re.compile(r"b\d+")
@@ -313,26 +316,58 @@ async def download_build(client: httpx.AsyncClient, build: Build, app_dir: Path)
         put_in_place(program.parent, target)
 
 
-def unpack(archive: Path, target: Path) -> None:
-    """Unpack a downloaded .zip or .tar.gz, and refuse files that would land outside the folder."""
+def unpack(archive: Path, target: Path, *, links: bool = False) -> None:
+    """Unpack a downloaded .zip or .tar.gz, and refuse files that would land outside the folder.
+
+    A .zip with links is refused too, unless the caller knows that they belong there, as in an app for macOS.
+    """
     try:
         if archive.suffix == ".zip":
             target.mkdir(parents=True, exist_ok=True)
-            root = target.resolve()
             with zipfile.ZipFile(archive, "r") as zf:
-                for info in zf.infolist():
-                    mode = info.external_attr >> 16
-                    if (mode & 0o170000) == 0o120000:
-                        raise EngineError("The download cannot be unpacked.")
-                    dest = (root / info.filename).resolve()
-                    if not dest.is_relative_to(root):
-                        raise EngineError("The download cannot be unpacked.")
-                zf.extractall(root)
+                _unpack_zip(zf, target.resolve(), links=links)
         else:
             with tarfile.open(archive, "r:gz") as tar:
                 tar.extractall(target, filter="data")  # refuses files outside the folder
     except (tarfile.TarError, zipfile.BadZipFile, OSError, EOFError, ValueError) as exc:
         raise EngineError("The download cannot be unpacked.") from exc
+
+
+def _unpack_zip(zf: zipfile.ZipFile, root: Path, *, links: bool) -> None:
+    files, found = [], []
+    for info in zf.infolist():
+        is_link = stat.S_ISLNK(info.external_attr >> 16)
+        if (is_link and not links) or not (root / info.filename).resolve().is_relative_to(root):
+            raise EngineError("The download cannot be unpacked.")
+        (found if is_link else files).append(info)
+    for info in files:
+        path = Path(zf.extract(info, root))
+        # Python leaves out which files may run. That mark is all that is taken over from the archive
+        if (may_run := info.external_attr >> 16 & 0o111) and path.is_file():
+            path.chmod(stat.S_IMODE(path.stat().st_mode) | may_run)
+    _make_links(zf, found, root)
+
+
+def _make_links(zf: zipfile.ZipFile, found: list[zipfile.ZipInfo], root: Path) -> None:
+    """Make the links of an archive when all its files are there, so that nothing is written through one."""
+    made: list[Path] = []
+    try:
+        for info in found:
+            place = root / info.filename
+            goal = zf.read(info).decode() if info.file_size <= _LONGEST_LINK else ""
+            # Where it is, seen through the links made before, and where it says that it leads
+            inside = os.path.realpath(place.parent), os.path.normpath(place.parent / goal)
+            if not goal or os.path.isabs(goal) or not all(Path(p).is_relative_to(root) for p in inside):
+                raise EngineError("The download cannot be unpacked.")
+            place.parent.mkdir(parents=True, exist_ok=True)
+            place.symlink_to(goal)
+            made.append(place)
+        if not all(Path(os.path.realpath(place)).is_relative_to(root) for place in made):  # one link through another
+            raise EngineError("The download cannot be unpacked.")
+    except BaseException:
+        for place in reversed(made):
+            place.unlink(missing_ok=True)
+        raise
 
 
 # ---------------------------------------------------------------- what the page shows
