@@ -13,6 +13,7 @@ import re
 import time
 import uuid
 from contextlib import suppress
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -63,6 +64,16 @@ class _DialogOpened(Exception):
     """The page opened an alert, a confirm or a prompt, and waits for an answer."""
 
 
+@dataclass
+class Outcome:
+    """What one action brought: the text that the model reads, and what goes with it."""
+
+    text: str = ""
+    passed: bool | None = None  # of an assert. None when it gave something else than true or false
+    shot: str = ""  # the screenshot this action took
+    attachments: list[Attachment] = field(default_factory=list)
+
+
 def check_arguments(action: str, arguments: dict[str, Any]) -> None:
     """Refuse a call that cannot work, before a browser starts for it."""
     if action not in ACTIONS:
@@ -97,9 +108,7 @@ class _Run:
     def __init__(self, tools: BrowserTools, opened: _Open, arguments: dict[str, Any], *, vision: bool, save_dir: Path | None) -> None:
         self.tools, self.opened, self.args = tools, opened, arguments
         self.vision, self.save_dir = vision, save_dir
-        self.attachments: list[Attachment] = []
-        self.shot = ""  # the screenshot this action took
-        self.verdict: bool | None = None  # of an assert. None when it gave something else than true or false
+        self.outcome = Outcome()
 
     @property
     def page(self) -> _Page:
@@ -109,7 +118,11 @@ class _Run:
         value = self.args.get(name)
         return "" if value is None else str(value)
 
-    async def do(self, action: str) -> str:
+    async def do(self, action: str) -> Outcome:
+        self.outcome.text = await self._text_of(action)
+        return self.outcome
+
+    async def _text_of(self, action: str) -> str:
         page = self.page
         if page.dialog and action not in ("dialog", "close", "tabs", "console", "network", "switch", "new_tab"):
             return self._dialog_note()
@@ -186,6 +199,10 @@ class _Run:
 
     async def mouse(self, kind: str, x: float, y: float, **more: Any) -> None:
         await self.ask("Input.dispatchMouseEvent", type=kind, x=x, y=y, **more)
+
+    async def outline(self, target: str, cap: int) -> dict[str, Any] | None:
+        """What is on the page or in one part of it, in short lines. None when nothing matches the target."""
+        return await self.value(f"{js.OUTLINE}({json.dumps(target)}, {cap})")
 
     async def point(self, target: str) -> dict[str, Any]:
         found = await self.value(js.find_call(target, js.POINT))
@@ -278,7 +295,7 @@ class _Run:
 
     async def _dom(self) -> str:
         cap = 20_000 if self.args.get("full") else _DOM_CHARS
-        found = await self.value(f"{js.OUTLINE}({json.dumps(self.arg('target'))}, {cap})")
+        found = await self.outline(self.arg("target"), cap)
         if found is None:
             raise BrowserRefused(f'Nothing matches target "{self.arg("target")}". {_NEED_TARGET}')
         scroll_x, scroll_y, width, height = found["scroll"]
@@ -319,9 +336,9 @@ class _Run:
         shot = await self.ask("Page.captureScreenshot", wait=15.0, **params)
         picture = base64.b64decode(shot["data"])
         saved = self._save(picture)
-        self.shot = saved.id if saved else ""
+        self.outcome.shot = saved.id if saved else ""
         if self.vision and saved:
-            self.attachments.append(saved)
+            self.outcome.attachments.append(saved)
             return f"Screenshot of {what}, attached.\n" + await self.news()
         return f"Screenshot of {what}, shown to the user. In words, it shows:\n" + await self.describe(target)
 
@@ -351,7 +368,7 @@ class _Run:
             lines.append("The visible part shows one single colour: nothing is drawn there.")
         if layout["boxes"]:
             lines.append("Main boxes:\n" + "\n".join(layout["boxes"]))
-        outline = await self.value(f"{js.OUTLINE}({json.dumps(target)}, 2500)")
+        outline = await self.outline(target, 2500)
         if outline and outline["lines"]:
             lines.append("Visible content ([n] can be used as target):\n" + "\n".join(outline["lines"]) + ("\n(cut here)" if outline["cut"] else ""))
         problems = [text for text in self.page.console.unread(mark=False) if text.startswith(("error", "exception"))]
@@ -519,10 +536,10 @@ class _Run:
         if "exceptionDetails" in said:
             facts = said["exceptionDetails"]
             text = facts.get("exception", {}).get("description") or facts.get("text", "")
-            self.verdict = False
+            self.outcome.passed = False
             return f"FAILED: {code}\nIt threw: {_first_line(text)}"
         value = said.get("result", {}).get("value", said.get("result", {}).get("description"))
-        self.verdict = value if isinstance(value, bool) else None
+        self.outcome.passed = value if isinstance(value, bool) else None
         if value is True:
             return f"PASSED: {code}"
         return f"FAILED: {code}\nIt gave {json.dumps(value, ensure_ascii=False, default=str)[:300]}, not true."

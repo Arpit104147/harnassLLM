@@ -23,10 +23,10 @@ from pydantic import BaseModel, Field
 
 from harnass.engine.page_check import browser_env, served
 from harnass.engine.rule_check import checks_something
-from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
+from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.runtime.devtools import BrowserError, StartError, find_browser, hidden_browser
 from harnass.tools import browser_js as js
-from harnass.tools.browser_actions import _LOADS, _NOT_OPENED, SOFTWARE_NOTE, _Run, check_arguments, rendering_note, report
+from harnass.tools.browser_actions import _LOADS, _NOT_OPENED, SOFTWARE_NOTE, Outcome, _Run, check_arguments, rendering_note, report
 from harnass.tools.browser_pages import (
     DATA_NOTE,
     BrowserRefused,
@@ -311,9 +311,9 @@ class BrowserTools:
         """Do one action of the model and return what it should know about it."""
         started = time.time()
         action = str(tc.argument("action") or "").strip().lower()
-        attachments: list[Attachment] = []
-        shot, broken = "", ""
-        verdict: bool | None = None
+        outcome = Outcome()
+        error: str | None = None
+        broken = ""
         loads = action in _LOADS and (action != "new_tab" or bool(tc.argument("url")))  # an empty tab is no page
         try:
             if not self._enabled():
@@ -321,7 +321,7 @@ class BrowserTools:
             check_arguments(action, tc.arguments)
             if action == "close" and tc.argument("value") is None:
                 closed = await self.close(session.id)
-                output = "Closed the browser and its profile." if closed else "No browser was open."
+                outcome.text = "Closed the browser and its profile." if closed else "No browser was open."
             else:
                 if action == "open" and (old := self._open.get(session.id)) and old.gpu != self._gpu():
                     await self.close(session.id, "Closed, because what draws the pages was changed in the settings.")
@@ -329,47 +329,46 @@ class BrowserTools:
                 async with opened.lock:
                     opened.last_used = time.monotonic()
                     self._take(session.id, opened)  # what came up before this action
-                    run = _Run(self, opened, tc.arguments, vision=vision, save_dir=save_dir)
-                    output = await run.do(action)
-                    attachments, shot, verdict = run.attachments, run.shot, run.verdict
+                    outcome = await _Run(self, opened, tc.arguments, vision=vision, save_dir=save_dir).do(action)
                     opened.last_used = time.monotonic()
                     if self._open.get(session.id) is opened:
                         await _remember_place(opened)
                         self._take(session.id, opened, loaded=loads)
                         self._console[session.id] = [line for p in opened.pages for line in p.console.lines][-60:]
-            ok, error = True, None
         except BrowserRefused as refused:
-            ok, output, error = False, "", str(refused)
-            broken = str(refused) if loads and str(refused).startswith(_NOT_OPENED) else ""
+            error = str(refused)
+            broken = error if loads and error.startswith(_NOT_OPENED) else ""
         except asyncio.CancelledError:
             self._later(self.close(session.id, "Closed because the answer was stopped."))
             raise
         except StartError as exc:
             await self.close(session.id)
-            ok, output, error = False, "", f"The browser did not start: {exc}."
-            broken = error
+            error = broken = f"The browser did not start: {exc}."
         except (BrowserError, OSError, TimeoutError) as exc:
             # A browser that does not answer is no use to anyone. The next call starts a fresh one
             await self.close(session.id)
-            ok, output, error = False, "", f"The browser stopped answering ({exc}). It was closed; the next call starts a new one."
+            error = f"The browser stopped answering ({exc}). It was closed; the next call starts a new one."
             broken = f"The browser stopped answering ({exc})."
-        if shot:
-            self._shots[session.id] = shot
+        ok = error is None
+        output = outcome.text if ok else ""
+        if outcome.shot:
+            self._shots[session.id] = outcome.shot
         if ok and action in ("assert", "measure"):
             checks = self._checks.setdefault(session.id, [])
             checks.append(output.replace(DATA_NOTE, "").strip())
             del checks[:-20]
         if broken:
             self._found_nothing(session.id, broken, loads)
-        self._found_after(session.id, action, ok, output, tc, verdict)
+        if ok and action != "close":
+            self._found_after(session.id, action, tc, outcome)
         detail = next((str(v) for k in ("url", "target", "text", "key", "code", "value") if (v := tc.arguments.get(k))), "")
         said = (output or error or "").strip().split("\n", 1)[0]
         self._note(
             session.id,
-            BrowserStep(number=self._next(session.id), action=action or "?", detail=detail[:120], ok=ok, said=said[:200], screenshot_id=shot, at=started),
+            BrowserStep(number=self._next(session.id), action=action or "?", detail=detail[:120], ok=ok, said=said[:200], screenshot_id=outcome.shot, at=started),
         )
         return ToolExecutionResult(
-            tool_call_id=tc.id, tool_name=tc.name, ok=ok, output=output, error=error, attachments=attachments
+            tool_call_id=tc.id, tool_name=tc.name, ok=ok, output=output, error=error, attachments=outcome.attachments
         )
 
     def _found_nothing(self, session_id: str, why: str, loads: bool) -> None:
@@ -381,24 +380,22 @@ class BrowserTools:
             found.opened()
         found.used, found.at, found.broken = True, time.time(), why
 
-    def _found_after(self, session_id: str, action: str, ok: bool, output: str, tc: ToolCall, verdict: bool | None) -> None:
+    def _found_after(self, session_id: str, action: str, tc: ToolCall, outcome: Outcome) -> None:
         """Keep the result of an assert or a measurement for the checks of finished work."""
-        if not ok or action == "close":
-            return
         found = self._found.setdefault(session_id, Findings())
         found.used, found.at = True, time.time()
         if action == "assert":
             code = str(tc.argument("code") or "").strip()
             found.asserts.pop(code, None)  # the newest last
-            if verdict:  # the same question, asked rightly now
+            if outcome.passed:  # the same question, asked rightly now
                 found.asserts = {old: passed for old, passed in found.asserts.items() if passed or not _put_right(old, code)}
-            if verdict is not None:  # else it only read a value
-                found.asserts[code] = verdict
-            if verdict and checks_something(code):
+            if outcome.passed is not None:  # else it only read a value
+                found.asserts[code] = outcome.passed
+            if outcome.passed and checks_something(code):
                 found.proofs[code] = found.at
         elif action == "measure":
-            found.measures = [*found.measures, output][-3:]
-            found.gl = [line for line in output.splitlines() if line.startswith("WebGL:") and ("errors:" in line or " lost." in line)]
+            found.measures = [*found.measures, outcome.text][-3:]
+            found.gl = [line for line in outcome.text.splitlines() if line.startswith("WebGL:") and ("errors:" in line or " lost." in line)]
 
 
 _COMPARED_RE = re.compile(r"[=!]==?|[<>]=?")
