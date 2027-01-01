@@ -10,24 +10,46 @@ How it is reached says its command line, as with the real ones:
 It ends when its pipe is closed. A page does what it does in `cdp_browser.py`, also with `FAKE_CDP_LOADS`. New targets
 are announced and held as `Target.setAutoAttach` asks. `Runtime.evaluate` also understands `fake.NAME(...)`, see
 `FakePage.words`, and the browser answers `Fake.state` with all it knows, for tests to look at.
+
+Each browser context has cookies and a storage of its own, and a proxy, which is asked for everything and shown its secret
+the way Chromium does it (`Fetch.authRequired`). Of the scripts that use them, it understands the four lines in `_KEEPS`.
 """
 
 from __future__ import annotations
 
 import asyncio
+import base64
+import http.client
 import json
 import os
 import re
 import sys
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 from cdp_browser import LoadingPage, Page
 
 _FRAGMENT = 2**16
+_KEEPS = re.compile(
+    r"document\.cookie(?: = '(?P<cookie>[^=']+=[^']*)')?|localStorage\.setItem\('(?P<set>[^']+)', '(?P<value>[^']*)'\)"
+    r"|localStorage\.getItem\('(?P<get>[^']+)'\)"
+)
+
+
+@dataclass
+class Context:
+    """What the pages of one browser context share."""
+
+    proxy: str = ""
+    bypass: str = ""
+    shown: str = ""  # what the proxy wants to see, once it was told
+    cookies: dict[str, str] = field(default_factory=dict)
+    storage: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -58,6 +80,8 @@ class FakePage:
         self.stops_requests = False
         self.wants_children: dict[str, Any] = {}
         self.stopped = ""  # the address that waits for an answer to Fetch.requestPaused
+        self.answers_proxies = False
+        self.secret: asyncio.Future[dict[str, Any]] | None = None
 
     def send(self, message: dict[str, Any]) -> None:
         self.browser.say({**message, "sessionId": self.session})
@@ -88,11 +112,59 @@ class FakePage:
         elif method == "Runtime.evaluate" and (word := re.fullmatch(r"fake\.(\w+)\((.*)\)", params["expression"], re.DOTALL)):
             self.words(number, word[1], json.loads(f"[{word[2]}]"))
             return
+        elif method == "Runtime.evaluate" and (line := _KEEPS.fullmatch(params["expression"])):
+            self.send({"id": number, "result": {"result": {"type": "string", "value": self.keep(line)}}})
+            return
+        elif method == "Fetch.continueWithAuth" and self.secret is not None:
+            self.secret.set_result(params["authChallengeResponse"])
         else:
-            self.stops_requests |= method == "Fetch.enable"
+            if method == "Fetch.enable":
+                self.stops_requests, self.answers_proxies = True, bool(params.get("handleAuthRequests"))
+            if method == "Fetch.continueRequest" and isinstance(self, FlatPage):
+                _, url = self.waiting[params["requestId"]]
+                if self.context.proxy and url.startswith(self.context.proxy):  # the only thing that this kind really loads
+                    self.browser.begin(asyncio.to_thread(self.fetch, url))
             super().take(said)  # type: ignore[misc]
             return
         self.send({"id": number, "result": {}})
+
+    @property
+    def context(self) -> Context:
+        return self.browser.spaces[self.target.context]
+
+    def keep(self, line: re.Match[str]) -> str | None:
+        """Write a cookie or something into the storage, or read it."""
+        if line["cookie"]:
+            name, _, value = line["cookie"].partition("=")
+            self.context.cookies[name] = value
+        elif line["set"]:
+            self.context.storage[line["set"]] = line["value"]
+        elif line["get"]:
+            return self.context.storage.get(line["get"])
+        return "; ".join(f"{name}={value}" for name, value in self.context.cookies.items())
+
+    def fetch(self, url: str) -> tuple[int, str, str]:
+        """Load an address, in a thread: a file, or through the proxy, which may ask for its secret first."""
+        if url.startswith("file:"):
+            return 200, "text/html", Path(url2pathname(urlsplit(url).path)).read_text("utf-8")
+        if not self.context.proxy:
+            return LoadingPage.fetch(url)
+        while True:
+            proxy = http.client.HTTPConnection(urlsplit(self.context.proxy).netloc, timeout=5)
+            proxy.request("GET", url, headers={"Proxy-Authorization": self.context.shown} if self.context.shown else {})
+            answer = proxy.getresponse()
+            body = answer.read().decode("utf-8", "replace")
+            proxy.close()
+            if answer.status != 407 or self.context.shown or not self.answers_proxies:
+                return answer.status, answer.headers.get_content_type(), body
+            self.context.shown = asyncio.run_coroutine_threadsafe(self.ask_secret(url), self.browser.loop).result(5)
+
+    async def ask_secret(self, url: str) -> str:
+        self.secret = self.browser.loop.create_future()
+        asks = {"source": "Proxy", "origin": self.context.proxy, "scheme": "basic", "realm": "x"}
+        self.send({"method": "Fetch.authRequired", "params": {"requestId": "auth", "request": {"url": url}, "authChallenge": asks}})
+        said = await self.secret
+        return "Basic " + base64.b64encode(f"{said.get('username')}:{said.get('password')}".encode()).decode()
 
     def words(self, number: int, word: str, values: list[Any]) -> None:
         value: Any = None
@@ -127,7 +199,19 @@ class FlatPage(FakePage, Page):
 
 
 class FlatLoadingPage(FakePage, LoadingPage):
-    """A page that really loads over HTTP."""
+    """A page that really loads over HTTP, or from a file."""
+
+    html = ""
+
+    async def ask(self, url: str, kind: str) -> tuple[int, str]:
+        status, text = await super().ask(url, kind)
+        if kind == "Document" and url.startswith("file:"):
+            self.html = text
+        elif kind == "Script" and url.startswith("file:") and 'type="module"' in self.html:
+            said = f"Access to script at '{url}' from origin 'null' has been blocked by CORS policy"
+            self.event("Log.entryAdded", entry={"source": "javascript", "level": "error", "text": said, "url": self.url})
+            return 1, ""
+        return status, text
 
 
 class Browser:
@@ -139,8 +223,16 @@ class Browser:
         self.targets = {"T0": Target("T0", "page", "about:blank")}  # a browser opens one by itself
         self.sessions: dict[str, FakePage] = {}
         self.wants_children: dict[str, Any] = {}
+        self.spaces = {"usual": Context()}
         self.contexts = 0
         self.count = 0
+        self.loop = asyncio.get_running_loop()
+        self.begun: set[asyncio.Future[Any]] = set()
+
+    def begin(self, work: Coroutine[Any, Any, Any]) -> None:
+        task = asyncio.ensure_future(work)
+        self.begun.add(task)
+        task.add_done_callback(self.begun.discard)
 
     def say(self, message: dict[str, Any]) -> None:
         self.write(json.dumps(message).encode())
@@ -167,8 +259,11 @@ class Browser:
             return {"protocolVersion": "1.3", "product": "HeadlessChrome/159.0.0.0", "userAgent": "Fake"}
         if method == "Target.createBrowserContext":
             self.contexts += 1
+            self.spaces[f"C{self.contexts}"] = Context(params.get("proxyServer", ""), params.get("proxyBypassList", ""))
             return {"browserContextId": f"C{self.contexts}"}
         if method == "Target.disposeBrowserContext":
+            if self.spaces.pop(params["browserContextId"], None) is None:
+                raise LookupError("Failed to find context with id")
             for target in [t for t in self.targets.values() if t.context == params["browserContextId"]]:
                 self.close(target)
         elif method == "Target.createTarget":
@@ -180,12 +275,16 @@ class Browser:
             return {"success": True}
         elif method == "Target.detachFromTarget":
             self.detach(params["sessionId"])
+        elif method == "Browser.setDownloadBehavior":
+            if params["browserContextId"] not in self.spaces:
+                raise LookupError("Failed to find browser context for id")
         elif method == "Target.setAutoAttach":
             self.wants_children = params if params["autoAttach"] else {}
             for target in [t for t in self.targets.values() if t.kind == "page" and not t.closed] if self.wants_children else ():
                 self.attach(target, "")
         elif method == "Fake.state":
-            return {"pid": os.getpid(), "arguments": sys.argv[1:], "targets": [asdict(t) for t in self.targets.values()]}
+            return {"pid": os.getpid(), "arguments": sys.argv[1:], "targets": [asdict(t) for t in self.targets.values()],
+                    "contexts": {name: asdict(context) for name, context in self.spaces.items()}}  # fmt: skip
         else:
             raise LookupError(f"'{method}' wasn't found")
         return {}
