@@ -7165,6 +7165,140 @@
         }
       }
     },
+    "/sessions/{session_id}/servers/allowed": {
+      "get": {
+        "summary": "Allowed Ports",
+        "operationId": "allowed_ports_sessions__session_id__servers_allowed_get",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowedPorts"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Allow Port",
+        "operationId": "allow_port_sessions__session_id__servers_allowed_post",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AllowPortRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowedPorts"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/sessions/{session_id}/servers/allowed/{port}": {
+      "delete": {
+        "summary": "Take Back Port",
+        "operationId": "take_back_port_sessions__session_id__servers_allowed__port__delete",
+        "parameters": [
+          {
+            "name": "session_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "title": "Session Id"
+            }
+          },
+          {
+            "name": "port",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "title": "Port"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AllowedPorts"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{session_id}/browser": {
       "get": {
         "summary": "Browser State",
@@ -7236,6 +7370,97 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser": {
+      "get": {
+        "summary": "App Browser",
+        "description": "Which browser the app uses, and how a download goes. Cheap enough to ask every second.",
+        "operationId": "app_browser_browser_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBrowser"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Remove Browser",
+        "description": "Delete the app's own browser. What is installed on this computer is never touched.",
+        "operationId": "remove_browser_browser_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBrowser"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/download": {
+      "post": {
+        "summary": "Get Browser",
+        "description": "Get the app's own browser, or try the one again that is here. Progress is in the state.",
+        "operationId": "get_browser_browser_download_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBrowser"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Stop Download",
+        "description": "Stop a download. Nothing of it stays.",
+        "operationId": "stop_download_browser_download_delete",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBrowser"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/browser/back": {
+      "post": {
+        "summary": "Go Back",
+        "description": "Use the version before the current one. The current one is deleted.",
+        "operationId": "go_back_browser_back_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppBrowser"
                 }
               }
             }
@@ -7748,6 +7973,38 @@
         "title": "AgentsStatus",
         "description": "Whether this chat may use agents, and how its last run goes."
       },
+      "AllowPortRequest": {
+        "properties": {
+          "port": {
+            "type": "integer",
+            "maximum": 65535.0,
+            "minimum": 1.0,
+            "title": "Port"
+          }
+        },
+        "type": "object",
+        "required": [
+          "port"
+        ],
+        "title": "AllowPortRequest"
+      },
+      "AllowedPorts": {
+        "properties": {
+          "ports": {
+            "items": {
+              "type": "integer"
+            },
+            "type": "array",
+            "title": "Ports"
+          }
+        },
+        "type": "object",
+        "required": [
+          "ports"
+        ],
+        "title": "AllowedPorts",
+        "description": "Ports that the user allowed by hand for all chats of one project, until the app closes."
+      },
       "AnswerSettings": {
         "properties": {
           "temperature": {
@@ -7922,6 +8179,60 @@
         "type": "object",
         "title": "AnswerTiming",
         "description": "How much a model read and wrote for one reply, and how long it took."
+      },
+      "AppBrowser": {
+        "properties": {
+          "build": {
+            "$ref": "#/components/schemas/BuildState"
+          },
+          "busy": {
+            "type": "boolean",
+            "title": "Busy",
+            "default": false
+          },
+          "program": {
+            "type": "string",
+            "title": "Program",
+            "default": ""
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "",
+              "chosen",
+              "own",
+              "installed"
+            ],
+            "title": "Source",
+            "default": ""
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "why": {
+            "type": "string",
+            "title": "Why",
+            "default": ""
+          },
+          "running": {
+            "type": "boolean",
+            "title": "Running",
+            "default": false
+          },
+          "in_use": {
+            "type": "boolean",
+            "title": "In Use",
+            "default": false
+          }
+        },
+        "type": "object",
+        "required": [
+          "build"
+        ],
+        "title": "AppBrowser",
+        "description": "Which browser the app uses, and how it stands with its own one. For the settings."
       },
       "AppInstall": {
         "properties": {
@@ -8402,6 +8713,81 @@
           "current"
         ],
         "title": "BrowserTab"
+      },
+      "BuildState": {
+        "properties": {
+          "engine": {
+            "type": "string",
+            "title": "Engine"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version",
+            "default": ""
+          },
+          "previous": {
+            "type": "string",
+            "title": "Previous",
+            "default": ""
+          },
+          "newest": {
+            "type": "string",
+            "title": "Newest",
+            "default": ""
+          },
+          "size": {
+            "type": "integer",
+            "title": "Size",
+            "default": 0
+          },
+          "update": {
+            "type": "boolean",
+            "title": "Update",
+            "default": false
+          },
+          "why_not": {
+            "type": "string",
+            "title": "Why Not",
+            "default": ""
+          },
+          "problem": {
+            "type": "string",
+            "title": "Problem",
+            "default": ""
+          },
+          "command": {
+            "type": "string",
+            "title": "Command",
+            "default": ""
+          },
+          "step": {
+            "type": "string",
+            "enum": [
+              "",
+              "downloading",
+              "unpacking",
+              "trying"
+            ],
+            "title": "Step",
+            "default": ""
+          },
+          "received": {
+            "type": "integer",
+            "title": "Received",
+            "default": 0
+          },
+          "error": {
+            "type": "string",
+            "title": "Error",
+            "default": ""
+          }
+        },
+        "type": "object",
+        "required": [
+          "engine"
+        ],
+        "title": "BuildState",
+        "description": "One of the app's own browsers as the settings show it."
       },
       "ChangeJobRequest": {
         "properties": {
@@ -9775,6 +10161,11 @@
               }
             ],
             "title": "Port"
+          },
+          "port_taken": {
+            "type": "boolean",
+            "title": "Port Taken",
+            "default": false
           },
           "started_at": {
             "type": "number",

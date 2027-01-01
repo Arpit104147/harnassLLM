@@ -2577,6 +2577,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/sessions/{session_id}/servers/allowed": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Allowed Ports */
+        get: operations["allowed_ports_sessions__session_id__servers_allowed_get"];
+        put?: never;
+        /** Allow Port */
+        post: operations["allow_port_sessions__session_id__servers_allowed_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sessions/{session_id}/servers/allowed/{port}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Take Back Port */
+        delete: operations["take_back_port_sessions__session_id__servers_allowed__port__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/sessions/{session_id}/browser": {
         parameters: {
             query?: never;
@@ -2605,6 +2640,74 @@ export interface paths {
         put?: never;
         /** Close Browser */
         post: operations["close_browser_sessions__session_id__browser_close_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/browser": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * App Browser
+         * @description Which browser the app uses, and how a download goes. Cheap enough to ask every second.
+         */
+        get: operations["app_browser_browser_get"];
+        put?: never;
+        post?: never;
+        /**
+         * Remove Browser
+         * @description Delete the app's own browser. What is installed on this computer is never touched.
+         */
+        delete: operations["remove_browser_browser_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/browser/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Get Browser
+         * @description Get the app's own browser, or try the one again that is here. Progress is in the state.
+         */
+        post: operations["get_browser_browser_download_post"];
+        /**
+         * Stop Download
+         * @description Stop a download. Nothing of it stays.
+         */
+        delete: operations["stop_download_browser_download_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/browser/back": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Go Back
+         * @description Use the version before the current one. The current one is deleted.
+         */
+        post: operations["go_back_browser_back_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2880,6 +2983,19 @@ export interface components {
             /** Job Tasks */
             job_tasks?: components["schemas"]["AgentTask"][];
         };
+        /** AllowPortRequest */
+        AllowPortRequest: {
+            /** Port */
+            port: number;
+        };
+        /**
+         * AllowedPorts
+         * @description Ports that the user allowed by hand for all chats of one project, until the app closes.
+         */
+        AllowedPorts: {
+            /** Ports */
+            ports: number[];
+        };
         /**
          * AnswerSettings
          * @description How a model picks its words. `None` leaves it to the model.
@@ -2934,6 +3050,49 @@ export interface components {
             effort?: string | null;
             /** Ram Mb */
             ram_mb?: number | null;
+        };
+        /**
+         * AppBrowser
+         * @description Which browser the app uses, and how it stands with its own one. For the settings.
+         */
+        AppBrowser: {
+            build: components["schemas"]["BuildState"];
+            /**
+             * Busy
+             * @default false
+             */
+            busy: boolean;
+            /**
+             * Program
+             * @default
+             */
+            program: string;
+            /**
+             * Source
+             * @default
+             * @enum {string}
+             */
+            source: "" | "chosen" | "own" | "installed";
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Why
+             * @default
+             */
+            why: string;
+            /**
+             * Running
+             * @default false
+             */
+            running: boolean;
+            /**
+             * In Use
+             * @default false
+             */
+            in_use: boolean;
         };
         /**
          * AppInstall
@@ -3224,6 +3383,70 @@ export interface components {
             url: string;
             /** Current */
             current: boolean;
+        };
+        /**
+         * BuildState
+         * @description One of the app's own browsers as the settings show it.
+         */
+        BuildState: {
+            /** Engine */
+            engine: string;
+            /**
+             * Version
+             * @default
+             */
+            version: string;
+            /**
+             * Previous
+             * @default
+             */
+            previous: string;
+            /**
+             * Newest
+             * @default
+             */
+            newest: string;
+            /**
+             * Size
+             * @default 0
+             */
+            size: number;
+            /**
+             * Update
+             * @default false
+             */
+            update: boolean;
+            /**
+             * Why Not
+             * @default
+             */
+            why_not: string;
+            /**
+             * Problem
+             * @default
+             */
+            problem: string;
+            /**
+             * Command
+             * @default
+             */
+            command: string;
+            /**
+             * Step
+             * @default
+             * @enum {string}
+             */
+            step: "" | "downloading" | "unpacking" | "trying";
+            /**
+             * Received
+             * @default 0
+             */
+            received: number;
+            /**
+             * Error
+             * @default
+             */
+            error: string;
         };
         /**
          * ChangeJobRequest
@@ -3970,6 +4193,11 @@ export interface components {
             url: string;
             /** Port */
             port?: number | null;
+            /**
+             * Port Taken
+             * @default false
+             */
+            port_taken: boolean;
             /**
              * Started At
              * @default 0
@@ -13593,6 +13821,104 @@ export interface operations {
             };
         };
     };
+    allowed_ports_sessions__session_id__servers_allowed_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedPorts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    allow_port_sessions__session_id__servers_allowed_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AllowPortRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedPorts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    take_back_port_sessions__session_id__servers_allowed__port__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                session_id: string;
+                port: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AllowedPorts"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     browser_state_sessions__session_id__browser_get: {
         parameters: {
             query?: never;
@@ -13651,6 +13977,106 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    app_browser_browser_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBrowser"];
+                };
+            };
+        };
+    };
+    remove_browser_browser_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBrowser"];
+                };
+            };
+        };
+    };
+    get_browser_browser_download_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBrowser"];
+                };
+            };
+        };
+    };
+    stop_download_browser_download_delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBrowser"];
+                };
+            };
+        };
+    };
+    go_back_browser_back_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AppBrowser"];
                 };
             };
         };

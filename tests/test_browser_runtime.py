@@ -319,7 +319,7 @@ async def test_the_gate_knows_the_browser_and_nobody_else(stand_in: Path, opens:
     async with Site() as site, opens("chat", site.port) as space:
         assert space.gate.known.is_set()
         await _show(await space(), f"{site.address}/")
-        assert len(site.asked) == 1
+        assert sum(asked.startswith("GET / ") for asked in site.asked) == 1  # the browser may ask for an icon too
 
 
 # ---------------------------------------------------------------------------------------- start and end

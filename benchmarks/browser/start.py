@@ -28,7 +28,7 @@ from harnass.runtime.devtools import BrowserError
 
 START_SECONDS = 60.0  # the very first start of a fresh program can take long on Windows and macOS, which look into it
 #: The ways to hand a pipe to Chromium, and to wait for it. The first one that works is used for the other questions
-PIPE_WAYS = ("handles", "threads") if sys.platform == "win32" else ("preexec", "posix_spawn", "shell")
+PIPE_WAYS = ("handles", "threads") if sys.platform == "win32" else ("shell", "preexec")
 # What Lightpanda leaves out unless it is asked for. Without them it would be compared on pages that it only half loads
 LIGHTPANDA_RESOURCES = ("stylesheet", "iframe", "image", "worker", "beacon")
 LIGHTPANDA_ENV = {"LIGHTPANDA_DISABLE_TELEMETRY": "true"}
@@ -237,41 +237,7 @@ async def _by_shell(command: list[str], questions: int, answers: int, said: Any)
     )  # fmt: skip
 
 
-class _Spawned:
-    """What `os.posix_spawn` started, with the few things that an asyncio process offers here."""
-
-    def __init__(self, pid: int) -> None:
-        self.pid = pid
-        self.returncode: int | None = None
-        self._ended = asyncio.ensure_future(asyncio.to_thread(self._wait))
-
-    def _wait(self) -> int:
-        with suppress(ChildProcessError):
-            return os.waitstatus_to_exitcode(os.waitpid(self.pid, 0)[1])
-        return -1
-
-    async def wait(self) -> int:
-        self.returncode = await asyncio.shield(self._ended)
-        return self.returncode
-
-    def kill(self) -> None:
-        os.kill(self.pid, 9)
-
-
-async def _by_posix_spawn(command: list[str], questions: int, answers: int, said: Any) -> Any:
-    """The system itself moves the ends while it starts the program. No code runs after fork, and no shell is needed."""
-    nothing = os.open(os.devnull, os.O_RDONLY)
-    moves = [(nothing, 0), (said.fileno(), 1), (said.fileno(), 2), (questions, 3), (answers, 4)]
-    try:
-        pid = os.posix_spawn(  # noqa: ASYNC221  it only starts the program and does not wait for it
-            command[0], command, browser_env(), file_actions=[(os.POSIX_SPAWN_DUP2, old, new) for old, new in moves], setsid=True
-        )
-    finally:
-        os.close(nothing)
-    return _Spawned(pid)
-
-
-_STARTERS = {"preexec": _by_preexec, "shell": _by_shell, "posix_spawn": _by_posix_spawn}
+_STARTERS = {"preexec": _by_preexec, "shell": _by_shell}
 
 
 async def _on_windows(command: list[str], said: Any) -> tuple[Any, wire.Connection]:

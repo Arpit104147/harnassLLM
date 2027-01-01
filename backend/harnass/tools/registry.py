@@ -301,11 +301,12 @@ def attach_phase2_tools(
     async def _inspect_page(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
-        return await bundle.dev_servers.tool_inspect(tc, save_dir=save_dir)
+        return await bundle.dev_servers.tool_inspect(sess, tc, save_dir=save_dir)
 
     async def _browser(tc: ToolCall) -> ToolExecutionResult:
         sess = await get_session()
         save_dir = bundle.for_workspace(sess.workspace_root).layout.session_paths(sess.id).attachments_dir
+        bundle.dev_servers.note_chat(sess)
         vision = await bundle.browsers.sees_pictures(sess.active_model_id, loop.adapter.list_models)
         res = await bundle.browsers.run(sess, tc, vision=vision, save_dir=save_dir)
         if cancel_event is not None:

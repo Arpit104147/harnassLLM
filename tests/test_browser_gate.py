@@ -927,7 +927,7 @@ async def test_the_list_of_refusals_stays_short_and_holds_no_secrets() -> None:
 
 
 def test_the_words_of_a_refusal_are_those_of_the_browser_tool() -> None:
-    tool = Path(browser_gate.__file__).parents[1] / "tools" / "browser.py"
+    tool = Path(browser_gate.__file__).parents[1] / "tools" / "browser_pages.py"
     assert ONLY_THESE in tool.read_text("utf-8")
     line = Refused("cdn.example.test", 443, "tunnel", ONLY_THESE, 0.0).line()
     assert line == "blocked cdn.example.test: only the project and allowed local servers can be reached"

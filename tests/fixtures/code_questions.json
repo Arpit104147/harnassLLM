@@ -11,7 +11,7 @@
     ["How is the text taken out of a PDF that the user attached?", ["backend/harnass/tools/documents.py", "backend/harnass/engine/doc_text.py"]],
     ["How do we put the files back to how they were before the model changed them?", ["backend/harnass/tools/save_points.py", "backend/harnass/tools/snapshots.py"]],
     ["How do we keep the computer from falling asleep during a long task?", ["backend/harnass/runtime/awake.py"]],
-    ["Which code opens a web page and takes a picture of it?", ["backend/harnass/tools/browser.py", "backend/harnass/runtime/devtools.py"]],
+    ["Which code opens a web page and takes a picture of it?", ["backend/harnass/tools/browser_actions.py", "backend/harnass/tools/browser.py", "backend/harnass/runtime/browser_runtime.py"]],
     ["Where are the project's tests started after the model says it is done?", ["backend/harnass/engine/answer_tests.py", "backend/harnass/engine/finish_checks.py", "backend/harnass/engine/turn/ending.py"]],
     ["How does spoken language become written text?", ["backend/harnass/voice/host.py"]],
     ["How do we find out how much memory the graphics card has?", ["backend/harnass/runtime/hardware.py"]],
