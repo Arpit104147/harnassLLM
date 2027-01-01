@@ -252,6 +252,18 @@ async def test_a_browser_that_dies_ends_all_waiting_at_once(connect: Callable[..
         await connection.send("Browser.getVersion")
 
 
+async def test_the_end_is_heard_once_and_a_word_to_a_page_waits_for_nothing(connect: Callable[..., Any]) -> None:
+    connection = await connect()
+    heard: list[str] = []
+    connection.on_end = heard.append
+    tab = await connection.new_tab()
+    tab.tell("Runtime.evaluate", expression="fake.exit(7, \"bye\")")
+    await _wait_for(lambda: heard)
+    tab.tell("Runtime.evaluate", expression="1")  # and nothing happens
+    await connection.close()
+    assert heard == ["the browser ended with code 7"]
+
+
 async def test_no_answer_is_said_and_leaves_nothing_behind(connect: Callable[..., Any]) -> None:
     connection = await connect()
     tab = await connection.new_tab()
@@ -451,12 +463,23 @@ async def test_start_gives_the_version_or_says_why_not(tmp_path: Path) -> None:
         await cdp.start(str(tmp_path / "missing"), profile=tmp_path)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="it closes its end as Linux and macOS have it")
+async def test_a_browser_whose_pipe_breaks_before_it_is_over_is_not_called_slow() -> None:
+    program = "import os, sys, time; os.close(3); time.sleep(0.3); sys.exit('No usable sandbox!')"
+    connection = await cdp.over_pipe(sys.executable, ["-c", program])
+    await asyncio.sleep(0.15)  # our side hears of the pipe, and nobody knows a code yet
+    with pytest.raises(StartError, match="the browser ended with code 1") as caught:
+        await cdp._first_answer(connection)
+    assert caught.value.said == "No usable sandbox!" and not caught.value.late
+
+
 async def test_a_browser_that_says_nothing_is_ended(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cdp, "START_SECONDS", 0.3)
     note = tmp_path / "pid"
     program = f"import os, time; open({str(note)!r}, 'w').write(str(os.getpid())); time.sleep(30)"
-    with pytest.raises(StartError, match="did not start in time"):
+    with pytest.raises(StartError, match="did not start in time") as caught:
         await cdp.start(sys.executable, ["-c", program], profile=tmp_path)
+    assert caught.value.late
     if sys.platform != "win32":
         with pytest.raises(ProcessLookupError):
             os.kill(int(note.read_text()), 0)

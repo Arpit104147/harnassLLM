@@ -58,11 +58,14 @@ class BrowserError(RuntimeError):
 
 
 class StartError(BrowserError):
-    """The browser cannot be started hidden on this computer. `said` is what it wrote about that itself."""
+    """The browser cannot be started hidden on this computer. `said` is what it wrote about that itself.
 
-    def __init__(self, text: str, said: str = "") -> None:
+    `late`: it was still running, but it had not answered in time, as on a computer that is very busy.
+    """
+
+    def __init__(self, text: str, said: str = "", *, late: bool = False) -> None:
         super().__init__(text)
-        self.said = said
+        self.said, self.late = said, late
 
 
 # ---------------------------------------------------------------- how messages are packed
@@ -255,6 +258,11 @@ class Tab:
             self.crashed = False
         return await self.connection.send(method, session=self.session, wait=wait, **params)
 
+    def tell(self, method: str, **params: Any) -> None:
+        """Say something to the page without waiting for its answer. Nothing happens if it is gone."""
+        if not self.ended and not self.crashed:
+            self.connection._write(method, self.session, params)
+
     async def evaluate(self, code: str, *, wait: float = 10.0) -> Any:
         """Run one line of JavaScript in the page and return its value."""
         said = await self.send("Runtime.evaluate", wait=wait, expression=code, returnByValue=True, awaitPromise=True)
@@ -272,8 +280,9 @@ class Connection:
     """The line to one browser. Made by `start`, `over_pipe`, `over_socket` or `over_port`.
 
     `on_event` hears everything with the session it came from, "" for the browser itself. `on_child` is described at
-    the top of this file. Both are called at once and must not wait. Nothing is collected for them: while they work,
-    the browser has to wait with what it sends next.
+    the top of this file. `on_end` hears once why the connection is over, also when it was closed on purpose. All three
+    are called at once and must not wait. Nothing is collected for them: while they work, the browser has to wait with
+    what it sends next.
     """
 
     def __init__(
@@ -290,6 +299,7 @@ class Connection:
         self.ended = ""  # why nothing can be asked any more
         self.on_event: Callable[[str, str, dict[str, Any]], None] = lambda session, name, data: None
         self.on_child: Callable[[Tab], Sequence[Call] | None] = lambda tab: None
+        self.on_end: Callable[[str], None] = lambda why: None
         self._reader, self._writer, self._wire = reader, writer, wire
         self._number = 0
         self._waiting: dict[int, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
@@ -527,6 +537,7 @@ class Connection:
         for session in list(self._tabs):
             self._lose(session, why)
         self._give_up(why)
+        _tell(self.on_end, why)
 
     def _give_up(self, why: str, session: str | None = None) -> None:
         """End the waiting for answers that never come, of one session or of all."""
@@ -565,12 +576,30 @@ async def _first_answer(connection: Connection) -> Connection:
     try:
         connection.version = await connection.send("Browser.getVersion", wait=START_SECONDS)
     except BaseException as exc:
+        late = isinstance(exc.__cause__, TimeoutError) and not connection.ended
+        if isinstance(exc, BrowserError) and not late:
+            await asyncio.wait(connection._tasks[:1], timeout=1.0)  # its pipe breaks a moment before its code is known
         ended = connection.ended
         await connection.close()
         if isinstance(exc, BrowserError):
-            raise StartError(ended or "the browser did not start in time", connection.last_words) from exc
+            why = "the browser did not start in time" if late else ended or str(exc)
+            raise StartError(why, connection.last_words, late=late) from exc
         raise
     return connection
+
+
+async def _spawn(*command: str, **options: Any) -> asyncio.subprocess.Process:
+    """Start a program. Whoever gives up in the middle of it leaves nothing behind.
+
+    Python itself forgets half of the pipes then, so the start is brought to its end first. That takes no time.
+    """
+    starting = asyncio.ensure_future(asyncio.create_subprocess_exec(*command, **options))
+    try:
+        return await asyncio.shield(starting)
+    except asyncio.CancelledError:
+        with suppress(OSError):
+            await end_browser(await starting)
+        raise
 
 
 async def over_pipe(program: str, args: Sequence[str] = (), *, env: Mapping[str, str] | None = None) -> Connection:
@@ -578,7 +607,7 @@ async def over_pipe(program: str, args: Sequence[str] = (), *, env: Mapping[str,
     if sys.platform == "win32":
         process, reader, writer = await _start_on_windows(program, args, env)
         return Connection(reader, writer, ZeroByte(), "pipe", process)
-    process = await asyncio.create_subprocess_exec(
+    process = await _spawn(
         "/bin/sh", "-c", _MOVE_THE_PIPES, program, *args, "--remote-debugging-pipe",
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         env=env, limit=_BACKLOG, start_new_session=True,
@@ -609,7 +638,7 @@ async def over_own_port(
     """Start a browser that listens on a port it chooses itself. Every program of this computer can reach that one."""
     note = profile / "DevToolsActivePort"
     note.unlink(missing_ok=True)
-    process = await asyncio.create_subprocess_exec(
+    process = await _spawn(
         program, *args, "--remote-debugging-port=0",
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         env=env, start_new_session=sys.platform != "win32", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
@@ -653,7 +682,7 @@ async def port_of(process: asyncio.subprocess.Process, note: Path) -> tuple[int,
         if process.returncode is not None:
             raise StartError(f"the browser ended with code {process.returncode}")
         await asyncio.sleep(0.05)
-    raise StartError("the browser did not start in time")
+    raise StartError("the browser did not start in time", late=True)
 
 
 async def end_browser(process: asyncio.subprocess.Process) -> None:
@@ -694,7 +723,7 @@ async def _start_on_windows(
     try:
         for handle in theirs:
             os.set_handle_inheritable(handle, True)
-        process = await asyncio.create_subprocess_exec(
+        process = await _spawn(
             program, *args, "--remote-debugging-pipe", f"--remote-debugging-io-pipes={theirs[0]},{theirs[1]}",
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             env=env, creationflags=subprocess.CREATE_NO_WINDOW,
