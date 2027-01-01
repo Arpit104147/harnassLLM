@@ -463,6 +463,18 @@ async def test_start_gives_the_version_or_says_why_not(tmp_path: Path) -> None:
         await cdp.start(str(tmp_path / "missing"), profile=tmp_path)
 
 
+async def test_whoever_starts_it_hears_its_number_and_may_put_a_command_before_it(tmp_path: Path) -> None:
+    began: list[int] = []
+    before = [] if sys.platform == "win32" else ["/usr/bin/env", "-u", "PATH"]
+    connection = await cdp.start(sys.executable, [FAKE], profile=tmp_path, before=before, began=began.append)
+    assert began[-1] == connection.process.pid == (await connection.send("Fake.state"))["pid"]
+    await connection.close()
+    if before:
+        connection = await cdp.over_own_port(sys.executable, [FAKE, f"--user-data-dir={tmp_path}"], profile=tmp_path, before=before, began=began.append)
+        assert began[-1] == connection.process.pid
+        await connection.close()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="it closes its end as Linux and macOS have it")
 async def test_a_browser_whose_pipe_breaks_before_it_is_over_is_not_called_slow() -> None:
     program = "import os, sys, time; os.close(3); time.sleep(0.3); sys.exit('No usable sandbox!')"

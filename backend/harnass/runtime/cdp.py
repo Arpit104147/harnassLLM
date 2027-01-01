@@ -547,7 +547,7 @@ class Connection:
 
 
 def _tell(listener: Callable[..., None], *what: Any) -> None:
-    """Call somebody who listens. A mistake there must not end the line for all the others."""
+    """Call somebody who listens. A mistake there must not get in the way of the browser."""
     try:
         listener(*what)
     except Exception:
@@ -557,17 +557,28 @@ def _tell(listener: Callable[..., None], *what: Any) -> None:
 # ---------------------------------------------------------------- the ways to a browser
 
 
-async def start(program: str, args: Sequence[str] = (), *, profile: Path, env: Mapping[str, str] | None = None) -> Connection:
-    """Start a browser with this folder as its profile. Returns once it answers, and fails with what it said."""
+Began = Callable[[int], None]
+
+
+async def start(
+    program: str, args: Sequence[str] = (), *, profile: Path, env: Mapping[str, str] | None = None,
+    before: Sequence[str] = (), began: Began = lambda pid: None,
+) -> Connection:  # fmt: skip
+    """Start a browser with this folder as its profile. Returns once it answers, and fails with what it said.
+
+    `before` is a command that becomes the browser, such as `setpriv --pdeathsig KILL`. `began` hears the number of the
+    process as soon as there is one. On Windows that can be two in a row, as said below.
+    """
     args = [*args, f"--user-data-dir={profile}"]
+    more: dict[str, Any] = {"env": env, "before": before, "began": began}
     try:
         try:
-            return await _first_answer(await over_pipe(program, args, env=env))
+            return await _first_answer(await over_pipe(program, args, **more))
         except (BrowserError, OSError, NotImplementedError) as exc:
             if sys.platform != "win32":
                 raise
             _log.warning("The browser gets a port, as it did not answer through a pipe: %s", exc)
-        return await _first_answer(await over_own_port(program, args, profile=profile, env=env))
+        return await _first_answer(await over_own_port(program, args, profile=profile, **more))
     except OSError as exc:
         raise StartError(exc.strerror or str(exc)) from exc
 
@@ -588,27 +599,32 @@ async def _first_answer(connection: Connection) -> Connection:
     return connection
 
 
-async def _spawn(*command: str, **options: Any) -> asyncio.subprocess.Process:
+async def _spawn(*command: str, began: Began, **options: Any) -> asyncio.subprocess.Process:
     """Start a program. Whoever gives up in the middle of it leaves nothing behind.
 
     Python itself forgets half of the pipes then, so the start is brought to its end first. That takes no time.
     """
     starting = asyncio.ensure_future(asyncio.create_subprocess_exec(*command, **options))
     try:
-        return await asyncio.shield(starting)
+        process = await asyncio.shield(starting)
     except asyncio.CancelledError:
         with suppress(OSError):
             await end_browser(await starting)
         raise
+    _tell(began, process.pid)
+    return process
 
 
-async def over_pipe(program: str, args: Sequence[str] = (), *, env: Mapping[str, str] | None = None) -> Connection:
+async def over_pipe(
+    program: str, args: Sequence[str] = (), *, env: Mapping[str, str] | None = None,
+    before: Sequence[str] = (), began: Began = lambda pid: None,
+) -> Connection:  # fmt: skip
     """Start a browser and drive it through a pipe that nobody else can reach. It ends with the connection."""
     if sys.platform == "win32":
-        process, reader, writer = await _start_on_windows(program, args, env)
+        process, reader, writer = await _start_on_windows(program, args, env, began)
         return Connection(reader, writer, ZeroByte(), "pipe", process)
     process = await _spawn(
-        "/bin/sh", "-c", _MOVE_THE_PIPES, program, *args, "--remote-debugging-pipe",
+        "/bin/sh", "-c", _MOVE_THE_PIPES, *before, program, *args, "--remote-debugging-pipe", began=began,
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE,
         env=env, limit=_BACKLOG, start_new_session=True,
     )  # fmt: skip
@@ -633,13 +649,14 @@ async def over_port(port: int, path: str, *, process: asyncio.subprocess.Process
 
 
 async def over_own_port(
-    program: str, args: Sequence[str] = (), *, profile: Path, env: Mapping[str, str] | None = None
-) -> Connection:
+    program: str, args: Sequence[str] = (), *, profile: Path, env: Mapping[str, str] | None = None,
+    before: Sequence[str] = (), began: Began = lambda pid: None,
+) -> Connection:  # fmt: skip
     """Start a browser that listens on a port it chooses itself. Every program of this computer can reach that one."""
     note = profile / "DevToolsActivePort"
     note.unlink(missing_ok=True)
     process = await _spawn(
-        program, *args, "--remote-debugging-port=0",
+        *before, program, *args, "--remote-debugging-port=0", began=began,
         stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
         env=env, start_new_session=sys.platform != "win32", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
     )  # fmt: skip
@@ -701,7 +718,7 @@ async def end_browser(process: asyncio.subprocess.Process) -> None:
 
 
 async def _start_on_windows(
-    program: str, args: Sequence[str], env: Mapping[str, str] | None
+    program: str, args: Sequence[str], env: Mapping[str, str] | None, began: Began
 ) -> tuple[asyncio.subprocess.Process, asyncio.StreamReader, asyncio.StreamWriter]:
     """Give the browser two pipes by the numbers of their handles.
 
@@ -724,7 +741,7 @@ async def _start_on_windows(
         for handle in theirs:
             os.set_handle_inheritable(handle, True)
         process = await _spawn(
-            program, *args, "--remote-debugging-pipe", f"--remote-debugging-io-pipes={theirs[0]},{theirs[1]}",
+            program, *args, "--remote-debugging-pipe", f"--remote-debugging-io-pipes={theirs[0]},{theirs[1]}", began=began,
             stdin=asyncio.subprocess.DEVNULL, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.PIPE,
             env=env, creationflags=subprocess.CREATE_NO_WINDOW,
             startupinfo=subprocess.STARTUPINFO(lpAttributeList={"handle_list": theirs}),  # these and no others
