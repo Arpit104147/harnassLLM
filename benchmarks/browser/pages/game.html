@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<title>Canvas game</title>
+<style>body { margin: 0; background: #111; color: white; } canvas { display: block; background: #222; } #start { position: absolute; left: 20px; top: 20px; }</style>
+<canvas id="board" width="640" height="400"></canvas>
+<button id="start">Start</button>
+<p id="score">Score 0</p>
+<script>
+  const board = document.getElementById("board"), pen = board.getContext("2d");
+  const game = window.game = { frames: 0, running: false, x: 100, held: new Set(), box: { x: 400, y: 250, size: 60 }, grip: null };
+  addEventListener("keydown", (e) => game.held.add(e.key));
+  addEventListener("keyup", (e) => game.held.delete(e.key));
+  document.getElementById("start").addEventListener("click", (e) => { game.running = true; e.target.remove(); });
+  board.addEventListener("pointerdown", (e) => { const b = game.box; if (e.offsetX > b.x && e.offsetX < b.x + b.size && e.offsetY > b.y && e.offsetY < b.y + b.size) game.grip = [e.offsetX - b.x, e.offsetY - b.y]; });
+  board.addEventListener("pointermove", (e) => { if (game.grip) { game.box.x = e.offsetX - game.grip[0]; game.box.y = e.offsetY - game.grip[1]; } });
+  addEventListener("pointerup", () => { game.grip = null; });
+  const draw = (now) => {
+    game.frames += 1;
+    if (game.running) {
+      if (game.held.has("ArrowRight")) game.x += 4;
+      document.getElementById("score").textContent = `Score ${Math.floor(game.x / 10)}`;
+    }
+    pen.fillStyle = "#222"; pen.fillRect(0, 0, 640, 400);
+    pen.fillStyle = "#3c8"; pen.fillRect(game.x, 320, 40, 40);
+    pen.fillStyle = "#e84"; pen.fillRect(game.box.x, game.box.y, game.box.size, game.box.size);
+    pen.fillStyle = "#fff"; pen.beginPath(); pen.arc(320 + 200 * Math.sin(now / 500), 120, 24, 0, 7); pen.fill();
+    pen.fillText(`frame ${game.frames}`, 560, 20);
+    requestAnimationFrame(draw);
+  };
+  requestAnimationFrame(draw);
+</script>

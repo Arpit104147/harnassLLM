@@ -1,0 +1,116 @@
+name: Engine trial
+
+# Tries the browsers that the app may use in the future, see docs/browser/engines.md. Nothing of it reaches a user.
+# It runs only when somebody starts it by hand, and what it runs can be chosen there, so that no push is needed for a second time
+on:
+  workflow_dispatch:
+    inputs:
+      systems:
+        description: 'Machines, as a JSON list, such as ["ubuntu-24.04"]'
+        default: '["ubuntu-22.04", "ubuntu-24.04", "windows-latest", "macos-latest"]'
+      engines:
+        description: all, or some of full, shell, lightpanda
+        default: all
+      pages:
+        description: all, or some of text, form, table, dialogs, menu, header, game, webgl, app, hangs, errors, socket
+        default: all
+      questions:
+        description: all, or some letters with commas, such as a,c,g. The letters are in docs/browser/engines.md
+        default: all
+      files:
+        description: Also download every file for every system and print the checksums (question j)
+        type: boolean
+        default: true
+      flags:
+        description: More options for Chromium, with spaces between them
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-trial
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  trial:
+    name: Trial on ${{ matrix.os }}
+    # ubuntu-22.04 and ubuntu-24.04: x64. windows-latest: x64. macos-latest: arm64 (Apple's own processor)
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.systems) }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      # Only for the page with React: it runs on the dev server that the interface is built with. Without it the trial goes on
+      # with the same page by hand and says so
+      - uses: actions/setup-node@v7.2.0
+        continue-on-error: true
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci --ignore-scripts
+        continue-on-error: true
+        timeout-minutes: 8
+        working-directory: frontend
+      # The browsers come down into the home folder and are deleted at the end. Ubuntu's rule for the sandbox stays as it is:
+      # where it is on, the trial loads one AppArmor profile for its own folder and takes it back
+      - name: The trial
+        timeout-minutes: 52
+        env:
+          TRIAL_SYSTEM: ${{ matrix.os }}
+          ENGINES: ${{ inputs.engines }}
+          PAGES: ${{ inputs.pages }}
+          QUESTIONS: ${{ inputs.questions }}
+          FLAGS: ${{ inputs.flags }}
+        run: >-
+          uv run --no-sync python -m benchmarks.browser.trial run --out engine-trial --minutes 45
+          --engines "$ENGINES" --pages "$PAGES" --questions "$QUESTIONS" --flags="$FLAGS"
+      # Also when the step above was ended in the middle: every answer is saved as soon as it is there
+      - name: The result
+        if: always()
+        run: uv run --no-sync python -m benchmarks.browser.trial show engine-trial
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: engine-trial-${{ matrix.os }}
+          path: engine-trial/
+          if-no-files-found: warn
+
+  files:
+    name: Checksums of all files
+    if: ${{ inputs.files }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked
+      - name: Download each file once and keep only its checksum
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: uv run --no-sync python -m benchmarks.browser.trial files --out engine-trial-files
+      - if: always()
+        run: uv run --no-sync python -m benchmarks.browser.trial show engine-trial-files
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: engine-trial-files
+          path: engine-trial-files/
+          if-no-files-found: warn

@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<title>Fixed header</title>
+<style>
+  body { margin: 0; font: 16px/1.5 sans-serif; }
+  header { position: fixed; top: 0; left: 0; right: 0; height: 64px; background: #123; color: white; display: flex; align-items: center; gap: 1rem; padding: 0 1rem; z-index: 5; }
+  header a { color: white; }
+  section { min-height: 700px; padding: 80px 1rem 0; }
+  #two { background: #eef; }
+</style>
+<header><strong>Shop</strong><a href="#two">Prices</a><button id="cart">Cart 0</button></header>
+<section id="one"><h1>Fixed header</h1><button id="add">Add to the cart</button></section>
+<section id="two"><h2>Prices</h2><p>A cup costs 4.</p></section>
+<section id="three"><h2>Contact</h2><button id="write">Write to us</button><p id="said"></p></section>
+<script>
+  let count = 0;
+  document.getElementById("add").onclick = () => { count += 1; document.getElementById("cart").textContent = `Cart ${count}`; };
+  document.getElementById("cart").onclick = () => { document.getElementById("said").textContent = `The cart was opened with ${count}.`; };
+  document.getElementById("write").onclick = () => { document.getElementById("said").textContent = "A letter was begun."; };
+</script>

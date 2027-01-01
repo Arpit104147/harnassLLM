@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<title>Hover menu</title>
+<style>
+  nav { position: relative; display: inline-block; }
+  #menu { padding: 10px 20px; background: #246; color: white; }
+  #items { display: none; position: absolute; top: 100%; left: 0; margin: 0; padding: 0; list-style: none; background: white; border: 1px solid #999; }
+  nav:hover #items { display: block; }
+  #items li { padding: 8px 20px; }
+  #items li:hover { background: #ffd; }
+</style>
+<h1>Hover menu</h1>
+<nav><div id="menu">Products</div><ul id="items"><li id="tea">Tea</li><li id="cups">Cups</li></ul></nav>
+<p id="said" style="margin-top: 140px">Nothing chosen.</p>
+<p id="over">The pointer was never there.</p>
+<script>
+  document.getElementById("menu").addEventListener("mouseenter", () => { document.getElementById("over").textContent = "The pointer came to the menu."; });
+  for (const item of document.querySelectorAll("#items li")) item.addEventListener("click", () => { document.getElementById("said").textContent = `Chosen: ${item.textContent}`; });
+</script>

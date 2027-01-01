@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<title>WebGL scene</title>
+<style>body { margin: 0; background: black; color: white; } canvas { display: block; }</style>
+<canvas id="scene" width="800" height="500"></canvas>
+<p id="said">Starting.</p>
+<script type="module">
+  import { Scene } from "./webgl.js";
+  const said = document.getElementById("said");
+  try {
+    window.scene = new Scene(document.getElementById("scene"));
+    window.scene.run();
+    said.textContent = "The cubes turn.";
+  } catch (error) {
+    console.error(String(error.message || error));
+    said.textContent = `No scene: ${error.message || error}`;
+  }
+</script>

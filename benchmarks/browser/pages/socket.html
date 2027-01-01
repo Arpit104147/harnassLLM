@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<title>WebSocket</title>
+<h1>WebSocket</h1>
+<input id="text" value="again"> <button id="send">Send it</button>
+<ol id="said"></ol>
+<script>
+  const port = new URLSearchParams(location.search).get("port");
+  const say = (text) => { const item = document.createElement("li"); item.textContent = text; document.getElementById("said").append(item); };
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/echo`);
+  socket.onopen = () => { say("open"); socket.send("hello"); };
+  socket.onmessage = (event) => say(event.data);
+  socket.onerror = () => say("error");
+  socket.onclose = () => say("closed");
+  document.getElementById("send").onclick = () => socket.send(document.getElementById("text").value);
+</script>

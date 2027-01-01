@@ -1,0 +1,7 @@
+<!doctype html>
+<html lang="en">
+<title>Found</title>
+<h1>Found</h1>
+<p id="word"></p>
+<a href="form.html">Back to the form</a>
+<script>document.getElementById("word").textContent = "You looked for: " + new URLSearchParams(location.search).get("word");</script>

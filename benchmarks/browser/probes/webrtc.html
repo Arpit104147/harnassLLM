@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<title>Does a call get out?</title>
+<link rel="icon" href="data:,">
+<script>
+  // Asks two small servers on this computer how the browser can be reached, as a video call does. No call is made
+  const asked = new URLSearchParams(location.search);
+  const places = asked.getAll("ip").map((ip) => `stun:${ip}:${asked.get("udp")}`);
+  window.found = { there: typeof RTCPeerConnection, ways: [], errors: [] };
+  window.finished = (async () => {
+    if (typeof RTCPeerConnection === "undefined") return window.found;
+    const call = new RTCPeerConnection({ iceServers: [{ urls: places }, { urls: `turn:127.0.0.1:${asked.get("tcp")}?transport=tcp`, username: "a", credential: "b" }] });
+    call.onicecandidate = (event) => event.candidate && window.found.ways.push(event.candidate.candidate);
+    call.onicecandidateerror = (event) => window.found.errors.push(`${event.errorCode} ${event.errorText} ${event.url}`.slice(0, 120));
+    call.createDataChannel("x");
+    await call.setLocalDescription(await call.createOffer());
+    await new Promise((yes) => setTimeout(yes, 4000));
+    call.close();
+    return window.found;
+  })();
+</script>

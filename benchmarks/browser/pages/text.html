@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<title>Plain text</title>
+<meta name="viewport" content="width=device-width">
+<style>
+  body { font: 16px/1.5 sans-serif; margin: 2rem; max-width: 40rem; }
+  h1 { color: rgb(20, 60, 120); font-size: 32px; }
+  .hidden { display: none; }
+  #end { margin-top: 1400px; }
+</style>
+<nav><a href="text-2.html">Read the second page</a> <a href="#end">To the end</a></nav>
+<main>
+  <h1>Plain text</h1>
+  <p>Water boils at <b>100 °C</b> at sea level. Higher up it boils <em>earlier</em>.</p>
+  <p class="hidden">This sentence is hidden and nobody reads it.</p>
+  <ul><li>First point</li><li>Second point</li></ul>
+  <p id="late"></p>
+  <p id="end">Last line of the page.</p>
+</main>
+<script>
+  setTimeout(() => { document.getElementById("late").textContent = "This line came a moment later."; }, 400);
+</script>

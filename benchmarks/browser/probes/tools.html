@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en">
+<title>Files and worlds</title>
+<link rel="icon" href="data:,">
+<h1>Files and worlds</h1>
+<form><label>A picture <input type="file" id="file"></label></form>
+<p id="read"></p>
+<a id="get" href="/download" download>Get the file</a>
+<button id="go" aria-label="Start now">Go</button>
+<script>
+  window.secret = "of the page";
+  document.getElementById("file").addEventListener("change", async (event) => {
+    const [file] = event.target.files;
+    document.getElementById("read").textContent = `${file.name}: ${await file.text()}`;
+  });
+</script>

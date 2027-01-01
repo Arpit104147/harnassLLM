@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="en">
+<title>Long table</title>
+<style>table { border-collapse: collapse; } td, th { border: 1px solid #bbb; padding: 4px 12px; } tr:nth-child(even) { background: #eef; }</style>
+<h1>Long table</h1>
+<button id="sort">Largest first</button> <output id="count"></output>
+<table id="stock"><thead><tr><th>Number</th><th>Item</th><th>Price</th></tr></thead><tbody></tbody></table>
+<script>
+  const body = document.querySelector("#stock tbody");
+  let rows = Array.from({ length: 1000 }, (_, i) => ({ number: i + 1, item: `Item ${i + 1}`, price: ((i * 37) % 100) + 1 }));
+  const draw = () => { body.innerHTML = rows.map((r) => `<tr><td>${r.number}</td><td>${r.item}</td><td>${r.price}</td></tr>`).join(""); };
+  document.getElementById("sort").addEventListener("click", () => { rows = rows.toReversed(); draw(); });
+  draw();
+  document.getElementById("count").textContent = `${body.rows.length} rows`;
+</script>

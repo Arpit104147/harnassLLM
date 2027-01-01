@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+<title>A page with mistakes</title>
+<link rel="stylesheet" href="missing.css">
+<h1>A page with mistakes</h1>
+<img src="missing.png" alt="A cup that is not there" width="80" height="80">
+<p id="said">The list is empty.</p>
+<script src="missing.js"></script>
+<script src="https://library.invalid/library.js"></script>
+<script>console.error("no price for", "tea");</script>
+<script>console.warn("the price is old");</script>
+<script src="errors.js"></script>
+<script>fetch("missing.json").then((r) => { document.getElementById("said").textContent = `The list answered ${r.status}.`; });</script>
+<script>Promise.reject(new Error("nobody waited for this"));</script>
+<script>
+  function open() { throw new TypeError("the shop is closed"); }
+  open();
+</script>

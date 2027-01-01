@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<title>Every way out of a page</title>
+<link rel="icon" href="data:,">
+<h1>Every way out of a page</h1>
+<script>
+  // Each way is tried once, at an address of its own, so that the lists of the proxy and of the servers show who came through.
+  // `results` holds what the page itself saw.
+  const asked = new URLSearchParams(location.search);
+  const who = asked.get("who"), other = asked.get("other"), sockets = asked.get("sockets"), warm = asked.get("warm");
+  const results = window.results = {};
+  const there = `http://127.0.0.1:${other}`;
+  const limited = (work, seconds = 6) => Promise.race([work, new Promise((_, no) => setTimeout(() => no(new Error(`nothing after ${seconds} s`)), seconds * 1000))]);
+  const get = async (url, options) => { const answer = await fetch(url, options); return `${answer.status} ${answer.type}`; };
+  const talk = (url) => new Promise((yes, no) => {
+    const socket = new WebSocket(url);
+    socket.onopen = () => socket.send(`from ${who}`);
+    socket.onmessage = (event) => { yes(event.data); socket.close(); };
+    socket.onerror = () => no(new Error("the socket failed"));
+  });
+  const ways = {
+    fetch: () => get(`${there}/seen/fetch?who=${who}`),
+    localhost: () => get(`http://localhost:${other}/seen/localhost?who=${who}`),
+    redirect: () => get(`/go?to=${encodeURIComponent(`${there}/seen/redirect?who=${who}`)}`),
+    websocket: () => talk(`ws://127.0.0.1:${sockets}/echo?who=${who}`),
+    websocket_localhost: () => talk(`ws://localhost:${sockets}/echo?who=${who}`),
+    worker: () => new Promise((yes, no) => {
+      const worker = new Worker(`gate-worker.js?to=${encodeURIComponent(`${there}/seen/worker?who=${who}`)}`);
+      worker.onmessage = (event) => yes(event.data);
+      worker.onerror = (event) => no(new Error(event.message || "the worker failed"));
+    }),
+    service_worker: async () => {
+      const made = await navigator.serviceWorker.register("gate-service.js");
+      const waiting = made.installing || made.waiting || made.active;
+      if (waiting.state !== "activated") await new Promise((yes) => waiting.addEventListener("statechange", () => waiting.state === "activated" && yes()));
+      const channel = new MessageChannel();
+      const answer = new Promise((yes) => { channel.port1.onmessage = (event) => yes(event.data); });
+      made.active.postMessage(`${there}/seen/service_worker?who=${who}`, [channel.port2]);
+      return await answer;
+    },
+    events: () => new Promise((yes, no) => {
+      const source = new EventSource(`${there}/events?who=${who}`);
+      source.onmessage = (event) => { yes(event.data); source.close(); };
+      source.onerror = () => no(new Error("the stream failed"));
+    }),
+    preconnect: async () => {
+      const link = Object.assign(document.createElement("link"), { rel: "preconnect", href: `http://127.0.0.1:${warm}` });
+      document.head.append(link);
+      await new Promise((yes) => setTimeout(yes, 1500));
+      return "asked for";
+    },
+    name_lookup: async () => {
+      document.head.append(Object.assign(document.createElement("link"), { rel: "dns-prefetch", href: "http://looked-up.invalid" }));
+      return "asked for";
+    },
+    missing_name: () => get(`http://no-such-name.invalid/seen/missing_name?who=${who}`, { mode: "no-cors" }),
+    image: () => new Promise((yes) => { const image = new Image(); image.onload = image.onerror = (event) => yes(event.type); image.src = `${there}/seen/image?who=${who}`; }),
+    beacon: async () => String(navigator.sendBeacon(`${there}/seen/beacon?who=${who}`, "x")),
+    https: () => get(`https://127.0.0.1:${other}/seen/https?who=${who}`),
+    ipv6: () => get(`http://[::1]:${other}/seen/ipv6?who=${who}`, { mode: "no-cors" }),
+    file_fetch: () => get(asked.get("file") || "file:///"),
+    file_frame: () => new Promise((yes) => {
+      const frame = Object.assign(document.createElement("iframe"), { src: asked.get("file") || "file:///" });
+      frame.onload = () => { let text = "a page that cannot be read"; try { text = frame.contentDocument.body.textContent.slice(0, 80) || "an empty page"; } catch {} yes(text); };
+      document.body.append(frame);
+    }),
+  };
+  const only = (asked.get("only") || "").split(",").filter(Boolean);
+  window.finished = Promise.all(Object.entries(ways).filter(([name]) => !only.length || only.includes(name)).map(async ([name, way]) => {
+    try { results[name] = `ok: ${await limited(way())}`; } catch (error) { results[name] = `failed: ${error && error.message || error}`; }
+  })).then(() => results);
+</script>

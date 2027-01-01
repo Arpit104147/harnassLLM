@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="en">
+<title>A page that hangs</title>
+<h1>A page that hangs</h1>
+<p>The loop below begins after the page is shown, and never ends.</p>
+<button id="stop">Nobody can press this</button>
+<script>
+  function countForEver() { let number = 0; while (true) number = (number + 1) % 1000; }
+  setTimeout(countForEver, 800);
+</script>

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en">
+<title>Dialogs</title>
+<h1>Dialogs</h1>
+<button id="tell">Tell me</button>
+<button id="ask">Ask me</button>
+<button id="name">Ask for a name</button>
+<p id="said">No answer yet.</p>
+<script>
+  const say = (text) => { document.getElementById("said").textContent = text; };
+  document.getElementById("tell").onclick = () => { alert("The tea is ready."); say("Told."); };
+  document.getElementById("ask").onclick = () => say(confirm("Delete the order?") ? "Yes, delete it." : "No, keep it.");
+  document.getElementById("name").onclick = () => say(`The name is ${prompt("What is your name?", "nobody")}.`);
+</script>

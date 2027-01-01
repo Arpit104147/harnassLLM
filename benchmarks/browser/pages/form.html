@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<title>Order tea</title>
+<style>label { display: block; margin: 8px 0; } #said { white-space: pre; }</style>
+<h1>Order tea</h1>
+<form id="order">
+  <label>Name <input id="name" name="name" placeholder="Your name" required></label>
+  <label>Secret word <input id="secret" name="secret" type="password"></label>
+  <label>How many <input id="count" name="count" type="number" value="1" min="1" max="9"></label>
+  <label>Note <textarea id="note" name="note" rows="2"></textarea></label>
+  <label><input id="gift" name="gift" type="checkbox"> It is a gift</label>
+  <label><input id="green" name="kind" type="radio" value="green"> Green tea</label>
+  <label><input id="black" name="kind" type="radio" value="black" checked> Black tea</label>
+  <label>Size <select id="size" name="size"><option value="s">Small</option><option value="m">Medium</option><option value="l">Large</option></select></label>
+  <button id="send">Send the order</button>
+</form>
+<p id="said">Nothing sent yet.</p>
+<form id="find" action="form-answer.html"><label>Find <input id="word" name="word"></label><button id="look">Look for it</button></form>
+<p id="keys"></p>
+<script>
+  const form = document.getElementById("order"), keys = [];
+  let sent = 0;
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    sent += 1;
+    document.getElementById("said").textContent = `Order ${sent}: ` + [...new FormData(form)].map(([k, v]) => `${k}=${v}`).join(", ");
+  });
+  document.getElementById("note").addEventListener("keydown", (event) => { keys.push(event.key); document.getElementById("keys").textContent = keys.join(" "); });
+</script>
