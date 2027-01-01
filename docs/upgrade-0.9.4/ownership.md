@@ -24,3 +24,4 @@ Notes for the upgrade
 - Database changes stay additive: a new column needs its `ALTER TABLE ... DEFAULT` in `SessionStore.initialize`.
 - `tests/test_compat_0_9_3.py` with `tests/fixtures/compat/` checks that settings, a chat, a long job and the
   requirements saved by 0.9.3 and by main still open. Every phase keeps it passing.
+- The browser upgrade of 2027 has a map of its own, with the files, release and phase of each step: `docs/browser/plan-map.md`.
