@@ -7,15 +7,21 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Callable, Iterator
+from contextlib import suppress
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
 import pytest
 
+from harnass.engine.page_check import browser_env
 from harnass.runtime import cdp
 from harnass.runtime.cdp import BrowserError, Connection, Frames, StartError, Tab, ZeroByte, masked
+from harnass.runtime.devtools import FLAGS, SOFTWARE_FLAGS
+from tests.real_browser import missing
 
 
 FAKE = str(Path(__file__).parent / "fakes" / "cdp_flat.py")
@@ -325,6 +331,28 @@ async def test_the_browser_gets_two_descriptors_and_nothing_else(connect: Callab
     assert ours.count(fds[3]) == ours.count(fds[4]) == 1  # only our own end of each
 
 
+def _ports_of(group: int) -> set[str]:
+    """The ports at which the programs of this group listen. Only Linux can say that."""
+    listening = {}
+    for table in (t for name in ("tcp", "tcp6") if (t := Path("/proc/net", name)).exists()):
+        for line in table.read_text().splitlines()[1:]:
+            facts = line.split()
+            if facts[3] == "0A":
+                listening[f"socket:[{facts[9]}]"] = facts[1]
+    found = set()
+    for folder in Path("/proc").glob("[0-9]*"):
+        with suppress(OSError):
+            if os.getpgid(int(folder.name)) == group:
+                found |= {listening[place] for fd in (folder / "fd").iterdir() if (place := os.readlink(fd)) in listening}
+    return found
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="only Linux shows who listens at a port")
+async def test_through_a_pipe_there_is_no_port_to_find(connect: Callable[..., Any]) -> None:
+    assert _ports_of((await connect("pipe")).process.pid) == set()
+    assert len(_ports_of((await connect("port")).process.pid)) == 1  # the way of today, which every program can join
+
+
 # ---------------------------------------------------------------- what a page starts itself
 
 
@@ -442,7 +470,7 @@ async def test_a_last_word_is_kept_and_not_a_whole_log(connect: Callable[..., An
     assert connection.last_words.endswith("y the end") and len(connection.last_words) <= 4096
 
 
-async def test_where_the_pipe_cannot_be_made_a_port_is_used(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_where_the_pipe_cannot_be_made_windows_gets_a_port(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     async def no_pipe(*_: Any, **__: Any) -> Connection:
         raise NotImplementedError
 
@@ -451,6 +479,9 @@ async def test_where_the_pipe_cannot_be_made_a_port_is_used(tmp_path: Path, monk
     connection = await cdp.start(sys.executable, [FAKE], profile=tmp_path)
     assert connection.way == "port" and (await connection.new_tab()).session
     await connection.close()
+    with pytest.raises(StartError, match="the browser ended with code 1") as caught:
+        await cdp.start(sys.executable, ["-c", "import sys; sys.exit('No usable sandbox!')"], profile=tmp_path)
+    assert caught.value.said == "No usable sandbox!"
 
 
 @pytest.mark.parametrize("answer", [b"HTTP/1.1 403 Forbidden\r\n\r\n", b"HTTP/1.1 101 x\r\nSec-WebSocket-Accept: bm8=\r\n\r\n", b"what?", b""])
@@ -479,3 +510,109 @@ async def test_reader_and_writer_from_bare_pipes() -> None:
     await _wait_for(lambda: connection.ended == "the browser closed the connection")
     await connection.close()
     os.close(far_read)
+
+
+# ---------------------------------------------------------------- in a real browser, as on GitHub
+
+
+PAGES = {
+    "/": "<!doctype html><title>Start</title><link rel=icon href=data:,>",
+    "/window": "<!doctype html><title>Window</title><link rel=icon href=data:,>",
+    "/worker.js": "fetch('/from-the-worker').then(() => postMessage('done'))",
+}
+
+
+@pytest.fixture
+def site() -> Iterator[tuple[str, list[str]]]:
+    """A small server, and what it was asked for."""
+    asked: list[str] = []
+
+    class Answer(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            asked.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/javascript" if self.path.endswith(".js") else "text/html")
+            self.end_headers()
+            self.wfile.write(PAGES.get(self.path, "").encode())
+
+        def log_message(self, *_: object) -> None:
+            pass
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Answer) as server:
+        threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+        yield f"http://127.0.0.1:{server.server_port}", asked
+        server.shutdown()
+
+
+@pytest.fixture
+async def chromium(real_browser: str, tmp_path: Path) -> AsyncIterator[Connection]:
+    try:
+        connection = await cdp.start(real_browser, [*FLAGS, *SOFTWARE_FLAGS, "about:blank"], profile=tmp_path, env=browser_env())
+    except StartError as exc:
+        missing(f"{real_browser} cannot be started hidden here: {exc}. {exc.said[-500:]}")
+    yield connection
+    await connection.close()
+
+
+async def test_a_real_browser_is_driven_through_the_pipe(chromium: Connection, tmp_path: Path) -> None:
+    assert "Chrome/" in chromium.version["product"]
+    if sys.platform != "win32":  # there the pipe is new, and a port is the way out
+        assert chromium.way == "pipe" and not (tmp_path / "DevToolsActivePort").exists()
+    if sys.platform.startswith("linux"):
+        assert _ports_of(chromium.process.pid) == set()
+    tab, other = await chromium.new_tab(), await chromium.new_tab()
+    answers = await asyncio.gather(
+        tab.evaluate("'x'.repeat(3e7)", wait=60),
+        other.send("Page.addScriptToEvaluateOnNewDocument", source="/*" + "y" * 1_000_000 + "*/ window.added = 42", wait=60),
+    )
+    assert len(answers[0]) == 30_000_000
+    await other.send("Page.navigate", url="data:text/html,x")
+    assert await other.evaluate("window.added") == 42 and await tab.evaluate("window.added ?? 'none'") == "none"
+    await tab.close()
+    assert await other.evaluate("1 + 1") == 2
+
+
+async def test_what_a_real_page_starts_itself(chromium: Connection, site: tuple[str, list[str]]) -> None:
+    address, asked = site
+    context = (await chromium.send("Target.createBrowserContext"))["browserContextId"]
+    tab = await chromium.new_tab(context)
+    await tab.send("Page.navigate", url=f"{address}/")
+    opens = {"expression": "window.open('/window', '_blank') && 0", "userGesture": True}
+    await tab.send("Runtime.evaluate", **opens)
+    worked = "new Promise((done) => { new Worker('/worker.js').onmessage = (e) => done(e.data); })"
+    assert await tab.evaluate(worked) == "done"  # nobody takes the worker, and it runs all the same
+    assert asked == ["/", "/worker.js", "/from-the-worker"]  # the window was closed before it asked for anything
+
+    seen: list[tuple[str, str]] = []
+    begun: set[asyncio.Task[Any]] = set()
+
+    def take(child: Tab) -> list[cdp.Call]:
+        def hear(name: str, data: dict[str, Any]) -> None:
+            if name == "Fetch.requestPaused":
+                seen.append((child.kind, data["request"]["url"].removeprefix(address)))
+                begun.add(asyncio.create_task(child.send("Fetch.continueRequest", requestId=data["requestId"])))
+
+        assert child.opener is tab and child.context == context
+        child.on_event = hear
+        return [("Fetch.enable", {"patterns": [{"urlPattern": "*"}]})]
+
+    chromium.on_child = take
+    await tab.send("Runtime.evaluate", **opens)
+    assert await tab.evaluate(worked) == "done"
+    await _wait_for(lambda: len(seen) >= 2)
+    assert ("page", "/window") in seen and ("worker", "/from-the-worker") in seen
+
+
+async def test_a_real_page_and_a_real_browser_that_die(chromium: Connection) -> None:
+    tab, other = await chromium.new_tab(), await chromium.new_tab()
+    began = time.monotonic()
+    with pytest.raises(BrowserError, match="the page crashed"):
+        await tab.send("Page.navigate", url="chrome://crash", wait=30)
+        await tab.evaluate("new Promise(() => {})", wait=30)
+    assert time.monotonic() - began < 20 and await other.evaluate("1 + 1") == 2
+    waits = asyncio.create_task(other.evaluate("new Promise(() => {})", wait=30))
+    await other.evaluate("1")
+    chromium._writer.close()  # as when the app is killed
+    with pytest.raises(BrowserError):
+        await waits
+    await asyncio.wait_for(chromium.process.wait(), 10)  # it ends by itself

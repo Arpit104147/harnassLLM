@@ -20,7 +20,7 @@ from typing import Any
 
 from harnass.runtime.cdp import BrowserError, StartError, Tab, end_browser, over_port, port_of
 
-__all__ = ["GPU_FLAGS", "SOFTWARE_FLAGS", "Browser", "BrowserError", "StartError", "Tab", "find_browser", "hidden_browser"]
+__all__ = ["FLAGS", "GPU_FLAGS", "SOFTWARE_FLAGS", "Browser", "BrowserError", "StartError", "Tab", "find_browser", "hidden_browser"]
 
 _NAMES = (
     "google-chrome",
@@ -43,9 +43,8 @@ _WINDOWS = (
     r"BraveSoftware\Brave-Browser\Application\brave.exe",
     r"Chromium\Application\chrome.exe",
 )
-_FLAGS = (
+FLAGS = (
     "--headless=new",
-    "--remote-debugging-port=0",
     "--no-first-run",
     "--no-default-browser-check",
     "--disable-extensions",
@@ -137,7 +136,8 @@ async def hidden_browser(
     with tempfile.TemporaryDirectory(prefix="harnass-browser-", dir=_place_for(program), ignore_cleanup_errors=True) as profile:
         process = await asyncio.create_subprocess_exec(
             program,
-            *_FLAGS,
+            *FLAGS,
+            "--remote-debugging-port=0",
             *(GPU_FLAGS if gpu else SOFTWARE_FLAGS),
             *flags,
             f"--user-data-dir={profile}",

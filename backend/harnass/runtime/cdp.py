@@ -550,10 +550,12 @@ async def start(program: str, args: Sequence[str] = (), *, profile: Path, env: M
     """Start a browser with this folder as its profile. Returns once it answers, and fails with what it said."""
     args = [*args, f"--user-data-dir={profile}"]
     try:
-        if sys.platform != "win32":
+        try:
             return await _first_answer(await over_pipe(program, args, env=env))
-        with suppress(BrowserError, OSError, NotImplementedError):  # no browser was ever started this way on Windows
-            return await _first_answer(await over_pipe(program, args, env=env))
+        except (BrowserError, OSError, NotImplementedError) as exc:
+            if sys.platform != "win32":
+                raise
+            _log.warning("The browser gets a port, as it did not answer through a pipe: %s", exc)
         return await _first_answer(await over_own_port(program, args, profile=profile, env=env))
     except OSError as exc:
         raise StartError(exc.strerror or str(exc)) from exc
@@ -614,8 +616,11 @@ async def over_own_port(
     )  # fmt: skip
     try:
         return await over_port(*await port_of(process, note), process=process)
-    except BaseException:
+    except BaseException as exc:
         await end_browser(process)
+        if isinstance(exc, StartError) and process.stderr:
+            with suppress(TimeoutError):
+                exc.said = (await asyncio.wait_for(process.stderr.read(), 0.5))[-_KEPT_WORDS:].decode("utf-8", "replace").strip()
         raise
 
 
@@ -654,7 +659,7 @@ async def port_of(process: asyncio.subprocess.Process, note: Path) -> tuple[int,
 async def end_browser(process: asyncio.subprocess.Process) -> None:
     """End the browser and everything it started."""
     if process.returncode is None:
-        with suppress(ProcessLookupError):
+        with suppress(ProcessLookupError, PermissionError):  # macOS says the second of one that is just ending
             if sys.platform == "win32":
                 process.kill()
             else:
