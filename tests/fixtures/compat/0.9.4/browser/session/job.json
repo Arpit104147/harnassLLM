@@ -1,0 +1,77 @@
+{
+ "job": {
+  "id": "0c2b4d03b05d",
+  "session_id": "s_9ff7cb658c",
+  "goal": "Add a help page",
+  "status": "paused",
+  "tasks": [
+   {
+    "id": "4a19fc67",
+    "title": "Write help.html",
+    "details": "It has the title Fake",
+    "status": "done",
+    "depends_on": [],
+    "blocked_reason": "",
+    "result": "The help page is there.",
+    "check": "Not checked, because there is no test command.",
+    "tries": 1,
+    "save_point": {
+     "id": "1",
+     "label": "Before task 1: Write help.html",
+     "created_at": "2027-01-01T09:22:20+00:00",
+     "kind": "git",
+     "step_id": 12
+    },
+    "started_at": "2027-01-01T09:22:20+00:00",
+    "ended_at": "2027-01-01T09:22:20+00:00"
+   },
+   {
+    "id": "23131131",
+    "title": "Link it",
+    "details": "A link with the text Help",
+    "status": "open",
+    "depends_on": [],
+    "blocked_reason": "",
+    "result": "",
+    "check": "",
+    "tries": 0,
+    "save_point": {
+     "id": "2",
+     "label": "Before task 2: Link it",
+     "created_at": "2027-01-01T09:22:21+00:00",
+     "kind": "git",
+     "step_id": 17
+    },
+    "started_at": "2027-01-01T09:22:21+00:00",
+    "ended_at": null
+   }
+  ],
+  "check_command": "",
+  "note": "",
+  "most_tries": 3,
+  "can_undo": false,
+  "free_order": false,
+  "worked_seconds": 1,
+  "created_at": "2027-01-01T09:22:19+00:00",
+  "updated_at": "2027-01-01T09:22:21+00:00"
+ },
+ "before": null,
+ "looks_for_tests": true,
+ "first_turns": {
+  "4a19fc67": 3,
+  "23131131": 4
+ },
+ "starts": {
+  "4a19fc67": {
+   "ended": {},
+   "proof": 2
+  },
+  "23131131": {
+   "ended": {
+    "4a19fc67": "done"
+   },
+   "proof": 2
+  }
+ },
+ "undo": null
+}

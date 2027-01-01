@@ -1,4 +1,4 @@
-"""What 0.9.3 and the present main saved still opens with the code of today, with every value kept.
+"""What 0.9.3, the main after it and 0.9.4 saved still opens with the code of today, with every value kept.
 
 The files in tests/fixtures/compat were written by the app itself, see make_fixtures.py there. Every later
 change has to keep these tests passing: a user who updates keeps their settings, chats and long jobs.
@@ -22,7 +22,7 @@ from harnass.models import CloudUse
 from harnass.storage import SessionStore, WorkspaceLayout
 
 FIXTURES = Path(__file__).parent / "fixtures" / "compat"
-VERSIONS = ["0.9.3", "main"]
+VERSIONS = ["0.9.3", "main", "0.9.4"]
 SESSION_ID = "s_compat0001"
 SETTINGS = {
     "settings_auto_archive.json": ("auto", "archive"),
@@ -32,6 +32,8 @@ SETTINGS = {
 # Settings of an older version that a later one dropped on purpose, each with the reason. Whoever renames or drops a
 # setting has to write it here, and to look after the users who saved it
 DROPPED: dict[str, str] = {}
+# What a user types into the file. The app reads it and leaves it there, but has no switch for it
+TYPED = {"browser_evidence"}
 
 
 def _settings_in(folder: Path, version: str, name: str, *, more: dict[str, object] | None = None) -> dict[str, object]:
@@ -43,7 +45,7 @@ def _settings_in(folder: Path, version: str, name: str, *, more: dict[str, objec
 
 
 def _check_all_kept(saved: dict[str, object], cfg: HarnessConfig) -> None:
-    lost = saved.keys() - set(USER_SETTINGS)
+    lost = saved.keys() - set(USER_SETTINGS) - TYPED
     assert lost == DROPPED.keys(), f"saved by users and no longer read: {sorted(lost - DROPPED.keys())}"
     now = cfg.model_dump(mode="json")
     for key, value in saved.items():
@@ -96,8 +98,9 @@ def test_settings_of_0_9_3_get_the_standard_for_what_came_later(tmp_path: Path) 
     assert cfg.repair_max_tries == fields["repair_max_tries"].default
 
 
-def test_settings_of_main_keep_the_newer_values(tmp_path: Path) -> None:
-    _settings_in(tmp_path, "main", "settings_off.json")
+@pytest.mark.parametrize("version", VERSIONS[1:])
+def test_settings_after_0_9_3_keep_the_newer_values(tmp_path: Path, version: str) -> None:
+    _settings_in(tmp_path, version, "settings_off.json")
     cfg = HarnessConfig.load_with_user_settings(global_config_dir=tmp_path)
     assert cfg.verification_level == "deep"
     assert cfg.browser_tool is True
@@ -396,7 +399,7 @@ def test_saved_requirements_keep_their_order_and_evidence(tmp_path: Path, versio
     assert items[0]["text"] == "The form has an email field"
     assert items[1]["about"] == "Build a login page"
     assert book.files == ["login.py"] and book.made == ["login.py"]
-    if version == "main":  # 0.9.3 kept no evidence yet
+    if version != "0.9.3":  # it kept no evidence yet
         assert items[0]["status"] == "verified"
         assert items[0]["evidence"][0]["text"] == "tests/test_login.py::test_email passed"
     assert {item["status"] for item in items[1:]} == {"pending"}

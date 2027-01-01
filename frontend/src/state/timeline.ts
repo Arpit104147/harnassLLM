@@ -235,7 +235,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
       if (msg.name === "test_check") {
         const line = firstLine(msg.content ?? "");
         const failed =
-          /\bfail|\bmissing\b|\bin doubt\b|\bdo(?:es)? nothing$|\d mistakes?$|^The tests (?:did not|could not|were not|printed)\b|^No tests\b/i.test(line);
+          /\bfail|\bmissing\b|\bin doubt\b|\bdo(?:es)? nothing$|\d (?:mistake|problem)s?$|^The tests (?:did not|could not|were not|printed)\b|^No tests\b/i.test(line);
         const detail = (msg.content ?? "").slice(line.length).trim();
         entries.push({ kind: "divider", id: `m_${row.id}`, text: line, failedCheck: failed, tone: failed ? "fail" : "pass", detail });
         continue;
@@ -286,6 +286,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         output: failed ? "" : raw,
         error: failed ? raw.slice(6).trim() : null,
         diff: msg.diff ?? "",
+        attachments: msg.attachments ?? [],
       });
       if (msg.skill_note) {
         // The model went in circles here, and the app told it so

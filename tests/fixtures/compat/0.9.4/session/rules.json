@@ -1,0 +1,77 @@
+{
+ "rules": [
+  {
+   "text": "The form has an email field",
+   "about": "Build a login page",
+   "state": "open",
+   "why": "",
+   "file": "",
+   "line": "",
+   "tries": 0,
+   "given": false,
+   "seen": false,
+   "turn": 1,
+   "id": "R1",
+   "files": [],
+   "symbols": [],
+   "evidence": [
+    {
+     "method": "test",
+     "text": "tests/test_login.py::test_email passed",
+     "passed": true,
+     "stale": false,
+     "number": 1
+    }
+   ],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  },
+  {
+   "text": "A password shorter than eight letters is refused",
+   "about": "Build a login page",
+   "state": "open",
+   "why": "",
+   "file": "",
+   "line": "",
+   "tries": 0,
+   "given": false,
+   "seen": false,
+   "turn": 1,
+   "id": "R2",
+   "files": [],
+   "symbols": [],
+   "evidence": [],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  },
+  {
+   "text": "A wrong password shows a clear message",
+   "about": "Build a login page",
+   "state": "open",
+   "why": "",
+   "file": "",
+   "line": "",
+   "tries": 0,
+   "given": false,
+   "seen": false,
+   "turn": 1,
+   "id": "R3",
+   "files": [],
+   "symbols": [],
+   "evidence": [],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  }
+ ],
+ "files": [
+  "login.py"
+ ],
+ "later": [],
+ "made": [
+  "login.py"
+ ],
+ "page": []
+}

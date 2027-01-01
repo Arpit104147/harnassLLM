@@ -1,0 +1,90 @@
+{
+ "job": {
+  "id": "06259c67189a",
+  "session_id": "s_compat0001",
+  "goal": "Build a login page with tests",
+  "status": "failed",
+  "tasks": [
+   {
+    "id": "9851d0b8",
+    "title": "Add a login form",
+    "details": "Email and password",
+    "status": "done",
+    "depends_on": [],
+    "blocked_reason": "",
+    "result": "Added the form",
+    "check": "3 passed",
+    "tries": 1,
+    "save_point": {
+     "id": "p1",
+     "label": "Before task 1",
+     "created_at": "2026-12-30T10:00:00+00:00",
+     "kind": "edits",
+     "step_id": 3
+    },
+    "started_at": "2026-12-30T10:00:00+00:00",
+    "ended_at": "2026-12-30T10:05:00+00:00"
+   },
+   {
+    "id": "68cbd8ea",
+    "title": "Check the password length",
+    "details": "",
+    "status": "failed",
+    "depends_on": [],
+    "blocked_reason": "",
+    "result": "Tests still fail",
+    "check": "",
+    "tries": 3,
+    "save_point": null,
+    "started_at": null,
+    "ended_at": null
+   },
+   {
+    "id": "75504a0d",
+    "title": "Write the docs",
+    "details": "",
+    "status": "open",
+    "depends_on": [],
+    "blocked_reason": "",
+    "result": "",
+    "check": "",
+    "tries": 0,
+    "save_point": null,
+    "started_at": null,
+    "ended_at": null
+   }
+  ],
+  "check_command": "pytest -q",
+  "note": "Task 2 failed three times.",
+  "most_tries": 3,
+  "can_undo": false,
+  "free_order": false,
+  "worked_seconds": 640,
+  "created_at": "2027-01-01T09:22:17+00:00",
+  "updated_at": "2027-01-01T09:22:17+00:00"
+ },
+ "before": {
+  "command": "pytest -q",
+  "ran": true,
+  "ok": false,
+  "failing": [
+   "tests/test_login.py::test_short"
+  ],
+  "unnamed": [],
+  "first_error": "AssertionError",
+  "errors": {},
+  "seconds": 1.5,
+  "too_slow": false,
+  "note": "",
+  "passed": 0,
+  "skipped": 0,
+  "status": "failed"
+ },
+ "looks_for_tests": false,
+ "first_turns": {
+  "9851d0b8": 1,
+  "68cbd8ea": 3
+ },
+ "starts": {},
+ "undo": null
+}
