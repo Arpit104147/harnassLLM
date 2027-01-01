@@ -178,6 +178,12 @@ class Page:
         await self.send("Input.dispatchKeyEvent", type="keyUp", **facts)
 
 
+class _Site(Site):
+    """A page opens several connections at once. Windows refuses those that do not fit into the queue."""
+
+    request_queue_size = 100
+
+
 @dataclass
 class Opened:
     """A started engine with the site that its pages come from."""
@@ -207,7 +213,7 @@ async def opened(request: pytest.FixtureRequest, tmp_path: Path) -> AsyncIterato
     folder.mkdir()
     line = await engine.start(request, folder)
     try:
-        with Site(ROOT / "benchmarks" / "browser") as site:
+        with _Site(ROOT / "benchmarks" / "browser") as site:
             yield Opened(engine, line, site, folder)
     finally:
         await line.close()

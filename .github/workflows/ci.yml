@@ -26,6 +26,8 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
+      # tests/test_compat_0_9_4.py opens the settings of today with the code of that version
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync ruff check .
       - run: uv run --no-sync pytest -q --tb=short -rfE -o faulthandler_timeout=120
@@ -46,6 +48,7 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
       - run: uv sync --locked --extra dev
       - shell: bash
         run: |
@@ -72,6 +75,7 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync python -m tests.run_files --part ${{ matrix.part }}/3 --seconds 240
 
