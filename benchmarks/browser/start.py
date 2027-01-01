@@ -37,7 +37,7 @@ LIGHTPANDA_ENV = {"LIGHTPANDA_DISABLE_TELEMETRY": "true"}
 def app_flags(*, gpu: bool = False) -> list[str]:
     """The options that the app starts a browser with today, without the one that opens a port."""
     drawing = devtools.GPU_FLAGS if gpu else devtools.SOFTWARE_FLAGS
-    return [flag for flag in (*devtools._FLAGS, *drawing) if not flag.startswith("--remote-debugging-port")]
+    return [flag for flag in (*devtools.FLAGS, *drawing) if not flag.startswith("--remote-debugging-port")]
 
 
 @dataclass
