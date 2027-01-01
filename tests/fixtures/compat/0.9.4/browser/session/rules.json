@@ -1,0 +1,84 @@
+{
+ "rules": [
+  {
+   "text": "The score page has the title Fake",
+   "about": "Make the score page",
+   "state": "done",
+   "why": "",
+   "file": "index.html",
+   "line": "<title>Fake</title>",
+   "tries": 0,
+   "given": false,
+   "seen": true,
+   "turn": 1,
+   "id": "R1",
+   "files": [
+    "index.html"
+   ],
+   "symbols": [],
+   "evidence": [
+    {
+     "method": "browser",
+     "text": "Browser assert passed: document.title === 'Fake' /* R1 */",
+     "passed": true,
+     "stale": false,
+     "number": 1
+    },
+    {
+     "method": "browser",
+     "text": "Browser assert passed: document.title === 'Fake' /* R1 */",
+     "passed": true,
+     "stale": false,
+     "number": 2
+    }
+   ],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  },
+  {
+   "text": "Pressing start begins the game",
+   "about": "Make the score page",
+   "state": "open",
+   "why": "the button does nothing",
+   "file": "",
+   "line": "",
+   "tries": 2,
+   "given": false,
+   "seen": true,
+   "turn": 1,
+   "id": "R2",
+   "files": [],
+   "symbols": [],
+   "evidence": [],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  },
+  {
+   "text": "The score never goes below zero",
+   "about": "Make the score page",
+   "state": "unclear",
+   "why": "there is no score yet",
+   "file": "",
+   "line": "",
+   "tries": 0,
+   "given": false,
+   "seen": true,
+   "turn": 1,
+   "id": "R3",
+   "files": [],
+   "symbols": [],
+   "evidence": [],
+   "depends": [],
+   "concerns": [],
+   "blocked": ""
+  }
+ ],
+ "files": [
+  "index.html"
+ ],
+ "later": [],
+ "made": [],
+ "page": []
+}

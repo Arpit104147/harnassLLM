@@ -1,23 +1,30 @@
 """Write the saved files of one version of the app, with that version's own code.
 
 The files in this folder are what the app wrote, not what somebody typed: three settings files (every
-rollover mode and both automatic strategies) and one in which every setting is changed, a chat in `sessions.db`,
-the long job (`job.json`) and the requirements (`rules.json`) that the app keeps next to that chat, in `session/`,
-and in `chats.db` three shortened chats with all that belongs to them: archives, a space with its files, what
-services took, memories. To make them again:
+rollover mode and both automatic strategies), one with the standard values and one in which every setting is changed,
+a chat in `sessions.db`, the long job (`job.json`) and the requirements (`rules.json`) that the app keeps next to that
+chat, in `session/`, and in `chats.db` three shortened chats with all that belongs to them: archives, a space with its
+files, what services took, memories. Since 0.9.4 there is also `reads.json`, which says what each setting may hold in
+that version, and `browser/`: a chat in which a scripted model really used the browser tool of that version, on the
+stand-in for Chrome in `tests/fakes/`. To make them again:
 
-    mkdir /tmp/v093 && git archive v0.9.3 backend | tar -x -C /tmp/v093
-    PYTHONPATH=/tmp/v093/backend python tests/fixtures/compat/make_fixtures.py tests/fixtures/compat/0.9.3
-    PYTHONPATH=backend python tests/fixtures/compat/make_fixtures.py tests/fixtures/compat/main
+    mkdir /tmp/v093 && git archive v0.9.3 backend tests | tar -x -C /tmp/v093
+    PYTHONPATH=/tmp/v093/backend:/tmp/v093 python tests/fixtures/compat/make_fixtures.py tests/fixtures/compat/0.9.3
+
+and the same with v0.9.4. `main` was made from the code between these two versions, and is kept as it is.
 
 What a version cannot write yet (0.9.3 has no `verification_level` or `browser_tool`, for example) it
-leaves out. The ids and times differ each time. The only change made by hand: the project's folder in the saved chat is set to a fixed name, so that no
-path of the computer that made the files ends up in the repository. `chats.db` has small pages, so that it is a small file.
+leaves out. The ids, ports and times differ each time. The only change made by hand: the project's folder in the saved
+chats is set to a fixed name, so that no path of the computer that made the files ends up in the repository. The
+databases have small pages, so that they are small files.
 """
 
 from __future__ import annotations
 
 import asyncio
+import importlib.util
+import json
+import os
 import shutil
 import sqlite3
 import sys
@@ -79,10 +86,14 @@ ANOTHER = {
     "custom_engines": ["/compat/engine/llama-server"],
     "default_engine": "/compat/engine/llama-server",
     "model_folders": ["/compat/models"],
+    "multi_agent_max_parallel": 3,  # at most 6
     "saved_workspaces": [PROJECT],
     "voice_programs": {"kokoro": "/compat/kokoro"},
     "voice_speed": 1.2,
 }
+
+# What the app reads from the file but never writes: the user types it in, as docs/upgrade-0.9.4/settings.md says
+TYPED = {"browser_evidence": True}
 
 
 def _another(cfg: HarnessConfig, key: str) -> object:
@@ -115,6 +126,11 @@ def write_settings(out: Path) -> None:
             shutil.copyfile(cfg.save_user_settings(), out / name)
     with tempfile.TemporaryDirectory() as folder:
         cfg = HarnessConfig.load_with_user_settings(global_config_dir=Path(folder))
+        shutil.copyfile(cfg.save_user_settings(), out / "settings_standard.json")
+    with tempfile.TemporaryDirectory() as folder:
+        typed = {key: value for key, value in TYPED.items() if key in HarnessConfig.model_fields}
+        (Path(folder) / "settings.json").write_text(json.dumps(typed), encoding="utf-8")
+        cfg = HarnessConfig.load_with_user_settings(global_config_dir=Path(folder))
         for key in USER_SETTINGS:
             setattr(cfg, key, _another(cfg, key))
         shutil.copyfile(cfg.save_user_settings(), out / "settings_all_changed.json")
@@ -144,6 +160,38 @@ def _session_files(layout: WorkspaceLayout) -> None:
     book.save()
 
 
+# Where the app keeps whole paths of files inside the project
+WITH_PATHS = (("messages", "attachments_json"), ("archive_chunks", "file_path"), ("turns_fts", "file_path"))
+
+
+def write_reading_rule(out: Path) -> None:
+    """What each setting may hold in this version, as its own code has it, without the texts."""
+    schema = HarnessConfig.model_json_schema()
+
+    def plain(part: dict[str, typing.Any]) -> dict[str, typing.Any]:
+        if "$ref" in part:
+            return plain(schema["$defs"][part["$ref"].rsplit("/", 1)[1]])
+        kept = {key: part[key] for key in ("type", "enum", "minimum", "maximum") if key in part}
+        return kept | ({"anyOf": [plain(one) for one in part["anyOf"]]} if "anyOf" in part else {})
+
+    known = [name for name in (*USER_SETTINGS, *TYPED) if name in HarnessConfig.model_fields]
+    lines = ",\n".join(f' "{name}": {json.dumps(plain(schema["properties"][name]))}' for name in known)
+    (out / "reads.json").write_text("{\n" + lines + "\n}\n", encoding="utf-8")
+
+
+def _as_one_small_file(db: Path, project: Path | None = None) -> None:
+    """Give the project its fixed name in a database, and leave one small file with nothing beside it."""
+    with closing(sqlite3.connect(db)) as conn:
+        for table, column in WITH_PATHS if project else ():
+            conn.execute(f"UPDATE {table} SET {column} = replace({column}, ?, ?)", (str(project), PROJECT))
+        conn.execute("UPDATE sessions SET workspace_root = ?", (PROJECT,))
+        conn.commit()
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        conn.execute("PRAGMA journal_mode=DELETE")
+        conn.execute("PRAGMA page_size=512")
+        conn.execute("VACUUM")
+
+
 async def _write_session(db: Path, layout: WorkspaceLayout) -> None:
     store = SessionStore(db)
     await store.initialize()
@@ -169,12 +217,7 @@ async def _write_session(db: Path, layout: WorkspaceLayout) -> None:
                                   source_session_id=SESSION_ID)
     finally:
         await store.close()
-    with closing(sqlite3.connect(db)) as conn:
-        conn.execute("UPDATE sessions SET workspace_root = ?", (PROJECT,))
-        conn.commit()
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("PRAGMA journal_mode=DELETE")  # one file, nothing beside it
-        conn.execute("VACUUM")
+    _as_one_small_file(db)
 
 
 # Three chats, one for each rollover mode and each kind of chat
@@ -254,13 +297,7 @@ async def _write_chats(db: Path, project: Path) -> None:
             await store.upsert_memory(content=content, scope=scope, category=category, pinned=pinned, source_session_id="s_auto_code")
     finally:
         await store.close()
-    with closing(sqlite3.connect(db)) as conn:
-        conn.execute("UPDATE sessions SET workspace_root = ?", (PROJECT,))
-        conn.commit()
-        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
-        conn.execute("PRAGMA journal_mode=DELETE")
-        conn.execute("PRAGMA page_size=512")
-        conn.execute("VACUUM")
+    _as_one_small_file(db)
 
 
 def write_chats(out: Path) -> None:
@@ -287,12 +324,112 @@ def write_session(out: Path) -> None:
             shutil.copyfile(layout.sessions_dir / SESSION_ID / name, saved / name)
 
 
+# ------------------------------------------------------------------ a chat with the browser
+
+PAGE = "<title>Fake</title>\n<h1>Fake page</h1>\n"  # the stand-in gives every page this title
+MISTAKE = "<script>\n// LOG score is not a number\n</script>\n"  # what the stand-in reads as an error in the console
+TASK = """Make the score page:
+- The score page has the title Fake
+- Pressing start begins the game
+- The score never goes below zero"""
+SHOWS_TITLE = "document.title === 'Fake' /* R1 */"
+
+
+async def _use_the_browser(folder: Path) -> tuple[Path, str, dict[str, typing.Any]]:
+    """Run the app of this version with a model that follows a script.
+
+    Returns the folder of the chat, its project, and the messages as this version gives them to its interface.
+
+    The user asks for a page. The model opens it, reads, clicks, presses a key, asserts, measures and takes a picture,
+    and looks at it on a dev server with `inspect_page`. The finish check finds an error in the console, the model
+    repairs it, and the requirements are compared. Then a long job does one of its two tasks and is paused.
+    """
+    from tests.fakes import cdp_browser
+    from tests.fakes.jobs import SILENT, JobServer, ScriptedModel, call, edit, events
+
+    from harnass.models import LoadedModelInfo
+
+    class Seeing(ScriptedModel):
+        """It takes pictures, so that they are saved with its messages."""
+
+        async def list_models(self) -> list[LoadedModelInfo]:
+            return [LoadedModelInfo(model_id="smolswarm-9b", provider=ProviderType.LM_STUDIO, supports_vision=True)]
+
+    def browser(action: str, **arguments: str) -> typing.Any:
+        return call("browser", action=action, **arguments)
+
+    program = folder / "browser"
+    program.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{cdp_browser.__file__}" "$@"\n', encoding="utf-8")
+    program.chmod(0o755)
+    os.environ |= {"HARNASS_BROWSER": str(program), "FAKE_CDP_LOADS": "1", "HARNASS_KEY_STORE": "off", "HARNASS_LSP": "off"}
+    settings = {"browser_tool": True, "page_check": False, "verification_level": "deep", "verify_after_edit": False}
+    async with JobServer(folder, Seeing(), **settings) as server:
+        server.write("index.html", PAGE)
+        command = f"{sys.executable} -u -m http.server 0 --bind 127.0.0.1"
+        started = await server.http.post(f"/sessions/{server.id}/servers", json={"command": command})
+        port = started.json()["server"]["port"]
+        server.model.script += [
+            call("read", path="index.html"),
+            edit("index.html", f"{PAGE}<button>Start</button>\n{MISTAKE}"),
+            browser("open", url="index.html"), browser("dom"), browser("click", target="Stop"), browser("press", key="Enter"),
+            browser("assert", code=SHOWS_TITLE), browser("measure", ms="200"),
+            call("inspect_page", url=f"http://127.0.0.1:{port}/"),
+            browser("screenshot"),
+            "The score page is there.",  # the finish check finds the error
+            browser("console"),
+            edit("index.html", "", old=MISTAKE),
+            browser("open", url="index.html"), browser("assert", code=SHOWS_TITLE), browser("screenshot"),
+            "Repaired: nothing is in the console any more.",  # and now it says that all is well
+            "1 | DONE | index.html | <title>Fake</title>\n2 | MISSING | the button does nothing\n3 | SKIP | there is no score yet",
+            "The game comes later, so the button does nothing yet.",
+            "2 | MISSING | the button does nothing",
+            "It stays like that for now.",
+            "2 | MISSING | the button does nothing",  # the app gives up, and the requirement stays open
+        ]  # fmt: skip
+        assert events(await server.http.post(f"/sessions/{server.id}/chat", json={"message": TASK}))[-1][0] == "done"
+        await server.plan("Add a help page", ("Write help.html", "It has the title Fake"), ("Link it", "A link with the text Help"))
+        running = await server.run_until_silent(
+            edit("help.html", PAGE), browser("open", url="help.html"), browser("screenshot"), "The help page is there.",
+            browser("open", url="index.html"), SILENT,
+        )  # fmt: skip
+        await server.pause()
+        events(await running)
+        assert not server.model.script, "the app of this version asks the model something else"
+        transcript = await server.http.get(f"/sessions/{server.id}/transcript")
+        return server.job_file.parent, str(server.root), transcript.json()
+
+
+def write_browser_chat(out: Path) -> None:
+    """The chat with the browser: its database, what the app keeps next to it, with the pictures, and its messages as
+    the interface gets them (`transcript.json`)."""
+    if importlib.util.find_spec("harnass.tools.browser") is None:
+        return  # 0.9.3 had none
+    saved = out / "browser"
+    shutil.rmtree(saved, ignore_errors=True)
+    saved.mkdir()
+    with tempfile.TemporaryDirectory() as folder:
+        chat, project, transcript = asyncio.run(_use_the_browser(Path(folder).resolve()))
+        shutil.copyfile(Path(folder) / ".global" / "sessions.db", saved / "sessions.db")
+        for name in ("attachments", "archive"):
+            shutil.copytree(chat / name, saved / "session" / name)
+        for name in ("job.json", "rules.json"):
+            shutil.copyfile(chat / name, saved / "session" / name)
+        _as_one_small_file(saved / "sessions.db", Path(project))
+        (saved / "transcript.json").write_text(json.dumps(transcript, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        for facts in (saved / "transcript.json", *(saved / "session" / "attachments").glob("*.json")):
+            facts.write_text(facts.read_text("utf-8").replace(project, PROJECT), encoding="utf-8")
+        for file in saved.rglob("*"):
+            assert file.is_dir() or folder.encode() not in file.read_bytes(), f"{file} names a folder of this computer"
+
+
 def main() -> None:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     write_settings(out)
+    write_reading_rule(out)
     write_session(out)
     write_chats(out)
+    write_browser_chat(out)
 
 
 if __name__ == "__main__":
