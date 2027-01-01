@@ -164,6 +164,8 @@ export interface ToolResultEventData {
   is_mutating?: boolean;
   /** What an edit changed */
   diff?: string;
+  /** Pictures that the step took, such as a screenshot of the browser */
+  attachments?: Attachment[];
 }
 
 export interface BackendConnection {

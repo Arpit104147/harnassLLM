@@ -113,10 +113,12 @@ function ToolRow({
   item,
   onUndo,
   onOpenFile,
+  load,
 }: {
   item: ToolItem;
   onUndo: (stepId: number) => void;
   onOpenFile?: (path: string) => void;
+  load?: (item: Attachment) => Promise<Blob>;
 }) {
   const name = toolName(item);
   const Icon = ICONS[name] ?? Blocks;
@@ -153,6 +155,7 @@ function ToolRow({
         ) : (
           result?.output && <pre className="tool-output">{result.output}</pre>
         )}
+        {load && <AttachmentList items={result?.attachments ?? []} load={load} />}
         {name === "analyze" && result && (
           <pre className="tool-output">{String(item.call.arguments?.code ?? "").trim()}</pre>
         )}
@@ -189,10 +192,13 @@ export const WorkBlock = memo(function WorkBlock({
   parts,
   onUndo,
   onOpenFile,
+  load,
 }: {
   parts: WorkPart[];
   onUndo: (stepId: number) => void;
   onOpenFile?: (path: string) => void;
+  /** Reads a picture that a step took. Without it, only its words show */
+  load?: (item: Attachment) => Promise<Blob>;
 }) {
   const items = parts.flatMap((p) => (p.kind === "tools" ? p.items : []));
   const seconds = parts.reduce((sum, p) => sum + (p.kind === "thinking" ? (p.seconds ?? 0) : 0), 0);
@@ -236,7 +242,7 @@ export const WorkBlock = memo(function WorkBlock({
           </div>
         ) : (
           part.items.map((item) => (
-            <ToolRow key={item.call.id} item={item} onUndo={onUndo} onOpenFile={onOpenFile} />
+            <ToolRow key={item.call.id} item={item} onUndo={onUndo} onOpenFile={onOpenFile} load={load} />
           ))
         ),
       )}

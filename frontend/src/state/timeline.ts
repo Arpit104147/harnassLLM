@@ -286,6 +286,7 @@ export function buildTimeline(messages: StoredMessage[]): TimelineEntry[] {
         output: failed ? "" : raw,
         error: failed ? raw.slice(6).trim() : null,
         diff: msg.diff ?? "",
+        attachments: msg.attachments ?? [],
       });
       if (msg.skill_note) {
         // The model went in circles here, and the app told it so

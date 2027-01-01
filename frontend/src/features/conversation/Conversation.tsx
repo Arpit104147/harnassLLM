@@ -388,7 +388,12 @@ const Answer = memo(function Answer({
                 <Markdown key={idx} text={tasks ? withoutTicks(block.text) : block.text} writing={live} />
               ) : (
                 <Fragment key={idx}>
-                  <WorkBlock parts={block.parts} onUndo={actions.undoEdit} onOpenFile={actions.openFile} />
+                  <WorkBlock
+                    parts={block.parts}
+                    onUndo={actions.undoEdit}
+                    onOpenFile={actions.openFile}
+                    load={actions.loadAttachment}
+                  />
                   <Charts parts={block.parts} load={actions.loadAttachment} />
                 </Fragment>
               ),

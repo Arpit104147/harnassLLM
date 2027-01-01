@@ -44,6 +44,18 @@ describe("a chat that 0.9.4 saved", () => {
     expect(said[6]).toContain("Inspected http://127.0.0.1:");
   });
 
+  it("shows the pictures the model took, in the step that took them", async () => {
+    const { rows } = open();
+    const taken = messages.flatMap((row) => (row.message.role === "tool" ? (row.message.attachments ?? []) : []));
+    expect(taken).toHaveLength(3);
+    expect(await screen.findAllByAltText("browser.png")).toHaveLength(3);
+    expect(loadAttachment.mock.calls.map(([item]) => item.id)).toEqual(taken.map((item) => item.id));
+    const withPicture = rows.filter((row) => row.querySelector("img"));
+    expect(withPicture.map((row) => row.querySelector(".tool-output")?.textContent?.split(",")[0])).toEqual(
+      Array(3).fill("Screenshot of the visible part of the page"),
+    );
+  });
+
   it("shows what the finish check found in the browser as a mistake, and what the model read about it", () => {
     open();
     const line = screen.getByText("Checked in the browser: 1 problem");
