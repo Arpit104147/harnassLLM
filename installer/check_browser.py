@@ -123,6 +123,8 @@ def main(program: list[str]) -> None:
             state = get_it_with_help(ask)
             print(f"The app uses {state['program']}, version {state['version']}", flush=True)
             assert state["build"]["version"] == state["build"]["newest"]
+            licence = Path(state["program"]).with_name("LICENSE.headless_shell")
+            assert licence.is_file(), "the licence of the browser has to stay beside it, the README points there"
             look_at_a_page(ask, project)
         end = time.monotonic() + 10
         while left := still_running(folder):
