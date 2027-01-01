@@ -19,6 +19,7 @@ from harnass.engine.retrieval import close_indexes
 from harnass.engine.session_start import SessionStart
 from harnass.models import Attachment, SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import ApprovalCallback, PermissionManager
+from harnass.runtime.browser_runtime import BrowserRuntime
 from harnass.runtime.dev_servers import DevServerManager
 from harnass.storage import SessionStore, WorkspaceLayout
 from harnass.tools.browser import BrowserTools
@@ -54,6 +55,7 @@ class Phase2ToolBundle:
     graph_manager: GraphManager
     mcp: McpServers
     dev_servers: DevServerManager
+    browser_runtime: BrowserRuntime
     store: SessionStore | None = None
     browsers: BrowserTools = field(default_factory=BrowserTools)
     _by_workspace: dict[Path, WorkspaceTools] = field(default_factory=dict)
@@ -66,6 +68,7 @@ class Phase2ToolBundle:
         """End browsers, dev servers, MCP servers and the reading for the code search, and close the store of the rules."""
         await asyncio.to_thread(close_indexes)
         await self.browsers.close_all()
+        await self.browser_runtime.close()
         await self.dev_servers.close_all()
         await self.mcp.close()
         await self.permissions.close()
@@ -131,6 +134,7 @@ def build_phase2_bundle(
         graph_manager=graph_manager,
         mcp=McpServers(layout.global_config_dir, permissions),
         dev_servers=dev_servers,
+        browser_runtime=BrowserRuntime(layout.global_config_dir),
         store=store,
         browsers=BrowserTools(
             dev_servers.ports_for, own_port=dev_servers.newest_port, enabled=lambda: config.browser_tool, gpu=lambda: config.browser_gpu
@@ -402,7 +406,7 @@ def wire_code_loop(
         from harnass.engine.second_look import Reviewer  # it needs the tools, which need this module
 
         place = bundle.for_workspace(session.workspace_root)
-        loop.finish_checks = FinishChecks(loop.config, place.layout, session, cancel_event, browser=bundle.browsers)
+        loop.finish_checks = FinishChecks(loop.config, place.layout, session, cancel_event, browser=bundle.browsers, runtime=bundle.browser_runtime)
         loop.reviewer = Reviewer(place.pty_runner, place.layout, terminal_mode=terminal_mode)
     if loop.config.test_after_answer and not session.chat_only:
         runner = bundle.for_workspace(session.workspace_root).pty_runner

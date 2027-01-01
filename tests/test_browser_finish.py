@@ -20,6 +20,7 @@ from harnass.engine.page_check import PageReport
 from harnass.engine.rule_check import Rule, RuleBook, checks_something
 from harnass.models import SessionInfo, StreamEvent, ToolCall
 from harnass.runtime import devtools
+from harnass.runtime.browser_runtime import BrowserRuntime
 from harnass.storage import WorkspaceLayout
 from harnass.tools.browser import SOFTWARE_NOTE, BrowserTools, Findings, _Page, rendering_note
 from tests.test_browser_tool import fake_browser, project  # noqa: F401  fixtures
@@ -310,7 +311,7 @@ async def test_an_assert_with_a_slip_put_right_replaces_the_first_one(project: P
 async def test_a_key_that_the_page_check_saw_is_taken_out(project: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     key = "sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGH"
 
-    async def bad(root: Path, page: str, program: str | None = None) -> PageReport:
+    async def bad(root: Path, page: str, browsers: Any) -> PageReport:
         return PageReport(page, [f"token {key} rejected"])
 
     monkeypatch.delenv("HARNASS_NO_FINISH_CHECKS", raising=False)
@@ -452,7 +453,7 @@ def _checks(project: Path, tmp_path: Path, tools: BrowserTools | None, **setting
     config = HarnessConfig(workspace_root=project, global_config_dir=tmp_path / "g", **{"page_check": False, **settings})
     layout = WorkspaceLayout(project, config.global_config_dir)
     layout.ensure_initialized()
-    return FinishChecks(config, layout, _session(project), browser=tools)
+    return FinishChecks(config, layout, _session(project), browser=tools, runtime=BrowserRuntime(config.global_config_dir))
 
 
 async def _look(checks: FinishChecks, message: str = "Make the page") -> list[Any]:
@@ -550,7 +551,7 @@ async def test_the_app_opens_the_dev_server_when_the_model_did_not_look(project:
 async def test_with_the_browser_switched_off_the_app_does_not_drive_it(
     project: Path, fake_browser: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def good(root: Path, page: str, program: str | None = None) -> PageReport:
+    async def good(root: Path, page: str, browsers: Any) -> PageReport:
         return PageReport(page, [])
 
     monkeypatch.setattr(page_check, "look", good)

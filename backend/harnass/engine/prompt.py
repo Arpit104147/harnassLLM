@@ -23,7 +23,6 @@ from harnass.engine.recall import with_note
 from harnass.engine.repeats import same_results
 from harnass.engine.session_start import SessionStart, profile_text
 from harnass.engine.tool_schemas import build_tool_schemas
-from harnass.runtime.devtools import find_browser
 from harnass.models import (
     IMAGE_TOKENS,
     Attachment,
@@ -33,6 +32,7 @@ from harnass.models import (
     StepRecord,
     ToolCall,
 )
+from harnass.runtime.browser_runtime import find
 from harnass.storage.layout import WorkspaceLayout
 
 
@@ -384,7 +384,7 @@ class PromptAssembler:
         return same | {
             "has_map": start.has_map,
             "explore_enabled": config.explore_tool,
-            "browser_enabled": config.browser_tool and find_browser() is not None,
+            "browser_enabled": config.browser_tool and find(config.global_config_dir) is not None,
             # A model on another server is usually a big one
             "many_edits": config.benchmark_mode or session.provider == ProviderType.OPENAI_COMPAT,
             "project_notes": "\n\n".join(p for p in (start.notes, start.style_hint) if p),

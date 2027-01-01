@@ -22,6 +22,7 @@ from typing import Any
 import pytest
 
 from harnass.engine import page_check
+from harnass.runtime.browser_runtime import BrowserRuntime
 from harnass.tools import browser as browser_tool
 from harnass.tools.browser import SOFTWARE_NOTE
 from tests import real_browser as browsers
@@ -323,7 +324,7 @@ def _profiles() -> set[Path]:
     return set(Path(tempfile.gettempdir()).glob("harnass-browser-*"))
 
 
-async def test_the_browser_ends_and_leaves_nothing(browser: str, work: _Work, project: Path) -> None:
+async def test_the_browser_ends_and_leaves_nothing(browser: str, work: _Work, project: Path, browser_runtime: BrowserRuntime) -> None:
     before = _profiles()
     work.write("index.html", PAGE)
     await _open(work)
@@ -335,8 +336,9 @@ async def test_the_browser_ends_and_leaves_nothing(browser: str, work: _Work, pr
     assert process.returncode is not None
     await _until(lambda: not profile.exists() and not _still_there(process.pid, profile))
     if browser == "real":  # the look that the app takes itself has a browser of its own
-        report = await page_check.look(project, "index.html")
+        report = await page_check.look(project, "index.html", browser_runtime)
         assert report and report.good, report
+        await browser_runtime.close()
         await _until(lambda: _profiles() <= before)
 
 

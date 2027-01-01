@@ -142,7 +142,7 @@ async def test_nothing_was_changed_so_nothing_is_looked_at(shop: Project) -> Non
 async def test_the_page_is_opened_until_it_runs(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     reports = [PageReport("index.html", ["a.js line 1: x is not defined"]), PageReport("index.html", [])]
 
-    async def look(root: Any, page: str) -> PageReport:
+    async def look(root: Any, page: str, browsers: Any) -> PageReport:
         return reports.pop(0)
 
     monkeypatch.setattr(page_check, "look", look)
@@ -241,7 +241,7 @@ async def test_stop_works_while_the_app_compares(shop: Project) -> None:
 async def test_stop_works_while_a_page_is_open(shop: Project, monkeypatch: pytest.MonkeyPatch) -> None:
     cancel, closed = asyncio.Event(), []
 
-    async def look(root: Any, page: str) -> PageReport:
+    async def look(root: Any, page: str, browsers: Any) -> PageReport:
         cancel.set()
         try:
             await asyncio.sleep(30)
@@ -268,7 +268,7 @@ PAGE = '<h1>Hi</h1><script src="a.js"></script>'
 def _opens(monkeypatch: pytest.MonkeyPatch, *reports: list[str]) -> None:
     left = list(reports)
 
-    async def look(root: Any, page: str) -> PageReport:
+    async def look(root: Any, page: str, browsers: Any) -> PageReport:
         return PageReport("index.html", left.pop(0) if len(left) > 1 else left[0])
 
     monkeypatch.setattr(page_check, "look", look)

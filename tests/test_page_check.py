@@ -12,6 +12,8 @@ from harnass.engine import page_check
 from harnass.engine.name_check import NameCheck
 from harnass.engine.page_check import PageReport, _one_colour, _points, _Visit, look, pages_to_open
 from harnass.runtime import devtools
+from harnass.runtime.browser_gate import file_allowed
+from harnass.runtime.browser_runtime import BrowserRuntime
 from tests.real_browser import missing
 
 
@@ -105,8 +107,18 @@ class _Tab:
     on_event: Any = None
 
 
+class _Space:
+    decide: Any = None
+
+    def __init__(self, root: Path) -> None:
+        self.root = root
+
+    def may(self, url: str) -> bool:
+        return not url.startswith("file:") or file_allowed(url, self.root)
+
+
 def _visit(root: Path, address: str = "") -> _Visit:
-    return _Visit(root, _Tab(), address)  # type: ignore[arg-type]
+    return _Visit(root, _Space(root), _Tab(), address)  # type: ignore[arg-type]
 
 
 def _thrown(text: str, url: str, line: int) -> dict[str, Any]:
@@ -144,17 +156,32 @@ def test_a_double_click_that_does_not_work_is_noticed(tmp_path: Path) -> None:
     assert visit.needs_server and visit.result() == []
 
 
+def test_a_page_gets_its_own_files_and_nothing_else(tmp_path: Path) -> None:
+    visit, here = _visit(tmp_path, "http://127.0.0.1:9"), "http://127.0.0.1:9"
+    asks = {f"{here}/a.js": True, "data:,x": True, "http://127.0.0.1:1234/v1/models": False, "https://cdn.example/x.js": False, "file:///etc/hostname": False}
+    assert {url: visit._may_ask(None, {"request": {"url": url}, "resourceType": "Script"}) for url in asks} == asks
+    visit = _visit(tmp_path)
+    assert visit._may_ask(None, {"request": {"url": (tmp_path / "a.js").as_uri()}, "resourceType": "Script"})
+    outside = (tmp_path.parent / "a.png").as_uri()
+    visit._may_ask(None, {"request": {"url": outside}, "resourceType": "Image"})
+    visit._hear("Log.entryAdded", {"entry": {"source": "network", "level": "error", "text": "net::ERR_BLOCKED_BY_CLIENT", "url": outside}})
+    assert visit.result() == []  # the app kept it away, so nobody can say that it is missing
+    visit._may_ask(None, {"request": {"url": outside.replace(".png", ".js")}, "resourceType": "Script"})
+    assert visit.result() is None  # and without a script nobody can say anything
+
+
 def test_the_words_for_the_user_and_the_model() -> None:
     assert PageReport("index.html", []).for_user == "Opened index.html: it runs without a mistake"
     bad = PageReport("index.html", ["a.js line 1: x"])
     assert bad.for_user == "Opened index.html: 1 mistake" and "- a.js line 1: x" in bad.for_model
 
 
-async def test_without_a_browser_nothing_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    assert await look(tmp_path, "index.html") is None
-    monkeypatch.setattr(page_check, "_DOES_NOT_START", tried := set())
-    monkeypatch.setattr(page_check, "find_browser", lambda: sys.executable)
-    assert await look(tmp_path, "index.html") is None and tried == {sys.executable}  # it does not know these options
+async def test_without_a_browser_nothing_is_said(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, browser_runtime: BrowserRuntime) -> None:
+    assert await look(tmp_path, "index.html", None) is None
+    assert await look(tmp_path, "index.html", browser_runtime) is None
+    monkeypatch.setenv("HARNASS_BROWSER", sys.executable)  # it does not know these options
+    assert await look(tmp_path, "index.html", browser_runtime) is None
+    assert "It does not start" in browser_runtime.which().why  # so that nobody waits for it again and again
 
 
 def test_a_browser_from_the_snap_store_gets_a_folder_it_can_see(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -164,18 +191,18 @@ def test_a_browser_from_the_snap_store_gets_a_folder_it_can_see(tmp_path: Path, 
         assert devtools._place_for("/snap/bin/chromium") == str(tmp_path / "snap/chromium/common")
 
 
-async def test_with_the_real_browser_of_this_computer(tmp_path: Path, real_browser: str) -> None:
+async def test_with_the_real_browser_of_this_computer(tmp_path: Path, real_browser: str, browser_runtime: BrowserRuntime) -> None:
     draw = 'const c=document.querySelector("canvas").getContext("2d");c.fillRect(0,0,900,600);'
     (tmp_path / "index.html").write_text(
         f'<!doctype html><title>x</title><canvas width="900" height="600"></canvas><script type="module" src="a.js"></script><script>{draw}</script>'
     )
     (tmp_path / "a.js").write_text('addEventListener("keydown", (e) => { if (e.key === "w") missing(); });\n')
-    report = await look(tmp_path, "index.html")
+    report = await look(tmp_path, "index.html", browser_runtime)
     if report is None:
         missing(f"{real_browser} cannot be started hidden here")
     assert [line.split(":")[0] for line in report.mistakes] == ["With a double click nothing starts", "a.js line 1", "The canvas is empty"]
     (tmp_path / "index.html").write_text(f'<!doctype html><title>x</title><h1>Hi</h1><canvas width="900" height="600"></canvas><script>{draw}c.clearRect(50,50,99,99)</script>')
-    good = await look(tmp_path, "index.html")
+    good = await look(tmp_path, "index.html", browser_runtime)
     assert good and good.good, good
 
 
@@ -196,12 +223,14 @@ async def test_with_the_real_browser_of_this_computer(tmp_path: Path, real_brows
         ("debugger;\ndocument.title = 'goes on';", ""),
     ],
 )
-async def test_where_a_page_hangs(tmp_path: Path, real_browser: str, monkeypatch: pytest.MonkeyPatch, script: str, said: str) -> None:
+async def test_where_a_page_hangs(
+    tmp_path: Path, real_browser: str, browser_runtime: BrowserRuntime, monkeypatch: pytest.MonkeyPatch, script: str, said: str
+) -> None:
     monkeypatch.setattr(page_check, "_ANSWER_SECONDS", 1.5)
     monkeypatch.setattr(page_check, "_LEAVES_SECONDS", 1.0)
     (tmp_path / "index.html").write_text("<!doctype html><title>x</title><h1>Hi</h1><script src=a.js></script>")
     (tmp_path / "a.js").write_text(script)
-    report = await look(tmp_path, "index.html")
+    report = await look(tmp_path, "index.html", browser_runtime)
     if report is None:
         missing(f"{real_browser} cannot be started hidden here")
     if not said:

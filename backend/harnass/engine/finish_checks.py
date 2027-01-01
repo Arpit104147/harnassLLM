@@ -26,7 +26,8 @@ from harnass.engine.stopping import until_cancelled
 from harnass.engine.unused_code import Unused, unused_code
 from harnass.models import SessionInfo, StreamEvent, ToolCall
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ReasoningMode
-from harnass.runtime.devtools import find_browser
+from harnass.runtime.browser_runtime import NO_BROWSER as NONE_YET
+from harnass.runtime.browser_runtime import BrowserRuntime
 from harnass.scrubber import SecretScrubber
 from harnass.storage import WorkspaceLayout
 from harnass.tools.written_files import CODE_SUFFIXES, walk
@@ -51,7 +52,7 @@ _LSP_SECONDS = 5  # a language server that starts now answers at the next look
 _IN_BROWSER = "Checked in the browser"
 _MOST_FROM_PAGE, _PAGE_LETTERS = 6, 200  # lines of a page in one note
 _NOT_CAUGHT = "Not caught by a test: "
-NO_BROWSER = "Browser check skipped: no Chrome, Chromium, Edge or Brave was found on this computer"
+NO_BROWSER = f"Browser check skipped. {NONE_YET}"
 
 
 class _Found(NamedTuple):
@@ -80,6 +81,7 @@ class FinishChecks:
         cancel: asyncio.Event | None = None,
         *,
         browser: BrowserTools | None = None,
+        runtime: BrowserRuntime | None = None,
     ) -> None:
         self.config = config
         self.cancel = cancel or asyncio.Event()
@@ -87,6 +89,7 @@ class FinishChecks:
         self.root = layout.workspace_root.resolve()
         self.session = session
         self.browser = browser  # the model's own browser, whose findings count at Deep and above
+        self.runtime = runtime  # starts the browser for the app's own look at a page
         self._chat_began = session.created_at
         self.book = RuleBook.load(RuleBook.path_of(layout, session.id))
         self._start()
@@ -252,9 +255,9 @@ class FinishChecks:
             if self.cancel.is_set():
                 return
             yield StreamEvent(type="status", data={"stage": "tests", "label": f"Opening {page}"})
-            report = await self._unless_stopped(page_check.look(self.root, page))
+            report = await self._unless_stopped(page_check.look(self.root, page, self.runtime))
             if report is None:
-                if self._browser_wanted and not self.cancel.is_set() and find_browser() is None:
+                if self._browser_wanted and not self.cancel.is_set() and not self._has_browser:
                     yield self._no_browser()
                 return
             mistakes = [SecretScrubber.scrub(line) for line in report.mistakes]  # a page can print a key
@@ -289,6 +292,10 @@ class FinishChecks:
     def _browser_wanted(self) -> bool:
         return self.config.browser_evidence and (self.config.browser_tool or self.config.page_check)
 
+    @property
+    def _has_browser(self) -> bool:
+        return self.runtime is not None and self.runtime.available()
+
     def _no_browser(self) -> StreamEvent:
         self._said_no_browser = True
         return StreamEvent(type="test_check", data={"good": True, "outcome": "not_checked", "for_user": NO_BROWSER})
@@ -317,7 +324,7 @@ class FinishChecks:
         found = self.browser.findings(session_id) if self.browser is not None else None
         if not has_page and not port and not (found and found.used):
             return
-        if find_browser() is None:
+        if not self._has_browser:
             if not self._said_no_browser:
                 yield self._no_browser()
             return

@@ -159,7 +159,11 @@ class BrowserBuilds:
 
     def program(self, engine: str = "chromium") -> Path | None:
         """The program to start: the newest one that has started before."""
-        return next((program for _, program in self._working(engine)), None)
+        return used[1] if (used := self.used(engine)) else None
+
+    def used(self, engine: str = "chromium") -> tuple[str, Path] | None:
+        """The same with its version."""
+        return next(iter(self._working(engine)), None)
 
     def state(self, engine: str = "chromium") -> BuildState:
         now, pin, working, here = self._now(engine), self._pins.get(engine), self._working(engine), self._versions(engine)

@@ -9,7 +9,8 @@ import pytest
 
 import harnass
 from harnass.engine import token_scale
-from harnass.runtime.devtools import find_browser
+from harnass.config import HarnessConfig
+from harnass.runtime.browser_runtime import BrowserRuntime, find
 from tests import real_browser as browsers
 from tests.fakes.project import Project
 
@@ -46,13 +47,24 @@ def no_real_browser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def real_browser(no_real_browser: None, monkeypatch: pytest.MonkeyPatch) -> str:
-    """The browser of this computer, or the one that HARNASS_BROWSER names, for the tests that need a real one."""
+    """The browser that the app finds on this computer, or the one that HARNASS_BROWSER names, for the tests that need a real one."""
     if browsers.CHOSEN is None:
         monkeypatch.delenv("HARNASS_BROWSER")
     else:
         monkeypatch.setenv("HARNASS_BROWSER", browsers.CHOSEN)
-    program = None if os.environ.get("HARNASS_NO_PAGE_CHECK") else find_browser()
-    return program or browsers.missing()
+    found = None if os.environ.get("HARNASS_NO_PAGE_CHECK") else find(HarnessConfig().global_config_dir)
+    if found is None:
+        browsers.missing()
+    monkeypatch.setenv("HARNASS_BROWSER", found.program)  # also where a test has a config folder of its own
+    return found.program
+
+
+@pytest.fixture
+async def browser_runtime(tmp_path: Path) -> AsyncIterator[BrowserRuntime]:
+    """What starts the browser for the app, with a config folder of its own."""
+    runtime = BrowserRuntime(tmp_path / "browser-config")
+    yield runtime
+    await runtime.close()
 
 
 @pytest.fixture(autouse=True)

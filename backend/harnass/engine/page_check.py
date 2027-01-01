@@ -23,13 +23,15 @@ from urllib.parse import unquote, urlsplit
 
 from harnass.engine.name_check import NameCheck, is_foreign
 from harnass.permissions.protected import is_sensitive_path
-from harnass.runtime.devtools import BrowserError, StartError, Tab, find_browser, hidden_browser
+from harnass.runtime.browser_gate import only_ports
+from harnass.runtime.browser_runtime import BrowserRuntime, Space
+from harnass.runtime.browser_runtime import browser_env as browser_env  # for `tools/browser.py`, as long as it asks here
+from harnass.runtime.cdp import BrowserError, Tab
 
 #: Set by tests and evals to leave this check out
 OFF_ENV = "HARNASS_NO_PAGE_CHECK"
 MAX_PAGES = 2
 _ALL_SECONDS = 45.0
-_DOES_NOT_START: set[str] = set()
 _SETTLE_SECONDS = 1.2
 _ANSWER_SECONDS = 8.0
 _EMPTY = ("The canvas is empty", "The page is empty")
@@ -41,9 +43,8 @@ _TEMPLATE_RE = re.compile(r"\{\{|\{%|<%|%PUBLIC_URL%|<\?php|\$\{")
 _REQUEST_RE = re.compile(
     r"""\b(?:fetch|axios(?:\.\w+)?|new\s+(?:WebSocket|EventSource|XMLHttpRequest))\s*\(\s*(?:["'`]([^"'`$]+)["'`]\s*[,)])?"""
 )
-_NOT_FOR_THE_BROWSER = re.compile(
-    r"^(?:LD_|GIO_|GTK_|GI_TYPELIB|GDK_|PYTHON|APPDIR|APPIMAGE|ARGV0)|TOKEN|SECRET|PASSWORD|_KEY$", re.I
-)
+# A page works without these, it only looks different
+_ONLY_LOOKS = frozenset({"Image", "Font", "Stylesheet", "Media", "Other"})
 _KEYS = (("Enter", "Enter", 13), (" ", "Space", 32), ("w", "KeyW", 87), ("ArrowRight", "ArrowRight", 39))
 _START_BUTTON = """(() => {
   for (const b of document.querySelectorAll("button, [role=button], input[type=button], a")) {
@@ -95,11 +96,6 @@ class PageReport(NamedTuple):
         )
 
 
-def browser_env() -> dict[str, str]:
-    """What the browser may know of the app's surroundings: no keys, and nothing that a packaged app sets for itself."""
-    return {k: v for k, v in os.environ.items() if not _NOT_FOR_THE_BROWSER.search(k)}
-
-
 def _asks_a_server(check: NameCheck, page: str) -> bool:
     """Return whether a page gets something from a program that runs behind it, which is not there now."""
     code = [s.text for s in check.pages[page].scripts] + [check.text(n) for n in check.used_by(page)]
@@ -136,50 +132,63 @@ def pages_to_open(check: NameCheck, changed: Iterable[str]) -> list[str]:
     return sorted(found, key=lambda n: (n.count("/"), Path(n).name != "index.html", n))[:MAX_PAGES]
 
 
-async def look(root: Path, page: str, program: str | None = None) -> PageReport | None:
-    """Open the page and return what went wrong, or nothing if there is no browser or it does not work."""
-    program = program or find_browser()
-    if program is None or program in _DOES_NOT_START or os.environ.get(OFF_ENV):
+async def look(root: Path, page: str, browsers: BrowserRuntime | None) -> PageReport | None:
+    """Open the page and return what went wrong, or nothing if there is no browser, if it does not work, or if nobody can say."""
+    if browsers is None or os.environ.get(OFF_ENV) or not browsers.available():
         return None
     try:
-        return PageReport(page, await asyncio.wait_for(_look(root.resolve(), page, program), _ALL_SECONDS))
-    except StartError:
-        _DOES_NOT_START.add(program)  # so that nobody waits for it again and again
-        return None
+        said = await asyncio.wait_for(_look(root.resolve(), page, browsers), _ALL_SECONDS)
     except (BrowserError, TimeoutError, OSError, ValueError, KeyError):
         return None
+    return None if said is None else PageReport(page, said)
 
 
-async def _look(root: Path, page: str, program: str) -> list[str]:
-    async with hidden_browser(program, browser_env()) as new_tab:
-        first = _Visit(root, await new_tab())
+async def _look(root: Path, page: str, browsers: BrowserRuntime) -> list[str] | None:
+    ports: set[int] = set()
+    async with browsers.space(f"the check of {page}", only_ports(lambda: ports), root=root) as space:
+        first = _Visit(root, space, await space())
         await first.open((root / page).as_uri())
         if not first.needs_server:
             return first.result()
+        await space.close_tab(first.tab)
         # A double click does not work. What else is wrong only shows up over a server
         async with served(root) as address:
-            second = _Visit(root, await new_tab(), address)
+            ports.add(int(address.rpartition(":")[2]))
+            second = _Visit(root, space, await space(), address)
             await second.open(f"{address}/{page}")
-        return [
+            found = second.result()
+        return None if found is None else [
             "With a double click nothing starts: a browser blocks `import` and `<script type=\"module\">` in a "
             "file that was not sent by a server. If the task wants a double click, use plain `<script src>` tags "
             "in the right order, without `import` and `export`.",
-            *second.result(),
+            *found,
         ]
 
 
 class _Visit:
-    """One look at one page."""
+    """One look at one page, opened as a file or from the address of a server that gives out the project."""
 
-    def __init__(self, root: Path, tab: Tab, address: str = "") -> None:
-        self.root, self.tab, self.address = root, tab, address
+    def __init__(self, root: Path, space: Space, tab: Tab, address: str = "") -> None:
+        self.root, self.space, self.tab, self.address = root, space, tab, address
         self.said: list[str] = []
         self.needs_server = False
+        self.kept_from = False  # a part of it lies where the app lets no page read, so what goes wrong says nothing
         self.touched = False
         self._stopped: asyncio.Future[list[dict[str, Any]]] | None = None
         self._begun: set[asyncio.Future[Any]] = set()
         self._scripts: dict[str, str] = {}  # the address of each script by its number
         tab.on_event = self._hear
+        space.decide = self._may_ask
+
+    def _may_ask(self, page: Tab | None, event: dict[str, Any]) -> bool:
+        """Whether a request goes out. A page gets its own files and nothing else, not even an answer that says no."""
+        url = event["request"]["url"]
+        if url.startswith(("data:", "blob:", "about:")):
+            return True
+        if not self.address and url.startswith("file:"):
+            self.kept_from |= not self.space.may(url) and event.get("resourceType") not in _ONLY_LOOKS
+            return True  # the space looks where the file is
+        return self._is_ours(url)
 
     async def open(self, url: str) -> None:
         for part in ("Runtime", "Log", "Page", "Debugger"):
@@ -312,7 +321,7 @@ class _Visit:
             self.needs_server |= "script" in text.lower() or "module" in text.lower()
             return
         if entry.get("source") == "network":
-            if self._is_ours(url) and not url.endswith("/favicon.ico") and not self.needs_server:
+            if self._is_ours(url) and self.space.may(url) and not url.endswith("/favicon.ico") and not self.needs_server:
                 self._note(f"could not load {self._name(url)}, it is not there", "", None)
         elif entry.get("level") == "error" or re.search(r"WebGL: INVALID_|GL_INVALID_|GL ERROR", text):
             self._note(text, url, entry.get("lineNumber"))
@@ -351,8 +360,9 @@ class _Visit:
         with suppress(BrowserError):
             await self.tab.send("Page.handleJavaScriptDialog", accept=True)
 
-    def result(self) -> list[str]:
-        return self.said[:_MAX_SAID]
+    def result(self) -> list[str] | None:
+        """What went wrong. None if nobody can say."""
+        return None if self.kept_from else self.said[:_MAX_SAID]
 
 
 def _function(place: str) -> str:
