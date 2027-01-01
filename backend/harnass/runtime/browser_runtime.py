@@ -8,8 +8,9 @@ own, and a gate of its own (`browser_gate.py`), which is the only way from its p
         space.decide = lambda page, event: True  # asked for every request, see `Space`
         tab = await space()
 
-Which browser it is: the one that HARNASS_BROWSER names, else the app's own, else one that is installed here. One that
-does not start is left out for a while, so that nobody waits for it again and again, and the next one is taken.
+Which browser it is: the one that HARNASS_BROWSER names, else the app's own, else one that is installed here. With "off"
+there HARNASS_BROWSER allows none, and with "own" only the app's own. One that does not start is left out for a while, so
+that nobody waits for it again and again, and the next one is taken.
 
 Two things follow from there being only one process. What draws the pages is decided at its start, so the first space
 decides for all that come while it is open. A second process for that rare case would cost more memory than the whole
@@ -49,8 +50,6 @@ from harnass.runtime.browser_gate import (
 from harnass.runtime.cdp import BrowserError, Call, Connection, StartError, Tab
 from harnass.runtime.devtools import FLAGS, GPU_FLAGS, SOFTWARE_FLAGS, _place_for, find_browser
 
-#: What the user reads, and the model, when there is none
-NO_BROWSER = "There is no browser for this yet. The app can get its own with one click in Settings"
 #: How long the browser stays when nobody has a space. Opening the two pages of a check, then the browser of the model, and
 #: looking again after a quick repair all happen within this time, so they share one start. A slow model on a laptop writes
 #: longer than this, and there the memory, about 150 to 400 MB, is worth more than the second that a new start takes
@@ -103,13 +102,14 @@ class Found:
 
 def _candidates(builds: BrowserBuilds, *, without_own: bool = False) -> list[Found]:
     """The browsers that can be tried, the best one first."""
-    if chosen := os.environ.get("HARNASS_BROWSER"):
+    chosen = os.environ.get("HARNASS_BROWSER")
+    if chosen and chosen != "own":
         there = chosen != "off" and Path(chosen).exists()
         return [Found(chosen, "chosen", why="HARNASS_BROWSER names it.")] if there else []
     found = []
     if not without_own and (used := builds.used()):
         found.append(Found(str(used[1]), "own", used[0], "It is the app's own."))
-    if installed := find_browser():
+    if chosen != "own" and (installed := find_browser()):
         found.append(Found(installed, "installed", why="It is installed on this computer, and the app has none of its own that works."))
     return found
 

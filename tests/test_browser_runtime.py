@@ -28,7 +28,7 @@ from harnass.runtime.browser_builds import BrowserBuilds, BuildError
 from harnass.runtime.browser_gate import only_ports
 from harnass.runtime.browser_runtime import BrowserRuntime, Space, find, start_options
 from harnass.runtime.cdp import BrowserError, StartError, Tab
-from tests.fakes.gate_pages import TRIES, Site, Trap, wanted
+from tests.fakes.gate_pages import Site, Trap, wanted
 from tests.real_browser import missing
 from tests.test_in_a_real_browser import _still_there
 
@@ -214,9 +214,9 @@ async def test_a_killed_browser_comes_back_with_the_next_call(browser: str, open
     assert len(heard) == 2  # once, and not again when the space is closed
 
 
-@pytest.mark.parametrize("path", sorted(TRIES))
+@pytest.mark.parametrize("path", ["/port", "/socket", "/worker"])
 async def test_no_page_gets_past_the_gate_of_its_space(real_browser: str, opens: Any, path: str) -> None:
-    """With the gate alone: here the space lets every request go out to it."""
+    """With the gate alone: here the space lets every request go out to it. All tries are in `test_gate_in_a_browser.py`."""
     async with Trap() as trap, Site(trap.port) as site, opens("chat", site.port) as space:
         assert space.gate.known.is_set()
         space.may = lambda url: True
@@ -589,6 +589,10 @@ async def test_the_order_of_the_browsers(tmp_path: Path, installed: Path, monkey
     chosen = _program(tmp_path / "chosen" / "browser", STAND_IN)
     monkeypatch.setenv("HARNASS_BROWSER", str(chosen))
     assert runtime.which().source == "chosen" and find(config).program == str(chosen)
+    monkeypatch.setenv("HARNASS_BROWSER", "own")
+    assert [found.source for found in runtime._here()] == ["own"]
+    own.unlink()
+    assert runtime.which() is None  # the installed one is not taken in its place
     for nothing in ("off", str(tmp_path / "gone")):
         monkeypatch.setenv("HARNASS_BROWSER", nothing)
         assert runtime.which() is None and not runtime.available() and find(config) is None

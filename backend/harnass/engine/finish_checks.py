@@ -26,7 +26,6 @@ from harnass.engine.stopping import until_cancelled
 from harnass.engine.unused_code import Unused, unused_code
 from harnass.models import SessionInfo, StreamEvent, ToolCall
 from harnass.providers.base import BaseProviderAdapter, ProviderError, ProviderRequest, ReasoningMode
-from harnass.runtime.browser_runtime import NO_BROWSER as NONE_YET
 from harnass.runtime.browser_runtime import BrowserRuntime
 from harnass.scrubber import SecretScrubber
 from harnass.storage import WorkspaceLayout
@@ -52,7 +51,7 @@ _LSP_SECONDS = 5  # a language server that starts now answers at the next look
 _IN_BROWSER = "Checked in the browser"
 _MOST_FROM_PAGE, _PAGE_LETTERS = 6, 200  # lines of a page in one note
 _NOT_CAUGHT = "Not caught by a test: "
-NO_BROWSER = f"Browser check skipped. {NONE_YET}"
+NO_BROWSER = "Browser check skipped: the app's browser is not there yet. Get it in Settings, Browser"
 
 
 class _Found(NamedTuple):
