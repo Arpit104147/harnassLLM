@@ -26,6 +26,7 @@ from harnass.tools.mcp_client import (
 )
 from tests.fakes import mcp_server
 from tests.fakes.mcp_http import HttpServer
+from tests.programs import is_alive, parent_of
 
 
 def _program(*words: str, notes: deque[str] | None = None, **environment: object) -> ProgramLink:
@@ -53,10 +54,7 @@ def _text(result: dict) -> str:
 
 def _is_gone(pid: int) -> bool:
     """Whether a program ended. One that nobody has picked up yet counts as ended."""
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] == "Z"
-    except OSError:
-        return True
+    return not is_alive(pid)
 
 
 async def _until(check: Callable[[], bool], within_s: float = 5) -> None:
@@ -329,7 +327,7 @@ async def test_no_program_stays_when_the_app_is_killed(tmp_path: Path) -> None:
     assert app.stdout.readline() == b"ready\n"
     await _until(lambda: len(pids.read_text().split()) == 3)
     programs = [int(p) for p in pids.read_text().split()]
-    keepers = [int(Path(f"/proc/{p}/stat").read_text().rsplit(")", 1)[1].split()[1]) for p in programs]
+    keepers = [parent_of(p) for p in programs]
     assert not any(map(_is_gone, [*programs, *keepers]))
     app.send_signal(signal.SIGKILL)
     app.wait()

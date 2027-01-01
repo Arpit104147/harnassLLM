@@ -2,7 +2,8 @@ name: Tests
 
 on:
   push:
-    branches: [main]
+    # browser-upgrade: where the app gets a browser of its own, until that is joined with main
+    branches: [main, browser-upgrade]
   pull_request:
 
 permissions:
@@ -13,22 +14,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Here and in the two jobs after it, the tests that need a real browser are left out: the job "browser" has them
   backend:
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      HARNASS_BROWSER: "off"
     steps:
       - uses: actions/checkout@v7.0.1
       - uses: astral-sh/setup-uv@v10.4.2
         with:
           python-version: "3.13"
           enable-cache: true
+      # tests/test_compat_0_9_4.py opens the settings of today with the code of that version
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
       - run: uv sync --locked --extra dev
       - run: uv run --no-sync ruff check .
-      - run: uv run --no-sync pytest -q
+      - run: uv run --no-sync pytest -q --tb=short -rfE -o faulthandler_timeout=120
 
   # What only Linux has is left out there, see tests/not_on_windows.txt
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    env:
+      HARNASS_BROWSER: "off"
     strategy:
       fail-fast: false
       matrix:
@@ -39,14 +48,91 @@ jobs:
         with:
           python-version: "3.13"
           enable-cache: true
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
       - run: uv sync --locked --extra dev
       - shell: bash
         run: |
           files=$(ls tests/test_*.py | awk -v p=${{ matrix.part }} 'NR % 4 == p')
-          uv run --no-sync pytest -q --tb=short -o faulthandler_timeout=120 $files
+          uv run --no-sync pytest -q --tb=short -rfE -o faulthandler_timeout=120 $files
+
+  # Nobody has run these tests on a Mac before this job came. Until all its parts have passed once, a failure here does not
+  # stop the others: then `continue-on-error` goes, and with it this sentence. Until then the log says all that fails, file
+  # by file. What only Linux has is left out, see tests/not_on_macos.txt
+  macos:
+    runs-on: macos-26 # Apple Silicon (arm64)
+    timeout-minutes: 25
+    continue-on-error: true
+    env:
+      HARNASS_BROWSER: "off"
+      PYTEST_DEBUG_TEMPROOT: /tmp # the usual folder there has a name so long that no socket file fits into it
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [0, 1, 2]
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: git fetch --depth 1 origin refs/tags/v0.9.4:refs/tags/v0.9.4
+      - run: uv sync --locked --extra dev
+      - run: uv run --no-sync python -m tests.run_files --part ${{ matrix.part }}/3 --seconds 240
+
+  # What the app does with a real browser, in a job of its own for each system, so that trouble with the browser is seen
+  # apart from the rest. "own" is the app's own one, pinned in browser_pins.json and got as the app gets it. "installed" is
+  # the Chrome of the machine, which the app falls back to. Without a browser these tests are left out, which here is a
+  # failure
+  browser:
+    name: browser (${{ matrix.os }}, ${{ matrix.browser }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, browser: own }
+          - { os: windows-latest, browser: own }
+          - { os: macos-26, browser: own }
+          - { os: ubuntu-24.04, browser: installed }
+          - { os: windows-latest, browser: installed }
+    defaults:
+      run:
+        shell: bash
+    env:
+      HARNASS_BROWSER_TESTS: required
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          python-version: "3.13"
+          enable-cache: true
+      - run: uv sync --locked --extra dev
+      # Ubuntu lets only programs that it knows build the walls that Chromium puts around its pages, and the app never
+      # starts it without them. Ubuntu knows the installed Chrome. This step goes when the app brings the file that tells
+      # Ubuntu about its own browser (installer/harnassllm-browser.apparmor)
+      - name: Let the app's own browser build its walls
+        if: matrix.os == 'ubuntu-24.04' && matrix.browser == 'own'
+        run: sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Get the app's own browser
+        if: matrix.browser == 'own'
+        run: |
+          program=$(uv run --no-sync python installer/get_browser.py "$RUNNER_TEMP/settings")
+          echo "HARNASS_BROWSER=$program" >>"$GITHUB_ENV"
+      - name: The tests that need a real browser
+        env:
+          HARNASS_ENGINE_LIST: ${{ runner.temp }}/engines.json
+        run: |
+          files=$(grep -lE 'real_browser|tests\.engines' tests/test_*.py)
+          uv run --no-sync python -m tests.run_files $files --seconds 600 --show -rsfEP
+      # Written by tests/test_engine_contract.py
+      - name: What this browser can do
+        if: ${{ !cancelled() }}
+        run: cat "$RUNNER_TEMP/engines.json"
 
   interface:
     runs-on: ubuntu-24.04
+    timeout-minutes: 25
     defaults:
       run:
         working-directory: frontend
@@ -68,26 +154,11 @@ jobs:
       - run: npm run build
       - run: npm test
       - run: npx playwright install --with-deps chromium
-        id: chromium
       - run: npm run test:e2e
-      # What the model's browser and the checks of a page do in a real Chromium. Without a browser these tests are left
-      # out, which here is a failure. Ubuntu lets only programs that it knows build the walls that Chromium puts around
-      # its pages, and the app never starts it without them
-      - name: The app's own browser tests in a real Chromium
-        if: ${{ !cancelled() && steps.chromium.outcome == 'success' }}
-        working-directory: .
-        timeout-minutes: 6
-        env:
-          HARNASS_BROWSER_TESTS: required
-        run: |
-          sudo sysctl -e -w kernel.apparmor_restrict_unprivileged_userns=0
-          HARNASS_BROWSER=$(cd frontend && node -p "require('@playwright/test').chromium.executablePath()")
-          export HARNASS_BROWSER
-          "$HARNASS_BROWSER" --version
-          uv run --no-sync pytest -q --tb=short -rsP -o faulthandler_timeout=60 tests/test_in_a_real_browser.py tests/test_browser_tool.py tests/test_page_check.py
 
   desktop:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7.0.1
       - run: |

@@ -91,7 +91,7 @@ If your message has several tasks, a small list in the chat shows which one is a
 **When the model says that it is finished, the app looks for itself:**
 
 - **Names.** Functions, files and imports that exist nowhere, in JavaScript, web pages and Python. Such code looks right, but the program does not start.
-- **The page.** If the model built a web page, the app opens it once in a hidden Chrome, Chromium, Edge or Brave of your computer, clicks and presses a few keys. That browser has no internet and an empty profile, and the model does not control it. Scripts that fail, a picture that stays empty and the function in which a page hangs go back to the model.
+- **The page.** If the model built a web page, the app opens it once in a hidden browser, clicks and presses a few keys. That is [the app's own browser](#the-apps-own-browser) if you have got it, and else a Chrome, Chromium, Edge or Brave of your computer. It has no internet and an empty profile, and the model does not control it. <!-- browser upgrade, release 1 --> Scripts that fail, a picture that stays empty and the function in which a page hangs go back to the model.
 - **Code that does nothing.** In a web page: functions nobody calls, values nobody reads and events nobody listens to. Weak models write such code and forget to connect it.
 - **Your task.** If your message has three or more points, the app keeps them as a list of rules. It asks the model for the line of code that does each of them, looks whether that line is really there, and gives back what is missing, a few rules at a time. With a model at a service, everything that looks done gets a second, stricter look, part by part. What only that look does not believe counts as "in doubt". What is still open at the end is told to you.
 
@@ -254,6 +254,17 @@ Each release has a `SHA256SUMS.txt`, with which you can check that a file arrive
 sha256sum --check --ignore-missing SHA256SUMS.txt
 ```
 
+### The app's own browser
+
+<!-- browser upgrade, release 1 -->
+To look at the web pages that a model builds, the app needs a browser. It can have one of its own: **Settings**, **Browser**, **Get the app's browser**. It stays apart from the browser that you use, and the app starts it hidden, when it is needed.
+
+- **What it is:** the headless shell of Chromium, a small build without a window. It comes from Google's server for [Chrome for Testing](https://github.com/GoogleChromeLabs/chrome-for-testing), only after your click. The app knows which file it has to be and uses no other.
+- **How large:** 106 to 132 MB to download, and 216 to 301 MB on the disk, depending on your system.
+- **What it may need:** on Linux, a few libraries of the system. If some are missing, the app names them with the command that installs them.
+- **Its licence:** it is not a part of harnassLLM, and the installers do not contain it. Its licence and those of the projects in it are in the file `LICENSE.headless_shell` beside the program, under `~/.config/local-harness/browsers`. The file `ABOUT` there also points to Google's terms.
+- **Without it,** the app takes a Chrome, Chromium, Edge or Brave that is installed. If there is none either, the looks at pages are left out, and the app says so.
+
 ### Updating
 
 When a new version is out, the app says so in the sidebar. **Update now** downloads it, checks that it is exactly the file published here, installs it and starts the app again. For the `.deb`, your system asks for your password. An AppImage is replaced by the new one and keeps its file name. Your chats, settings and models stay, and nothing is installed without your click.
@@ -367,6 +378,7 @@ The whole app in one picture, with what each part does, is in [ARCHITECTURE.md](
 - At most once a day the app asks GitHub which version of harnassLLM is newest. Nothing else is sent. Switch it off under **Settings**, **General**, **Look for new versions once a day**.
 - When you open **Models**, the app asks GitHub which llama.cpp builds are newest, at most once a day, and again when you press **Check for updates** or **Download**. With **Update by itself** on (it is off at first), it also asks once a day after its start. The same goes for audio.cpp and whisper.cpp when you open **Voice** there or in the settings.
 - **Find models** sends your search to Hugging Face. **Download** fetches from Hugging Face, or from GitHub for the engine.
+- **Get the app's browser** fetches it from Google's server, storage.googleapis.com. After that, the pages in it reach only your project and the servers of it on this computer. On Ubuntu, we looked for anything that this browser sends by itself and found nothing. <!-- browser upgrade, release 1 -->
 - **Extra tools** you add can send data wherever their makers built them to.
 
 **What is stored where**: chats and settings are in `~/.config/local-harness`. A project you work on in Code mode gets a `.harness` folder with its sessions, the old versions of changed files and the saved states of long jobs. With **Keep read chats on the disk**, `~/.config/local-harness/runtime/read_chats` holds what the model has read, with the text of your chats as it is. Only your user can open the folder. Deleting a chat or a project with its sessions empties it, and so does **Delete all** under **Settings**, **Long chats**.
@@ -401,7 +413,7 @@ The command line works without the window, also in a container: `harnassllm run 
 
 What is new to set in 0.9.4 is in [docs/upgrade-0.9.4/settings.md](docs/upgrade-0.9.4/settings.md), and how to compare it with 0.9.3 in [docs/upgrade-0.9.4/benchmark.md](docs/upgrade-0.9.4/benchmark.md).
 
-The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml). It also builds the Mac and the Windows installer, but tries only their backend. A draft of a release is only made when the tests of the same commit have passed.
+The `.deb` and the AppImage are built and tried out on clean systems by [the release workflow](.github/workflows/release.yml). It also builds the Mac and the Windows installer and tries their backend. Each package is then installed on a machine of GitHub, where it has to get [the app's own browser](#the-apps-own-browser) and look at a page with it. <!-- browser upgrade, release 1 --> A draft of a release is only made when the tests of the same commit have passed.
 
 ## More
 
@@ -425,4 +437,4 @@ Open an [issue](https://github.com/Arpit104147/harnassLLM/issues/new/choose) and
 
 ## License
 
-[MIT](LICENSE). The typefaces that come with the app, [Inter](frontend/public/licenses/Inter.txt) and [JetBrains Mono](frontend/public/licenses/JetBrainsMono.txt), are under the SIL Open Font License 1.1.
+[MIT](LICENSE). The typefaces that come with the app, [Inter](frontend/public/licenses/Inter.txt) and [JetBrains Mono](frontend/public/licenses/JetBrainsMono.txt), are under the SIL Open Font License 1.1. The browser that the app can download is no part of it and has [its own licence](#the-apps-own-browser). <!-- browser upgrade, release 1 -->

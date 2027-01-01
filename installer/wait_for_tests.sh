@@ -3,7 +3,7 @@
 set -euo pipefail
 
 commit=${GITHUB_SHA:?}
-for _ in $(seq 60); do # at most half an hour, the tests need about five minutes
+for _ in $(seq 100); do # at most 50 minutes. The tests need about ten, and sometimes wait for a free Mac
   result=$(gh run list --workflow ci.yml --commit "$commit" --limit 1 --json status,conclusion \
     --jq '.[0] | if . == null then "none" elif .status == "completed" then .conclusion else "running" end')
   case $result in

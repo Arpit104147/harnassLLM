@@ -1,0 +1,4 @@
+# about .deb files, which only Ubuntu and Debian have: the helper that the package brings runs apt-get and its own apt-helper
+test_app_installer.py::test_the_helper_installs_nothing_else
+test_app_installer.py::test_the_helper_installs_what_is_on_github
+test_app_installer.py::test_the_helper_needs_the_sums_and_a_whole_path

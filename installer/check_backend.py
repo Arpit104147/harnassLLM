@@ -13,8 +13,11 @@ import sys
 import tempfile
 import threading
 import urllib.request
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Any
 
 
 sys.path.append(str(Path(__file__).parents[1]))  # for the little PDF writer of the tests
@@ -22,7 +25,8 @@ from harnass.tools.data_sandbox import USUAL_MODULES
 from tests.fakes.pdf import make_pdf
 
 
-SKILLS = Path(__file__).parents[1] / "backend" / "harnass" / "builtin_skills"
+HARNASS = Path(__file__).parents[1] / "backend" / "harnass"
+SKILLS = HARNASS / "builtin_skills"
 
 # One small file for each language that the code map knows. Every one declares hello_<ending>.
 CODE = {
@@ -69,6 +73,8 @@ STEPS = [
 class StandInModel(BaseHTTPRequestHandler):
     """Speaks just enough of OpenAI's language to ask for the next step."""
 
+    steps = STEPS
+
     def log_message(self, *_args: object) -> None:
         pass
 
@@ -79,11 +85,11 @@ class StandInModel(BaseHTTPRequestHandler):
         asked = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         done = sum(message["role"] == "tool" for message in asked["messages"])
         delta: dict[str, object] = {"content": "All steps are done."}
-        if done < len(STEPS):
-            name, arguments = STEPS[done]
+        if done < len(self.steps):
+            name, arguments = self.steps[done]
             call = {"name": name, "arguments": json.dumps(arguments)}
             delta = {"tool_calls": [{"index": 0, "id": f"call_{done}", "type": "function", "function": call}]}
-        reason = "stop" if done == len(STEPS) else "tool_calls"
+        reason = "stop" if done == len(self.steps) else "tool_calls"
         event = {"choices": [{"index": 0, "delta": delta, "finish_reason": reason}]}
         self._answer("text/event-stream", f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n")
 
@@ -92,6 +98,70 @@ class StandInModel(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.end_headers()
         self.wfile.write(text.encode())
+
+
+def serve_model(steps: list[tuple[str, dict[str, Any]]] = STEPS) -> str:
+    """Start a stand-in for the model that asks for these steps. Returns its address."""
+    model = ThreadingHTTPServer(("127.0.0.1", 0), type("Model", (StandInModel,), {"steps": steps}))
+    threading.Thread(target=model.serve_forever, daemon=True).start()
+    return f"http://127.0.0.1:{model.server_port}"
+
+
+def surroundings(folder: str) -> dict[str, str]:
+    """An empty home folder, and nothing of this computer's own Python, which may not help out."""
+    if sys.platform != "win32":
+        return {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+    kept = {k: v for k, v in os.environ.items() if k.upper() not in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")}
+    return {**kept, "HOME": folder, "USERPROFILE": folder}
+
+
+@contextmanager
+def started(program: list[str], project: Path, environment: dict[str, str]) -> Iterator[str]:
+    """Start the backend as the app does, and stop it in the same way. Yields its address."""
+    backend = subprocess.Popen(
+        [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        text=True,
+        cwd=environment["HOME"],
+        env={**environment, "HARNASS_AUTH_TOKEN": "check"},
+    )
+    assert backend.stdin and backend.stdout
+    try:
+        yield f"http://127.0.0.1:{json.loads(backend.stdout.readline())['port']}"
+        backend.stdin.close()
+        assert backend.wait(timeout=15) == 0, "it did not end well"
+    finally:
+        backend.kill()
+
+
+def asker(url: str) -> Callable[..., str]:
+    """What asks the backend for something, and returns its answer as it came."""
+
+    def ask(path: str, body: object = None, method: str = "") -> str:
+        request = urllib.request.Request(
+            url + path,
+            None if body is None else json.dumps(body).encode(),
+            {"Authorization": "Bearer check", "Content-Type": "application/json"},
+            method=method or None,
+        )
+        with urllib.request.urlopen(request, timeout=120) as response:
+            return response.read().decode()
+
+    return ask
+
+
+def results_of(stream: str) -> list[dict[str, Any]]:
+    """What the tools gave back in an answer, one after the other."""
+    events = [json.loads(line[5:]) for line in stream.splitlines() if line.startswith("data:")]
+    return [event for event in events if "tool_name" in event]
+
+
+def check_data_files(program: list[str]) -> None:
+    """The list of the browsers that the app can get is no code, so nothing says at once that the package lacks it."""
+    wanted = json.loads((HARNASS / "runtime" / "browser_pins.json").read_text("utf-8"))
+    packed = [json.loads(file.read_text("utf-8")) for file in Path(program[0]).parent.rglob("browser_pins.json")]
+    assert packed == [wanted], f"browser_pins.json is there {len(packed)} times, or it is another one"
 
 
 def check_analysis(program: list[str], folder: Path, environment: dict[str, str]) -> None:
@@ -121,40 +191,18 @@ def look_at_key_store(program: list[str]) -> None:
 
 def main(program: list[str]) -> None:
     """Start the backend, use it, and stop it the way the app does."""
-    model = ThreadingHTTPServer(("127.0.0.1", 0), StandInModel)
-    threading.Thread(target=model.serve_forever, daemon=True).start()
+    check_data_files(program)
     with tempfile.TemporaryDirectory() as folder:
         project = Path(folder, "project")
         project.mkdir()
         for ending, text in CODE.items():
             (project / f"sample.{ending}").write_text(text + "\n")
-        # Nothing of this computer's own Python may help out
-        if sys.platform == "win32":
-            environment = {
-                k: v
-                for k, v in os.environ.items()
-                if k.upper() not in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV")
-            }
-            environment["HOME"] = folder
-            environment["USERPROFILE"] = folder
-        else:
-            environment = {"HOME": folder, "PATH": "/usr/bin:/bin", "LANG": "C.UTF-8"}
+        environment = surroundings(folder)
         check_analysis(program, Path(folder), environment)
         look_at_key_store(program)
-        backend = subprocess.Popen(
-            [*program, "serve", "--port", "0", "--workspace", str(project), "--print-ready-json", "--stop-with-app"],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            text=True,
-            cwd=folder,
-            env={**environment, "HARNASS_AUTH_TOKEN": "check"},
-        )
-        assert backend.stdin and backend.stdout
         try:
-            ready = json.loads(backend.stdout.readline())
-            use(f"http://127.0.0.1:{ready['port']}", project, f"http://127.0.0.1:{model.server_port}")
-            backend.stdin.close()
-            assert backend.wait(timeout=15) == 0, "it did not end well"
+            with started(program, project, environment) as url:
+                use(url, project, serve_model())
         except Exception:
             # Surface direct build-map output if graph refresh stalled or failed on this platform
             try:
@@ -171,27 +219,19 @@ def main(program: list[str]) -> None:
             except subprocess.TimeoutExpired as exc:
                 print(f"build-map probe TIMED OUT\nOUT:\n{exc.stdout}\nERR:\n{exc.stderr}")
             raise
-        finally:
-            backend.kill()
     print("The backend has everything it needs.")
 
 
 def use(url: str, project: Path, model_url: str) -> None:
     """Go through everything that a missing part would break."""
-
-    def ask(path: str, body: object = None, method: str = "") -> str:
-        request = urllib.request.Request(
-            url + path,
-            None if body is None else json.dumps(body).encode(),
-            {"Authorization": "Bearer check", "Content-Type": "application/json"},
-            method=method or None,
-        )
-        with urllib.request.urlopen(request, timeout=120) as response:
-            return response.read().decode()
-
+    ask = asker(url)
     built_in = {skill["name"] for skill in json.loads(ask("/skills")) if skill["source"] == "builtin"}
     missing = {path.parent.name for path in SKILLS.glob("*/SKILL.md")} - built_in
     assert not missing, f"skills are missing: {missing}"
+
+    # What the settings show of the app's own browser comes out of the packed list. `check_browser.py` gets it
+    browser = json.loads(ask("/browser"))["build"]
+    assert browser["newest"] and not browser["why_not"], browser
 
     ask("/settings", {"custom_url": model_url, "auto_index_graph": False}, "PATCH")
     chat = json.loads(
@@ -224,8 +264,7 @@ def use(url: str, project: Path, model_url: str) -> None:
     assert not unknown, f"the code map cannot read: {unknown}"
 
     stream = ask(f"/sessions/{chat['id']}/chat", {"message": "Look at the zebra project."})
-    events = [json.loads(line[5:]) for line in stream.splitlines() if line.startswith("data:")]
-    results = [event for event in events if "tool_name" in event]
+    results = results_of(stream)
     for (name, _), result in zip(STEPS, results, strict=True):
         said = result.get("output") or result.get("error")
         print(f"--- {name}: ok={result['ok']}\n{said[:300]}")
