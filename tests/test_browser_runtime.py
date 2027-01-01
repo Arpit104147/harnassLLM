@@ -201,6 +201,7 @@ async def test_a_killed_browser_comes_back_with_the_next_call(browser: str, open
         await _until(lambda: len(heard) == 2)
         why = "the browser ended with code -9" if sys.platform != "win32" else heard[0][1]
         assert heard == [("one", why), ("two", why)] or heard == [("two", why), ("one", why)]
+        await _until(lambda: not {one.gate.port, two.gate.port} & browser_gate._gates)  # they lead nowhere any more
         for broken in (one(), tab.evaluate("1")):
             with pytest.raises(BrowserError, match="the browser"):
                 await broken
@@ -277,6 +278,11 @@ async def test_only_files_of_the_project_are_loaded(browser: str, opens: Any, tm
             assert space.may((root / name).resolve().as_uri()) is goes
         assert not without.may((root / "own.js").as_uri())
         assert not space.may("chrome://version") and not space.may("ftp://127.0.0.1/") and space.may("data:,x")
+        tab = await space()  # nobody decides about its requests here, and it holds all the same
+        assert "errorText" not in await tab.send("Page.navigate", url=(root / "index.html").as_uri())
+        for name in (".env", "../lib.js"):
+            refused = await tab.send("Page.navigate", url=(root / name).resolve().as_uri())
+            assert "ERR_BLOCKED_BY_CLIENT" in refused["errorText"]
 
 
 async def test_what_a_page_starts_is_checked_from_its_first_request(stand_in: Path, opens: Any) -> None:
@@ -392,6 +398,57 @@ async def test_whoever_gives_up_leaves_nothing_and_ends_nothing_for_others(
     await _until(lambda: not runtime.state().running and not list(folder.iterdir()))
     assert len(_started(slow)) == 1 and _gone(_started(slow)[0])
     assert not browser_gate._gates
+
+
+async def test_a_space_that_is_given_up_while_it_is_made_leaves_no_context(
+    stand_in: Path, opens: Any, runtime: BrowserRuntime, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    asked = asyncio.Event()
+
+    async def wants() -> None:
+        async with runtime.space("given up"):
+            await asyncio.sleep(60)
+
+    async with opens("stays") as stays:
+        for steps in range(12):
+            given_up = asyncio.create_task(wants())
+            await asyncio.sleep(steps * 0.003)
+            given_up.cancel()
+            await asyncio.wait({given_up})
+        sends = stays._connection.send
+
+        async def says(method: str, **more: Any) -> Any:
+            answer = asyncio.ensure_future(sends(method, **more))
+            if method == "Target.createBrowserContext":
+                await asyncio.sleep(0)  # the browser is just about to make it
+                asked.set()
+            return await answer
+
+        monkeypatch.setattr(stays._connection, "send", says)
+        given_up = asyncio.create_task(wants())
+        await asked.wait()
+        given_up.cancel()
+        await asyncio.wait({given_up})
+        await _until(lambda: runtime._process.spaces == {stays} and not runtime._begun)
+        state = await _state(stays)
+        assert set(state["contexts"]) == {"usual", stays.context_id}
+        assert [target for target in state["targets"] if not target["closed"] and target["context"] != "usual"] == []
+        assert browser_gate._gates == {stays.gate.port}
+
+
+async def test_the_app_does_not_wait_for_a_browser_that_says_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stand_in: Path, folder: Path
+) -> None:
+    silent = _program(tmp_path / "silent" / "browser", "sleep 30")
+    monkeypatch.setenv("HARNASS_BROWSER", str(silent))
+    runtime = BrowserRuntime(tmp_path / "config")
+    waits = asyncio.create_task(runtime.space("chat").__aenter__())
+    await _until(lambda: _started(silent))
+    began = time.monotonic()
+    await runtime.close()
+    assert time.monotonic() - began < 3 and _gone(_started(silent)[0]) and list(folder.iterdir()) == []
+    with pytest.raises(BrowserError, match="the app is closing"):
+        await waits
 
 
 @pytest.mark.parametrize("moment", [0.0, 0.05, 0.25, 0.45])
