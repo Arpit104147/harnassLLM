@@ -1,26 +1,27 @@
 """Starts a hidden browser of this computer and talks to it, without any extra library.
 
 Chrome, Chromium, Edge and Brave all speak the same language (the DevTools protocol) over a
-WebSocket. This is the small part of it that the app needs.
+WebSocket. How that is done is in `cdp.py`.
 """
 
 from __future__ import annotations
 
 import asyncio
-import base64
 import json
 import os
 import shutil
-import struct
 import sys
 import tempfile
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Sequence
 from dataclasses import dataclass, field
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
 from typing import Any
 
-_START_SECONDS = 12.0
+from harnass.runtime.cdp import BrowserError, StartError, Tab, end_browser, over_port, port_of
+
+__all__ = ["GPU_FLAGS", "SOFTWARE_FLAGS", "Browser", "BrowserError", "StartError", "Tab", "find_browser", "hidden_browser"]
+
 _NAMES = (
     "google-chrome",
     "google-chrome-stable",
@@ -67,14 +68,6 @@ SOFTWARE_FLAGS = ("--use-angle=swiftshader", "--enable-unsafe-swiftshader")
 GPU_FLAGS = ("--enable-gpu", "--ignore-gpu-blocklist", "--enable-unsafe-swiftshader")
 
 
-class BrowserError(RuntimeError):
-    """The browser did not start, or stopped answering."""
-
-
-class StartError(BrowserError):
-    """The browser cannot be started hidden on this computer."""
-
-
 def find_browser() -> str | None:
     """Return a browser of this computer that the app can start hidden."""
     if chosen := os.environ.get("HARNASS_BROWSER"):
@@ -87,106 +80,6 @@ def find_browser() -> str | None:
     else:
         return next((found for name in _NAMES if (found := shutil.which(name))), None)
     return next((str(place) for place in places if place.is_file()), None)
-
-
-class Tab:
-    """One page of the hidden browser."""
-
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self._reader, self._writer = reader, writer
-        self._number = 0
-        self._waiting: dict[int, asyncio.Future[dict[str, Any]]] = {}
-        self.on_event: Callable[[str, dict[str, Any]], None] = lambda name, data: None
-        self._listener = asyncio.create_task(self._listen())
-
-    async def send(self, method: str, *, wait: float = 10.0, **params: Any) -> dict[str, Any]:
-        """Ask the page for something and return the answer."""
-        self._number += 1
-        number = self._number
-        answer = asyncio.get_running_loop().create_future()
-        self._waiting[number] = answer
-        self._write(json.dumps({"id": number, "method": method, "params": params}).encode())
-        try:
-            said = await asyncio.wait_for(answer, wait)
-        except TimeoutError as exc:
-            raise BrowserError(f"no answer to {method}") from exc
-        finally:
-            self._waiting.pop(number, None)
-        if "error" in said:
-            raise BrowserError(str(said["error"].get("message", said["error"])))
-        return said.get("result", {})
-
-    async def evaluate(self, code: str, *, wait: float = 10.0) -> Any:
-        """Run one line of JavaScript in the page and return its value."""
-        said = await self.send("Runtime.evaluate", wait=wait, expression=code, returnByValue=True, awaitPromise=True)
-        return said.get("result", {}).get("value")
-
-    def _write(self, data: bytes, kind: int = 1) -> None:
-        mask = os.urandom(4)
-        size = len(data)
-        head = bytes([0x80 | kind])
-        if size < 126:
-            head += bytes([0x80 | size])
-        elif size < 65_536:
-            head += bytes([0x80 | 126]) + struct.pack(">H", size)
-        else:
-            head += bytes([0x80 | 127]) + struct.pack(">Q", size)
-        with suppress(ConnectionError, RuntimeError):
-            self._writer.write(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(data)))
-
-    async def _listen(self) -> None:
-        parts: list[bytes] = []
-        try:
-            while True:
-                first, second = await self._reader.readexactly(2)
-                size = second & 0x7F
-                if size == 126:
-                    size = struct.unpack(">H", await self._reader.readexactly(2))[0]
-                elif size == 127:
-                    size = struct.unpack(">Q", await self._reader.readexactly(8))[0]
-                data = await self._reader.readexactly(size)
-                kind = first & 0x0F
-                if kind == 8:
-                    break
-                if kind == 9:
-                    self._write(data, kind=10)
-                if kind in (0, 1):
-                    parts.append(data)
-                    if first & 0x80:
-                        self._take(b"".join(parts))
-                        parts = []
-        except (asyncio.IncompleteReadError, ConnectionError, OSError):
-            pass
-        for answer in self._waiting.values():
-            if not answer.done():
-                answer.set_exception(BrowserError("the browser closed the page"))
-
-    def _take(self, raw: bytes) -> None:
-        said = json.loads(raw)
-        if (number := said.get("id")) is not None:
-            if (answer := self._waiting.get(number)) and not answer.done():
-                answer.set_result(said)
-        elif "method" in said:
-            self.on_event(said["method"], said.get("params", {}))
-
-    async def close(self) -> None:
-        self._listener.cancel()
-        self._writer.close()
-        await asyncio.gather(self._listener, return_exceptions=True)
-
-
-async def _connect(port: int, path: str) -> Tab:
-    reader, writer = await asyncio.open_connection("127.0.0.1", port, limit=2**26)
-    key = base64.b64encode(os.urandom(16)).decode()
-    writer.write(
-        f"GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
-        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode()
-    )
-    answer = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5.0)
-    if b" 101 " not in answer.split(b"\r\n", 1)[0]:
-        writer.close()
-        raise BrowserError("the browser refused the connection")
-    return Tab(reader, writer)
 
 
 async def _ask_http(port: int, path: str, method: str = "PUT") -> Any:
@@ -220,7 +113,7 @@ class Browser:
 
     async def __call__(self) -> Tab:
         page = await _ask_http(self.port, "/json/new?about:blank")
-        tab = await _connect(self.port, "/" + page["webSocketDebuggerUrl"].split("/", 3)[3])
+        tab = (await over_port(self.port, "/" + page["webSocketDebuggerUrl"].split("/", 3)[3])).page()
         self.tabs.append(tab)
         return tab
 
@@ -257,32 +150,10 @@ async def hidden_browser(
         )
         browser: Browser | None = None
         try:
-            browser = Browser(process, Path(profile), await _port_of(process, Path(profile) / "DevToolsActivePort"))
+            port, _ = await port_of(process, Path(profile) / "DevToolsActivePort")
+            browser = Browser(process, Path(profile), port)
             yield browser
         finally:
             for tab in browser.tabs if browser else ():
                 await tab.close()
-            await _end(process)
-
-
-async def _port_of(process: asyncio.subprocess.Process, note: Path) -> int:
-    """Wait until the browser has written down which port it took."""
-    for _ in range(int(_START_SECONDS / 0.05)):
-        with suppress(OSError, ValueError, IndexError):
-            return int(note.read_text().splitlines()[0])
-        if process.returncode is not None:
-            raise StartError(f"the browser ended with code {process.returncode}")
-        await asyncio.sleep(0.05)
-    raise StartError("the browser did not start in time")
-
-
-async def _end(process: asyncio.subprocess.Process) -> None:
-    """End the browser and everything it started."""
-    if process.returncode is None:
-        with suppress(ProcessLookupError):
-            if sys.platform == "win32":
-                process.kill()
-            else:
-                os.killpg(process.pid, 9)
-    with suppress(TimeoutError):
-        await asyncio.wait_for(process.wait(), 5.0)
+            await end_browser(process)
