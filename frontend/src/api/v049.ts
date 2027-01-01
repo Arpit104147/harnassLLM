@@ -105,6 +105,8 @@ export interface DevServerInfo {
   exit_code: number | null;
   url: string;
   port: number | null;
+  /** Another program answers there, so no page of the chat may reach it */
+  port_taken?: boolean;
   started_at: number;
   log_lines: number;
 }
@@ -171,6 +173,10 @@ export interface V049Methods {
   stopServer: (serverId: string) => Promise<DevServerInfo>;
   restartServer: (serverId: string) => Promise<{ server: DevServerInfo; logs: string }>;
   inspectLocalPage: (sessionId: string, url: string, screenshot?: boolean) => Promise<InspectResult>;
+  /** The ports that the user allowed by hand for the project of this chat */
+  allowedPorts: (sessionId: string) => Promise<{ ports: number[] }>;
+  allowPort: (sessionId: string, port: number) => Promise<{ ports: number[] }>;
+  takeBackPort: (sessionId: string, port: number) => Promise<{ ports: number[] }>;
   // Voice
   voice: (refresh?: boolean) => Promise<VoiceOverview>;
   changeVoiceEngine: (body: VoiceEngineChange) => Promise<VoiceOverview>;
@@ -237,6 +243,10 @@ export function buildV049Methods(
     restartServer: (id) => req(`/servers/${encodeURIComponent(id)}/restart`, { method: "POST" }),
     inspectLocalPage: (sid, url, screenshot = false) =>
       req(`/sessions/${encodeURIComponent(sid)}/servers/inspect`, { method: "POST", body: JSON.stringify({ url, screenshot }) }),
+    allowedPorts: (sid) => req(`/sessions/${encodeURIComponent(sid)}/servers/allowed`),
+    allowPort: (sid, port) =>
+      req(`/sessions/${encodeURIComponent(sid)}/servers/allowed`, { method: "POST", body: JSON.stringify({ port }) }),
+    takeBackPort: (sid, port) => req(`/sessions/${encodeURIComponent(sid)}/servers/allowed/${port}`, { method: "DELETE" }),
 
     voice: (refresh = false) => req(`/voice${refresh ? "?refresh=true" : ""}`),
     changeVoiceEngine: (body) => req("/voice/engine", { method: "POST", body: JSON.stringify(body) }),

@@ -24,6 +24,7 @@ const status = (...files: ReturnType<typeof file>[]) => ({ is_repo: true, root: 
 const git = { gitStatus: async () => status(file("a.py", true)), gitBranches: async () => [], gitLog: async () => [] };
 const harness = (client: object, over: object = {}) =>
   ({ client, mode: "code", project: "/w", activeSession: { id: "s", workspace_root: "/w" }, refreshInspector: () => {}, ...over }) as unknown as Harness;
+const noPorts = async () => ({ ports: [] });
 const panel = (h: Harness, tab: "git" | "servers") => <DetailsPanel h={h} tab={tab} onSelectTab={() => {}} onClose={() => {}} />;
 
 describe("what is typed while the last text is being saved", () => {
@@ -33,8 +34,9 @@ describe("what is typed while the last text is being saved", () => {
     )],
     ["a commit message", "Commit message", "Commit", "Repair the total", (save) => panel(harness({ ...git, gitCommit: save }), "git")],
     ["the command of a server", "Dev server command", /^(Start|Run)/, "npm run dev", (save) => (
-      panel(harness({ listServers: async () => [], startServer: () => save().then(() => ({ server: { id: "1" }, logs: "" })) }), "servers")
+      panel(harness({ listServers: async () => [], allowedPorts: noPorts, startServer: () => save().then(() => ({ server: { id: "1" }, logs: "" })) }), "servers")
     )],
+    ["a port", "Port to allow", "Allow", "30", (save) => panel(harness({ listServers: async () => [], allowedPorts: noPorts, allowPort: save }), "servers")],
     ["a folder with models", "Folder with models", "Add folder", "/home/me/models", (save) => (
       <FoldersPage folders={[]} downloadFolder="/d" ownFolder count={0} onChangeDownloads={save} onChange={save} onRefresh={save} />
     )],
@@ -193,7 +195,7 @@ describe("a button whose work fails", () => {
     const stopServer = async () => {
       throw new Error("The server does not answer.");
     };
-    await act(async () => void render(panel(harness({ listServers: async () => servers, stopServer }), "servers")));
+    await act(async () => void render(panel(harness({ listServers: async () => servers, allowedPorts: noPorts, stopServer }), "servers")));
     await act(async () => void fireEvent.click(screen.getByRole("button", { name: "Stop server" })));
     expect(screen.getByText("The server does not answer.")).toBeInTheDocument();
 

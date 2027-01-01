@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import html
+import logging
 import os
 import re
 import signal
@@ -11,6 +12,7 @@ import sys
 import time
 import uuid
 from collections import deque
+from collections.abc import Callable, Iterator
 from contextlib import suppress
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -23,8 +25,11 @@ from harnass.config import HarnessConfig
 from harnass.end_program import end_with_children
 from harnass.models import SessionInfo, ToolCall, ToolExecutionResult
 from harnass.permissions.broker import PermissionManager
+from harnass.runtime.listeners import holders, listeners, started_by
 from harnass.scrubber import SecretScrubber
 
+
+_log = logging.getLogger(__name__)
 
 MAX_SERVERS = 3
 LOG_RING_LINES = 500
@@ -43,6 +48,7 @@ class DevServerInfo(BaseModel):
     exit_code: int | None = None
     url: str = ""
     port: int | None = None
+    port_taken: bool = False  # another program answers there, so no page of the chat may reach it
     started_at: float = 0.0
     log_lines: int = 0
 
@@ -61,10 +67,21 @@ class InspectResult(BaseModel):
     error: str = ""
 
 
+@dataclass(frozen=True)
+class ServerEnded:
+    """A server of a chat is gone: it ended by itself, or somebody stopped it. What `on_ended` hears."""
+
+    session_id: str
+    server_id: str
+    port: int | None
+    exit_code: int | None
+
+
 @dataclass
 class _ManagedServer:
     id: str
     session_id: str
+    project: str
     command: str
     cwd: str
     process: asyncio.subprocess.Process
@@ -73,19 +90,30 @@ class _ManagedServer:
     url: str = ""
     port: int | None = None
     reader_tasks: list[asyncio.Task[None]] = field(default_factory=list)
+    told: bool = False  # `on_ended` has heard of its end
+    # Who answers on its port, see `DevServerManager._has_port`
+    before: frozenset[int] = frozenset()  # the sockets that were there before it began
+    looked_at: frozenset[int] | None = None  # the sockets on its port at the last look
+    programs: frozenset[int] | None = None  # those that were the right ones when they were there last
+    surely_own: bool = False
+    accepted: bool = False
 
-    def info(self) -> DevServerInfo:
-        running = self.process.returncode is None
+    @property
+    def running(self) -> bool:
+        return self.process.returncode is None
+
+    def info(self, *, port_taken: bool = False) -> DevServerInfo:
         return DevServerInfo(
             id=self.id,
             session_id=self.session_id,
             command=self.command,
             cwd=self.cwd,
             pid=self.process.pid or 0,
-            running=running,
+            running=self.running,
             exit_code=self.process.returncode,
             url=self.url,
             port=self.port,
+            port_taken=port_taken,
             started_at=self.started_at,
             log_lines=len(self.logs),
         )
@@ -140,50 +168,130 @@ async def _kill_process_group(proc: asyncio.subprocess.Process, grace_s: float =
         await proc.wait()
 
 
+def _project_of(session: SessionInfo) -> str:
+    """The project a chat works on. A chat in a copy of its own, a worktree, works on the same one."""
+    return os.path.normcase(Path(session.worktree_base_root or session.workspace_root).resolve())
+
+
 class DevServerManager:
-    """Starts, monitors, and reliably cleans up background dev server process groups."""
+    """Starts, monitors, and reliably cleans up background dev server process groups.
+
+    It also says which ports the pages of a chat may reach: `ports_for`.
+    """
 
     def __init__(self, config: HarnessConfig, permissions: PermissionManager) -> None:
         self.config = config
         self.permissions = permissions
         self._servers: dict[str, _ManagedServer] = {}
-        self._confirmed_ports: set[int] = set()
+        self._projects: dict[str, str] = {}  # of the chats, see `note_chat`
+        # By project, only until the app closes: later, another program may have the port
+        self._allowed: dict[str, set[int]] = {}
+        #: Called once for each server that ended, in the loop of the app, right after its port was closed for pages
+        self.on_ended: list[Callable[[ServerEnded], None]] = []
 
-    def allow_local_port(self, port: int) -> None:
-        if 1 <= port <= 65535:
-            self._confirmed_ports.add(port)
+    # ------------------------------------------------------------------ what a page may reach
 
-    def active_ports(self) -> set[int]:
-        ports = set(self._confirmed_ports)
-        for srv in self._servers.values():
-            if srv.process.returncode is None and srv.port:
-                ports.add(srv.port)
-        return ports
+    def note_chat(self, session: SessionInfo) -> str:
+        """Learn which project a chat belongs to, so that `ports_for` knows what the user allowed for it."""
+        project = self._projects[session.id] = _project_of(session)
+        return project
+
+    def allow_port(self, session: SessionInfo, port: int) -> None:
+        """The user lets the pages of this project reach a server that the app did not start, or that of another chat."""
+        if not 1 <= port <= 65535:
+            raise ValueError("A port is a number from 1 to 65535.")
+        self._allowed.setdefault(self.note_chat(session), set()).add(port)
+
+    def take_back_port(self, session: SessionInfo, port: int) -> None:
+        self._allowed.get(self.note_chat(session), set()).discard(port)
+
+    def allowed_ports(self, session: SessionInfo) -> list[int]:
+        """What the user allowed by hand for the project of this chat."""
+        return sorted(self._allowed.get(self.note_chat(session), ()))
 
     def ports_for(self, session_id: str) -> set[int]:
-        """The ports a page of this session may reach: those of its running servers, and those the user allowed."""
-        own = {s.port for s in self._servers.values() if s.session_id == session_id and s.process.returncode is None and s.port}
-        return own | self._confirmed_ports
+        """The ports a page of this chat may reach: those of its own running servers, and those the user allowed for its project.
+
+        It is asked anew for every request of a page, so it is quick, and a port is closed once its server has ended or
+        another program took it.
+        """
+        project = self._projects.get(session_id, "")
+        by_hand = self._allowed.get(project, set())
+        if not any(self._running()):
+            return set(by_hand)
+        now = listeners()
+        own = {s.port for s in self._running(session_id) if s.port and self._has_port(s, now)}
+        # What was allowed for one project does not open a server that the app runs for another one
+        foreign = {s.port for s in self._running() if s.port in by_hand and s.project != project and self._has_port(s, now)}
+        return own | (by_hand - foreign)
 
     def newest_port(self, session_id: str) -> int | None:
         """The port of the server that this session started last and that still runs."""
-        own = [s for s in self._servers.values() if s.session_id == session_id and s.process.returncode is None and s.port]
+        now = listeners()
+        own = [s for s in self._running(session_id) if s.port and self._has_port(s, now)]
         return max(own, key=lambda s: s.started_at).port if own else None
 
+    def _running(self, session_id: str = "") -> Iterator[_ManagedServer]:
+        return (s for s in self._servers.values() if s.running and session_id in ("", s.session_id))
+
+    def _has_port(self, server: _ManagedServer, now: dict[int, frozenset[int]] | None) -> bool:
+        """Whether the port that a running server named in its log is its own, and still is.
+
+        The log alone proves nothing: it can name the address of another program. And `npm run dev` can go on while the
+        server below it has crashed and somebody else took the port. `now` is what listens at the moment.
+        """
+        if now is not None:
+            sockets = now.get(server.port or 0)
+            if not sockets:
+                return True  # nobody is there, so it leads nowhere. Whoever asks should hear that nothing answers
+            if sockets != server.looked_at:
+                self._look(server, sockets)
+            if server.surely_own or not server.accepted:
+                return server.accepted
+        # Nobody can tell for sure. Where two chats name the same port, neither gets it
+        return not any(s.port == server.port and s.session_id != server.session_id for s in self._running())
+
+    @staticmethod
+    def _look(server: _ManagedServer, sockets: frozenset[int]) -> None:
+        """Find out who answers on a server's port. This takes a moment, so it is done once for each socket."""
+        found = holders(sockets)
+        programs = frozenset(pid for pids in found.values() for pid in pids)
+        server.surely_own = all(any(started_by(pid, server.process.pid) for pid in pids) for pids in found.values())
+        # Docker and Gradle let another program answer for them. It is the right one if it came after the command, and
+        # has nothing to do with the app, which runs the servers of other chats and more
+        came_after = not sockets & server.before and not any(started_by(pid, os.getpid()) for pid in programs)
+        first = server.looked_at is None
+        server.accepted = server.surely_own or (came_after and (first or programs == server.programs))
+        if server.accepted:
+            server.programs = programs
+        server.looked_at = sockets
+
+    def _ended(self, server: _ManagedServer) -> None:
+        """Say once that a server is gone."""
+        if server.told or server.running:
+            return
+        server.told = True
+        news = ServerEnded(server.session_id, server.id, server.port, server.process.returncode)
+        for listener in self.on_ended:
+            try:
+                listener(news)
+            except Exception:  # whoever listens must not keep a server from being cleaned up
+                _log.exception("The end of a server could not be told")
+
+    # ------------------------------------------------------------------ the servers
+
+    def _info(self, srv: _ManagedServer) -> DevServerInfo:
+        return srv.info(port_taken=srv.running and srv.port is not None and not self._has_port(srv, listeners()))
+
     def list_servers(self, *, session_id: str | None = None) -> list[DevServerInfo]:
-        out: list[DevServerInfo] = []
-        for srv in self._servers.values():
-            if session_id and srv.session_id != session_id:
-                continue
-            out.append(srv.info())
-        return out
+        return [self._info(srv) for srv in self._servers.values() if not session_id or srv.session_id == session_id]
 
     def get_logs(self, server_id: str, lines: int = 100) -> tuple[DevServerInfo, str]:
         srv = self._servers.get(server_id)
         if srv is None:
             raise KeyError(f"Unknown server: {server_id}")
         n = max(1, min(LOG_RING_LINES, int(lines)))
-        return srv.info(), "\n".join(list(srv.logs)[-n:])
+        return self._info(srv), "\n".join(list(srv.logs)[-n:])
 
     async def start(
         self,
@@ -220,6 +328,8 @@ class DevServerManager:
 
         import subprocess
 
+        project = self.note_chat(session)
+        before = frozenset(number for sockets in (listeners() or {}).values() for number in sockets)
         spawn_kwargs: dict[str, object] = (
             {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP}
             if sys.platform == "win32"
@@ -237,10 +347,12 @@ class DevServerManager:
         managed = _ManagedServer(
             id=server_id,
             session_id=session.id,
+            project=project,
             command=cmd,
             cwd=str(target_cwd),
             process=proc,
             started_at=time.time(),
+            before=before,
         )
         self._servers[server_id] = managed
 
@@ -256,10 +368,16 @@ class DevServerManager:
                     managed.logs.append(cleaned)
                     if not managed.url and (found := _extract_local_url(cleaned)):
                         managed.url, managed.port = found
+                        self._has_port(managed, listeners())  # the first look, before anybody else can be there
+
+        async def _wait_for_the_end() -> None:
+            await proc.wait()
+            self._ended(managed)
 
         managed.reader_tasks = [
             asyncio.create_task(_pump(proc.stdout)),
             asyncio.create_task(_pump(proc.stderr)),
+            asyncio.create_task(_wait_for_the_end()),
         ]
         # Wait briefly for a port announcement or immediate failure
         deadline = time.monotonic() + max(0.2, min(15.0, wait_s))
@@ -267,13 +385,14 @@ class DevServerManager:
             if managed.url or proc.returncode is not None:
                 break
             await asyncio.sleep(0.15)
-        return managed.info(), "\n".join(list(managed.logs)[-80:])
+        return self._info(managed), "\n".join(list(managed.logs)[-80:])
 
     async def stop(self, server_id: str) -> DevServerInfo:
         srv = self._servers.get(server_id)
         if srv is None:
             raise KeyError(f"Unknown server: {server_id}")
         await _kill_process_group(srv.process)
+        self._ended(srv)
         for task in srv.reader_tasks:
             task.cancel()
         await asyncio.gather(*srv.reader_tasks, return_exceptions=True)
@@ -294,6 +413,7 @@ class DevServerManager:
             if srv.session_id == session_id:
                 await self.stop(sid)
                 self._servers.pop(sid, None)
+        self._projects.pop(session_id, None)
 
     async def close_all(self) -> None:
         for sid in list(self._servers):
@@ -303,8 +423,8 @@ class DevServerManager:
                 pass
             self._servers.pop(sid, None)
 
-    def validate_local_url(self, raw_url: str) -> tuple[str, int]:
-        """Strictly allow only loopback URLs matching an active managed server or confirmed port."""
+    def validate_local_url(self, raw_url: str, ports: set[int]) -> tuple[str, int]:
+        """Strictly allow only loopback URLs of these ports, see `ports_for`."""
         parsed = urlparse((raw_url or "").strip())
         if parsed.scheme not in ("http", "https"):
             raise ValueError("inspect_page only accepts http://127.0.0.1:<port> or http://localhost:<port> URLs.")
@@ -313,23 +433,22 @@ class DevServerManager:
             raise ValueError("inspect_page is restricted to localhost only; use `web` for public websites.")
         if parsed.port is None:
             raise ValueError("inspect_page requires an explicit localhost port.")
-        allowed_ports = self.active_ports()
-        if parsed.port not in allowed_ports:
-            raise ValueError(
-                f"Port {parsed.port} does not match an active managed dev server. Start it with server_start first."
-            )
+        if parsed.port not in ports:
+            raise ValueError(f"Port {parsed.port} is not a dev server of this session. Start it with server_start first.")
         return raw_url.strip(), parsed.port
 
     async def inspect_page(
         self,
+        session: SessionInfo,
         raw_url: str,
         *,
         screenshot: bool = False,
         save_dir: Path | None = None,
     ) -> InspectResult:
-        """Inspect an active localhost dev server page via Playwright (if installed) or httpx fallback."""
+        """Inspect a page of a dev server of this chat via Playwright (if installed) or httpx fallback."""
+        self.note_chat(session)
         try:
-            url, _ = self.validate_local_url(raw_url)
+            url, _ = self.validate_local_url(raw_url, self.ports_for(session.id))
         except ValueError as exc:
             return InspectResult(ok=False, url=raw_url, tier="http", error=str(exc))
 
@@ -408,7 +527,9 @@ class DevServerManager:
                 failed_assets: list[str] = []
                 for ref in re.findall(r"""(?:src|href)=["'](/[^"']+)["']""", text)[:12]:
                     asset_url = urljoin(url, ref)
-                    if urlparse(asset_url).hostname not in _LOCAL_HOSTS:
+                    try:
+                        self.validate_local_url(asset_url, self.ports_for(session.id))
+                    except ValueError:  # elsewhere, or another port of this computer
                         continue
                     try:
                         ar = await client.head(asset_url)
@@ -441,6 +562,8 @@ class DevServerManager:
             lines = [f"Server `{info.id}` {'running' if info.running else 'exited'} (pid {info.pid})."]
             if info.url:
                 lines.append(f"URL: {info.url}")
+            if info.port_taken:
+                lines.append(f"Another program answers at port {info.port}, so its pages cannot be opened. Use another port.")
             if logs:
                 lines.append("Startup logs:\n" + logs)
             return ToolExecutionResult(
@@ -480,10 +603,10 @@ class DevServerManager:
         except KeyError as exc:
             return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=False, output="", error=str(exc), is_mutating=True)
 
-    async def tool_inspect(self, tc: ToolCall, save_dir: Path | None = None) -> ToolExecutionResult:
+    async def tool_inspect(self, session: SessionInfo, tc: ToolCall, save_dir: Path | None = None) -> ToolExecutionResult:
         url = str(tc.argument("url") or "")
         shot = bool(tc.argument("screenshot"))
-        res = await self.inspect_page(url, screenshot=shot, save_dir=save_dir)
+        res = await self.inspect_page(session, url, screenshot=shot, save_dir=save_dir)
         if res.error:
             return ToolExecutionResult(tool_call_id=tc.id, tool_name=tc.name, ok=False, output="", error=res.error)
         parts = [f"Inspected {res.url} ({res.tier}, HTTP {res.status_code})"]

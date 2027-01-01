@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
@@ -32,7 +33,17 @@ class ServerLogsResponse(BaseModel):
 class InspectPageRequest(BaseModel):
     url: str = Field(min_length=7, max_length=500)
     screenshot: bool = False
-    confirm_port: bool = False
+    confirm_port: bool = False  # the user allows the port for the project of this chat
+
+
+class AllowPortRequest(BaseModel):
+    port: int = Field(ge=1, le=65535)
+
+
+class AllowedPorts(BaseModel):
+    """Ports that the user allowed by hand for all chats of one project, until the app closes."""
+
+    ports: list[int]
 
 
 def build_servers_router(
@@ -86,13 +97,28 @@ def build_servers_router(
     async def inspect_page(session_id: str, body: InspectPageRequest) -> InspectResult:
         session = await find_session(store, session_id)
         if body.confirm_port:
-            from urllib.parse import urlparse
-
             parsed = urlparse(body.url)
             if (parsed.hostname or "").lower() in ("127.0.0.1", "localhost", "::1") and parsed.port:
-                servers.allow_local_port(parsed.port)
+                servers.allow_port(session, parsed.port)
         ws_layout = WorkspaceLayout(Path(session.workspace_root), cfg.global_config_dir)
         save_dir = ws_layout.session_paths(session_id).attachments_dir
-        return await servers.inspect_page(body.url, screenshot=body.screenshot, save_dir=save_dir)
+        return await servers.inspect_page(session, body.url, screenshot=body.screenshot, save_dir=save_dir)
+
+    # Only the Servers tab calls these. No tool of a model allows a port
+    @router.get("/sessions/{session_id}/servers/allowed", response_model=AllowedPorts)
+    async def allowed_ports(session_id: str) -> AllowedPorts:
+        return AllowedPorts(ports=servers.allowed_ports(await find_session(store, session_id)))
+
+    @router.post("/sessions/{session_id}/servers/allowed", response_model=AllowedPorts)
+    async def allow_port(session_id: str, body: AllowPortRequest) -> AllowedPorts:
+        session = await find_session(store, session_id)
+        servers.allow_port(session, body.port)
+        return AllowedPorts(ports=servers.allowed_ports(session))
+
+    @router.delete("/sessions/{session_id}/servers/allowed/{port}", response_model=AllowedPorts)
+    async def take_back_port(session_id: str, port: int) -> AllowedPorts:
+        session = await find_session(store, session_id)
+        servers.take_back_port(session, port)
+        return AllowedPorts(ports=servers.allowed_ports(session))
 
     return router

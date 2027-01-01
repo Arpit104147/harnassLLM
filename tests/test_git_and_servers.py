@@ -93,14 +93,14 @@ async def test_dev_servers_and_localhost_only_inspect(tmp_path: Path) -> None:
         assert info.url.startswith("http://127.0.0.1:"), logs
 
         # External URLs & unmanaged ports MUST be rejected
-        ext = await mgr.inspect_page("https://example.com/")
+        ext = await mgr.inspect_page(sess, "https://example.com/")
         assert not ext.ok and "localhost" in ext.error.lower()
 
-        unmanaged = await mgr.inspect_page("http://127.0.0.1:59999/")
-        assert not unmanaged.ok and "active managed dev server" in unmanaged.error.lower()
+        unmanaged = await mgr.inspect_page(sess, "http://127.0.0.1:59999/")
+        assert not unmanaged.ok and "not a dev server of this session" in unmanaged.error
 
         # Managed localhost server inspect succeeds via httpx fallback
-        insp = await mgr.inspect_page(info.url)
+        insp = await mgr.inspect_page(sess, info.url)
         assert insp.status_code == 200
         assert insp.title == "Local Demo"
 
