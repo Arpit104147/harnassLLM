@@ -1,0 +1,37 @@
+{
+  "chromium": {
+    "version": "159.0.8154.112",
+    "builds": {
+      "linux-x64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux64/chrome-headless-shell-linux64.zip",
+        "size": 131970436,
+        "sha256": "",
+        "program": "chrome-headless-shell-linux64/chrome-headless-shell"
+      },
+      "linux-arm64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/linux-arm64/chrome-headless-shell-linux-arm64.zip",
+        "size": 130065932,
+        "sha256": "",
+        "program": "chrome-headless-shell-linux-arm64/chrome-headless-shell"
+      },
+      "windows-x64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/win64/chrome-headless-shell-win64.zip",
+        "size": 130120919,
+        "sha256": "",
+        "program": "chrome-headless-shell-win64/chrome-headless-shell.exe"
+      },
+      "macos-arm64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-arm64/chrome-headless-shell-mac-arm64.zip",
+        "size": 105866992,
+        "sha256": "",
+        "program": "chrome-headless-shell-mac-arm64/chrome-headless-shell"
+      },
+      "macos-x64": {
+        "url": "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.112/mac-x64/chrome-headless-shell-mac-x64.zip",
+        "size": 112225692,
+        "sha256": "",
+        "program": "chrome-headless-shell-mac-x64/chrome-headless-shell"
+      }
+    }
+  }
+}
