@@ -170,7 +170,7 @@ def create_app(
         build_spaces_router(cfg, store),
         build_git_router(cfg, store),
         build_servers_router(cfg, store, bundle.dev_servers),
-        build_browser_router(cfg, store, bundle.browsers),
+        build_browser_router(cfg, store, bundle.browsers, bundle.browser_runtime),
         build_voice_router(cfg, voice),
     ):
         app.include_router(router, dependencies=[Depends(look_at)])
