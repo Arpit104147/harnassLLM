@@ -4,6 +4,87 @@ import type { DevServerInfo, InspectResult } from "../../api/v049";
 import type { Harness } from "../../state/useHarness";
 import { emptied } from "../../utils/typedOn";
 
+/** Servers that the app did not start. The user says which ports the pages of this project may reach. */
+function AllowedPorts({ h, sessionId }: { h: Harness; sessionId: string }) {
+  const [ports, setPorts] = useState<number[]>([]);
+  const [typed, setTyped] = useState("");
+  const [error, setError] = useState("");
+
+  const change = useCallback(async (work: Promise<{ ports: number[] }> | undefined) => {
+    try {
+      const now = await work;
+      if (now) setPorts(now.ports);
+      setError("");
+      return true;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+      return false;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (sessionId) void change(h.client?.allowedPorts(sessionId));
+  }, [h.client, sessionId, change]);
+
+  const port = /^\d{1,5}$/.test(typed.trim()) ? Number(typed) : 0;
+  const allow = async () => {
+    if (await change(h.client?.allowPort(sessionId, port))) setTyped(emptied(typed));
+  };
+  return (
+    <section className="v049-servers-tab" aria-label="Servers you started yourself">
+      <h3 className="list-label">Servers you started yourself</h3>
+      <p className="hint">
+        Pages that the model opens reach only the servers of their own chat. To let them reach another one, such as a server from
+        your own terminal or from another chat, allow its port. That counts for all chats of this project, until you close the app.
+      </p>
+      <form
+        className="v049-server-start"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (port >= 1 && port <= 65535) void allow();
+        }}
+      >
+        <input
+          type="text"
+          inputMode="numeric"
+          className="input-line"
+          placeholder="e.g. 3000"
+          aria-label="Port to allow"
+          value={typed}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+        <button type="submit" className="btn small" disabled={!sessionId || port < 1 || port > 65535}>
+          Allow
+        </button>
+      </form>
+      {error && <p className="error-text">{error}</p>}
+      {ports.length > 0 && (
+        <ul className="plain-list" aria-label="Allowed ports">
+          {ports.map((allowed) => (
+            <li key={allowed} className="list-row">
+              <span className="list-row-text">Port {allowed}</span>
+              <button
+                type="button"
+                className="btn small plain"
+                aria-label={`Take back port ${allowed}`}
+                onClick={() => void change(h.client?.takeBackPort(sessionId, allowed))}
+              >
+                Take back
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+/** Whether there is a page of this server to look at */
+const reachable = (srv: DevServerInfo) => srv.url !== "" && srv.running && !srv.port_taken;
+
+/** How a server stands that runs no more, in words beside the dot */
+const ended = (srv: DevServerInfo) => (srv.exit_code ? `ended with code ${srv.exit_code}` : "ended");
+
 export function ServersTab({
   h,
   onPreviewUrl,
@@ -120,12 +201,19 @@ export function ServersTab({
                 <span className={`v049-dot ${srv.running ? "on" : "off"}`} />
                 <code className="list-row-text">{srv.command}</code>
                 {srv.port && <span className="tag">:{srv.port}</span>}
+                {!srv.running && <span className="tag">{ended(srv)}</span>}
               </div>
+              {srv.running && srv.port_taken && (
+                <p className="hint warn-text">
+                  Another program answers at port {srv.port}, so the pages of this chat do not reach it. Let this server use another
+                  port. Or allow the port below if that program is the right one.
+                </p>
+              )}
               <div className="field-row wrap">
                 <button type="button" className="btn small plain" onClick={() => void viewLogs(srv.id)}>
                   Logs
                 </button>
-                {srv.url && onPreviewUrl && (
+                {reachable(srv) && onPreviewUrl && (
                   <button
                     type="button"
                     className="btn small"
@@ -134,7 +222,7 @@ export function ServersTab({
                     <ExternalLink size={12} /> Preview
                   </button>
                 )}
-                {srv.url && (
+                {reachable(srv) && (
                   <button type="button" className="btn small plain" onClick={() => void runInspect(srv.url)}>
                     <Search size={12} /> Inspect
                   </button>
@@ -161,6 +249,7 @@ export function ServersTab({
           ))}
         </ul>
       )}
+      <AllowedPorts key={sessionId} h={h} sessionId={sessionId} />
 
       {inspect && (
         <section className="v049-inspect-box" aria-label="Localhost inspection result">
