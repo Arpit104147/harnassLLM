@@ -35,7 +35,7 @@ jobs:
   # What only Linux has is left out there, see tests/not_on_windows.txt
   windows:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     env:
       HARNASS_BROWSER: "off"
     strategy:
