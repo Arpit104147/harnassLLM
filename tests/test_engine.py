@@ -42,18 +42,12 @@ from harnass.runtime.tuning import ways_to_run
 from harnass.server import create_app
 from tests.fakes import llama_server
 from tests.fakes.models import chat_model, write_model
+from tests.programs import children_of
+from tests.programs import is_alive as _alive
 
 
 FAKE = Path(llama_server.__file__)
 _THINK = "{% if enable_thinking is defined and not enable_thinking %}quiet{% endif %}"
-
-
-def _alive(pid: int) -> bool:
-    try:
-        state = Path(f"/proc/{pid}/stat").read_text().rpartition(")")[2].split()[0]
-    except OSError:
-        return False
-    return state != "Z"
 
 
 @pytest.fixture
@@ -719,17 +713,7 @@ async def test_the_interface_can_use_all_of_it(config: HarnessConfig, tmp_path: 
 
 def _children() -> list[int]:
     """Return the stand-in engines started by this test run."""
-    found = []
-    for entry in Path("/proc").iterdir():
-        if entry.name.isdigit():
-            try:
-                command = (entry / "cmdline").read_bytes()
-                parent = int((entry / "stat").read_text().rpartition(")")[2].split()[1])
-            except (OSError, ValueError, IndexError):
-                continue
-            if FAKE.name.encode() in command and parent == os.getpid():
-                found.append(int(entry.name))
-    return found
+    return children_of(os.getpid(), FAKE.name)
 
 
 async def test_other_servers_get_the_levels_from_the_model_file(config: HarnessConfig) -> None:

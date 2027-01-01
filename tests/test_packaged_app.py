@@ -15,19 +15,13 @@ import harnass
 from harnass import __main__ as program
 from harnass import build_map
 from harnass.tools import documents
+from tests.programs import is_alive as _is_alive
 
 
 _SERVE = [
     sys.executable, "-m", "harnass", "serve", "--port", "0", "--auth-token", "x", "--print-ready-json",
     "--stop-with-app",
 ]  # fmt: skip
-
-
-def _is_alive(pid: int) -> bool:
-    try:
-        return Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].split()[0] != "Z"
-    except OSError:
-        return False
 
 
 def _gone_within(pid: int, seconds: float) -> bool:
