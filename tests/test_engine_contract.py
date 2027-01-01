@@ -533,9 +533,8 @@ async def test_crash_of_a_page(opened: Opened) -> None:
         await waits
     assert time.monotonic() - began < 10 and page.tab.crashed
     assert await other.value("document.title") == "Plain text"
-    page.heard.clear()
-    await page.send("Page.navigate", url=f"{page.site}/pages/form.html", wait=engines.PATIENCE)
-    await page.becomes("document.title", "Order tea")
+    await page.go("pages/form.html")
+    assert await page.value("document.title") == "Order tea"
 
 
 @ability

@@ -138,7 +138,14 @@ class Page:
     async def becomes(self, code: str, wanted: Any) -> None:
         """Wait until the page says this."""
         end = time.monotonic() + PATIENCE
-        while (now := await self.value(code)) != wanted:
+        while True:
+            try:
+                if (now := await self.value(code)) == wanted:
+                    return
+            except BrowserError as exc:
+                if not re.search(r"navigated|context", str(exc)):
+                    raise
+                now = None  # another page is taking its place at this very moment
             assert time.monotonic() < end, f"{code} stayed {now!r} and did not become {wanted!r}"
             await asyncio.sleep(0.03)
 
